@@ -2,8 +2,8 @@ import { visualizer } from 'rollup-plugin-visualizer'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import wasmpack from 'vite-plugin-wasm-pack'
 import wasm from 'vite-plugin-wasm'
-import topLevelAwait from 'vite-plugin-top-level-await'
-import type { OutputOptions } from 'rollup'
+import type { OutputOptions } from 'rolldown'
+import type { ViteConfig } from 'nuxt/schema'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 
@@ -20,9 +20,15 @@ export default defineNuxtConfig({
     strict: true,
     typeCheck: true,
     shim: false,
+    // Nuxt 4 enables this by default; keep the Nuxt 3 behavior for the Ver2 code
+    tsConfig: {
+      compilerOptions: {
+        noUncheckedIndexedAccess: false,
+        allowJs: true,
+        resolvePackageJsonExports: false,
+      },
+    },
   },
-
-  srcDir: 'src/',
 
   runtimeConfig: {
     public: {
@@ -42,11 +48,28 @@ export default defineNuxtConfig({
   hooks: {
     'vite:extendConfig'(config, { isClient }) {
       if (isClient) {
-        (config.build!.rollupOptions!.output as OutputOptions).manualChunks = function (_id) {
-          if (_id.includes('mapbox-gl') && !_id.includes('mapbox-gl.css')) {
-            return 'mapbox'
-          }
-          return 'index'
+        // Node polyfills are for the browser bundle only; on the server they replace node:module with an empty mock
+        config.plugins!.push(nodePolyfills({
+          protocolImports: true,
+        }))
+        // Rolldown (Vite 8) ignores rollupOptions.output.manualChunks here; use codeSplitting instead
+        const build = config.build as NonNullable<ViteConfig['build']>
+        build.rolldownOptions ??= {}
+        build.rolldownOptions.output ??= {}
+        const output = build.rolldownOptions.output as OutputOptions
+        output.codeSplitting = {
+          groups: [
+            {
+              name: 'mapbox',
+              test: (id: string) => id.includes('mapbox-gl') && !id.includes('mapbox-gl.css'),
+              priority: 1,
+            },
+            {
+              name: 'index',
+              test: () => true,
+              priority: 0,
+            },
+          ],
         }
       }
     },
@@ -76,24 +99,19 @@ export default defineNuxtConfig({
       preprocessorOptions: {
         scss: {
           additionalData:
-            `@import "@/assets/scss/_variables.scss";
-             @import "@/assets/scss/_elements.scss";`,
+            `@use "@/assets/scss/_variables.scss" as *;
+             @use "@/assets/scss/_elements.scss" as *;`,
         },
       },
     },
     plugins: [
       wasm(),
-      topLevelAwait(),
-      nodePolyfills({
-        protocolImports: true,
-      }),
       wasmpack(['./wasm/png_lib', './wasm/effects_lib', './wasm/tiles_lib']),
     ],
     worker: {
       format: 'es',
       plugins: () => [
         wasm(),
-        topLevelAwait(),
       ],
     },
     optimizeDeps: {
@@ -109,7 +127,7 @@ export default defineNuxtConfig({
 
   components: [
     {
-      path: '@/components',
+      path: '~/components',
       pathPrefix: false,
     },
   ],
@@ -156,9 +174,9 @@ export default defineNuxtConfig({
     download: true,
     preload: true,
     families: {
-      'Inter Tight': [400, 700],
+      Inter: [400, 700],
     },
   },
 
-  compatibilityDate: '2024-07-14',
+  compatibilityDate: '2026-12-01',
 })

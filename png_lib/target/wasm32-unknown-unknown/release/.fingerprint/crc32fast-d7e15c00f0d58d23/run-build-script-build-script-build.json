@@ -1,0 +1,1 @@
+{"rustc":5714790386301551351,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[16212523666406317869,"build_script_build",false,7477632098474731870]],"local":[{"RerunIfChanged":{"output":"wasm32-unknown-unknown/release/build/crc32fast-d7e15c00f0d58d23/output","paths":["build.rs"]}}],"rustflags":[],"metadata":0,"config":0,"compile_kind":0}

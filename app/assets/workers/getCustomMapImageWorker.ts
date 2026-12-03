@@ -96,7 +96,7 @@ class GetCustomMapImage {
     canvas.width = _side
     canvas.height = _side
 
-    let topleftPos: Position[] = []
+    const topleftPos: Position[] = []
     let centerPos: Position[] = []
     for (let y = 0; y < cells; y++) {
       for (let x = 0; x < cells; x++) {
@@ -106,7 +106,6 @@ class GetCustomMapImage {
     }
 
     if (settings.angle !== 0) {
-      topleftPos = rotate(topleftPos, settings.angle, centerZX, centerZY)
       centerPos = rotate(centerPos, settings.angle, centerZX, centerZY)
     }
 

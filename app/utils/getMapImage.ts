@@ -61,7 +61,7 @@ export const getCustomMapImage = async (style: string, zoom: number, offset?: nu
 export const getMapImage = async (style: string, offset?: number) => {
   const { settings } = useMapbox().value
   const config = useRuntimeConfig()
-  let url = ''
+  let url: string
   if (settings.angle === 0) {
     const pixels = 1280
     const { minX, minY, maxX, maxY } = getExtent(
@@ -71,8 +71,8 @@ export const getMapImage = async (style: string, offset?: number) => {
       offset || 0,
     )
     url = 'https://api.mapbox.com/styles/v1/'
-    + `${style}/static/[${minX},${minY},${maxX},${maxY}`
-    + `]/${pixels}x${pixels}@2x?access_token=${settings.accessToken || config.public.mapboxToken}`
+      + `${style}/static/[${minX},${minY},${maxX},${maxY}`
+      + `]/${pixels}x${pixels}@2x?access_token=${settings.accessToken || config.public.mapboxToken}`
   } else {
     let decimals = 1
     let zoom = 0
@@ -96,9 +96,9 @@ export const getMapImage = async (style: string, offset?: number) => {
     const bearing = (settings.angle > 0) ? settings.angle : settings.angle + 360
 
     url = 'https://api.mapbox.com/styles/v1/'
-    + `${style}/static/`
-    + `${settings.lng},${settings.lat},${roundedZoom},${bearing}`
-    + `/${pixel}x${pixel}@2x?access_token=${settings.accessToken || config.public.mapboxToken}`
+      + `${style}/static/`
+      + `${settings.lng},${settings.lat},${roundedZoom},${bearing}`
+      + `/${pixel}x${pixel}@2x?access_token=${settings.accessToken || config.public.mapboxToken}`
   }
 
   try {

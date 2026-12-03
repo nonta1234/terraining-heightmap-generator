@@ -104,8 +104,7 @@ export function isPolygonInMultiPolygon(
   polygon: Polygon,
 ) {
   return multiPolygon.coordinates.some(coords =>
-    isPolyInPoly({ type: 'Polygon', coordinates: coords }, polygon),
-  )
+    isPolyInPoly({ type: 'Polygon', coordinates: coords }, polygon))
 }
 
 export function isMultiPolyInPoly(
@@ -113,8 +112,7 @@ export function isMultiPolyInPoly(
   multiPolygon: MultiPolygon,
 ) {
   return multiPolygon.coordinates.every(coords =>
-    isPolyInPoly(polygon, { type: 'Polygon', coordinates: coords }),
-  )
+    isPolyInPoly(polygon, { type: 'Polygon', coordinates: coords }))
 }
 
 export function isPointInMultiPoint(multiPoint: MultiPoint, pt: Point) {

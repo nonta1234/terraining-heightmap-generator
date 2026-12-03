@@ -223,7 +223,8 @@ onMounted(() => {
 
   const addResetGridDirection = () => {
     mapbox.value.map?.addControl(
-      new ResetGridDirection(), isMobile ? 'top-right' : 'bottom-right',
+      new ResetGridDirection(),
+      isMobile ? 'top-right' : 'bottom-right',
     )
   }
 
@@ -238,19 +239,22 @@ onMounted(() => {
 
   const addHomeButton = () => {
     mapbox.value.map?.addControl(
-      new HomeButton(), isMobile ? 'top-right' : 'bottom-right',
+      new HomeButton(),
+      isMobile ? 'top-right' : 'bottom-right',
     )
   }
 
   const addStyleButton = () => {
     mapbox.value.map?.addControl(
-      new StyleButton(), isMobile ? 'top-right' : 'bottom-right',
+      new StyleButton(),
+      isMobile ? 'top-right' : 'bottom-right',
     )
   }
 
   const addEffectArea = () => {
     mapbox.value.map?.addControl(
-      new EffectedArea(mapbox.value.settings.displayEffectArea), isMobile ? 'top-right' : 'bottom-right',
+      new EffectedArea(mapbox.value.settings.displayEffectArea),
+      isMobile ? 'top-right' : 'bottom-right',
     )
   }
 

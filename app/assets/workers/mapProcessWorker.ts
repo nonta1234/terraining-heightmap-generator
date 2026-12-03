@@ -47,27 +47,17 @@ class MapProcessWorker {
 
       const [heightmap, oceanMap, { waterMap, waterWayMap, waterMapImage, waterWayMapImage }, weterDepthMap] = settings.actualSeafloor
         ? await Promise.all([
-          getHeightmap(settings.gridInfo, settings, rasterExtent, mapPixels, rasterPixels, subdivision,
-            data => this.progressCallback!(data),
-          ),
-          getHeightmap('ocean', settings, oceanExtent, mapPixels, PIXELS_PER_TILE, false,
-            data => this.progressCallback!(data),
-          ),
-          getWaterMap(settings, vectorExtent, mapPixels, unitSize, false, vectorPixels, isDebug,
-            data => this.progressCallback!(data),
-          ),
-          getWaterDepthCorrectionMap(settings, mapPixels),
-        ])
+            getHeightmap(settings.gridInfo, settings, rasterExtent, mapPixels, rasterPixels, subdivision, data => this.progressCallback!(data)),
+            getHeightmap('ocean', settings, oceanExtent, mapPixels, PIXELS_PER_TILE, false, data => this.progressCallback!(data)),
+            getWaterMap(settings, vectorExtent, mapPixels, unitSize, false, vectorPixels, isDebug, data => this.progressCallback!(data)),
+            getWaterDepthCorrectionMap(settings, mapPixels),
+          ])
         : await Promise.all([
-          getHeightmap(settings.gridInfo, settings, rasterExtent, mapPixels, rasterPixels, subdivision,
-            data => this.progressCallback!(data),
-          ),
-          undefined,
-          getWaterMap(settings, vectorExtent, mapPixels, unitSize, true, vectorPixels, isDebug,
-            data => this.progressCallback!(data),
-          ),
-          getWaterDepthCorrectionMap(settings, mapPixels),
-        ])
+            getHeightmap(settings.gridInfo, settings, rasterExtent, mapPixels, rasterPixels, subdivision, data => this.progressCallback!(data)),
+            undefined,
+            getWaterMap(settings, vectorExtent, mapPixels, unitSize, true, vectorPixels, isDebug, data => this.progressCallback!(data)),
+            getWaterDepthCorrectionMap(settings, mapPixels),
+          ])
 
       const resultHeightmap = oceanMap ? mixArray(heightmap, oceanMap) : heightmap
 

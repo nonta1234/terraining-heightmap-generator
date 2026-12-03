@@ -70,7 +70,7 @@ class GetCitiesMapWorker {
 
       this.workerPool = undefined
 
-      throw new Error(`MapProcessWorker: Failed to create worker pool. ${error.message}`)
+      throw new Error(`MapProcessWorker: Failed to create worker pool. ${error.message}`, { cause: error })
     }
   }
 
@@ -122,14 +122,14 @@ class GetCitiesMapWorker {
 
     const tileMaps: (Float32Array[] | undefined)[] = option.division > 1
       ? await Promise.all(
-        heightmaps.map(async (map) => {
-          const subWWorker = await this.workerPool?.getWorker()
-          if (!subWWorker || !map) return undefined
-          const tileMap = await subWWorker.remote.splitTile(Comlink.transfer(map, [map.buffer]), option.division, 100)
-          this.workerPool?.releaseWorker(subWWorker)
-          return tileMap
-        }),
-      )
+          heightmaps.map(async (map) => {
+            const subWWorker = await this.workerPool?.getWorker()
+            if (!subWWorker || !map) return undefined
+            const tileMap = await subWWorker.remote.splitTile(Comlink.transfer(map, [map.buffer]), option.division, 100)
+            this.workerPool?.releaseWorker(subWWorker)
+            return tileMap
+          }),
+        )
       : [[data!.heightmap], [data!.waterMap], [data!.waterWayMap], [data!.weterDepthMap]]
 
     this.validateArrayElements(tileMaps, 'generateSingleMap: Error when split tiles')
@@ -251,10 +251,10 @@ class GetCitiesMapWorker {
         const scaleUpedWorldMap = await subWorker.remote.scaleUpBicubic(Comlink.transfer(map, [map.buffer]))
         const blendedMap = index !== 3
           ? await subWorker.remote.blendMapsWithFeathering(
-            Comlink.transfer(scaleUpedWorldMap!, [scaleUpedWorldMap!.buffer]),
-            Comlink.transfer(heightmaps[index]!, [heightmaps[index]!.buffer]),
-            100,
-          )
+              Comlink.transfer(scaleUpedWorldMap!, [scaleUpedWorldMap!.buffer]),
+              Comlink.transfer(heightmaps[index]!, [heightmaps[index]!.buffer]),
+              100,
+            )
           : scaleUpedWorldMap!
 
         this.workerPool?.releaseWorker(subWorker)
@@ -410,61 +410,61 @@ class GetCitiesMapWorker {
       const result = (mode !== 'preview' && settings.gridInfo === 'cs2')
         ? await (async () => {
           // worldMap
-          rasterExtents.push(this.getExtent(settings, tmpMapSize, 0, rasterPixels))
-          vectorExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_VECTOR_TILE))
-          // heightmap
-          rasterExtents.push(this.getExtent(settings, tmpMapSize, offset4cs2play, rasterPixels))
-          vectorExtents.push(this.getExtent(settings, tmpMapSize, offset4cs2play, PIXELS_PER_VECTOR_TILE))
+            rasterExtents.push(this.getExtent(settings, tmpMapSize, 0, rasterPixels))
+            vectorExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_VECTOR_TILE))
+            // heightmap
+            rasterExtents.push(this.getExtent(settings, tmpMapSize, offset4cs2play, rasterPixels))
+            vectorExtents.push(this.getExtent(settings, tmpMapSize, offset4cs2play, PIXELS_PER_VECTOR_TILE))
 
-          if (settings.actualSeafloor) {
-            oceanExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_TILE))
-            oceanExtents.push(this.getExtent(settings, tmpMapSize, offset4cs2play, PIXELS_PER_TILE))
-          }
+            if (settings.actualSeafloor) {
+              oceanExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_TILE))
+              oceanExtents.push(this.getExtent(settings, tmpMapSize, offset4cs2play, PIXELS_PER_TILE))
+            }
 
-          const option: MultiMapOption = {
-            settings,
-            rasterExtents,
-            vectorExtents,
-            oceanExtents,
-            mapPixels: tmpMapPixels,
-            rasterPixels,
-            unitSize,
-            smoothRadius,
-            sharpenRadius,
-            division: 4,
-            subdivision,
-            isDebug: isDebug!,
-          }
+            const option: MultiMapOption = {
+              settings,
+              rasterExtents,
+              vectorExtents,
+              oceanExtents,
+              mapPixels: tmpMapPixels,
+              rasterPixels,
+              unitSize,
+              smoothRadius,
+              sharpenRadius,
+              division: 4,
+              subdivision,
+              isDebug: isDebug!,
+            }
 
-          return await this.generateCS2Map(option)
-        })()
+            return await this.generateCS2Map(option)
+          })()
         : await (async () => {
-          rasterExtents.push(this.getExtent(settings, tmpMapSize, 0, rasterPixels))
-          vectorExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_VECTOR_TILE))
+            rasterExtents.push(this.getExtent(settings, tmpMapSize, 0, rasterPixels))
+            vectorExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_VECTOR_TILE))
 
-          if (settings.actualSeafloor) {
-            oceanExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_TILE))
-          }
+            if (settings.actualSeafloor) {
+              oceanExtents.push(this.getExtent(settings, tmpMapSize, 0, PIXELS_PER_TILE))
+            }
 
-          const division = this.getDivisionCount(resolution)
+            const division = this.getDivisionCount(resolution)
 
-          const option: SingleMapOption = {
-            settings,
-            rasterExtent: rasterExtents[0],
-            vectorExtent: vectorExtents[0],
-            oceanExtent: oceanExtents[0],
-            mapPixels: tmpMapPixels,
-            rasterPixels,
-            unitSize,
-            smoothRadius,
-            sharpenRadius,
-            division,
-            subdivision,
-            isDebug: isDebug!,
-          }
+            const option: SingleMapOption = {
+              settings,
+              rasterExtent: rasterExtents[0],
+              vectorExtent: vectorExtents[0],
+              oceanExtent: oceanExtents[0],
+              mapPixels: tmpMapPixels,
+              rasterPixels,
+              unitSize,
+              smoothRadius,
+              sharpenRadius,
+              division,
+              subdivision,
+              isDebug: isDebug!,
+            }
 
-          return await this.generateSingleMap(option)
-        })()
+            return await this.generateSingleMap(option)
+          })()
 
       await this.releaseWorkerPool()
 
@@ -547,7 +547,7 @@ class GetCitiesMapWorker {
       )
     } catch (error: any) {
       this.progressCallback!({ type: 'phase', data: 'Failed to generate map data' })
-      throw new Error(`GetCitiesMapWorker: ${error.message}`)
+      throw new Error(`GetCitiesMapWorker: ${error.message}`, { cause: error })
     } finally {
       if (this.workerPool) {
         await this.releaseWorkerPool()

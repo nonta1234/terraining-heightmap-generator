@@ -32,12 +32,18 @@ export const renderCanvas = (
   const positionBuffer = new Buffer(
     gl,
     new Float32Array([
-      -1, -1,
-      -1, 1,
-      1, 1,
-      1, 1,
-      1, -1,
-      -1, -1,
+      -1,
+      -1,
+      -1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      -1,
+      -1,
+      -1,
     ]),
   )
 

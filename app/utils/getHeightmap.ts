@@ -40,9 +40,9 @@ const getHeightMapBilinear = (
 
       const val
         = eX * eY * elevations[y0 * tilePixels + x0]
-        + dX * eY * elevations[y0 * tilePixels + x1]
-        + eX * dY * elevations[y1 * tilePixels + x0]
-        + dX * dY * elevations[y1 * tilePixels + x1]
+          + dX * eY * elevations[y0 * tilePixels + x1]
+          + eX * dY * elevations[y1 * tilePixels + x0]
+          + dX * dY * elevations[y1 * tilePixels + x1]
 
       heightMap[y * resultPixels + x] = val
     }

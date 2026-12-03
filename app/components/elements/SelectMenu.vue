@@ -18,7 +18,7 @@ interface Props {
   gap?: number
   placeholder?: string
   alwaysReset?: boolean
-  options: Array<T>
+  options?: Array<T>
 }
 
 const model = defineModel<string | number>()

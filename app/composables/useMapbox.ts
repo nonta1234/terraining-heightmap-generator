@@ -142,14 +142,10 @@ export const getGrid = (grid: GridSpec, lng: number, lat: number, size: number, 
   const rotateArea = getRotateArea(grid, gridArea.features)
 
   const sideLines = turf.multiLineString([
-    [getPosition(gridArea.features[grid.side[0]], 'bottomleft'),
-      getPosition(gridArea.features[grid.side[1]], 'topleft')],
-    [getPosition(gridArea.features[grid.side[1]], 'topleft'),
-      getPosition(gridArea.features[grid.side[2]], 'topright')],
-    [getPosition(gridArea.features[grid.side[2]], 'topright'),
-      getPosition(gridArea.features[grid.side[3]], 'bottomright')],
-    [getPosition(gridArea.features[grid.side[3]], 'bottomright'),
-      getPosition(gridArea.features[grid.side[0]], 'bottomleft')],
+    [getPosition(gridArea.features[grid.side[0]], 'bottomleft'), getPosition(gridArea.features[grid.side[1]], 'topleft')],
+    [getPosition(gridArea.features[grid.side[1]], 'topleft'), getPosition(gridArea.features[grid.side[2]], 'topright')],
+    [getPosition(gridArea.features[grid.side[2]], 'topright'), getPosition(gridArea.features[grid.side[3]], 'bottomright')],
+    [getPosition(gridArea.features[grid.side[3]], 'bottomright'), getPosition(gridArea.features[grid.side[0]], 'bottomleft')],
   ])
 
   const midpoint = turf.midpoint(

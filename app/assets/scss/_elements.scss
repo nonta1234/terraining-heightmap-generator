@@ -1,3 +1,5 @@
+@use 'variables' as *;
+
 @mixin common-input {
   width: 100%;
   color: $textColor;

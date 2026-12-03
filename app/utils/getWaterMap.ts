@@ -17,8 +17,8 @@ import RBush from 'rbush'
 /** */
 
 type T = {
-  data: Blob | undefined
-  error: FetchError<any> | undefined
+  data?: Blob
+  error?: FetchError<any>
 }
 
 interface BBoxItem extends RBush.BBox {
@@ -100,6 +100,7 @@ const getWaterTree = (tile: VectorTile) => {
           waterLines.push(item)
         }
       }
+      // eslint-disable-next-line no-useless-assignment -- pre-existing: index is re-declared per feature, so it is always 0
       index++
     }
 

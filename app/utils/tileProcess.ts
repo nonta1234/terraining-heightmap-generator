@@ -3,7 +3,7 @@ import init, { allocate_memory, free_memory, scale_up_bicubic, type InitOutput }
 export const scaleUpBicubic = async (data: Float32Array) => {
   let inputPtr: number | undefined
   let outputPtr: number | undefined
-  let instance: InitOutput | null = await init()
+  const instance: InitOutput | null = await init()
 
   const originalSize = 4096
   const padding = 100
@@ -43,7 +43,6 @@ export const scaleUpBicubic = async (data: Float32Array) => {
     if (outputPtr !== undefined) {
       free_memory(outputPtr, outputLength)
     }
-    instance = null
   }
 }
 

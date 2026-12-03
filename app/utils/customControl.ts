@@ -205,8 +205,10 @@ const StyleButtonComponent = defineComponent({
     const options: OptionItem[] = Object.values(styleList).map(({ value, label }) => ({ value, label }))
     options.unshift({ type: 'header', label: '--Select Style--' })
 
-    const handleUpdate = (value: string | number) => {
-      selectedValue.value = value
+    const handleUpdate = (value: string | number | undefined) => {
+      if (value !== undefined) {
+        selectedValue.value = value
+      }
     }
 
     const icon = () =>
