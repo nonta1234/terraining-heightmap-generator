@@ -23,6 +23,9 @@ const { debugMode, updateDebugMode } = useDebug()
 const mode = String(useRoute().query.debug || 'false')
 updateDebugMode(mode)
 
+// Ver3 fetch-phase developer panel (temporary)
+const showV3 = String(useRoute().query.v3 || 'false') === 'true'
+
 const { updateViewMode } = useViewMode()
 const vMode = String(useRoute().query.view || 'world')
 updateViewMode(vMode)
@@ -65,6 +68,7 @@ useListen('map:reload', () => {
       <InfoPanel />
       <DownloadPanel />
       <CustomizeMapImagePanel v-show="cMapImagePanelVisi" :modal="true" />
+      <V3ProxyPreview v-if="showV3" />
     </MapBox>
     <canvas v-show="debugMode" id="tile-canvas" ref="tileCanvasRef" class="debug-canvas"></canvas>
     <div v-show="debugMode" class="water-canvas-container">

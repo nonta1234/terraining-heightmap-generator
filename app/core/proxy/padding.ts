@@ -1,0 +1,18 @@
+/**
+ * Padding distance H (m) of the proxy (ADR 0017 §3):
+ * the sum of the maximum influence radii declared by the pipeline stages, plus a margin for interpolation.
+ * Stages that are not implemented yet are listed with their planned upper limits.
+ */
+export const STAGE_MAX_RADIUS_M: Record<'erosion' | 'waterAreaSlope' | 'blur', number> = {
+  // Erosion: max travel distance 500 m + brush 30 m (ADR 0009, findings/erosion-padding.md)
+  erosion: 530,
+  // Water Area Slope: band width up to 500 m (ADR 0005 / 0009)
+  waterAreaSlope: 500,
+  // Blur: max radius not decided yet (ADR 0017, open question)
+  blur: 0,
+}
+
+const INTERPOLATION_MARGIN_M = 70
+
+export const proxyPaddingMeters = () =>
+  Object.values(STAGE_MAX_RADIUS_M).reduce((sum, r) => sum + r, 0) + INTERPOLATION_MARGIN_M
