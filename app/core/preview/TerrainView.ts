@@ -296,7 +296,7 @@ export class TerrainView {
     let out: Texture = raw
     if (this.effectParams) {
       try {
-        out = this.effects.run(raw, g.side, g.spacing, this.effectParams)
+        out = this.effects.run(raw, g, this.effectParams, this.maskTexture ?? null)
         this.onEffectError?.('')
       } catch (error) {
         this.onEffectError?.((error as Error).message)
@@ -334,10 +334,12 @@ export class TerrainView {
     geometry.setIndex(new BufferAttribute(mesh.indices, 1))
     this.waterGeometry = geometry
     this.addWaterMeshes()
+    this.effectsDirty = true // noise is land only
     this.applyWaterUniforms()
   }
 
   public clearWater() {
+    this.effectsDirty = true
     this.disposeWaterTextures()
     this.waterGeometry?.dispose()
     this.waterGeometry = undefined

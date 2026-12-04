@@ -4,6 +4,7 @@
 import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
+import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EFFECT_DEFAULTS, EFFECT_FADE_LIMIT, EFFECT_MAX_RADIUS_M, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/preview/effects'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
 import { WATERWAY_CLASSES, type WaterwayClass } from '~/core/water/rasterize'
@@ -133,6 +134,21 @@ watch(effects, () => {
     if (radius !== e.radius) e.radius = radius
     if (threshold !== e.threshold) e.threshold = threshold
     if (fade !== e.fade) e.fade = fade
+  }
+  const n = effects.noise
+  const clampInt = (v: number, lo: number, hi: number) => Math.min(Math.max(Math.round(v || 0), lo), hi)
+  const fixed = {
+    amplitude: clampInt(n.amplitude, 0, NOISE_LIMITS.amplitude),
+    scale: clampInt(n.scale, NOISE_LIMITS.scaleMin, NOISE_LIMITS.scaleMax),
+    octaves: clampInt(n.octaves, 1, NOISE_LIMITS.octaves),
+    seed: clampInt(n.seed, 0, NOISE_LIMITS.seed),
+    threshold: clampInt(n.threshold, -NOISE_LIMITS.threshold, NOISE_LIMITS.threshold),
+    fade: clampInt(n.fade, 0, NOISE_LIMITS.fade),
+    slope: clampInt(n.slope, 0, NOISE_LIMITS.slope),
+    slopeFade: clampInt(n.slopeFade, 0, NOISE_LIMITS.slopeFade),
+  }
+  for (const [k, v] of Object.entries(fixed) as [keyof typeof fixed, number][]) {
+    if (n[k] !== v) n[k] = v
   }
   pushEffects()
 }, { deep: true })
@@ -410,6 +426,19 @@ onBeforeUnmount(() => {
       <label>Radius <input v-model.number="effects.sharpen.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
       <label>Threshold <input v-model.number="effects.sharpen.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
       <label>Fade <input v-model.number="effects.sharpen.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+    </div>
+    <div v-show="result" class="row">
+      <label><input v-model="effects.noise.enabled" type="checkbox"> Noise</label>
+      <label>Amplitude <input v-model.number="effects.noise.amplitude" type="number" min="0" :max="NOISE_LIMITS.amplitude" step="1" class="num" @keydown="blockDecimal"> m</label>
+      <label>Scale <input v-model.number="effects.noise.scale" type="number" :min="NOISE_LIMITS.scaleMin" :max="NOISE_LIMITS.scaleMax" step="10" class="num" @keydown="blockDecimal"> m</label>
+      <label>Octaves <input v-model.number="effects.noise.octaves" type="number" min="1" :max="NOISE_LIMITS.octaves" step="1" class="num" @keydown="blockDecimal"></label>
+      <label>Seed <input v-model.number="effects.noise.seed" type="number" min="0" :max="NOISE_LIMITS.seed" step="1" class="num" @keydown="blockDecimal"></label>
+    </div>
+    <div v-show="result" class="row">
+      <label>Threshold <input v-model.number="effects.noise.threshold" type="number" :min="-NOISE_LIMITS.threshold" :max="NOISE_LIMITS.threshold" step="10" class="num" @keydown="blockDecimal"> m</label>
+      <label>Fade <input v-model.number="effects.noise.fade" type="number" min="0" :max="NOISE_LIMITS.fade" step="10" class="num" @keydown="blockDecimal"> m</label>
+      <label>Slope <input v-model.number="effects.noise.slope" type="number" min="0" :max="NOISE_LIMITS.slope" step="1" class="num" @keydown="blockDecimal"> °</label>
+      <label>Slope fade <input v-model.number="effects.noise.slopeFade" type="number" min="0" :max="NOISE_LIMITS.slopeFade" step="1" class="num" @keydown="blockDecimal"> °</label>
     </div>
     <div v-if="effectError" class="row error">{{ effectError }}</div>
     <div v-show="water" class="row">

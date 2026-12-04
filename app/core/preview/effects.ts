@@ -1,5 +1,5 @@
 /**
- * Pipeline stage 2: Blur / Sharpen on the GPU (ADR 0015 §1 / §3, ADR 0019).
+ * Pipeline stages 2 (Blur / Sharpen, ADR 0019) and 3 (Noise, ADR 0020) on the GPU (ADR 0015 §1 / §3).
  * Separable Gaussian passes into R32F render targets; the result replaces the height texture for the later stages.
  * - Blur:    B = mix(H, G_blur(H), amount)
  * - Sharpen: S = B + amount × (B − G_sharp(B))   (unsharp mask)
@@ -19,6 +19,7 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
+import { NOISE_DEFAULTS, NOISE_LIMITS, SIMPLEX_SCALE, type NoiseParams } from '~/core/effects/noise'
 
 /** Upper limit of the radius (m) of Blur and of Sharpen (user decision 2026-12-05: 200 m) */
 export const EFFECT_MAX_RADIUS_M = 200
@@ -35,11 +36,14 @@ const MAX_TAPS = 256
 export interface EffectParams {
   blur: { enabled: boolean, amount: number, radius: number, threshold: number, fade: number }
   sharpen: { enabled: boolean, amount: number, radius: number, threshold: number, fade: number }
+  /** Stage 3 (ADR 0020) */
+  noise: NoiseParams
 }
 
 export const EFFECT_DEFAULTS: EffectParams = {
   blur: { enabled: false, amount: 100, radius: 30, threshold: -10000, fade: 0 },
   sharpen: { enabled: false, amount: 100, radius: 30, threshold: 10000, fade: 0 },
+  noise: NOISE_DEFAULTS,
 }
 /** Input ranges (m), as Ver2 */
 export const EFFECT_THRESHOLD_LIMIT = 10000
@@ -116,12 +120,120 @@ void main() {
 }
 `
 
+/**
+ * Stage 3: Noise (ADR 0020), same formulas as app/core/effects/noise.ts.
+ * Added on land samples only (water mask 0), limited by elevation (above the threshold) and slope (steeper than
+ * the slope threshold; slope from central differences of the stage input).
+ */
+const noiseShader = /* glsl */ `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uInput;
+uniform sampler2D uMask;
+uniform bool uHasMask;
+uniform float uSide;
+uniform float uPadding;
+uniform float uInner;
+uniform float uSpacing;
+uniform float uAmplitude;
+uniform float uScale;
+uniform int uOctaves;
+uniform int uSeed;
+uniform float uThreshold;
+uniform float uFade;
+uniform float uSlope;
+uniform float uSlopeFade;
+
+const float F2 = 0.36602540378443865;
+const float G2 = 0.21132486540518713;
+const float S = 0.7071067811865476;
+
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+
+float corner(int ix, int iy, vec2 x, uint seed) {
+  float t = 0.5 - dot(x, x);
+  if (t <= 0.0) return 0.0;
+  t *= t;
+  uint h = pcg(uint(ix) ^ pcg(uint(iy) ^ pcg(seed))) & 7u;
+  vec2 g = h == 0u ? vec2(1.0, 0.0) : h == 1u ? vec2(-1.0, 0.0) : h == 2u ? vec2(0.0, 1.0) : h == 3u ? vec2(0.0, -1.0)
+    : h == 4u ? vec2(S, S) : h == 5u ? vec2(-S, S) : h == 6u ? vec2(S, -S) : vec2(-S, -S);
+  return t * t * dot(g, x);
+}
+
+float simplex2(vec2 v, uint seed) {
+  float sk = (v.x + v.y) * F2;
+  float i = floor(v.x + sk);
+  float j = floor(v.y + sk);
+  float t = (i + j) * G2;
+  vec2 x0 = vec2(v.x - i + t, v.y - j + t);
+  int oi = x0.x > x0.y ? 1 : 0;
+  int oj = 1 - oi;
+  vec2 x1 = x0 - vec2(float(oi), float(oj)) + G2;
+  vec2 x2 = x0 - 1.0 + 2.0 * G2;
+  int ii = int(i);
+  int jj = int(j);
+  return ${SIMPLEX_SCALE.toFixed(4)} * (corner(ii, jj, x0, seed) + corner(ii + oi, jj + oj, x1, seed) + corner(ii + 1, jj + 1, x2, seed));
+}
+
+float fbm(vec2 m) {
+  float sum = 0.0;
+  float norm = 0.0;
+  float amp = 1.0;
+  float wavelength = uScale;
+  for (int k = 0; k < ${NOISE_LIMITS.octaves}; k++) {
+    if (k >= uOctaves) break;
+    float fade = clamp((wavelength / uSpacing - 2.0) / 2.0, 0.0, 1.0);
+    if (fade > 0.0) sum += amp * fade * simplex2(m / wavelength, uint(uSeed + k * 1013));
+    norm += amp;
+    amp *= 0.5;
+    wavelength *= 0.5;
+  }
+  return norm > 0.0 ? sum / norm : 0.0;
+}
+
+float at(ivec2 p) {
+  return texelFetch(uInput, clamp(p, ivec2(0), ivec2(int(uSide) - 1)), 0).r;
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float h = at(p);
+  float a = 1.0;
+  if (uHasMask && int(texelFetch(uMask, p, 0).r * 255.0 + 0.5) != 0) a = 0.0; // land only
+  // Elevation: above the threshold (Ver2 get_ll_alpha)
+  if (h >= uThreshold + uFade) a *= 1.0;
+  else if (h <= uThreshold) a = 0.0;
+  else a *= (h - uThreshold) / uFade;
+  if (a > 0.0 && uSlope > 0.0) {
+    float gx = (at(p + ivec2(1, 0)) - at(p - ivec2(1, 0))) / (2.0 * uSpacing);
+    float gy = (at(p + ivec2(0, 1)) - at(p - ivec2(0, 1))) / (2.0 * uSpacing);
+    float deg = degrees(atan(length(vec2(gx, gy))));
+    if (deg >= uSlope + uSlopeFade) a *= 1.0;
+    else if (deg <= uSlope) a = 0.0;
+    else a *= (deg - uSlope) / uSlopeFade;
+  }
+  float v = h;
+  if (a > 0.0) {
+    float half_ = (uInner - 1.0) / 2.0;
+    vec2 m = (vec2(p) - uPadding - half_) * uSpacing;
+    v += uAmplitude * a * fbm(m);
+  }
+  gl_FragColor = vec4(v, 0.0, 0.0, 1.0);
+}
+`
+
 export class EffectPipeline {
   private scene = new Scene()
   private camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private quad: Mesh
   private gaussian: ShaderMaterial
   private combine: ShaderMaterial
+  private noise: ShaderMaterial
   private targets: WebGLRenderTarget[] = []
   private side = 0
 
@@ -140,6 +252,29 @@ export class EffectPipeline {
       depthTest: false,
       depthWrite: false,
     })
+    this.noise = new ShaderMaterial({
+      vertexShader,
+      fragmentShader: noiseShader,
+      uniforms: {
+        uInput: { value: null },
+        uMask: { value: null },
+        uHasMask: { value: false },
+        uSide: { value: 1 },
+        uPadding: { value: 0 },
+        uInner: { value: 1 },
+        uSpacing: { value: 1 },
+        uAmplitude: { value: 0 },
+        uScale: { value: 1 },
+        uOctaves: { value: 1 },
+        uSeed: { value: 0 },
+        uThreshold: { value: 0 },
+        uFade: { value: 0 },
+        uSlope: { value: 0 },
+        uSlopeFade: { value: 0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    })
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.gaussian)
     this.quad.frustumCulled = false
     this.scene.add(this.quad)
@@ -154,10 +289,12 @@ export class EffectPipeline {
    * Run the stage. Returns the texture for the later stages: the source itself when nothing is enabled.
    * spacing: sample spacing (m) of the grid
    */
-  public run(source: Texture, side: number, spacing: number, params: EffectParams): Texture {
+  public run(source: Texture, grid: { side: number, padding: number, n: number, spacing: number }, params: EffectParams, mask: Texture | null): Texture {
+    const { side, spacing } = grid
     const blur = params.blur.enabled && params.blur.amount > 0 ? sigmaPx(params.blur.radius, spacing) : 0
     const sharpen = params.sharpen.enabled && params.sharpen.amount > 0 ? sigmaPx(params.sharpen.radius, spacing) : 0
-    if (blur <= 0 && sharpen <= 0) return source
+    const noise = params.noise.enabled && params.noise.amplitude > 0
+    if (blur <= 0 && sharpen <= 0 && !noise) return source
     if (!this.supported) throw new Error('This device cannot render float textures, so Blur / Sharpen cannot be previewed.')
     this.ensureTargets(side)
     const [t0, t1, t2, t3] = this.targets as [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget]
@@ -174,6 +311,11 @@ export class EffectPipeline {
       this.gauss(t0.texture, t1, [0, 1], sharpen, side)
       const out = current === t2.texture ? t3 : t2
       this.mix(current, t1.texture, params.sharpen, 1, out)
+      current = out.texture
+    }
+    if (noise) {
+      const out = current === t2.texture ? t3 : t2
+      this.applyNoise(current, mask, grid, params.noise, out)
       current = out.texture
     }
     this.renderer.setRenderTarget(previous)
@@ -205,6 +347,28 @@ export class EffectPipeline {
     this.renderer.render(this.scene, this.camera)
   }
 
+  private applyNoise(input: Texture, mask: Texture | null, grid: { side: number, padding: number, n: number, spacing: number }, p: NoiseParams, target: WebGLRenderTarget) {
+    const u = this.noise.uniforms
+    u.uInput!.value = input
+    u.uMask!.value = mask ?? input
+    u.uHasMask!.value = !!mask
+    u.uSide!.value = grid.side
+    u.uPadding!.value = grid.padding
+    u.uInner!.value = grid.n
+    u.uSpacing!.value = grid.spacing
+    u.uAmplitude!.value = p.amplitude
+    u.uScale!.value = p.scale
+    u.uOctaves!.value = p.octaves
+    u.uSeed!.value = p.seed
+    u.uThreshold!.value = p.threshold
+    u.uFade!.value = Math.max(p.fade, 0)
+    u.uSlope!.value = p.slope
+    u.uSlopeFade!.value = Math.max(p.slopeFade, 0)
+    this.quad.material = this.noise
+    this.renderer.setRenderTarget(target)
+    this.renderer.render(this.scene, this.camera)
+  }
+
   private ensureTargets(side: number) {
     if (this.side === side && this.targets.length === 4) return
     for (const t of this.targets) t.dispose()
@@ -224,6 +388,7 @@ export class EffectPipeline {
     this.targets = []
     this.gaussian.dispose()
     this.combine.dispose()
+    this.noise.dispose()
     this.quad.geometry.dispose()
   }
 }
