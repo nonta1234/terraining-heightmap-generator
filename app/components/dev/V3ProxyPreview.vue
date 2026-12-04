@@ -5,7 +5,7 @@ import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryRe
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
-import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, type DepthPoint } from '~/core/water/depthCorrection'
+import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 
 const mapbox = useMapbox()
@@ -31,6 +31,7 @@ const run = async () => {
   bathymetry.value = undefined
   view?.setBathymetry(1, null)
   running.value = true
+  updatePointsOnPreview()
   const gridType = s.gridInfo === 'cs2play' ? 'cs2' : s.gridInfo
   const grid = {
     lng: s.lng,
@@ -180,6 +181,44 @@ watch(colorPreset, p => presets && view?.setColorStops(presets[p]))
 const correctionEnabled = ref(true)
 const depthPoints = ref<DepthPoint[]>(defaultDepthPoints())
 const selectedPoint = ref(-1)
+
+// Points follow the range only when Preview is pressed (ADR 0007 §4)
+// Reactive: the warning below must re-evaluate once the first Preview has set it
+const lastRange = shallowRef<PointRange>()
+const currentRange = (): PointRange => {
+  const s = mapbox.value.settings
+  return { lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle }
+}
+const updatePointsOnPreview = () => {
+  const next = currentRange()
+  if (lastRange.value) {
+    const u = updatePointsForRange(lastRange.value, next, depthPoints.value)
+    if (u.kind !== 'same') {
+      depthPoints.value = u.points
+      selectedPoint.value = -1
+    }
+  }
+  lastRange.value = next
+}
+/**
+ * What Preview will do to the points, shown before pressing it.
+ * warning (yellow) when points are lost, otherwise a note (white) when they will move or reset.
+ */
+const pointsNotice = computed((): { text: string, warning: boolean } | undefined => {
+  if (!lastRange.value || !result.value) return undefined
+  const u = updatePointsForRange(lastRange.value, currentRange(), depthPoints.value)
+  if (u.kind === 'cleared') {
+    return u.lost > 0
+      ? { text: `The range center or size changed: Preview will reset the area correction points (${u.lost} point(s) lost).`, warning: true }
+      : { text: 'The range center or size changed: Preview will reset the area correction points.', warning: false }
+  }
+  if (u.kind === 'rotated') {
+    return u.dropped > 0
+      ? { text: `The rotation changed: Preview will rotate the area correction points and drop ${u.dropped} point(s) that fall outside the range.`, warning: true }
+      : { text: 'The rotation changed: Preview will rotate the area correction points with the range (none dropped).', warning: false }
+  }
+  return undefined
+})
 const showCorrection = ref(true)
 watch(showCorrection, v => view?.setShowCorrection(v))
 const viewTick = ref(0)
@@ -349,6 +388,7 @@ onBeforeUnmount(() => {
       <label><input v-model="showCorrection" type="checkbox"> Contours (10 m)</label>
       <span class="stats">{{ viewMode === '2d' ? 'Double-click: add, drag: move, right-click: delete' : 'Switch to 2D to edit points' }}</span>
     </div>
+    <div v-if="pointsNotice" class="row" :class="pointsNotice.warning ? 'warning' : 'stats'">{{ pointsNotice.text }}</div>
     <div v-show="result" class="view-wrap">
       <div ref="viewRef" class="view" @contextmenu.prevent @dblclick="onViewDoubleClick"></div>
       <svg v-if="editPoints" class="points">
@@ -415,6 +455,10 @@ label.unused {
 
 .error {
   color: #f66;
+}
+
+.warning {
+  color: #fc6;
 }
 
 .view-wrap {

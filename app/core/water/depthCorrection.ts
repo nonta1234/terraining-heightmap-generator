@@ -178,3 +178,66 @@ export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid): Float32
   }
   return out
 }
+
+/** What the points depend on: the map range (ADR 0007 §3 / §4) */
+export interface PointRange {
+  lng: number
+  lat: number
+  sizeKm: number
+  /** Clockwise rotation (deg), same as ProxyGrid.angle */
+  angle: number
+}
+
+/** Tolerances for comparing ranges (floating-point noise only) */
+const SAME_DEG = 1e-7 // about 1 cm
+const SAME_KM = 1e-6
+const SAME_ANGLE = 1e-6
+const INSIDE_EPS = 1e-9
+
+export type PointsUpdate =
+  | { kind: 'same', points: DepthPoint[] }
+  /** Only the rotation changed: points moved so that they stay on the same ground; `dropped` fell outside */
+  | { kind: 'rotated', points: DepthPoint[], dropped: number }
+  /** Center or size changed: back to the default corners; `lost` = non-default points that are gone */
+  | { kind: 'cleared', points: DepthPoint[], lost: number }
+
+/** Points that differ from the default (non-corner points, or corners with a value) */
+const nonDefaultCount = (points: DepthPoint[]) =>
+  points.filter((p, i) => i >= CORNER_COUNT || p.depth !== 0).length
+
+/**
+ * Points for a new range (ADR 0007 §4).
+ * Ground offset of a normalized offset d = (x − 0.5, y − 0.5) is R(−angle) d with
+ * R(θ) = [[cos θ, sin θ], [−sin θ, cos θ]] (gridToWorld). Keeping the ground point fixed gives
+ * d' = R(angle' − angle) d. Example: angle +90 moves a point at the right edge to the top edge.
+ * Corners stay at the corners with their values.
+ */
+export const updatePointsForRange = (prev: PointRange, next: PointRange, points: DepthPoint[]): PointsUpdate => {
+  const sameCenter = Math.abs(prev.lng - next.lng) < SAME_DEG && Math.abs(prev.lat - next.lat) < SAME_DEG
+  const sameSize = Math.abs(prev.sizeKm - next.sizeKm) < SAME_KM
+  if (!sameCenter || !sameSize) {
+    return { kind: 'cleared', points: defaultDepthPoints(), lost: nonDefaultCount(points) }
+  }
+  let delta = (next.angle - prev.angle) % 360
+  if (Math.abs(delta) < SAME_ANGLE || Math.abs(Math.abs(delta) - 360) < SAME_ANGLE) {
+    return { kind: 'same', points: points.map(p => ({ ...p })) }
+  }
+  delta = delta * Math.PI / 180
+  const cos = Math.cos(delta)
+  const sin = Math.sin(delta)
+  const out: DepthPoint[] = points.slice(0, CORNER_COUNT).map(p => ({ ...p }))
+  let dropped = 0
+  for (let k = CORNER_COUNT; k < points.length; k++) {
+    const p = points[k]
+    const dx = p.x - 0.5
+    const dy = p.y - 0.5
+    const x = 0.5 + cos * dx + sin * dy
+    const y = 0.5 - sin * dx + cos * dy
+    if (x < -INSIDE_EPS || x > 1 + INSIDE_EPS || y < -INSIDE_EPS || y > 1 + INSIDE_EPS) {
+      dropped++
+      continue
+    }
+    out.push({ x: Math.min(Math.max(x, 0), 1), y: Math.min(Math.max(y, 0), 1), depth: p.depth })
+  }
+  return { kind: 'rotated', points: out, dropped }
+}
