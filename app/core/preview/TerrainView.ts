@@ -24,10 +24,12 @@ import {
   Scene,
   ShaderMaterial,
   UnsignedByteType,
+  Vector3,
   WebGLRenderer,
 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
 import type { ProxyGrid } from '~/core/proxy/grid'
+import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import type { WaterMesh } from '~/core/water/polygons'
 import { profileLut, SIDE_OPTIONS, type WaterProfile } from '~/core/water/profile'
 import { terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
@@ -84,6 +86,11 @@ export class TerrainView {
   private bathymetryTexture?: DataTexture
   private bathymetryMin = 0
   private useBathymetry = true
+  private correctionTexture?: DataTexture
+  private correctionMax = 0
+  private grid?: ProxyGrid
+  /** Called after each render (camera or content changed); used by overlays */
+  public onRender?: () => void
   private stage: WaterStageParams | null = null
   private heightRange = { min: 0, max: 1 }
   private profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
@@ -125,6 +132,8 @@ export class TerrainView {
       uWaterStage: { value: false },
       uBathymetry: { value: this.emptySdf },
       uUseBathymetry: { value: false },
+      uCorrection: { value: this.emptySdf },
+      uUseCorrection: { value: false },
       uDepthOcean: { value: 0 },
       uDepthFresh: { value: 0 },
       uWidthOcean: { value: 0 },
@@ -136,6 +145,7 @@ export class TerrainView {
       uShowWater: { value: false },
       uShowDistance: { value: false },
       uDistanceStep: { value: 100 },
+      uShowCorrection: { value: false },
     })
     const materialParams = { vertexShader: terrainVertexShader, fragmentShader: terrainFragmentShader }
     this.material2d = new ShaderMaterial({ ...materialParams, uniforms: uniforms() })
@@ -194,6 +204,7 @@ export class TerrainView {
       throw new Error(`The preview (${grid.side} px) exceeds this device's maximum texture size (${maxSize} px). Lower the preview resolution.`)
     }
 
+    this.grid = grid
     this.heightTexture?.dispose()
     const texture = createDataTexture(data, grid.side, FloatType)
     this.heightTexture = texture
@@ -296,6 +307,42 @@ export class TerrainView {
     this.applyWaterUniforms()
   }
 
+  /** Area depth correction on the proxy grid (ADR 0007); null removes it */
+  public setDepthCorrection(side: number, data: Float32Array | null) {
+    this.correctionTexture?.dispose()
+    this.correctionTexture = data ? createDataTexture(data, side, FloatType) : undefined
+    let max = 0
+    if (data) for (let i = 0; i < data.length; i++) if (data[i] > max) max = data[i]
+    this.correctionMax = max
+    this.applyWaterUniforms()
+  }
+
+  /**
+   * 2D view only: normalized map coordinates (x right, y down, 0..1; ADR 0007 §3) <-> CSS pixels in the container.
+   * The 2D plane spans the inner samples, sample padding + k at plane offset (k / (n − 1) − 0.5) × size.
+   */
+  public normalizedToScreen(x: number, y: number): { x: number, y: number } | undefined {
+    const g = this.grid
+    if (!g) return undefined
+    const toPlane = (u: number) => ((normalizedToSample(g, u) - g.padding) / (g.n - 1) - 0.5) * this.sizeKm
+    const p = new Vector3(toPlane(x), -toPlane(y), 0).project(this.camera2d)
+    return { x: (p.x + 1) / 2 * this.container.clientWidth, y: (1 - p.y) / 2 * this.container.clientHeight }
+  }
+
+  public screenToNormalized(px: number, py: number): { x: number, y: number } | undefined {
+    const g = this.grid
+    if (!g) return undefined
+    const p = new Vector3(px / this.container.clientWidth * 2 - 1, 1 - py / this.container.clientHeight * 2, 0).unproject(this.camera2d)
+    const fromPlane = (v: number) => sampleToNormalized(g, g.padding + (v / this.sizeKm + 0.5) * (g.n - 1))
+    return { x: fromPlane(p.x), y: fromPlane(-p.y) }
+  }
+
+  /** Contour lines of the correction (check display) */
+  public setShowCorrection(show: boolean) {
+    for (const m of [this.material2d, this.material3d]) m.uniforms.uShowCorrection.value = show
+    this.requestRender()
+  }
+
   public setUseBathymetry(use: boolean) {
     this.useBathymetry = use
     this.applyWaterUniforms()
@@ -356,6 +403,8 @@ export class TerrainView {
       const bathy = !!this.bathymetryTexture && this.useBathymetry
       u.uBathymetry.value = this.bathymetryTexture ?? this.emptySdf
       u.uUseBathymetry.value = bathy
+      u.uCorrection.value = this.correctionTexture ?? this.emptySdf
+      u.uUseCorrection.value = !!this.correctionTexture
       if (st) {
         u.uDepthOcean.value = st.depthOcean
         u.uDepthFresh.value = st.depthFresh
@@ -366,7 +415,7 @@ export class TerrainView {
         u.uLandOffset.value = st.landOffset
       }
       // Extend the color range down to the carved bottom
-      const carve = has && st ? Math.max(bathy ? -this.bathymetryMin : st.depthOcean, st.depthFresh) : 0
+      const carve = has && st ? Math.max(bathy ? -this.bathymetryMin : st.depthOcean, st.depthFresh) + this.correctionMax : 0
       u.uMinHeight.value = this.heightRange.min - carve
       u.uMaxHeight.value = this.heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
     }
@@ -430,6 +479,7 @@ export class TerrainView {
     this.heightTexture?.dispose()
     this.disposeWaterTextures()
     this.bathymetryTexture?.dispose()
+    this.correctionTexture?.dispose()
     this.profileTexture.dispose()
     this.emptyMask.dispose()
     this.emptySdf.dispose()
@@ -463,6 +513,7 @@ export class TerrainView {
       if (!this.heightTexture) return
       if (this.mode === '2d') this.renderer.render(this.scene2d, this.camera2d)
       else this.renderer.render(this.scene3d, this.camera3d)
+      this.onRender?.()
     })
   }
 

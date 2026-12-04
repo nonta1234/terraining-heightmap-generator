@@ -45,7 +45,7 @@ vec2 uvToSample(vec2 uv) {
  * Water stages for the test (ADR 0005 §22, ADR 0015 stages 6 and 7), evaluated at each sample and then
  * interpolated, like the game interpolates the output samples.
  * Stage 6 (simplified): target depth T = ocean / fresh water depth, or −B of the bathymetry for the ocean
- * (ADR 0005 §22, ADR 0006). No area correction yet.
+ * (ADR 0005 §22, ADR 0006), plus the area correction C (ADR 0007), clamped to T ≥ 0.
  * Stage 7: water side h = base − T × P(|d| / W) (base: 0 m for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
  * P: profiles with free control points (ADR 0005 §14), sampled from a table.
  * Estuary blending (§19) is not included yet.
@@ -67,6 +67,9 @@ uniform float uWidthFresh;
 uniform float uLandWidthOcean;
 uniform float uLandWidthFresh;
 uniform float uLandOffset;
+/** Area depth correction C (m, positive = deeper) on the proxy grid (ADR 0007) */
+uniform sampler2D uCorrection;
+uniform bool uUseCorrection;
 /** Profile curves P(t) as a 256 x 4 R32F table: rows ocean water, ocean land, fresh water, fresh land */
 uniform sampler2D uProfile;
 
@@ -95,6 +98,7 @@ float stagedSample(ivec2 i) {
     float base = ocean ? 0.0 : h;
     // Stage 6 (simplified): ocean target depth T = −B with bathymetry (reaches the seabed at the band end), else the depth
     float target = ocean ? (uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) : uDepthFresh;
+    if (uUseCorrection) target = max(target + texelFetch(uCorrection, i, 0).r, 0.0);
     return base - target * profile(ocean ? 0 : 2, t);
   }
   if ((m & 4) != 0 || uLandOffset == 0.0) return h;
@@ -151,6 +155,8 @@ uniform bool uShowWater;
 uniform bool uShowDistance;
 /** Interval of the distance lines (m) */
 uniform float uDistanceStep;
+/** Contour lines of the area depth correction C every 10 m inside water (check display) */
+uniform bool uShowCorrection;
 
 varying vec2 vUv;
 
@@ -190,6 +196,11 @@ void main() {
       rgb = mix(rgb, d < 0.0 ? vec3(0.1, 0.2, 0.9) : vec3(0.9, 0.5, 0.1), lineAt(d, uDistanceStep, 1.0) * 0.8);
     }
     rgb = mix(rgb, vec3(1.0, 0.1, 0.1), lineAt(d, 1e9, 1.5)); // shoreline (d = 0)
+  }
+  if (uShowCorrection && uUseCorrection && (maskAt(g) & 3) != 0) {
+    float c = bilinear(uCorrection, g);
+    vec3 lc = c > 0.5 ? vec3(1.0, 0.55, 0.1) : c < -0.5 ? vec3(0.1, 0.9, 0.9) : vec3(1.0);
+    rgb = mix(rgb, lc, lineAt(c, 10.0, 1.2) * 0.9);
   }
   gl_FragColor = vec4(rgb, 1.0);
 }

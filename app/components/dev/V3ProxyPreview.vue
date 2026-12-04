@@ -5,6 +5,7 @@ import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryRe
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
+import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, type DepthPoint } from '~/core/water/depthCorrection'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 
 const mapbox = useMapbox()
@@ -99,10 +100,13 @@ const show = async (r: ProxyResult) => {
       view.setMode(viewMode.value)
       view.setExaggeration(exaggeration.value)
       view.setColorStops(presets[colorPreset.value])
+      view.onRender = () => { viewTick.value++ }
+      view.setShowCorrection(showCorrection.value)
     }
     view.setProxy(r.grid, r.data)
     applyWater()
     applyBathymetry()
+    applyCorrection()
   } catch (error) {
     errorMessage.value = (error as Error).message
   }
@@ -171,7 +175,85 @@ watch(exaggeration, (v) => {
   view?.setExaggeration(v)
 })
 watch(colorPreset, p => presets && view?.setColorStops(presets[p]))
-onBeforeUnmount(() => view?.dispose())
+
+// Area depth correction (test of ADR 0007). Points are edited in the 2D view only (ADR 0007 §6)
+const correctionEnabled = ref(true)
+const depthPoints = ref<DepthPoint[]>(defaultDepthPoints())
+const selectedPoint = ref(-1)
+const showCorrection = ref(true)
+watch(showCorrection, v => view?.setShowCorrection(v))
+const viewTick = ref(0)
+let correctionFrame = 0
+const applyCorrection = () => {
+  if (correctionFrame) return
+  correctionFrame = requestAnimationFrame(() => {
+    correctionFrame = 0
+    const r = result.value
+    if (!view || !r) return
+    const active = correctionEnabled.value && depthPoints.value.some(p => p.depth !== 0)
+    view.setDepthCorrection(r.grid.side, active ? correctionOnGrid(depthPoints.value, r.grid) : null)
+  })
+}
+watch([correctionEnabled, depthPoints], applyCorrection, { deep: true })
+
+const selectedDepth = computed({
+  get: () => depthPoints.value[selectedPoint.value]?.depth ?? 0,
+  set: (v: number) => {
+    const p = depthPoints.value[selectedPoint.value]
+    if (!p) return
+    const r = Math.round(v || 0)
+    p.depth = Math.min(Math.max(r, -DEPTH_CORRECTION_LIMIT), DEPTH_CORRECTION_LIMIT)
+  },
+})
+const editPoints = computed(() => viewMode.value === '2d' && correctionEnabled.value && !!water.value)
+const screenPoints = computed(() => {
+  void viewTick.value
+  if (!view || !editPoints.value) return []
+  return depthPoints.value.map((p, i) => ({ i, p, s: view!.normalizedToScreen(p.x, p.y) }))
+})
+const localPos = (e: MouseEvent) => {
+  const r = viewRef.value!.getBoundingClientRect()
+  return { x: e.clientX - r.left, y: e.clientY - r.top }
+}
+const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1)
+const onViewDoubleClick = (e: MouseEvent) => {
+  if (!editPoints.value || !view) return
+  const { x, y } = localPos(e)
+  const n = view.screenToNormalized(x, y)
+  if (!n || n.x < 0 || n.x > 1 || n.y < 0 || n.y > 1) return
+  depthPoints.value.push({ x: n.x, y: n.y, depth: selectedDepth.value })
+  selectedPoint.value = depthPoints.value.length - 1
+}
+let dragging = -1
+const onPointDown = (e: PointerEvent, i: number) => {
+  selectedPoint.value = i
+  if (i < CORNER_COUNT) return // corners stay at the corners
+  ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
+  dragging = i
+}
+const onPointMove = (e: PointerEvent) => {
+  if (dragging < 0 || !view) return
+  const { x, y } = localPos(e)
+  const n = view.screenToNormalized(x, y)
+  if (!n) return
+  const p = depthPoints.value[dragging]
+  p.x = clamp01(n.x)
+  p.y = clamp01(n.y)
+}
+const onPointUp = () => { dragging = -1 }
+const removePoint = (i: number) => {
+  if (i < CORNER_COUNT) return
+  depthPoints.value.splice(i, 1)
+  selectedPoint.value = -1
+}
+const resetPoints = () => {
+  depthPoints.value = defaultDepthPoints()
+  selectedPoint.value = -1
+}
+onBeforeUnmount(() => {
+  cancelAnimationFrame(correctionFrame)
+  view?.dispose()
+})
 </script>
 
 <template>
@@ -257,7 +339,39 @@ onBeforeUnmount(() => view?.dispose())
     <div v-show="water" class="row">
       <ProfileEditor v-model:water="stage[editing].water" v-model:land="stage[editing].land" />
     </div>
-    <div v-show="result" ref="viewRef" class="view" @contextmenu.prevent></div>
+    <div v-show="water" class="row">
+      <label><input v-model="correctionEnabled" type="checkbox"> Area depth correction</label>
+      <label :class="{ unused: selectedPoint < 0 }">Point
+        <input v-model.number="selectedDepth" type="number" :min="-DEPTH_CORRECTION_LIMIT" :max="DEPTH_CORRECTION_LIMIT" step="1" class="num" :disabled="selectedPoint < 0" @keydown="blockDecimal"> m
+      </label>
+      <button :disabled="selectedPoint < CORNER_COUNT" @click="removePoint(selectedPoint)">Delete point</button>
+      <button @click="resetPoints">Reset points</button>
+      <label><input v-model="showCorrection" type="checkbox"> Contours (10 m)</label>
+      <span class="stats">{{ viewMode === '2d' ? 'Double-click: add, drag: move, right-click: delete' : 'Switch to 2D to edit points' }}</span>
+    </div>
+    <div v-show="result" class="view-wrap">
+      <div ref="viewRef" class="view" @contextmenu.prevent @dblclick="onViewDoubleClick"></div>
+      <svg v-if="editPoints" class="points">
+        <g v-for="sp in screenPoints" :key="sp.i">
+          <template v-if="sp.s">
+            <circle
+              :cx="sp.s.x"
+              :cy="sp.s.y"
+              r="6"
+              class="handle"
+              :class="{ selected: sp.i === selectedPoint, corner: sp.i < CORNER_COUNT }"
+              @pointerdown.stop="onPointDown($event, sp.i)"
+              @pointermove="onPointMove"
+              @pointerup="onPointUp"
+              @pointercancel="onPointUp"
+              @dblclick.stop
+              @contextmenu.prevent.stop="removePoint(sp.i)"
+            />
+            <text :x="sp.s.x + 9" :y="sp.s.y + 4" class="point-label">{{ sp.p.depth }}</text>
+          </template>
+        </g>
+      </svg>
+    </div>
   </div>
 </template>
 
@@ -301,6 +415,44 @@ label.unused {
 
 .error {
   color: #f66;
+}
+
+.view-wrap {
+  position: relative;
+  width: 512px;
+  height: 512px;
+  overflow: hidden;
+}
+
+.points {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.handle {
+  fill: #fff;
+  stroke: #333;
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.handle.corner {
+  cursor: pointer;
+}
+
+.handle.selected {
+  fill: #ffcc33;
+}
+
+.point-label {
+  fill: #fff;
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #000;
+  stroke-width: 3px;
 }
 
 .view {
