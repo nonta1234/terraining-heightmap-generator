@@ -1,13 +1,17 @@
 import * as Comlink from 'comlink'
+import { VectorTile } from 'mapbox-vector-tile'
 import DecodeWorker from '~/core/workers/decodeWorker.ts?worker'
 import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
-import { getSource, getSourceKey, type AvailableSourceId } from '~/core/sources/definitions'
+import { getSource, getSourceKey, waterVectorSource, type AvailableSourceId } from '~/core/sources/definitions'
 import type { RasterDemSource, SourceKeys } from '~/core/sources/types'
-import { createProxyGrid, requiredZoom, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
+import { createProxyGrid, requiredZoom, WORLD_TILE_SIZE, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
 import { fillMissing, resampleToGrid, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
 import { planTiles } from '~/core/fetch/plan'
 import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
+import { classifyWater, WaterRasterizer, type WaterFeature } from '~/core/water/rasterize'
+import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
+import { buildWaterFields, type WaterFields } from '~/core/water/distance'
 
 export interface ProxyRequest {
   grid: ProxyGridInput
@@ -43,6 +47,31 @@ export interface ProxyResult {
   stats: ProxyStats
 }
 
+export interface WaterRequest {
+  grid: ProxyGridInput
+  keys: SourceKeys
+}
+
+export interface WaterResult extends WaterFields {
+  grid: ProxyGrid
+  /** Water type mask (bit0 ocean, bit1 fresh water, bit2 unknown; ADR 0005 §20) */
+  mask: Uint8Array
+  /** Water polygons as triangles for the semi-transparent water surface (display only) */
+  mesh: WaterMesh
+  stats: {
+    zoom: number
+    tiles: number
+    fromCache: number
+    /** Tiles that could not be fetched; their area is marked unknown */
+    missingTiles: number
+    ms: { total: number, fetch: number, rasterize: number, distance: number }
+  }
+}
+
+/** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
+const WATER_ZOOM_OFFSET = 1
+const VECTOR_CACHE_BYTES = 64 * 1024 * 1024
+
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
 const REFETCH_DELAYS_MS = [5_000, 10_000]
 const CACHE_BYTES = 256 * 1024 * 1024
@@ -54,6 +83,7 @@ class FetchCoordinatorWorker {
   private nextDecoder = 0
   private scheduler = new FetchScheduler()
   private cache = new TileCache(CACHE_BYTES)
+  private vectorCache = new TileCache<Uint8Array>(VECTOR_CACHE_BYTES)
   private generation = 0
 
   private ensureDecoders() {
@@ -213,6 +243,91 @@ class FetchCoordinatorWorker {
     }
   }
 
+  /**
+   * Water type mask and distance fields on the proxy grid (ADR 0005 §17 steps 1-4).
+   * Call right after buildProxy; it does not cancel the running build, and buildProxy / cancel cancel it.
+   */
+  public async buildWater(request: WaterRequest): Promise<WaterResult> {
+    const generation = this.generation
+    const check = () => {
+      if (generation !== this.generation) throw new CancelledError()
+    }
+    const t0 = performance.now()
+    const source = waterVectorSource
+    const key = getSourceKey(source, request.keys)
+    const grid = createProxyGrid(request.grid)
+    const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
+    const plan = planTiles(grid, zoom, WORLD_TILE_SIZE)
+    const rasterizer = new WaterRasterizer(grid, zoom)
+    const meshBuilder = new WaterMeshBuilder(rasterizer.toGrid)
+    let fromCache = 0
+    let missingTiles = 0
+    let rasterizeMs = 0
+
+    try {
+      await Promise.all(plan.tiles.map(async (t) => {
+        const k = `${source.id}/${t.z}/${t.x}/${t.y}`
+        let bytes = this.vectorCache.get(k)
+        if (bytes) {
+          fromCache++
+        } else {
+          const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, source.url(t.z, t.x, t.y, key))
+          check()
+          if (outcome.status === 'transient') {
+            missingTiles++
+            rasterizer.markUnknown(plan.tileX0 + t.col, t.y)
+            return
+          }
+          bytes = outcome.status === 'ok' ? new Uint8Array(outcome.bytes) : new Uint8Array(0)
+          this.vectorCache.set(k, bytes)
+        }
+        if (bytes.byteLength === 0) return // no features: land
+        const tr = performance.now()
+        const tile = new VectorTile(bytes)
+        const layer = tile.layers.water
+        if (layer) {
+          const features: WaterFeature[] = []
+          for (let i = 0; i < layer.length; i++) {
+            const f = layer.feature(i)
+            if (f.type !== 3) continue // polygons only
+            const properties = f.properties as Record<string, unknown>
+            features.push({ properties, rings: f.loadGeometry() })
+            const bit = classifyWater(properties)
+            if (bit) {
+              for (const polygon of f.asPolygons() ?? []) meshBuilder.addPolygon(plan.tileX0 + t.col, t.y, layer.extent, polygon, bit)
+            }
+          }
+          // Unwrapped tile x so that geometry lands on the right side of the antimeridian
+          rasterizer.addTile(plan.tileX0 + t.col, t.y, layer.extent, features)
+        }
+        rasterizeMs += performance.now() - tr
+      }))
+      const tFields = performance.now()
+      const { mask, segments } = rasterizer.finish()
+      const fields = buildWaterFields(mask, grid.side, grid.spacing, segments)
+      check()
+      const now = performance.now()
+      const mesh = meshBuilder.finish()
+      const result: WaterResult = {
+        grid,
+        mask,
+        mesh,
+        ...fields,
+        stats: {
+          zoom,
+          tiles: plan.tiles.length,
+          fromCache,
+          missingTiles,
+          ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: now - tFields },
+        },
+      }
+      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
+    } catch (error) {
+      if (error instanceof AuthError) this.scheduler.cancel()
+      throw error
+    }
+  }
+
   public dispose() {
     this.cancel()
     for (const d of this.decoders) {
@@ -221,6 +336,7 @@ class FetchCoordinatorWorker {
     }
     this.decoders = []
     this.cache.clear()
+    this.vectorCache.clear()
   }
 }
 

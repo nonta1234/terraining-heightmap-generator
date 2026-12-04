@@ -5,6 +5,8 @@ import type {
   ProxyProgress,
   ProxyRequest,
   ProxyResult,
+  WaterRequest,
+  WaterResult,
 } from '~/core/workers/fetchCoordinatorWorker'
 
 let remote: Comlink.Remote<FetchCoordinatorWorkerType> | undefined
@@ -29,3 +31,8 @@ export const buildProxy = (
 export const cancelProxy = () => getCoordinator().cancel()
 
 export type { ProxyProgress, ProxyRequest, ProxyResult }
+
+/** Water mask and distance fields; call right after buildProxy (ADR 0005 §17) */
+export const buildWater = (request: WaterRequest): Promise<WaterResult> => getCoordinator().buildWater(request)
+
+export type { WaterResult }

@@ -2,13 +2,13 @@
  * LRU of decoded tiles bounded by bytes (ADR 0010 §4, ADR 0012 §3).
  * Shared by previews so that moving the range or pressing Preview again reuses tiles.
  */
-export class TileCache {
-  private map = new Map<string, Float32Array>()
+export class TileCache<T extends { byteLength: number } = Float32Array> {
+  private map = new Map<string, T>()
   private bytes = 0
 
   constructor(private maxBytes: number) {}
 
-  public get(key: string): Float32Array | undefined {
+  public get(key: string): T | undefined {
     const value = this.map.get(key)
     if (value) {
       // Refresh recency
@@ -18,7 +18,7 @@ export class TileCache {
     return value
   }
 
-  public set(key: string, value: Float32Array) {
+  public set(key: string, value: T) {
     const old = this.map.get(key)
     if (old) {
       this.bytes -= old.byteLength

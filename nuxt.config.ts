@@ -65,6 +65,12 @@ export default defineNuxtConfig({
               priority: 1,
             },
             {
+              // Ver3 terrain preview: loaded with a dynamic import, keep it out of the index chunk (ADR 0008)
+              name: 'preview',
+              test: (id: string) => /[\\/]node_modules[\\/]three[\\/]|[\\/]app[\\/]core[\\/]preview[\\/]/.test(id),
+              priority: 1,
+            },
+            {
               name: 'index',
               test: () => true,
               priority: 0,

@@ -32,6 +32,7 @@
     "@types/node": "^24.0.0",
     "@types/overlayscrollbars": "^1.12.3",
     "@types/rbush": "^3.0.4",
+    "@types/three": "^0.187.0",
     "@xmldom/xmldom": "0.8.10",
     "canvg": "^4.0.2",
     "comlink": "^4.4.1",
@@ -57,5 +58,9 @@
     "vue-gtag-next": "^1.14.0",
     "vue-tsc": "^3.3.14",
     "zod": "^3.23.8"
+  },
+  "dependencies": {
+    "earcut": "3.2.4",
+    "three": "0.187.0"
   }
 }

@@ -1,44 +1,56 @@
 <script setup lang="ts">
 // Temporary developer panel for the Ver3 fetch phase (ADR 0017 / 0018 / 0012).
 // Uses the Ver2 map settings for the range and rotation. Open the app with ?v3=true.
-import { buildProxy, cancelProxy, type ProxyProgress, type ProxyResult } from '~/core/fetchClient'
+import { buildProxy, buildWater, cancelProxy, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 
 const mapbox = useMapbox()
-const canvasRef = ref<HTMLCanvasElement>()
 const previewResolution = ref(1024)
 const sourceId = ref<AvailableSourceId>('maptiler')
 const progress = ref<ProxyProgress>()
 const result = ref<ProxyResult>()
 const errorMessage = ref('')
 const running = ref(false)
+const water = shallowRef<WaterResult>()
+const waterError = ref('')
 
 const run = async () => {
   const s = mapbox.value.settings
   errorMessage.value = ''
+  waterError.value = ''
+  water.value = undefined
+  view?.clearWater()
   running.value = true
+  const gridType = s.gridInfo === 'cs2play' ? 'cs2' : s.gridInfo
+  const grid = {
+    lng: s.lng,
+    lat: s.lat,
+    sizeKm: s.size,
+    angle: s.angle,
+    outputResolution: s.resolution,
+    previewResolution: previewResolution.value,
+    sampling: (mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center') as 'vertex' | 'cell-center',
+    paddingMeters: proxyPaddingMeters(),
+  }
+  const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
   try {
-    const gridType = s.gridInfo === 'cs2play' ? 'cs2' : s.gridInfo
-    const res = await buildProxy(
-      {
-        grid: {
-          lng: s.lng,
-          lat: s.lat,
-          sizeKm: s.size,
-          angle: s.angle,
-          outputResolution: s.resolution,
-          previewResolution: previewResolution.value,
-          sampling: mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center',
-          paddingMeters: proxyPaddingMeters(),
-        },
-        sourceId: sourceId.value,
-        keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken },
-      },
+    const proxyPromise = buildProxy(
+      { grid, sourceId: sourceId.value, keys },
       (p) => { progress.value = p },
       (r) => { show(r) },
     )
-    show(res)
+    // Water polygons come from MapTiler regardless of the terrain source (ADR 0005, user decision 2026-12-04)
+    buildWater({ grid, keys })
+      .then((w) => {
+        water.value = w
+        applyWater()
+      })
+      .catch((error: Error) => {
+        if (error.name !== 'CancelledError') waterError.value = error.message
+      })
+    const res = await proxyPromise
+    await show(res)
   } catch (error) {
     const e = error as Error
     if (e.name !== 'CancelledError') errorMessage.value = e.message
@@ -49,50 +61,51 @@ const run = async () => {
 
 const avg = (sum: number, count: number) => (count > 0 ? (sum / count).toFixed(0) : '-')
 
-const show = (r: ProxyResult) => {
+// Three.js viewer, loaded on first use (ADR 0008: keep Three.js out of the initial bundle)
+type TerrainViewModule = typeof import('~/core/preview/TerrainView')
+let view: InstanceType<TerrainViewModule['TerrainView']> | undefined
+let presets: TerrainViewModule['COLOR_PRESETS'] | undefined
+const viewRef = ref<HTMLDivElement>()
+const viewMode = ref<'2d' | '3d'>('3d')
+const exaggeration = ref(1)
+const colorPreset = ref<'grayscale' | 'hypsometric'>('grayscale')
+
+const show = async (r: ProxyResult) => {
   result.value = r
-  nextTick(() => draw(r))
+  await nextTick()
+  if (!viewRef.value) return
+  try {
+    if (!view) {
+      const mod = await import('~/core/preview/TerrainView')
+      presets = mod.COLOR_PRESETS
+      view = new mod.TerrainView(viewRef.value)
+      view.setMode(viewMode.value)
+      view.setExaggeration(exaggeration.value)
+      view.setColorStops(presets[colorPreset.value])
+    }
+    view.setProxy(r.grid, r.data)
+    applyWater()
+  } catch (error) {
+    errorMessage.value = (error as Error).message
+  }
 }
 
-// Grayscale x hillshade of the inner n x n (padding is not drawn)
-const draw = (r: ProxyResult) => {
-  const canvas = canvasRef.value
-  if (!canvas) return
-  const { n, padding, side, spacing } = r.grid
-  canvas.width = n
-  canvas.height = n
-  const ctx = canvas.getContext('2d')!
-  const image = ctx.createImageData(n, n)
+const showWater = ref(true)
+const showDistance = ref(false)
 
-  let min = Infinity
-  let max = -Infinity
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const v = r.data[(y + padding) * side + x + padding]
-      if (v < min) min = v
-      if (v > max) max = v
-    }
-  }
-  const range = max - min || 1
-  const lx = -Math.SQRT1_2 * Math.cos(Math.PI / 4)
-  const ly = -Math.SQRT1_2 * Math.cos(Math.PI / 4)
-  const lz = Math.SQRT1_2
-
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const i = (y + padding) * side + x + padding
-      const dzdx = (r.data[i + 1] - r.data[i - 1]) / (2 * spacing)
-      const dzdy = (r.data[i + side] - r.data[i - side]) / (2 * spacing)
-      const len = Math.hypot(dzdx, dzdy, 1)
-      const shade = Math.max(0, (-dzdx * lx - dzdy * ly + lz) / len)
-      const g = ((r.data[i] - min) / range) * 0.6 + shade * 0.4
-      const o = (y * n + x) * 4
-      image.data[o] = image.data[o + 1] = image.data[o + 2] = Math.round(g * 255)
-      image.data[o + 3] = 255
-    }
-  }
-  ctx.putImageData(image, 0, 0)
+/** Show the water layers once both the proxy and the water fields are there (same grid) */
+const applyWater = () => {
+  const w = water.value
+  if (!view || !w || !result.value || result.value.grid.side !== w.grid.side) return
+  view.setWater(w.grid.side, w.mask, w.sdf, w.mesh)
+  view.setWaterDisplay(showWater.value, showDistance.value)
 }
+
+watch([showWater, showDistance], ([a, b]) => view?.setWaterDisplay(a, b))
+watch(viewMode, m => view?.setMode(m))
+watch(exaggeration, v => view?.setExaggeration(v))
+watch(colorPreset, p => presets && view?.setColorStops(presets[p]))
+onBeforeUnmount(() => view?.dispose())
 </script>
 
 <template>
@@ -128,7 +141,29 @@ const draw = (r: ProxyResult) => {
       concurrency {{ Object.values(result.stats.scheduler.concurrency).join('/') }}), resample {{ result.stats.ms.resample.toFixed(0) }} ms,
       total {{ result.stats.ms.total.toFixed(0) }} ms{{ result.interim ? ' (interim)' : '' }}
     </div>
-    <canvas ref="canvasRef"></canvas>
+    <div v-if="waterError" class="row error">Water: {{ waterError }}</div>
+    <div v-if="water" class="row stats">
+      water z{{ water.stats.zoom }}, tiles {{ water.stats.tiles }} (cache {{ water.stats.fromCache }}, missing {{ water.stats.missingTiles }}),
+      rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
+      total {{ water.stats.ms.total.toFixed(0) }} ms
+    </div>
+    <div v-show="result" class="row">
+      <button :disabled="viewMode === '2d'" @click="viewMode = '2d'">2D</button>
+      <button :disabled="viewMode === '3d'" @click="viewMode = '3d'">3D</button>
+      <button @click="view?.resetCamera()">Reset view</button>
+      <label>Exaggeration
+        <input v-model.number="exaggeration" type="number" min="1" max="20" step="0.5" style="width: 4em">
+      </label>
+      <label>Colors
+        <select v-model="colorPreset">
+          <option value="grayscale">Grayscale</option>
+          <option value="hypsometric">Hypsometric</option>
+        </select>
+      </label>
+      <label><input v-model="showWater" type="checkbox"> Water surface</label>
+      <label><input v-model="showDistance" type="checkbox"> Distance lines (100 m)</label>
+    </div>
+    <div v-show="result" ref="viewRef" class="view" @contextmenu.prevent></div>
   </div>
 </template>
 
@@ -160,9 +195,14 @@ const draw = (r: ProxyResult) => {
   color: #f66;
 }
 
-canvas {
+.view {
   width: 512px;
   height: 512px;
-  image-rendering: pixelated;
+}
+
+.view :deep(canvas) {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 </style>

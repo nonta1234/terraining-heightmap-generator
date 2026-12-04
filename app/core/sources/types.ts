@@ -23,6 +23,18 @@ export interface RasterDemSource {
   attribution: string
 }
 
+/** Vector tile source for water polygons (ADR 0005 §17) */
+export interface VectorWaterSource {
+  id: 'maptiler-vector'
+  label: string
+  minZoom: number
+  maxZoom: number
+  auth: SourceAuth
+  url: (z: number, x: number, y: number, key: string) => string
+  concurrency: number
+  attribution: string
+}
+
 /** API keys owned by the user. Never log them. */
 export interface SourceKeys {
   maptiler?: string

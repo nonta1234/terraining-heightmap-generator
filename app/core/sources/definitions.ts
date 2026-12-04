@@ -1,4 +1,4 @@
-import type { RasterDemSource, RasterDemSourceId, SourceKeys } from './types'
+import type { RasterDemSource, RasterDemSourceId, SourceAuth, SourceKeys, VectorWaterSource } from './types'
 
 // Specs checked on 2026-12-03 (see .claude/skills/add-terrain-source/reference.md)
 export const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, RasterDemSource> = {
@@ -49,9 +49,25 @@ export const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, 
 
 export type AvailableSourceId = keyof typeof rasterDemSources
 
+/**
+ * Water polygons: MapTiler vector tiles (OpenMapTiles schema, same as Ver2). Ocean / fresh water by `class`
+ * (user decision 2026-12-04; a class-independent classification is added with Mapbox water support).
+ */
+export const waterVectorSource: VectorWaterSource = {
+  id: 'maptiler-vector',
+  label: 'MapTiler (vector)',
+  minZoom: 0,
+  // TODO: confirm the max zoom of tiles/v3 in the TileJSON
+  maxZoom: 14,
+  auth: 'maptiler',
+  url: (z, x, y, key) => `https://api.maptiler.com/tiles/v3/${z}/${x}/${y}.pbf?key=${key}`,
+  concurrency: 8,
+  attribution: '© MapTiler © OpenStreetMap contributors',
+}
+
 export const getSource = (id: AvailableSourceId): RasterDemSource => rasterDemSources[id]
 
-export const getSourceKey = (source: RasterDemSource, keys: SourceKeys): string => {
+export const getSourceKey = (source: { auth: SourceAuth }, keys: SourceKeys): string => {
   switch (source.auth) {
     case 'maptiler':
       return keys.maptiler ?? ''
