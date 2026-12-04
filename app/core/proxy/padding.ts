@@ -8,8 +8,9 @@ export const STAGE_MAX_RADIUS_M: Record<'erosion' | 'waterAreaSlope' | 'blur', n
   erosion: 530,
   // Water Area Slope: band width up to 500 m (ADR 0005 / 0009)
   waterAreaSlope: 500,
-  // Blur: max radius not decided yet (ADR 0017, open question)
-  blur: 0,
+  // Blur / Sharpen: max radius 200 m each (reach of the kernel, 3σ; user decision 2026-12-05).
+  // Sharpen runs on the blurred result, so the reaches add up
+  blur: 400,
 }
 
 const INTERPOLATION_MARGIN_M = 70

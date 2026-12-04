@@ -26,12 +26,14 @@ import {
   UnsignedByteType,
   Vector3,
   WebGLRenderer,
+  type Texture,
 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import type { WaterMesh } from '~/core/water/polygons'
 import { profileLut, SIDE_OPTIONS, type WaterProfile } from '~/core/water/profile'
+import { EffectPipeline, type EffectParams } from './effects'
 import { terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
 
 export type ViewMode = '2d' | '3d'
@@ -76,6 +78,12 @@ export class TerrainView {
   private mesh2d?: Mesh
   private mesh3d?: Mesh
   private heightTexture?: DataTexture
+  /** Stage 2 (Blur / Sharpen) on the GPU; its output feeds the later stages */
+  private effects: EffectPipeline
+  private effectParams: EffectParams | null = null
+  private effectsDirty = false
+  /** Called when stage 2 cannot run (message), or with '' when it runs again */
+  public onEffectError?: (message: string) => void
   private rampTexture: DataTexture
   private emptyMask = createDataTexture(new Uint8Array(1), 1, UnsignedByteType)
   private emptySdf = createDataTexture(new Float32Array([1e9]), 1, FloatType)
@@ -120,7 +128,7 @@ export class TerrainView {
 
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const uniforms = () => ({
-      uHeight: { value: null as DataTexture | null },
+      uHeight: { value: null as Texture | null },
       uRamp: { value: this.rampTexture },
       uSide: { value: 1 },
       uPadding: { value: 0 },
@@ -165,7 +173,7 @@ export class TerrainView {
     this.material3d = new ShaderMaterial({ ...materialParams, uniforms: { ...uniforms(), uDisplace: { value: 1 } } })
 
     const waterUniforms = (displace: number) => ({
-      uHeight: { value: null as DataTexture | null },
+      uHeight: { value: null as Texture | null },
       uSide: { value: 1 },
       uPadding: { value: 0 },
       uInner: { value: 1 },
@@ -192,6 +200,8 @@ export class TerrainView {
     this.waterMaterial2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(0) })
     this.waterMaterial3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(1) })
 
+    this.effects = new EffectPipeline(this.renderer)
+
     const canvas = this.renderer.domElement
     this.controls2d = new MapControls(this.camera2d, canvas)
     this.controls2d.enableRotate = false
@@ -206,7 +216,7 @@ export class TerrainView {
     this.controls3d.addEventListener('change', this.requestRender)
 
     canvas.addEventListener('webglcontextlost', this.onContextLost)
-    canvas.addEventListener('webglcontextrestored', this.requestRender)
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored)
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -265,8 +275,34 @@ export class TerrainView {
     this.scene3d.add(this.mesh3d)
     this.addWaterMeshes()
 
+    this.effectsDirty = true
     if (sizeChanged) this.resetCamera()
     this.requestRender()
+  }
+
+  /** Stage 2 parameters (ADR 0015); null turns the stage off */
+  public setEffects(params: EffectParams | null) {
+    this.effectParams = params
+    this.effectsDirty = true
+    this.requestRender()
+  }
+
+  /** Run stage 2 and point every material at its output */
+  private updateEffects() {
+    this.effectsDirty = false
+    const raw = this.heightTexture
+    const g = this.grid
+    if (!raw || !g) return
+    let out: Texture = raw
+    if (this.effectParams) {
+      try {
+        out = this.effects.run(raw, g.side, g.spacing, this.effectParams)
+        this.onEffectError?.('')
+      } catch (error) {
+        this.onEffectError?.((error as Error).message)
+      }
+    }
+    for (const m of [this.material2d, this.material3d, this.waterMaterial2d, this.waterMaterial3d]) m.uniforms.uHeight.value = out
   }
 
   /**
@@ -529,12 +565,13 @@ export class TerrainView {
     this.disposeWaterTextures()
     this.bathymetryTexture?.dispose()
     this.correctionTexture?.dispose()
+    this.effects.dispose()
     this.profileTexture.dispose()
     this.emptyMask.dispose()
     this.emptySdf.dispose()
     this.rampTexture.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
-    this.renderer.domElement.removeEventListener('webglcontextrestored', this.requestRender)
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
@@ -560,10 +597,17 @@ export class TerrainView {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
       if (!this.heightTexture) return
+      if (this.effectsDirty) this.updateEffects()
       if (this.mode === '2d') this.renderer.render(this.scene2d, this.camera2d)
       else this.renderer.render(this.scene3d, this.camera3d)
       this.onRender?.()
     })
+  }
+
+  private onContextRestored = () => {
+    // Render targets lose their content
+    this.effectsDirty = true
+    this.requestRender()
   }
 
   private onContextLost = (e: Event) => {

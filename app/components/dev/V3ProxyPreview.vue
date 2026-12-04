@@ -4,6 +4,7 @@
 import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
+import { EFFECT_DEFAULTS, EFFECT_FADE_LIMIT, EFFECT_MAX_RADIUS_M, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/preview/effects'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
 import { WATERWAY_CLASSES, type WaterwayClass } from '~/core/water/rasterize'
 import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
@@ -105,6 +106,8 @@ const show = async (r: ProxyResult) => {
       view.setColorStops(presets[colorPreset.value])
       view.onRender = () => { viewTick.value++ }
       view.setShowCorrection(showCorrection.value)
+      view.onEffectError = (m) => { effectError.value = m }
+      pushEffects()
     }
     view.setProxy(r.grid, r.data)
     applyWater()
@@ -114,6 +117,25 @@ const show = async (r: ProxyResult) => {
     errorMessage.value = (error as Error).message
   }
 }
+
+// Stage 2: Blur / Sharpen (ADR 0015). Amount in %, radius in m (reach, 3σ; max 200 m)
+const effects = reactive<EffectParams>(JSON.parse(JSON.stringify(EFFECT_DEFAULTS)) as EffectParams)
+const effectError = ref('')
+const pushEffects = () => view?.setEffects(JSON.parse(JSON.stringify(effects)) as EffectParams)
+watch(effects, () => {
+  for (const k of ['blur', 'sharpen'] as const) {
+    const e = effects[k]
+    const amount = Math.min(Math.max(Math.round(e.amount || 0), 0), k === 'blur' ? 100 : 200)
+    const radius = Math.min(Math.max(Math.round(e.radius || 1), 1), EFFECT_MAX_RADIUS_M)
+    const threshold = Math.min(Math.max(Math.round(e.threshold || 0), -EFFECT_THRESHOLD_LIMIT), EFFECT_THRESHOLD_LIMIT)
+    const fade = Math.min(Math.max(Math.round(e.fade || 0), 0), EFFECT_FADE_LIMIT)
+    if (amount !== e.amount) e.amount = amount
+    if (radius !== e.radius) e.radius = radius
+    if (threshold !== e.threshold) e.threshold = threshold
+    if (fade !== e.fade) e.fade = fade
+  }
+  pushEffects()
+}, { deep: true })
 
 const showWater = ref(true)
 const thinWater = ref(false)
@@ -375,6 +397,21 @@ onBeforeUnmount(() => {
       <label><input v-model="showWater" type="checkbox"> Water surface</label>
       <label><input v-model="showDistance" type="checkbox"> Distance lines (100 m)</label>
     </div>
+    <div v-show="result" class="row">
+      <label><input v-model="effects.blur.enabled" type="checkbox"> Blur</label>
+      <label>Amount <input v-model.number="effects.blur.amount" type="number" min="0" max="100" step="1" class="num" @keydown="blockDecimal"> %</label>
+      <label>Radius <input v-model.number="effects.blur.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
+      <label>Threshold <input v-model.number="effects.blur.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+      <label>Fade <input v-model.number="effects.blur.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+    </div>
+    <div v-show="result" class="row">
+      <label><input v-model="effects.sharpen.enabled" type="checkbox"> Sharpen</label>
+      <label>Amount <input v-model.number="effects.sharpen.amount" type="number" min="0" max="200" step="1" class="num" @keydown="blockDecimal"> %</label>
+      <label>Radius <input v-model.number="effects.sharpen.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
+      <label>Threshold <input v-model.number="effects.sharpen.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+      <label>Fade <input v-model.number="effects.sharpen.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+    </div>
+    <div v-if="effectError" class="row error">{{ effectError }}</div>
     <div v-show="water" class="row">
       <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
       <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
