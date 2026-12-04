@@ -1,22 +1,28 @@
 import { gridToWorld, kernelRadius, type ProxyGrid } from './grid'
 
-/** Mitchell-Netravali (B = C = 1/3), same as Ver2 getHeightMapBicubic */
-const B = 1 / 3
-const C = 1 / 3
-const P0 = 2 - 1.5 * B - C
-const P1 = -3 + 2 * B + C
-const P3 = 1 - B / 3
-const Q0 = -B / 6 - C
-const Q1 = B + 5 * C
-const Q2 = -2 * B - 8 * C
-const Q3 = (4 / 3) * B + 4 * C
+export type CubicKernel = (x: number) => number
 
-const cubic = (x: number) => {
-  const ax = x < 0 ? -x : x
-  if (ax < 1) return ((P0 * ax + P1) * ax) * ax + P3
-  if (ax < 2) return ((Q0 * ax + Q1) * ax + Q2) * ax + Q3
-  return 0
+/** Cubic of the Mitchell-Netravali family with parameters B and C (support |x| < 2) */
+const bcCubic = (B: number, C: number): CubicKernel => {
+  const P0 = 2 - 1.5 * B - C
+  const P1 = -3 + 2 * B + C
+  const P3 = 1 - B / 3
+  const Q0 = -B / 6 - C
+  const Q1 = B + 5 * C
+  const Q2 = -2 * B - 8 * C
+  const Q3 = (4 / 3) * B + 4 * C
+  return (x: number) => {
+    const ax = x < 0 ? -x : x
+    if (ax < 1) return ((P0 * ax + P1) * ax) * ax + P3
+    if (ax < 2) return ((Q0 * ax + Q1) * ax + Q2) * ax + Q3
+    return 0
+  }
 }
+
+/** Mitchell-Netravali (B = C = 1/3), same as Ver2 getHeightMapBicubic. Terrain DEM */
+export const MITCHELL = bcCubic(1 / 3, 1 / 3)
+/** Cubic B-spline (B = 1, C = 0): C2-continuous, no ringing. Bathymetry upsampling (ADR 0006 §2) */
+export const B_SPLINE = bcCubic(1, 0)
 
 export interface Mosaic {
   data: Float32Array
@@ -35,9 +41,9 @@ export interface Mosaic {
  * so that every source pixel under a proxy pixel contributes (anti-aliasing; user decision 2026-12-04).
  * Indices outside the mosaic are clamped to the edge. No overshoot clamping (same as Ver2).
  */
-export const resampleToGrid = (mosaic: Mosaic, grid: ProxyGrid): Float32Array => {
+export const resampleToGrid = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKernel = MITCHELL): Float32Array => {
   const { scale } = gridToWorld(grid, mosaic.zoom)
-  return scale > 1 ? resampleWidened(mosaic, grid, scale) : resampleBicubic(mosaic, grid)
+  return scale > 1 ? resampleWidened(mosaic, grid, scale, cubic) : resampleBicubic(mosaic, grid, cubic)
 }
 
 /**
@@ -60,7 +66,7 @@ const mosaicAffine = (mosaic: Mosaic, grid: ProxyGrid) => {
 }
 
 /** Bicubic with the kernel widened by `scale` (> 1) in source pixels, weights normalized per axis */
-const resampleWidened = (mosaic: Mosaic, grid: ProxyGrid, scale: number): Float32Array => {
+const resampleWidened = (mosaic: Mosaic, grid: ProxyGrid, scale: number, cubic: CubicKernel): Float32Array => {
   const { data, width, height } = mosaic
   const side = grid.side
   const out = new Float32Array(side * side)
@@ -129,7 +135,7 @@ const resampleWidened = (mosaic: Mosaic, grid: ProxyGrid, scale: number): Float3
 }
 
 /** Plain 4 x 4 bicubic (upscaling or equal scale) */
-const resampleBicubic = (mosaic: Mosaic, grid: ProxyGrid): Float32Array => {
+const resampleBicubic = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKernel): Float32Array => {
   const { data, width, height } = mosaic
   const side = grid.side
   const out = new Float32Array(side * side)

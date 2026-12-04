@@ -29,6 +29,7 @@ import {
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { WaterMesh } from '~/core/water/polygons'
+import { profileLut, SIDE_OPTIONS, type WaterProfile } from '~/core/water/profile'
 import { terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
 
 export type ViewMode = '2d' | '3d'
@@ -40,6 +41,18 @@ export const COLOR_PRESETS = {
   grayscale: [[0, '#000000'], [1, '#ffffff']],
   hypsometric: [[0, '#3f7f4f'], [0.25, '#a8c27a'], [0.5, '#e8d58c'], [0.75, '#a07a52'], [1, '#f4f1ec']],
 } as const satisfies Record<string, ColorStops>
+
+/** Water stage parameters for the test (ADR 0005 §22). Lengths in m */
+export interface WaterStageParams {
+  depthOcean: number
+  depthFresh: number
+  ocean: WaterProfile
+  fresh: WaterProfile
+  /** Land offset F, common to ocean and fresh water */
+  landOffset: number
+}
+
+const PROFILE_LUT_SIZE = 256
 
 /** Maximum mesh segments per side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
 const MAX_SEGMENTS = 511
@@ -66,6 +79,15 @@ export class TerrainView {
   private emptySdf = createDataTexture(new Float32Array([1e9]), 1, FloatType)
   private maskTexture?: DataTexture
   private sdfTexture?: DataTexture
+  private toOceanTexture?: DataTexture
+  private toFreshTexture?: DataTexture
+  private bathymetryTexture?: DataTexture
+  private bathymetryMin = 0
+  private useBathymetry = true
+  private stage: WaterStageParams | null = null
+  private heightRange = { min: 0, max: 1 }
+  private profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
+  private profileTexture = createProfileTexture(this.profileData)
   private showWater = true
   private waterGeometry?: BufferGeometry
   private waterMaterial2d: ShaderMaterial
@@ -98,6 +120,19 @@ export class TerrainView {
       uDisplace: { value: 0 },
       uWaterMask: { value: this.emptyMask },
       uSdf: { value: this.emptySdf },
+      uToOcean: { value: this.emptySdf },
+      uToFresh: { value: this.emptySdf },
+      uWaterStage: { value: false },
+      uBathymetry: { value: this.emptySdf },
+      uUseBathymetry: { value: false },
+      uDepthOcean: { value: 0 },
+      uDepthFresh: { value: 0 },
+      uWidthOcean: { value: 0 },
+      uWidthFresh: { value: 0 },
+      uLandWidthOcean: { value: 0 },
+      uLandWidthFresh: { value: 0 },
+      uLandOffset: { value: 0 },
+      uProfile: { value: this.profileTexture },
       uShowWater: { value: false },
       uShowDistance: { value: false },
       uDistanceStep: { value: 100 },
@@ -115,7 +150,7 @@ export class TerrainView {
       uUnitsPerMeter: { value: UNITS_PER_METER },
       uDisplace: { value: displace },
       uSize: { value: 1 },
-      uOpacity: { value: 0.45 },
+      uOpacity: { value: 0.3 },
     })
     const waterParams = {
       vertexShader: waterVertexShader,
@@ -164,6 +199,7 @@ export class TerrainView {
     this.heightTexture = texture
 
     const { min, max } = innerRange(grid, data)
+    this.heightRange = { min, max }
     const sizeKmForWater = (grid.n - 1) * grid.spacing * UNITS_PER_METER
     for (const m of [this.waterMaterial2d, this.waterMaterial3d]) {
       const u = m.uniforms
@@ -210,11 +246,13 @@ export class TerrainView {
    * Water type mask, signed distance field (same grid as the proxy; ADR 0005 §20 / §21)
    * and the water polygons for the semi-transparent water surface
    */
-  public setWater(side: number, mask: Uint8Array, sdf: Float32Array, mesh: WaterMesh) {
-    this.maskTexture?.dispose()
-    this.sdfTexture?.dispose()
+  public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, mesh: WaterMesh }) {
+    const { mask, sdf, toOcean, toFresh, mesh } = water
+    this.disposeWaterTextures()
     this.maskTexture = createDataTexture(mask, side, UnsignedByteType)
     this.sdfTexture = createDataTexture(sdf, side, FloatType)
+    this.toOceanTexture = createDataTexture(toOcean, side, FloatType)
+    this.toFreshTexture = createDataTexture(toFresh, side, FloatType)
 
     this.waterGeometry?.dispose()
     const count = mesh.positions.length / 2
@@ -233,13 +271,49 @@ export class TerrainView {
   }
 
   public clearWater() {
-    this.maskTexture?.dispose()
-    this.sdfTexture?.dispose()
-    this.maskTexture = undefined
-    this.sdfTexture = undefined
+    this.disposeWaterTextures()
     this.waterGeometry?.dispose()
     this.waterGeometry = undefined
     this.addWaterMeshes()
+    this.applyWaterUniforms()
+  }
+
+  private disposeWaterTextures() {
+    for (const t of [this.maskTexture, this.sdfTexture, this.toOceanTexture, this.toFreshTexture]) t?.dispose()
+    this.maskTexture = undefined
+    this.sdfTexture = undefined
+    this.toOceanTexture = undefined
+    this.toFreshTexture = undefined
+  }
+
+  /** Seabed on the proxy grid (ADR 0006); null removes it */
+  public setBathymetry(side: number, data: Float32Array | null) {
+    this.bathymetryTexture?.dispose()
+    this.bathymetryTexture = data ? createDataTexture(data, side, FloatType) : undefined
+    let min = 0
+    if (data) for (let i = 0; i < data.length; i++) if (data[i] < min) min = data[i]
+    this.bathymetryMin = min
+    this.applyWaterUniforms()
+  }
+
+  public setUseBathymetry(use: boolean) {
+    this.useBathymetry = use
+    this.applyWaterUniforms()
+  }
+
+  /** Water stages for the test; null turns them off */
+  public setWaterStage(params: WaterStageParams | null) {
+    this.stage = params
+    if (params) {
+      const rows = [
+        profileLut(params.ocean.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
+        profileLut(params.ocean.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
+        profileLut(params.fresh.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
+        profileLut(params.fresh.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
+      ]
+      rows.forEach((lut, r) => this.profileData.set(lut, r * PROFILE_LUT_SIZE))
+      this.profileTexture.needsUpdate = true
+    }
     this.applyWaterUniforms()
   }
 
@@ -275,6 +349,26 @@ export class TerrainView {
       u.uSdf.value = this.sdfTexture ?? this.emptySdf
       u.uShowWater.value = has && this.showWater
       u.uShowDistance.value = has && this.showDistance
+      u.uToOcean.value = this.toOceanTexture ?? this.emptySdf
+      u.uToFresh.value = this.toFreshTexture ?? this.emptySdf
+      const st = this.stage
+      u.uWaterStage.value = has && !!st
+      const bathy = !!this.bathymetryTexture && this.useBathymetry
+      u.uBathymetry.value = this.bathymetryTexture ?? this.emptySdf
+      u.uUseBathymetry.value = bathy
+      if (st) {
+        u.uDepthOcean.value = st.depthOcean
+        u.uDepthFresh.value = st.depthFresh
+        u.uWidthOcean.value = st.ocean.waterWidth
+        u.uWidthFresh.value = st.fresh.waterWidth
+        u.uLandWidthOcean.value = st.ocean.landWidth
+        u.uLandWidthFresh.value = st.fresh.landWidth
+        u.uLandOffset.value = st.landOffset
+      }
+      // Extend the color range down to the carved bottom
+      const carve = has && st ? Math.max(bathy ? -this.bathymetryMin : st.depthOcean, st.depthFresh) : 0
+      u.uMinHeight.value = this.heightRange.min - carve
+      u.uMaxHeight.value = this.heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
     }
     if (this.water2d) this.water2d.visible = this.showWater
     if (this.water3d) this.water3d.visible = this.showWater
@@ -334,8 +428,9 @@ export class TerrainView {
     this.waterMaterial3d.dispose()
     this.waterGeometry?.dispose()
     this.heightTexture?.dispose()
-    this.maskTexture?.dispose()
-    this.sdfTexture?.dispose()
+    this.disposeWaterTextures()
+    this.bathymetryTexture?.dispose()
+    this.profileTexture.dispose()
     this.emptyMask.dispose()
     this.emptySdf.dispose()
     this.rampTexture.dispose()
@@ -385,6 +480,18 @@ const createDataTexture = (data: Float32Array | Uint8Array, side: number, type: 
   texture.generateMipmaps = false
   texture.flipY = false
   texture.unpackAlignment = 1
+  texture.needsUpdate = true
+  return texture
+}
+
+/** Profile table: PROFILE_LUT_SIZE x 4 R32F, read with texelFetch */
+const createProfileTexture = (data: Float32Array) => {
+  const texture = new DataTexture(data, PROFILE_LUT_SIZE, 4, RedFormat, FloatType)
+  texture.internalFormat = 'R32F'
+  texture.minFilter = NearestFilter
+  texture.magFilter = NearestFilter
+  texture.generateMipmaps = false
+  texture.flipY = false
   texture.needsUpdate = true
   return texture
 }

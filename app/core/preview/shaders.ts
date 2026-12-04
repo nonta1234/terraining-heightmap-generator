@@ -41,8 +41,86 @@ vec2 uvToSample(vec2 uv) {
 }
 `
 
+/**
+ * Water stages for the test (ADR 0005 §22, ADR 0015 stages 6 and 7), evaluated at each sample and then
+ * interpolated, like the game interpolates the output samples.
+ * Stage 6 (simplified): target depth T = ocean / fresh water depth, or −B of the bathymetry for the ocean
+ * (ADR 0005 §22, ADR 0006). No area correction yet.
+ * Stage 7: water side h = base − T × P(|d| / W) (base: 0 m for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
+ * P: profiles with free control points (ADR 0005 §14), sampled from a table.
+ * Estuary blending (§19) is not included yet.
+ */
+const waterStage = /* glsl */ `
+uniform sampler2D uWaterMask;
+uniform sampler2D uSdf;
+uniform sampler2D uToOcean;
+uniform sampler2D uToFresh;
+uniform bool uWaterStage;
+/** Seabed B (m, ≤ 0) on the proxy grid (ADR 0006); used for the ocean target depth when uUseBathymetry */
+uniform sampler2D uBathymetry;
+uniform bool uUseBathymetry;
+uniform float uDepthOcean;
+uniform float uDepthFresh;
+/** Band widths (m): water side and land side of each water type */
+uniform float uWidthOcean;
+uniform float uWidthFresh;
+uniform float uLandWidthOcean;
+uniform float uLandWidthFresh;
+uniform float uLandOffset;
+/** Profile curves P(t) as a 256 x 4 R32F table: rows ocean water, ocean land, fresh water, fresh land */
+uniform sampler2D uProfile;
+
+int maskAtSample(ivec2 i) {
+  return int(texelFetch(uWaterMask, i, 0).r * 255.0 + 0.5);
+}
+
+float profile(int row, float t) {
+  float x = clamp(t, 0.0, 1.0) * 255.0;
+  int k = min(int(floor(x)), 254);
+  return mix(texelFetch(uProfile, ivec2(k, row), 0).r, texelFetch(uProfile, ivec2(k + 1, row), 0).r, x - float(k));
+}
+
+/** Height of one sample after the water stages */
+float stagedSample(ivec2 i) {
+  float h = texelFetch(uHeight, i, 0).r;
+  if (!uWaterStage) return h;
+  int m = maskAtSample(i);
+  float d = texelFetch(uSdf, i, 0).r;
+  if ((m & 3) != 0) {
+    bool ocean = (m & 1) != 0;
+    float w = ocean ? uWidthOcean : uWidthFresh;
+    float t = w > 0.0 ? -d / w : 1.0;
+    // Ocean: from the sea level 0 m, so the profile shows as drawn and land bleeding into the sea disappears
+    // (user decision 2026-12-04). Fresh water: from the DEM for now (base for fresh water is on hold)
+    float base = ocean ? 0.0 : h;
+    // Stage 6 (simplified): ocean target depth T = −B with bathymetry (reaches the seabed at the band end), else the depth
+    float target = ocean ? (uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) : uDepthFresh;
+    return base - target * profile(ocean ? 0 : 2, t);
+  }
+  if ((m & 4) != 0 || uLandOffset == 0.0) return h;
+  float so = uLandWidthOcean > 0.0 ? profile(1, texelFetch(uToOcean, i, 0).r / uLandWidthOcean) : 1.0;
+  float sf = uLandWidthFresh > 0.0 ? profile(3, texelFetch(uToFresh, i, 0).r / uLandWidthFresh) : 1.0;
+  return h + uLandOffset * min(so, sf);
+}
+
+/** Final height at continuous sample index g: stages per sample, then bilinear */
+float finalHeightAt(vec2 g) {
+  vec2 c = clamp(g, vec2(0.0), vec2(uSide - 1.0));
+  vec2 f = floor(c);
+  vec2 t = c - f;
+  ivec2 i0 = ivec2(f);
+  ivec2 i1 = min(i0 + 1, ivec2(int(uSide) - 1));
+  float h00 = stagedSample(i0);
+  float h10 = stagedSample(ivec2(i1.x, i0.y));
+  float h01 = stagedSample(ivec2(i0.x, i1.y));
+  float h11 = stagedSample(i1);
+  return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
+}
+`
+
 export const terrainVertexShader = /* glsl */ `
 ${common}
+${waterStage}
 /** 1 in 3D (displace the mesh), 0 in 2D */
 uniform float uDisplace;
 /** Vertical exaggeration */
@@ -55,22 +133,20 @@ varying vec2 vUv;
 void main() {
   vUv = uv;
   vec3 p = position;
-  p.z += heightAt(uvToSample(uv)) * uExaggeration * uUnitsPerMeter * uDisplace;
+  p.z += finalHeightAt(uvToSample(uv)) * uExaggeration * uUnitsPerMeter * uDisplace;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
 
 export const terrainFragmentShader = /* glsl */ `
 ${common}
+${waterStage}
 uniform sampler2D uRamp;
 uniform float uMinHeight;
 uniform float uMaxHeight;
 /** Sample spacing (m) */
 uniform float uSpacing;
 uniform float uExaggeration;
-/** Water type mask (R8: bit0 ocean, bit1 fresh water, bit2 unknown) and signed distance (R32F, m) */
-uniform sampler2D uWaterMask;
-uniform sampler2D uSdf;
 uniform bool uShowWater;
 uniform bool uShowDistance;
 /** Interval of the distance lines (m) */
@@ -79,8 +155,7 @@ uniform float uDistanceStep;
 varying vec2 vUv;
 
 int maskAt(vec2 g) {
-  ivec2 i = ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0)));
-  return int(texelFetch(uWaterMask, i, 0).r * 255.0 + 0.5);
+  return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
 }
 
 /** Anti-aliased line where v crosses a multiple of step */
@@ -92,11 +167,11 @@ float lineAt(float v, float step, float widthPx) {
 
 void main() {
   vec2 g = uvToSample(vUv);
-  float h = heightAt(g);
+  float h = finalHeightAt(g);
 
   // Hillshade from central differences at the proxy resolution. x = grid i (right), y = grid j (down)
-  float dzdx = (heightAt(g + vec2(1.0, 0.0)) - heightAt(g - vec2(1.0, 0.0))) / (2.0 * uSpacing) * uExaggeration;
-  float dzdy = (heightAt(g + vec2(0.0, 1.0)) - heightAt(g - vec2(0.0, 1.0))) / (2.0 * uSpacing) * uExaggeration;
+  float dzdx = (finalHeightAt(g + vec2(1.0, 0.0)) - finalHeightAt(g - vec2(1.0, 0.0))) / (2.0 * uSpacing) * uExaggeration;
+  float dzdy = (finalHeightAt(g + vec2(0.0, 1.0)) - finalHeightAt(g - vec2(0.0, 1.0))) / (2.0 * uSpacing) * uExaggeration;
   vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
   // Light from the upper left (north-west in the output orientation), altitude 45 deg
   vec3 light = normalize(vec3(-0.5, -0.5, 0.70710678));
@@ -122,8 +197,8 @@ void main() {
 
 /**
  * Water surface: the water polygons drawn as a semi-transparent mesh (user decision 2026-12-04).
- * Vertex positions are grid coordinates; the surface height is the proxy height before the water stages
- * (ADR 0005 §21: water heights are DEM − drop, so the undug DEM is the water surface).
+ * Vertex positions are grid coordinates. Sea surface at 0 m (ocean base, user decision 2026-12-04);
+ * fresh water surface at the proxy height before the water stages (ADR 0005 §21, base for fresh water on hold).
  */
 export const waterVertexShader = /* glsl */ `
 ${common}
@@ -140,7 +215,9 @@ void main() {
   vec2 g = position.xy;
   float u = (g.x - uPadding) / (uInner - 1.0);
   float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, heightAt(g) * uExaggeration * uUnitsPerMeter * uDisplace);
+  // Sea surface at 0 m; fresh water surface from the proxy height (base for fresh water is on hold)
+  float surface = aType < 1.5 ? 0.0 : heightAt(g);
+  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
   vType = aType;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
@@ -152,8 +229,8 @@ uniform float uOpacity;
 varying float vType;
 
 void main() {
-  // Temporary colors (final water colors and opacity: ADR 0008, user decision)
-  vec3 color = vType < 1.5 ? vec3(0.16, 0.38, 0.75) : vec3(0.15, 0.65, 0.75);
+  // Same color for ocean and fresh water (user decision 2026-12-04). Temporary color (final: ADR 0008, user decision)
+  vec3 color = vec3(0.16, 0.38, 0.75);
   gl_FragColor = vec4(color, uOpacity);
 }
 `

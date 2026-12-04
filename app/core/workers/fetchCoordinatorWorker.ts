@@ -4,8 +4,8 @@ import DecodeWorker from '~/core/workers/decodeWorker.ts?worker'
 import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
 import { getSource, getSourceKey, waterVectorSource, type AvailableSourceId } from '~/core/sources/definitions'
 import type { RasterDemSource, SourceKeys } from '~/core/sources/types'
-import { createProxyGrid, requiredZoom, WORLD_TILE_SIZE, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
-import { fillMissing, resampleToGrid, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
+import { createProxyGrid, gridToWorld, requiredZoom, WORLD_TILE_SIZE, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
+import { B_SPLINE, fillMissing, resampleToGrid, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
 import { planTiles } from '~/core/fetch/plan'
 import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
@@ -65,6 +65,27 @@ export interface WaterResult extends WaterFields {
     /** Tiles that could not be fetched; their area is marked unknown */
     missingTiles: number
     ms: { total: number, fetch: number, rasterize: number, distance: number }
+  }
+}
+
+export interface BathymetryRequest {
+  grid: ProxyGridInput
+  keys: SourceKeys
+}
+
+export interface BathymetryResult {
+  grid: ProxyGrid
+  /** Seabed height B (m, ≤ 0) on the proxy grid, B-spline upsampled (ADR 0006) */
+  data: Float32Array
+  stats: {
+    zoom: number
+    tiles: number
+    fromCache: number
+    fromParent: number
+    missingTiles: number
+    /** Source pixels per proxy pixel (< 1: upsampling) */
+    scale: number
+    ms: { total: number, fetchDecode: number, resample: number }
   }
 }
 
@@ -322,6 +343,97 @@ class FetchCoordinatorWorker {
         },
       }
       return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
+    } catch (error) {
+      if (error instanceof AuthError) this.scheduler.cancel()
+      throw error
+    }
+  }
+
+  /**
+   * Seabed of the proxy range from MapTiler Ocean (max zoom 7), B-spline upsampled to the proxy grid and limited
+   * to ≤ 0 m (ADR 0006 §1 / §2). Call right after buildProxy; it does not cancel the running build.
+   * Missing tiles are filled from the surroundings (no delayed refetch; test).
+   */
+  public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
+    const generation = this.generation
+    const check = () => {
+      if (generation !== this.generation) throw new CancelledError()
+    }
+    const t0 = performance.now()
+    this.ensureDecoders()
+    const source = getSource('maptiler-ocean')
+    const key = getSourceKey(source, request.keys)
+    const grid = createProxyGrid(request.grid)
+    const zoom = requiredZoom(grid, source.maxZoom, source.minZoom)
+    const plan = planTiles(grid, zoom, source.tileSize)
+    const ts = source.tileSize
+    const cols = plan.tileX1 - plan.tileX0 + 1
+    const rows = plan.tileY1 - plan.tileY0 + 1
+    const mosaic: Mosaic = {
+      data: new Float32Array(cols * ts * rows * ts).fill(Number.NaN),
+      width: cols * ts,
+      height: rows * ts,
+      originX: plan.tileX0 * ts,
+      originY: plan.tileY0 * ts,
+      zoom,
+    }
+    let fromCache = 0
+    let fromParent = 0
+    let missingTiles = 0
+
+    const getTile = async (z: number, x: number, y: number): Promise<{ tile?: Float32Array, status: FetchOutcome['status'] }> => {
+      const k = `${source.id}/${z}/${x}/${y}`
+      const cached = this.cache.get(k)
+      if (cached) {
+        fromCache++
+        return { tile: cached, status: 'ok' }
+      }
+      const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, source.url(z, x, y, key))
+      check()
+      if (outcome.status !== 'ok') return { status: outcome.status }
+      const tile = await this.decode(outcome.bytes, source)
+      check()
+      this.cache.set(k, tile)
+      return { tile, status: 'ok' }
+    }
+
+    try {
+      await Promise.all(plan.tiles.map(async (t) => {
+        const { tile, status } = await getTile(t.z, t.x, t.y)
+        if (tile) {
+          writeTile(mosaic, tile, ts, t.col, t.row)
+          return
+        }
+        if (status === 'nodata' && t.z > source.minZoom) {
+          const parent = await getTile(t.z - 1, t.x >> 1, t.y >> 1)
+          if (parent.tile) {
+            writeFromParent(mosaic, parent.tile, ts, t.x, t.y, t.col, t.row)
+            fromParent++
+            return
+          }
+        }
+        missingTiles++
+      }))
+      const tResample = performance.now()
+      fillMissing(mosaic.data, mosaic.width, mosaic.height)
+      const data = resampleToGrid(mosaic, grid, B_SPLINE)
+      for (let i = 0; i < data.length; i++) if (data[i] > 0) data[i] = 0
+      check()
+      const now = performance.now()
+      const result: BathymetryResult = {
+        grid,
+        data,
+        stats: {
+          zoom,
+          tiles: plan.tiles.length,
+          fromCache,
+          fromParent,
+          missingTiles,
+          scale: gridToWorld(grid, zoom).scale,
+          ms: { total: now - t0, fetchDecode: tResample - t0, resample: now - tResample },
+        },
+      }
+      return Comlink.transfer(result, [data.buffer])
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error

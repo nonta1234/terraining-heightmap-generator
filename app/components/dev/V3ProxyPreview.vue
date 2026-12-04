@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // Temporary developer panel for the Ver3 fetch phase (ADR 0017 / 0018 / 0012).
 // Uses the Ver2 map settings for the range and rotation. Open the app with ?v3=true.
-import { buildProxy, buildWater, cancelProxy, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
+import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
+import type { WaterStageParams } from '~/core/preview/TerrainView'
+import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 
 const mapbox = useMapbox()
@@ -14,6 +16,9 @@ const errorMessage = ref('')
 const running = ref(false)
 const water = shallowRef<WaterResult>()
 const waterError = ref('')
+const bathymetry = shallowRef<BathymetryResult>()
+const bathymetryError = ref('')
+const useBathymetry = ref(true)
 
 const run = async () => {
   const s = mapbox.value.settings
@@ -21,6 +26,9 @@ const run = async () => {
   waterError.value = ''
   water.value = undefined
   view?.clearWater()
+  bathymetryError.value = ''
+  bathymetry.value = undefined
+  view?.setBathymetry(1, null)
   running.value = true
   const gridType = s.gridInfo === 'cs2play' ? 'cs2' : s.gridInfo
   const grid = {
@@ -48,6 +56,15 @@ const run = async () => {
       })
       .catch((error: Error) => {
         if (error.name !== 'CancelledError') waterError.value = error.message
+      })
+    // Seabed from MapTiler Ocean (ADR 0006)
+    buildBathymetry({ grid, keys })
+      .then((b) => {
+        bathymetry.value = b
+        applyBathymetry()
+      })
+      .catch((error: Error) => {
+        if (error.name !== 'CancelledError') bathymetryError.value = error.message
       })
     const res = await proxyPromise
     await show(res)
@@ -85,6 +102,7 @@ const show = async (r: ProxyResult) => {
     }
     view.setProxy(r.grid, r.data)
     applyWater()
+    applyBathymetry()
   } catch (error) {
     errorMessage.value = (error as Error).message
   }
@@ -97,13 +115,61 @@ const showDistance = ref(false)
 const applyWater = () => {
   const w = water.value
   if (!view || !w || !result.value || result.value.grid.side !== w.grid.side) return
-  view.setWater(w.grid.side, w.mask, w.sdf, w.mesh)
+  view.setWater(w.grid.side, w)
+  pushStage()
   view.setWaterDisplay(showWater.value, showDistance.value)
 }
 
 watch([showWater, showDistance], ([a, b]) => view?.setWaterDisplay(a, b))
+
+const applyBathymetry = () => {
+  const b = bathymetry.value
+  if (!view || !b || !result.value || result.value.grid.side !== b.grid.side) return
+  view.setBathymetry(b.grid.side, b.data)
+  view.setUseBathymetry(useBathymetry.value)
+}
+watch(useBathymetry, v => view?.setUseBathymetry(v))
+/** With bathymetry the ocean target depth comes from the seabed; the depth input is not used (ADR 0006 §4) */
+const oceanDepthUnused = computed(() => useBathymetry.value && !!bathymetry.value)
+
+// Water stages (test of ADR 0005 §22). Water side defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine
+const stageEnabled = ref(true)
+const stage = reactive<WaterStageParams>({
+  depthOcean: 40,
+  depthFresh: 40,
+  ocean: { waterWidth: 160, landWidth: 50, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
+  fresh: { waterWidth: 10, landWidth: 20, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
+  landOffset: 0,
+})
+const editing = ref<'ocean' | 'fresh'>('ocean')
+const limits = computed(() => PROFILE_LIMITS[editing.value])
+/** Integer-only number inputs: block the decimal separator and exponent keys, and round anything pasted */
+const blockDecimal = (e: KeyboardEvent) => {
+  if (['.', ',', 'e', 'E'].includes(e.key)) e.preventDefault()
+}
+const roundStage = () => {
+  for (const k of ['depthOcean', 'depthFresh', 'landOffset'] as const) {
+    if (!Number.isInteger(stage[k])) stage[k] = Math.round(stage[k] || 0)
+  }
+  for (const t of ['ocean', 'fresh'] as const) {
+    for (const k of ['waterWidth', 'landWidth'] as const) {
+      if (!Number.isInteger(stage[t][k])) stage[t][k] = Math.round(stage[t][k] || 0)
+    }
+  }
+}
+const pushStage = () => view?.setWaterStage(stageEnabled.value ? JSON.parse(JSON.stringify(stage)) as WaterStageParams : null)
+watch([stageEnabled, stage], () => {
+  roundStage()
+  pushStage()
+}, { deep: true })
 watch(viewMode, m => view?.setMode(m))
-watch(exaggeration, v => view?.setExaggeration(v))
+watch(exaggeration, (v) => {
+  if (!Number.isInteger(v)) {
+    exaggeration.value = Math.max(Math.round(v || 1), 1)
+    return
+  }
+  view?.setExaggeration(v)
+})
 watch(colorPreset, p => presets && view?.setColorStops(presets[p]))
 onBeforeUnmount(() => view?.dispose())
 </script>
@@ -147,12 +213,18 @@ onBeforeUnmount(() => view?.dispose())
       rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
       total {{ water.stats.ms.total.toFixed(0) }} ms
     </div>
+    <div v-if="bathymetryError" class="row error">Bathymetry: {{ bathymetryError }}</div>
+    <div v-if="bathymetry" class="row stats">
+      bathymetry z{{ bathymetry.stats.zoom }}, tiles {{ bathymetry.stats.tiles }} (cache {{ bathymetry.stats.fromCache }}, parent {{ bathymetry.stats.fromParent }}, missing {{ bathymetry.stats.missingTiles }}),
+      x{{ (1 / bathymetry.stats.scale).toFixed(1) }} upsampling, resample {{ bathymetry.stats.ms.resample.toFixed(0) }} ms,
+      total {{ bathymetry.stats.ms.total.toFixed(0) }} ms
+    </div>
     <div v-show="result" class="row">
       <button :disabled="viewMode === '2d'" @click="viewMode = '2d'">2D</button>
       <button :disabled="viewMode === '3d'" @click="viewMode = '3d'">3D</button>
       <button @click="view?.resetCamera()">Reset view</button>
       <label>Exaggeration
-        <input v-model.number="exaggeration" type="number" min="1" max="20" step="0.5" style="width: 4em">
+        <input v-model.number="exaggeration" type="number" min="1" max="20" step="1" style="width: 4em" @keydown="blockDecimal">
       </label>
       <label>Colors
         <select v-model="colorPreset">
@@ -162,6 +234,28 @@ onBeforeUnmount(() => view?.dispose())
       </label>
       <label><input v-model="showWater" type="checkbox"> Water surface</label>
       <label><input v-model="showDistance" type="checkbox"> Distance lines (100 m)</label>
+    </div>
+    <div v-show="water" class="row">
+      <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
+      <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
+      <button :disabled="editing === 'fresh'" @click="editing = 'fresh'">Fresh water</button>
+      <label>Land offset (common)
+        <input v-model.number="stage.landOffset" type="number" min="0" :max="PROFILE_LIMITS.landOffset" step="1" class="num" @keydown="blockDecimal"> m
+      </label>
+    </div>
+    <div v-show="water" class="row">
+      <label v-if="editing === 'ocean'"><input v-model="useBathymetry" type="checkbox" :disabled="!bathymetry"> Use bathymetry</label>
+      <label v-if="editing === 'ocean'" :class="{ unused: oceanDepthUnused }">Depth <input v-model.number="stage.depthOcean" type="number" min="0" step="1" class="num" :disabled="oceanDepthUnused" @keydown="blockDecimal"> m</label>
+      <label v-else>Depth <input v-model.number="stage.depthFresh" type="number" min="0" step="1" class="num" @keydown="blockDecimal"> m</label>
+      <label>Water width
+        <input v-model.number="stage[editing].waterWidth" type="number" min="0" :max="limits.water" step="10" class="num" @keydown="blockDecimal"> m
+      </label>
+      <label>Land width
+        <input v-model.number="stage[editing].landWidth" type="number" min="0" :max="limits.land" step="10" class="num" @keydown="blockDecimal"> m
+      </label>
+    </div>
+    <div v-show="water" class="row">
+      <ProfileEditor v-model:water="stage[editing].water" v-model:land="stage[editing].land" />
     </div>
     <div v-show="result" ref="viewRef" class="view" @contextmenu.prevent></div>
   </div>
@@ -175,6 +269,8 @@ onBeforeUnmount(() => view?.dispose())
   right: 58px;
   z-index: 10;
   max-width: 540px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   padding: 8px;
   background: rgb(0 0 0 / 80%);
   font-size: 12px;
@@ -185,6 +281,18 @@ onBeforeUnmount(() => view?.dispose())
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 6px;
+}
+
+.num {
+  width: 4em;
+}
+
+label {
+  color: #fff;
+}
+
+label.unused {
+  opacity: 0.4;
 }
 
 .stats {

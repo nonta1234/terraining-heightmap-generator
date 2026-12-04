@@ -7,6 +7,8 @@ import type {
   ProxyResult,
   WaterRequest,
   WaterResult,
+  BathymetryRequest,
+  BathymetryResult,
 } from '~/core/workers/fetchCoordinatorWorker'
 
 let remote: Comlink.Remote<FetchCoordinatorWorkerType> | undefined
@@ -36,3 +38,8 @@ export type { ProxyProgress, ProxyRequest, ProxyResult }
 export const buildWater = (request: WaterRequest): Promise<WaterResult> => getCoordinator().buildWater(request)
 
 export type { WaterResult }
+
+/** Seabed from MapTiler Ocean on the proxy grid (ADR 0006); call right after buildProxy */
+export const buildBathymetry = (request: BathymetryRequest): Promise<BathymetryResult> => getCoordinator().buildBathymetry(request)
+
+export type { BathymetryResult }
