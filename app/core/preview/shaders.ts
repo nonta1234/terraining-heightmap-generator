@@ -48,7 +48,7 @@ vec2 uvToSample(vec2 uv) {
  * (ADR 0005 §22, ADR 0006), plus the area correction C (ADR 0007), clamped to T ≥ 0.
  * Stage 7: water side h = base − T × P(|d| / W) (base: 0 m for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
  * P: profiles with free control points (ADR 0005 §14), sampled from a table.
- * Estuary blending (§19) is not included yet.
+ * Estuary (§24): on fresh water h = DEM × s − mix(Δ_ocean, Δ_fresh, s), s = smoothstep(d_m / W_ocean).
  */
 const waterStage = /* glsl */ `
 uniform sampler2D uWaterMask;
@@ -70,6 +70,8 @@ uniform float uLandOffset;
 /** Area depth correction C (m, positive = deeper) on the proxy grid (ADR 0007) */
 uniform sampler2D uCorrection;
 uniform bool uUseCorrection;
+/** Estuary distance d_m (m; ADR 0005 §19 / §24) */
+uniform sampler2D uEstuary;
 /** Profile curves P(t) as a 256 x 4 R32F table: rows ocean water, ocean land, fresh water, fresh land */
 uniform sampler2D uProfile;
 
@@ -83,6 +85,11 @@ float profile(int row, float t) {
   return mix(texelFetch(uProfile, ivec2(k, row), 0).r, texelFetch(uProfile, ivec2(k + 1, row), 0).r, x - float(k));
 }
 
+/** 0 at the estuary boundary, 1 from d_m = W_ocean upstream (fresh water only); 1 without an ocean band */
+float estuaryWeight(float dm) {
+  return uWidthOcean > 0.0 ? smoothstep(0.0, 1.0, dm / uWidthOcean) : 1.0;
+}
+
 /** Height of one sample after the water stages */
 float stagedSample(ivec2 i) {
   float h = texelFetch(uHeight, i, 0).r;
@@ -91,15 +98,21 @@ float stagedSample(ivec2 i) {
   float d = texelFetch(uSdf, i, 0).r;
   if ((m & 3) != 0) {
     bool ocean = (m & 1) != 0;
-    float w = ocean ? uWidthOcean : uWidthFresh;
-    float t = w > 0.0 ? -d / w : 1.0;
-    // Ocean: from the sea level 0 m, so the profile shows as drawn and land bleeding into the sea disappears
-    // (user decision 2026-12-04). Fresh water: from the DEM for now (base for fresh water is on hold)
-    float base = ocean ? 0.0 : h;
-    // Stage 6 (simplified): ocean target depth T = −B with bathymetry (reaches the seabed at the band end), else the depth
-    float target = ocean ? (uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) : uDepthFresh;
-    if (uUseCorrection) target = max(target + texelFetch(uCorrection, i, 0).r, 0.0);
-    return base - target * profile(ocean ? 0 : 2, t);
+    // Stage 6 (simplified): target depths of both types at this sample (the other one is needed at estuaries).
+    // Ocean T = −B with bathymetry (reaches the seabed at the band end), else the depth; plus the area correction C
+    float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
+    float tO = max((uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
+    float tF = max(uDepthFresh + c, 0.0);
+    // Stage 7: lowering of each type, Δ = T × P(|d| / W) on the union distance d
+    float dO = tO * (uWidthOcean > 0.0 ? profile(0, -d / uWidthOcean) : 1.0);
+    float dF = tF * (uWidthFresh > 0.0 ? profile(2, -d / uWidthFresh) : 1.0);
+    if (ocean) return -dO; // ocean: from the sea level 0 m (user decision 2026-12-04)
+    // Fresh water: carved down from the DEM at the same place (user decision 2026-12-04). Towards the estuary,
+    // over the ocean water-side band width, both the base and the lowering move to the ocean ones
+    // (smoothstep of d_m / W_ocean), so that rivers join the sea without a step and do not dig into the sea
+    // (user decisions 2026-12-05). d_m is measured through water from the ocean / fresh water boundary
+    float s = estuaryWeight(texelFetch(uEstuary, i, 0).r);
+    return h * s - mix(dO, dF, s);
   }
   if ((m & 4) != 0 || uLandOffset == 0.0) return h;
   float so = uLandWidthOcean > 0.0 ? profile(1, texelFetch(uToOcean, i, 0).r / uLandWidthOcean) : 1.0;
@@ -209,7 +222,8 @@ void main() {
 /**
  * Water surface: the water polygons drawn as a semi-transparent mesh (user decision 2026-12-04).
  * Vertex positions are grid coordinates. Sea surface at 0 m (ocean base, user decision 2026-12-04);
- * fresh water surface at the proxy height before the water stages (ADR 0005 §21, base for fresh water on hold).
+ * fresh water surface at the proxy height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary
+ * over the ocean band width like the carving base (user decision 2026-12-05).
  */
 export const waterVertexShader = /* glsl */ `
 ${common}
@@ -219,15 +233,33 @@ uniform float uUnitsPerMeter;
 /** Side of the plane in scene units */
 uniform float uSize;
 
+/** Water stages on: fresh water surface follows the estuary base (DEM × s, ADR 0005 §24) */
+uniform bool uWaterStage;
+uniform sampler2D uEstuary;
+uniform float uWidthOcean;
+
 attribute float aType;
 varying float vType;
+
+/** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
+float estuaryAt(vec2 g) {
+  vec2 c = clamp(g, vec2(0.0), vec2(uSide - 1.0));
+  ivec2 i0 = ivec2(floor(c));
+  ivec2 i1 = min(i0 + 1, ivec2(int(uSide) - 1));
+  return min(min(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r),
+    min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
+}
 
 void main() {
   vec2 g = position.xy;
   float u = (g.x - uPadding) / (uInner - 1.0);
   float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  // Sea surface at 0 m; fresh water surface from the proxy height (base for fresh water is on hold)
-  float surface = aType < 1.5 ? 0.0 : heightAt(g);
+  // Sea surface at 0 m; fresh water surface at the DEM, pulled to 0 m towards the estuary like the carving base
+  float surface = 0.0;
+  if (aType > 1.5) {
+    surface = heightAt(g);
+    if (uWaterStage && uWidthOcean > 0.0) surface *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
+  }
   vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
   vType = aType;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);

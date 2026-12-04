@@ -342,7 +342,7 @@ class FetchCoordinatorWorker {
           ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: now - tFields },
         },
       }
-      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
+      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, fields.estuary.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error

@@ -83,6 +83,7 @@ export class TerrainView {
   private sdfTexture?: DataTexture
   private toOceanTexture?: DataTexture
   private toFreshTexture?: DataTexture
+  private estuaryTexture?: DataTexture
   private bathymetryTexture?: DataTexture
   private bathymetryMin = 0
   private useBathymetry = true
@@ -134,6 +135,7 @@ export class TerrainView {
       uUseBathymetry: { value: false },
       uCorrection: { value: this.emptySdf },
       uUseCorrection: { value: false },
+      uEstuary: { value: this.emptySdf },
       uDepthOcean: { value: 0 },
       uDepthFresh: { value: 0 },
       uWidthOcean: { value: 0 },
@@ -161,6 +163,9 @@ export class TerrainView {
       uDisplace: { value: displace },
       uSize: { value: 1 },
       uOpacity: { value: 0.3 },
+      uWaterStage: { value: false },
+      uEstuary: { value: this.emptySdf },
+      uWidthOcean: { value: 0 },
     })
     const waterParams = {
       vertexShader: waterVertexShader,
@@ -257,13 +262,14 @@ export class TerrainView {
    * Water type mask, signed distance field (same grid as the proxy; ADR 0005 §20 / §21)
    * and the water polygons for the semi-transparent water surface
    */
-  public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, mesh: WaterMesh }) {
-    const { mask, sdf, toOcean, toFresh, mesh } = water
+  public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, estuary: Float32Array, mesh: WaterMesh }) {
+    const { mask, sdf, toOcean, toFresh, estuary, mesh } = water
     this.disposeWaterTextures()
     this.maskTexture = createDataTexture(mask, side, UnsignedByteType)
     this.sdfTexture = createDataTexture(sdf, side, FloatType)
     this.toOceanTexture = createDataTexture(toOcean, side, FloatType)
     this.toFreshTexture = createDataTexture(toFresh, side, FloatType)
+    this.estuaryTexture = createDataTexture(estuary, side, FloatType)
 
     this.waterGeometry?.dispose()
     const count = mesh.positions.length / 2
@@ -290,7 +296,8 @@ export class TerrainView {
   }
 
   private disposeWaterTextures() {
-    for (const t of [this.maskTexture, this.sdfTexture, this.toOceanTexture, this.toFreshTexture]) t?.dispose()
+    for (const t of [this.maskTexture, this.sdfTexture, this.toOceanTexture, this.toFreshTexture, this.estuaryTexture]) t?.dispose()
+    this.estuaryTexture = undefined
     this.maskTexture = undefined
     this.sdfTexture = undefined
     this.toOceanTexture = undefined
@@ -398,6 +405,7 @@ export class TerrainView {
       u.uShowDistance.value = has && this.showDistance
       u.uToOcean.value = this.toOceanTexture ?? this.emptySdf
       u.uToFresh.value = this.toFreshTexture ?? this.emptySdf
+      u.uEstuary.value = this.estuaryTexture ?? this.emptySdf
       const st = this.stage
       u.uWaterStage.value = has && !!st
       const bathy = !!this.bathymetryTexture && this.useBathymetry
@@ -418,6 +426,12 @@ export class TerrainView {
       const carve = has && st ? Math.max(bathy ? -this.bathymetryMin : st.depthOcean, st.depthFresh) + this.correctionMax : 0
       u.uMinHeight.value = this.heightRange.min - carve
       u.uMaxHeight.value = this.heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
+    }
+    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) {
+      const u = m.uniforms
+      u.uWaterStage.value = has && !!this.stage
+      u.uEstuary.value = this.estuaryTexture ?? this.emptySdf
+      u.uWidthOcean.value = this.stage?.ocean.waterWidth ?? 0
     }
     if (this.water2d) this.water2d.visible = this.showWater
     if (this.water3d) this.water3d.visible = this.showWater

@@ -363,6 +363,7 @@ onBeforeUnmount(() => {
       <label>Land offset (common)
         <input v-model.number="stage.landOffset" type="number" min="0" :max="PROFILE_LIMITS.landOffset" step="1" class="num" @keydown="blockDecimal"> m
       </label>
+
     </div>
     <div v-show="water" class="row">
       <label v-if="editing === 'ocean'"><input v-model="useBathymetry" type="checkbox" :disabled="!bathymetry"> Use bathymetry</label>

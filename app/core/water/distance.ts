@@ -10,6 +10,7 @@
  * 4. A refinement pass also tries the segments of the 8 neighbors
  * Samples without a usable segment fall back to the binary-mask distance (shoreline halfway between samples).
  */
+import { PROFILE_LIMITS } from './profile'
 import { WATER_FRESH, WATER_OCEAN, WATER_UNKNOWN } from './rasterize'
 
 export interface WaterFields {
@@ -22,7 +23,16 @@ export interface WaterFields {
   toOcean: Float32Array
   /** Distance to fresh water (m); same as toOcean with the classes swapped */
   toFresh: Float32Array
+  /**
+   * Estuary distance d_m (m, §19): distance within water to the boundary between ocean and fresh water samples,
+   * up to ESTUARY_LIMIT_M; NO_SHORE_M elsewhere (land, unreachable water, or farther).
+   * Measured through water only, so a lake behind a strip of land does not blend into the sea.
+   */
+  estuary: Float32Array
 }
+
+/** Range of the estuary distance (m): the estuary transition spans the ocean water-side band (ADR 0005 §24) */
+export const ESTUARY_LIMIT_M = PROFILE_LIMITS.ocean.water
 
 /** Distance used when there is no shoreline at all (finite so that GPU interpolation stays finite) */
 export const NO_SHORE_M = 1e6
@@ -53,7 +63,8 @@ export const buildWaterFields = (mask: Uint8Array, side: number, spacing: number
   }
   const toOcean = toOceanBin
   const toFresh = toFreshBin
-  if (!segments || segments.length === 0) return { sdf, toOcean, toFresh }
+  const estuary = estuaryDistance(mask, side, spacing, ESTUARY_LIMIT_M)
+  if (!segments || segments.length === 0) return { sdf, toOcean, toFresh, estuary }
 
   const segs = classifySegments(mask, side, segments)
   const index = new SegmentIndex(segs, side)
@@ -71,7 +82,122 @@ export const buildWaterFields = (mask: Uint8Array, side: number, spacing: number
   exactDistance(mask, side, segs, index, SEG_FRESH, m => (m & WATER_FRESH) !== 0, i => toFresh[i] / spacing <= limitLand && isLand(mask[i]), (i, dPx) => {
     if (isLand(mask[i])) toFresh[i] = dPx * spacing
   })
-  return { sdf, toOcean, toFresh }
+  return { sdf, toOcean, toFresh, estuary }
+}
+
+/**
+ * Distance within water to the ocean / fresh water boundary (§19 d_m).
+ * Seeds: water samples with a 4-neighbor of the other water type, at half a sample (the boundary lies between them).
+ * Dijkstra over 16 neighbors (steps 1, √2 and √5; at most about 2.7 % longer than Euclidean), so that the
+ * fade contours are not octagonal.
+ */
+export const estuaryDistance = (mask: Uint8Array, side: number, spacing: number, limitM: number): Float32Array => {
+  const n = side * side
+  // Float64 like the heap keys: a Float32 copy would round and make the stale-entry check skip valid entries
+  const dist = new Float64Array(n).fill(Infinity)
+  const type = (m: number) => (m & WATER_OCEAN ? 1 : m & WATER_FRESH ? 2 : 0) // ocean wins (rasterize)
+  const heap = new MinHeap()
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const i = y * side + x
+      const t = type(mask[i])
+      if (t === 0) continue
+      const other = 3 - t
+      if ((x > 0 && type(mask[i - 1]) === other) || (x < side - 1 && type(mask[i + 1]) === other)
+        || (y > 0 && type(mask[i - side]) === other) || (y < side - 1 && type(mask[i + side]) === other)) {
+        dist[i] = 0.5
+        heap.push(0.5, i)
+      }
+    }
+  }
+  const limit = limitM / spacing
+  while (heap.size > 0) {
+    const d = heap.topKey()
+    const i = heap.pop()
+    if (d > dist[i] || d > limit) continue
+    const x = i % side
+    const y = (i - x) / side
+    for (let k = 0; k < STEPS.length; k += 3) {
+      const dx = STEPS[k]
+      const dy = STEPS[k + 1]
+      const nx = x + dx
+      const ny = y + dy
+      if (nx < 0 || nx >= side || ny < 0 || ny >= side) continue
+      const j = ny * side + nx
+      if (type(mask[j]) === 0) continue
+      // Knight moves pass between two samples: both must be water
+      if (Math.abs(dx) === 2 && (type(mask[y * side + x + dx / 2]) === 0 || type(mask[ny * side + x + dx / 2]) === 0)) continue
+      if (Math.abs(dy) === 2 && (type(mask[(y + dy / 2) * side + x]) === 0 || type(mask[(y + dy / 2) * side + nx]) === 0)) continue
+      const nd = d + STEPS[k + 2]
+      if (nd < dist[j]) {
+        dist[j] = nd
+        heap.push(nd, j)
+      }
+    }
+  }
+  const out = new Float32Array(n)
+  for (let i = 0; i < n; i++) out[i] = dist[i] <= limit ? dist[i] * spacing : NO_SHORE_M
+  return out
+}
+
+/** (dx, dy, length) of the 16-neighbor steps */
+const STEPS = (() => {
+  const out: number[] = []
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]] as const) {
+    out.push(dx, dy, Math.hypot(dx, dy))
+  }
+  return out
+})()
+
+/** Binary min-heap of (key, index) with lazy deletion by the caller */
+class MinHeap {
+  private keys = new Float64Array(1024)
+  private vals = new Int32Array(1024)
+  public size = 0
+
+  push(key: number, val: number) {
+    if (this.size === this.keys.length) {
+      const k = new Float64Array(this.size * 2)
+      k.set(this.keys)
+      this.keys = k
+      const v = new Int32Array(this.size * 2)
+      v.set(this.vals)
+      this.vals = v
+    }
+    let c = this.size++
+    while (c > 0) {
+      const p = (c - 1) >> 1
+      if (this.keys[p] <= key) break
+      this.keys[c] = this.keys[p]
+      this.vals[c] = this.vals[p]
+      c = p
+    }
+    this.keys[c] = key
+    this.vals[c] = val
+  }
+
+  topKey() {
+    return this.keys[0]
+  }
+
+  pop(): number {
+    const top = this.vals[0]
+    const key = this.keys[--this.size]
+    const val = this.vals[this.size]
+    let c = 0
+    while (true) {
+      let k = 2 * c + 1
+      if (k >= this.size) break
+      if (k + 1 < this.size && this.keys[k + 1] < this.keys[k]) k++
+      if (this.keys[k] >= key) break
+      this.keys[c] = this.keys[k]
+      this.vals[c] = this.vals[k]
+      c = k
+    }
+    this.keys[c] = key
+    this.vals[c] = val
+    return top
+  }
 }
 
 interface Segments {
