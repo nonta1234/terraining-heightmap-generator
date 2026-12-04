@@ -114,6 +114,8 @@ const show = async (r: ProxyResult) => {
 }
 
 const showWater = ref(true)
+const thinWater = ref(false)
+watch(thinWater, v => view?.setThinWater(v))
 const showDistance = ref(false)
 
 /** Show the water layers once both the proxy and the water fields are there (same grid) */
@@ -121,6 +123,7 @@ const applyWater = () => {
   const w = water.value
   if (!view || !w || !result.value || result.value.grid.side !== w.grid.side) return
   view.setWater(w.grid.side, w)
+  view.setThinWater(thinWater.value)
   pushStage()
   view.setWaterDisplay(showWater.value, showDistance.value)
 }
@@ -332,6 +335,7 @@ onBeforeUnmount(() => {
     <div v-if="water" class="row stats">
       water z{{ water.stats.zoom }}, tiles {{ water.stats.tiles }} (cache {{ water.stats.fromCache }}, missing {{ water.stats.missingTiles }}),
       rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
+      thin water {{ water.stats.thinPoints }} points {{ water.stats.ms.thin.toFixed(0) }} ms,
       total {{ water.stats.ms.total.toFixed(0) }} ms
     </div>
     <div v-if="bathymetryError" class="row error">Bathymetry: {{ bathymetryError }}</div>
@@ -358,6 +362,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-show="water" class="row">
       <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
+      <label><input v-model="thinWater" type="checkbox"> Thin water channels</label>
       <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
       <button :disabled="editing === 'fresh'" @click="editing = 'fresh'">Fresh water</button>
       <label>Land offset (common)

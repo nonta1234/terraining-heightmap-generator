@@ -4,6 +4,11 @@
  * because iOS cannot filter float textures (findings/mobile-gpu-preview.md).
  */
 
+import { THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
+
+/** Number as a GLSL float literal */
+const glsl = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v))
+
 const common = /* glsl */ `
 precision highp float;
 precision highp int;
@@ -72,6 +77,12 @@ uniform sampler2D uCorrection;
 uniform bool uUseCorrection;
 /** Estuary distance d_m (m; ADR 0005 §19 / §24) */
 uniform sampler2D uEstuary;
+/** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
+uniform sampler2D uThinDist;
+uniform sampler2D uThinHalf;
+uniform bool uThinWater;
+/** Sample spacing (m) */
+uniform float uSpacing;
 /** Profile curves P(t) as a 256 x 4 R32F table: rows ocean water, ocean land, fresh water, fresh land */
 uniform sampler2D uProfile;
 
@@ -90,19 +101,37 @@ float estuaryWeight(float dm) {
   return uWidthOcean > 0.0 ? smoothstep(0.0, 1.0, dm / uWidthOcean) : 1.0;
 }
 
+/**
+ * Lowering of a channel through fresh water narrower than the grid (ADR 0005 §25): as deep as the fresh profile
+ * at the half width, i.e. the depth the river centre would get on a fine enough grid. Weight k = 1 inside the
+ * core (at least ${THIN_CORE_PX} px, or the half width) and falls off over ${THIN_FALLOFF_PX} px, so the channel never
+ * breaks between samples; fades out for widths from ${THIN_FADE_START_PX} to ${THIN_MAX_WIDTH_PX} px, where the mask resolves the water
+ */
+float thinLower(ivec2 i, float tF) {
+  if (!uThinWater) return 0.0;
+  float dist = texelFetch(uThinDist, i, 0).r;
+  if (dist >= 1e5) return 0.0;
+  float hw = texelFetch(uThinHalf, i, 0).r;
+  float core = max(${glsl(THIN_CORE_PX)} * uSpacing, hw);
+  float k = 1.0 - smoothstep(core, core + ${glsl(THIN_FALLOFF_PX)} * uSpacing, dist);
+  float fade = 1.0 - smoothstep(${glsl(THIN_FADE_START_PX)}, ${glsl(THIN_MAX_WIDTH_PX)}, 2.0 * hw / uSpacing);
+  float p = uWidthFresh > 0.0 ? profile(2, hw / uWidthFresh) : 1.0;
+  return tF * p * k * fade;
+}
+
 /** Height of one sample after the water stages */
 float stagedSample(ivec2 i) {
   float h = texelFetch(uHeight, i, 0).r;
   if (!uWaterStage) return h;
   int m = maskAtSample(i);
   float d = texelFetch(uSdf, i, 0).r;
+  // Stage 6 (simplified): target depths of both types at this sample (the other one is needed at estuaries).
+  // Ocean T = −B with bathymetry (reaches the seabed at the band end), else the depth; plus the area correction C
+  float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
+  float tF = max(uDepthFresh + c, 0.0);
   if ((m & 3) != 0) {
     bool ocean = (m & 1) != 0;
-    // Stage 6 (simplified): target depths of both types at this sample (the other one is needed at estuaries).
-    // Ocean T = −B with bathymetry (reaches the seabed at the band end), else the depth; plus the area correction C
-    float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
     float tO = max((uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
-    float tF = max(uDepthFresh + c, 0.0);
     // Stage 7: lowering of each type, Δ = T × P(|d| / W) on the union distance d
     float dO = tO * (uWidthOcean > 0.0 ? profile(0, -d / uWidthOcean) : 1.0);
     float dF = tF * (uWidthFresh > 0.0 ? profile(2, -d / uWidthFresh) : 1.0);
@@ -112,12 +141,16 @@ float stagedSample(ivec2 i) {
     // (smoothstep of d_m / W_ocean), so that rivers join the sea without a step and do not dig into the sea
     // (user decisions 2026-12-05). d_m is measured through water from the ocean / fresh water boundary
     float s = estuaryWeight(texelFetch(uEstuary, i, 0).r);
-    return h * s - mix(dO, dF, s);
+    return h * s - max(mix(dO, dF, s), thinLower(i, tF));
   }
-  if ((m & 4) != 0 || uLandOffset == 0.0) return h;
-  float so = uLandWidthOcean > 0.0 ? profile(1, texelFetch(uToOcean, i, 0).r / uLandWidthOcean) : 1.0;
-  float sf = uLandWidthFresh > 0.0 ? profile(3, texelFetch(uToFresh, i, 0).r / uLandWidthFresh) : 1.0;
-  return h + uLandOffset * min(so, sf);
+  if ((m & 4) != 0) return h;
+  float land = h;
+  if (uLandOffset != 0.0) {
+    float so = uLandWidthOcean > 0.0 ? profile(1, texelFetch(uToOcean, i, 0).r / uLandWidthOcean) : 1.0;
+    float sf = uLandWidthFresh > 0.0 ? profile(3, texelFetch(uToFresh, i, 0).r / uLandWidthFresh) : 1.0;
+    land += uLandOffset * min(so, sf);
+  }
+  return land - thinLower(i, tF);
 }
 
 /** Final height at continuous sample index g: stages per sample, then bilinear */
@@ -161,8 +194,6 @@ ${waterStage}
 uniform sampler2D uRamp;
 uniform float uMinHeight;
 uniform float uMaxHeight;
-/** Sample spacing (m) */
-uniform float uSpacing;
 uniform float uExaggeration;
 uniform bool uShowWater;
 uniform bool uShowDistance;

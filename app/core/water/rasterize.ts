@@ -46,6 +46,8 @@ export class WaterRasterizer {
   public readonly mask: Uint8Array
   /** Polygon edges in grid coordinates, clipped to each tile's own area: x0, y0, x1, y1, ... (ADR 0005 §18) */
   private segments: number[] = []
+  /** Fresh water polygon edges oriented with the water on the left (thin water detection, ADR 0005 §25) */
+  private freshShore: number[] = []
   private side: number
   private zoomScale: number
   /** World pixels at the rasterizer's zoom -> grid indices */
@@ -84,6 +86,7 @@ export class WaterRasterizer {
       if (!bit) continue
       const rings = f.rings.map(r => r.map(p => this.toGrid(ox + p.x * k, oy + p.y * k)))
       this.collectSegments(f.rings, extent, ox, oy, k)
+      if (bit === WATER_FRESH) this.collectFreshShore(f.rings, extent, ox, oy, k)
       const spans = rowSpans(rings, this.side, clip.rowMin, clip.rowMax)
       for (let j = spans.rowMin; j <= spans.rowMax; j++) {
         const xs = spans.rows[j - spans.rowMin]
@@ -113,12 +116,44 @@ export class WaterRasterizer {
   }
 
   /** Ocean wins where ocean and fresh water overlap (ADR 0005 §20) */
-  public finish(): { mask: Uint8Array, segments: Float32Array } {
+  public finish(): { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array } {
     const m = this.mask
     for (let i = 0; i < m.length; i++) {
       if (m[i] & WATER_OCEAN) m[i] &= ~WATER_FRESH
     }
-    return { mask: m, segments: new Float32Array(this.segments) }
+    return { mask: m, segments: new Float32Array(this.segments), freshShore: new Float32Array(this.freshShore) }
+  }
+
+  /**
+   * Edges of a fresh water feature, clipped like collectSegments, oriented so that the water is on the left
+   * (left normal (−dy, dx)). MVT rings: exteriors share one winding and holes have the other, so with the first
+   * ring's signed area A, the water is on the left of every edge when A > 0. The grid transform has no reflection.
+   */
+  private collectFreshShore(rings: Pt[][], extent: number, ox: number, oy: number, k: number) {
+    if (rings.length === 0) return
+    let area = 0
+    const r0 = rings[0]
+    for (let e = 0; e < r0.length; e++) {
+      const p = r0[e]
+      const q = r0[(e + 1) % r0.length]
+      area += p.x * q.y - q.x * p.y
+    }
+    if (area === 0) return
+    const flip = area < 0
+    for (const r of rings) {
+      const n = r.length
+      for (let e = 0; e < n; e++) {
+        const p = r[e]
+        const q = r[(e + 1) % n]
+        if (p.x === q.x && p.y === q.y) continue
+        const c = clipSegment(p.x, p.y, q.x, q.y, extent)
+        if (!c) continue
+        const a = this.toGrid(ox + c[0] * k, oy + c[1] * k)
+        const b = this.toGrid(ox + c[2] * k, oy + c[3] * k)
+        if (flip) this.freshShore.push(b.x, b.y, a.x, a.y)
+        else this.freshShore.push(a.x, a.y, b.x, b.y)
+      }
+    }
   }
 
   /**

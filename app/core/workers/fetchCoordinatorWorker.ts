@@ -12,6 +12,7 @@ import { TileCache } from '~/core/fetch/tileCache'
 import { classifyWater, WaterRasterizer, type WaterFeature } from '~/core/water/rasterize'
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
 import { buildWaterFields, type WaterFields } from '~/core/water/distance'
+import { buildThinWater } from '~/core/water/thin'
 
 export interface ProxyRequest {
   grid: ProxyGridInput
@@ -58,13 +59,18 @@ export interface WaterResult extends WaterFields {
   mask: Uint8Array
   /** Water polygons as triangles for the semi-transparent water surface (display only) */
   mesh: WaterMesh
+  /** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
+  thinDist: Float32Array
+  thinHalf: Float32Array
   stats: {
     zoom: number
     tiles: number
     fromCache: number
     /** Tiles that could not be fetched; their area is marked unknown */
     missingTiles: number
-    ms: { total: number, fetch: number, rasterize: number, distance: number }
+    /** Centerline points of thin water */
+    thinPoints: number
+    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number }
   }
 }
 
@@ -324,8 +330,11 @@ class FetchCoordinatorWorker {
         rasterizeMs += performance.now() - tr
       }))
       const tFields = performance.now()
-      const { mask, segments } = rasterizer.finish()
+      const { mask, segments, freshShore } = rasterizer.finish()
       const fields = buildWaterFields(mask, grid.side, grid.spacing, segments)
+      check()
+      const tThin = performance.now()
+      const thin = buildThinWater(freshShore, grid.side, grid.spacing)
       check()
       const now = performance.now()
       const mesh = meshBuilder.finish()
@@ -334,15 +343,18 @@ class FetchCoordinatorWorker {
         mask,
         mesh,
         ...fields,
+        thinDist: thin.thinDist,
+        thinHalf: thin.thinHalf,
         stats: {
+          thinPoints: thin.points,
           zoom,
           tiles: plan.tiles.length,
           fromCache,
           missingTiles,
-          ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: now - tFields },
+          ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tThin - tFields, thin: now - tThin },
         },
       }
-      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, fields.estuary.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
+      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, fields.estuary.buffer, thin.thinDist.buffer, thin.thinHalf.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error
