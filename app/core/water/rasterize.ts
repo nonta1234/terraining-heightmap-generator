@@ -28,9 +28,20 @@ export interface WaterFeature {
  * Water class -> mask bit (OpenMapTiles `water` layer).
  * Returns 0 for features that are not dug (swimming pools, tunnels, intermittent water; ADR 0005 §16).
  */
+/** Waterway classes that can be drawn as water lines (OpenMapTiles `waterway` layer) */
+export const WATERWAY_CLASSES = ['river', 'canal', 'stream', 'drain', 'ditch'] as const
+export type WaterwayClass = typeof WATERWAY_CLASSES[number]
+
+/** Whether a waterway line is drawn: one of the chosen classes, not in a tunnel, not intermittent (like the polygons) */
+export const acceptWaterway = (properties: Record<string, unknown>, classes: readonly string[]) =>
+  classes.includes(String(properties.class)) && properties.brunnel !== 'tunnel' && !isIntermittent(properties)
+
+/** intermittent may come as a number or a string ('0' must not count) */
+const isIntermittent = (properties: Record<string, unknown>) => properties.intermittent === 1 || properties.intermittent === '1'
+
 export const classifyWater = (properties: Record<string, unknown>): number => {
   if (properties.brunnel === 'tunnel') return 0
-  if (properties.intermittent === 1 || properties.intermittent === '1') return 0
+  if (isIntermittent(properties)) return 0
   switch (properties.class) {
     case 'swimming_pool':
       return 0
@@ -48,6 +59,8 @@ export class WaterRasterizer {
   private segments: number[] = []
   /** Fresh water polygon edges oriented with the water on the left (thin water detection, ADR 0005 §25) */
   private freshShore: number[] = []
+  /** Waterway line segments (water lines, ADR 0005 §26), clipped to each tile's own area */
+  private lines: number[] = []
   private side: number
   private zoomScale: number
   /** World pixels at the rasterizer's zoom -> grid indices */
@@ -116,12 +129,31 @@ export class WaterRasterizer {
   }
 
   /** Ocean wins where ocean and fresh water overlap (ADR 0005 §20) */
-  public finish(): { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array } {
+  /** Collect waterway lines of one tile (tile coordinates), clipped to the tile's own square */
+  public addWaterways(tileX: number, tileY: number, extent: number, lines: Pt[][]) {
+    const k = WORLD_TILE_SIZE / extent
+    const ox = tileX * WORLD_TILE_SIZE
+    const oy = tileY * WORLD_TILE_SIZE
+    for (const line of lines) {
+      for (let e = 0; e + 1 < line.length; e++) {
+        const p = line[e]
+        const q = line[e + 1]
+        if (p.x === q.x && p.y === q.y) continue
+        const c = clipSegment(p.x, p.y, q.x, q.y, extent)
+        if (!c) continue
+        const a = this.toGrid(ox + c[0] * k, oy + c[1] * k)
+        const b = this.toGrid(ox + c[2] * k, oy + c[3] * k)
+        this.lines.push(a.x, a.y, b.x, b.y)
+      }
+    }
+  }
+
+  public finish(): { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array } {
     const m = this.mask
     for (let i = 0; i < m.length; i++) {
       if (m[i] & WATER_OCEAN) m[i] &= ~WATER_FRESH
     }
-    return { mask: m, segments: new Float32Array(this.segments), freshShore: new Float32Array(this.freshShore) }
+    return { mask: m, segments: new Float32Array(this.segments), freshShore: new Float32Array(this.freshShore), lines: new Float32Array(this.lines) }
   }
 
   /**

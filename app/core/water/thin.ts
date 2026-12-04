@@ -196,3 +196,47 @@ class BucketIndex {
     return best
   }
 }
+
+/**
+ * Water lines (ADR 0005 §26): distance (m) from each sample to the nearest waterway segment, up to the reach of
+ * the widest line (core max(0.5 px, MAX_LINE_WIDTH_M / 2) plus the falloff); NONE beyond. The width itself is
+ * applied in the shader, so changing it does not need a rebuild.
+ */
+export const MAX_LINE_WIDTH_M = 15
+
+export const buildLineDistance = (lines: Float32Array, side: number, spacing: number): Float32Array => {
+  const out = new Float32Array(side * side).fill(NONE)
+  const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX
+  const count = lines.length / 4
+  for (let s = 0; s < count; s++) {
+    const x0 = lines[s * 4]
+    const y0 = lines[s * 4 + 1]
+    const dx = lines[s * 4 + 2] - x0
+    const dy = lines[s * 4 + 3] - y0
+    const len2 = dx * dx + dy * dy
+    // Pieces of at most 4 px so that the scanned boxes stay small for long diagonal segments
+    const pieces = Math.max(1, Math.ceil(Math.sqrt(len2) / 4))
+    for (let p = 0; p < pieces; p++) {
+      const ax = x0 + dx * p / pieces
+      const ay = y0 + dy * p / pieces
+      const bx = x0 + dx * (p + 1) / pieces
+      const by = y0 + dy * (p + 1) / pieces
+      const i0 = Math.max(0, Math.ceil(Math.min(ax, bx) - reach))
+      const i1 = Math.min(side - 1, Math.floor(Math.max(ax, bx) + reach))
+      const j0 = Math.max(0, Math.ceil(Math.min(ay, by) - reach))
+      const j1 = Math.min(side - 1, Math.floor(Math.max(ay, by) + reach))
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          // Distance to the whole segment (the pieces only limit the scan)
+          const t = len2 > 0 ? Math.min(Math.max(((i - x0) * dx + (j - y0) * dy) / len2, 0), 1) : 0
+          const r = Math.hypot(i - x0 - dx * t, j - y0 - dy * t)
+          if (r > reach) continue
+          const m = r * spacing
+          const idx = j * side + i
+          if (m < out[idx]) out[idx] = m
+        }
+      }
+    }
+  }
+  return out
+}

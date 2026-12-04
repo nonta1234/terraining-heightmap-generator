@@ -87,6 +87,8 @@ export class TerrainView {
   private thinDistTexture?: DataTexture
   private thinHalfTexture?: DataTexture
   private thinWater = false
+  private lineDistTexture?: DataTexture
+  private waterLines = { on: false, width: 10 }
   private bathymetryTexture?: DataTexture
   private bathymetryMin = 0
   private useBathymetry = true
@@ -142,6 +144,9 @@ export class TerrainView {
       uThinDist: { value: this.emptySdf },
       uThinHalf: { value: this.emptySdf },
       uThinWater: { value: false },
+      uLineDist: { value: this.emptySdf },
+      uWaterLines: { value: false },
+      uLineWidth: { value: 10 },
       uDepthOcean: { value: 0 },
       uDepthFresh: { value: 0 },
       uWidthOcean: { value: 0 },
@@ -268,8 +273,8 @@ export class TerrainView {
    * Water type mask, signed distance field (same grid as the proxy; ADR 0005 §20 / §21)
    * and the water polygons for the semi-transparent water surface
    */
-  public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, estuary: Float32Array, thinDist: Float32Array, thinHalf: Float32Array, mesh: WaterMesh }) {
-    const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, mesh } = water
+  public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, estuary: Float32Array, thinDist: Float32Array, thinHalf: Float32Array, lineDist: Float32Array, mesh: WaterMesh }) {
+    const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, mesh } = water
     this.disposeWaterTextures()
     this.maskTexture = createDataTexture(mask, side, UnsignedByteType)
     this.sdfTexture = createDataTexture(sdf, side, FloatType)
@@ -278,6 +283,7 @@ export class TerrainView {
     this.estuaryTexture = createDataTexture(estuary, side, FloatType)
     this.thinDistTexture = createDataTexture(thinDist, side, FloatType)
     this.thinHalfTexture = createDataTexture(thinHalf, side, FloatType)
+    this.lineDistTexture = createDataTexture(lineDist, side, FloatType)
 
     this.waterGeometry?.dispose()
     const count = mesh.positions.length / 2
@@ -304,7 +310,8 @@ export class TerrainView {
   }
 
   private disposeWaterTextures() {
-    for (const t of [this.maskTexture, this.sdfTexture, this.toOceanTexture, this.toFreshTexture, this.estuaryTexture, this.thinDistTexture, this.thinHalfTexture]) t?.dispose()
+    for (const t of [this.maskTexture, this.sdfTexture, this.toOceanTexture, this.toFreshTexture, this.estuaryTexture, this.thinDistTexture, this.thinHalfTexture, this.lineDistTexture]) t?.dispose()
+    this.lineDistTexture = undefined
     this.estuaryTexture = undefined
     this.thinDistTexture = undefined
     this.thinHalfTexture = undefined
@@ -363,6 +370,12 @@ export class TerrainView {
   /** Channels through water narrower than the grid (ADR 0005 §25) */
   public setThinWater(on: boolean) {
     this.thinWater = on
+    this.applyWaterUniforms()
+  }
+
+  /** Channels along waterway lines (ADR 0005 §26); width in m */
+  public setWaterLines(on: boolean, width: number) {
+    this.waterLines = { on, width }
     this.applyWaterUniforms()
   }
 
@@ -425,6 +438,9 @@ export class TerrainView {
       u.uThinDist.value = this.thinDistTexture ?? this.emptySdf
       u.uThinHalf.value = this.thinHalfTexture ?? this.emptySdf
       u.uThinWater.value = this.thinWater && !!this.thinDistTexture
+      u.uLineDist.value = this.lineDistTexture ?? this.emptySdf
+      u.uWaterLines.value = this.waterLines.on && !!this.lineDistTexture
+      u.uLineWidth.value = this.waterLines.width
       const st = this.stage
       u.uWaterStage.value = has && !!st
       const bathy = !!this.bathymetryTexture && this.useBathymetry

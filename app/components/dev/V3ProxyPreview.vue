@@ -5,6 +5,8 @@ import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryRe
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
+import { WATERWAY_CLASSES, type WaterwayClass } from '~/core/water/rasterize'
+import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
 import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 
@@ -51,7 +53,7 @@ const run = async () => {
       (r) => { show(r) },
     )
     // Water polygons come from MapTiler regardless of the terrain source (ADR 0005, user decision 2026-12-04)
-    buildWater({ grid, keys })
+    buildWater({ grid, keys, lineClasses: [...lineClasses.value] })
       .then((w) => {
         water.value = w
         applyWater()
@@ -116,6 +118,18 @@ const show = async (r: ProxyResult) => {
 const showWater = ref(true)
 const thinWater = ref(false)
 watch(thinWater, v => view?.setThinWater(v))
+// Water lines (ADR 0005 §26): option, off by default. Width like Ver2 streamWidth (1–15 m, default 10 m)
+const waterLines = ref(false)
+const lineWidth = ref(10)
+const lineClasses = ref<WaterwayClass[]>(['river', 'canal', 'stream'])
+watch([waterLines, lineWidth], ([on, w]) => {
+  const r = Math.min(Math.max(Math.round(w || 1), 1), MAX_LINE_WIDTH_M)
+  if (r !== w) {
+    lineWidth.value = r
+    return
+  }
+  view?.setWaterLines(on, r)
+})
 const showDistance = ref(false)
 
 /** Show the water layers once both the proxy and the water fields are there (same grid) */
@@ -124,6 +138,7 @@ const applyWater = () => {
   if (!view || !w || !result.value || result.value.grid.side !== w.grid.side) return
   view.setWater(w.grid.side, w)
   view.setThinWater(thinWater.value)
+  view.setWaterLines(waterLines.value, lineWidth.value)
   pushStage()
   view.setWaterDisplay(showWater.value, showDistance.value)
 }
@@ -335,7 +350,7 @@ onBeforeUnmount(() => {
     <div v-if="water" class="row stats">
       water z{{ water.stats.zoom }}, tiles {{ water.stats.tiles }} (cache {{ water.stats.fromCache }}, missing {{ water.stats.missingTiles }}),
       rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
-      thin water {{ water.stats.thinPoints }} points {{ water.stats.ms.thin.toFixed(0) }} ms,
+      thin water {{ water.stats.thinPoints }} points, lines {{ water.stats.lineSegments }} segments, {{ water.stats.ms.thin.toFixed(0) }} ms,
       total {{ water.stats.ms.total.toFixed(0) }} ms
     </div>
     <div v-if="bathymetryError" class="row error">Bathymetry: {{ bathymetryError }}</div>
@@ -362,13 +377,20 @@ onBeforeUnmount(() => {
     </div>
     <div v-show="water" class="row">
       <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
-      <label><input v-model="thinWater" type="checkbox"> Thin water channels</label>
       <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
       <button :disabled="editing === 'fresh'" @click="editing = 'fresh'">Fresh water</button>
       <label>Land offset (common)
         <input v-model.number="stage.landOffset" type="number" min="0" :max="PROFILE_LIMITS.landOffset" step="1" class="num" @keydown="blockDecimal"> m
       </label>
-
+    </div>
+    <div v-show="water" class="row">
+      <label><input v-model="thinWater" type="checkbox"> Thin water channels</label>
+      <label><input v-model="waterLines" type="checkbox"> Water lines</label>
+      <label>Line width
+        <input v-model.number="lineWidth" type="number" min="1" :max="MAX_LINE_WIDTH_M" step="1" class="num" @keydown="blockDecimal"> m
+      </label>
+      <label v-for="c in WATERWAY_CLASSES" :key="c"><input v-model="lineClasses" type="checkbox" :value="c"> {{ c }}</label>
+      <span class="stats">(classes apply on the next Preview)</span>
     </div>
     <div v-show="water" class="row">
       <label v-if="editing === 'ocean'"><input v-model="useBathymetry" type="checkbox" :disabled="!bathymetry"> Use bathymetry</label>

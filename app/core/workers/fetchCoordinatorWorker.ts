@@ -9,10 +9,10 @@ import { B_SPLINE, fillMissing, resampleToGrid, writeFromParent, writeTile, type
 import { planTiles } from '~/core/fetch/plan'
 import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
-import { classifyWater, WaterRasterizer, type WaterFeature } from '~/core/water/rasterize'
+import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type WaterwayClass } from '~/core/water/rasterize'
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
 import { buildWaterFields, type WaterFields } from '~/core/water/distance'
-import { buildThinWater } from '~/core/water/thin'
+import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 
 export interface ProxyRequest {
   grid: ProxyGridInput
@@ -51,6 +51,8 @@ export interface ProxyResult {
 export interface WaterRequest {
   grid: ProxyGridInput
   keys: SourceKeys
+  /** Waterway classes collected as water lines (ADR 0005 §26) */
+  lineClasses: WaterwayClass[]
 }
 
 export interface WaterResult extends WaterFields {
@@ -62,6 +64,8 @@ export interface WaterResult extends WaterFields {
   /** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
   thinDist: Float32Array
   thinHalf: Float32Array
+  /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
+  lineDist: Float32Array
   stats: {
     zoom: number
     tiles: number
@@ -70,6 +74,8 @@ export interface WaterResult extends WaterFields {
     missingTiles: number
     /** Centerline points of thin water */
     thinPoints: number
+    /** Waterway line segments */
+    lineSegments: number
     ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number }
   }
 }
@@ -327,14 +333,25 @@ class FetchCoordinatorWorker {
           // Unwrapped tile x so that geometry lands on the right side of the antimeridian
           rasterizer.addTile(plan.tileX0 + t.col, t.y, layer.extent, features)
         }
+        const ways = tile.layers.waterway
+        if (ways && request.lineClasses.length > 0) {
+          const lines: { x: number, y: number }[][] = []
+          for (let i = 0; i < ways.length; i++) {
+            const f = ways.feature(i)
+            if (f.type !== 2 || !acceptWaterway(f.properties as Record<string, unknown>, request.lineClasses)) continue
+            lines.push(...f.loadGeometry())
+          }
+          rasterizer.addWaterways(plan.tileX0 + t.col, t.y, ways.extent, lines)
+        }
         rasterizeMs += performance.now() - tr
       }))
       const tFields = performance.now()
-      const { mask, segments, freshShore } = rasterizer.finish()
+      const { mask, segments, freshShore, lines } = rasterizer.finish()
       const fields = buildWaterFields(mask, grid.side, grid.spacing, segments)
       check()
       const tThin = performance.now()
       const thin = buildThinWater(freshShore, grid.side, grid.spacing)
+      const lineDist = buildLineDistance(lines, grid.side, grid.spacing)
       check()
       const now = performance.now()
       const mesh = meshBuilder.finish()
@@ -345,7 +362,9 @@ class FetchCoordinatorWorker {
         ...fields,
         thinDist: thin.thinDist,
         thinHalf: thin.thinHalf,
+        lineDist,
         stats: {
+          lineSegments: lines.length / 4,
           thinPoints: thin.points,
           zoom,
           tiles: plan.tiles.length,
@@ -354,7 +373,7 @@ class FetchCoordinatorWorker {
           ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tThin - tFields, thin: now - tThin },
         },
       }
-      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, fields.estuary.buffer, thin.thinDist.buffer, thin.thinHalf.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
+      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, fields.estuary.buffer, thin.thinDist.buffer, thin.thinHalf.buffer, lineDist.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error

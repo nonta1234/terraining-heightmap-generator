@@ -81,6 +81,10 @@ uniform sampler2D uEstuary;
 uniform sampler2D uThinDist;
 uniform sampler2D uThinHalf;
 uniform bool uThinWater;
+/** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) and the line width (m) */
+uniform sampler2D uLineDist;
+uniform bool uWaterLines;
+uniform float uLineWidth;
 /** Sample spacing (m) */
 uniform float uSpacing;
 /** Profile curves P(t) as a 256 x 4 R32F table: rows ocean water, ocean land, fresh water, fresh land */
@@ -119,6 +123,21 @@ float thinLower(ivec2 i, float tF) {
   return tF * p * k * fade;
 }
 
+/**
+ * Lowering of a channel along waterway lines (ADR 0005 §26): same weight and depth rule as thin water, with the
+ * half width from the line width setting
+ */
+float lineLower(ivec2 i, float tF) {
+  if (!uWaterLines) return 0.0;
+  float dist = texelFetch(uLineDist, i, 0).r;
+  if (dist >= 1e5) return 0.0;
+  float hw = 0.5 * uLineWidth;
+  float core = max(${glsl(THIN_CORE_PX)} * uSpacing, hw);
+  float k = 1.0 - smoothstep(core, core + ${glsl(THIN_FALLOFF_PX)} * uSpacing, dist);
+  float p = uWidthFresh > 0.0 ? profile(2, hw / uWidthFresh) : 1.0;
+  return tF * p * k;
+}
+
 /** Height of one sample after the water stages */
 float stagedSample(ivec2 i) {
   float h = texelFetch(uHeight, i, 0).r;
@@ -141,7 +160,7 @@ float stagedSample(ivec2 i) {
     // (smoothstep of d_m / W_ocean), so that rivers join the sea without a step and do not dig into the sea
     // (user decisions 2026-12-05). d_m is measured through water from the ocean / fresh water boundary
     float s = estuaryWeight(texelFetch(uEstuary, i, 0).r);
-    return h * s - max(mix(dO, dF, s), thinLower(i, tF));
+    return h * s - max(mix(dO, dF, s), max(thinLower(i, tF), lineLower(i, tF)));
   }
   if ((m & 4) != 0) return h;
   float land = h;
@@ -150,7 +169,7 @@ float stagedSample(ivec2 i) {
     float sf = uLandWidthFresh > 0.0 ? profile(3, texelFetch(uToFresh, i, 0).r / uLandWidthFresh) : 1.0;
     land += uLandOffset * min(so, sf);
   }
-  return land - thinLower(i, tF);
+  return land - max(thinLower(i, tF), lineLower(i, tF));
 }
 
 /** Final height at continuous sample index g: stages per sample, then bilinear */
