@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Temporary developer panel for the Ver3 fetch phase (ADR 0017 / 0018 / 0012).
 // Uses the Ver2 map settings for the range and rotation. Open the app with ?v3=true.
-import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
+import { buildBathymetry, buildProxy, buildWater, cancelProxy, download, type BathymetryResult, type DownloadProgress, type DownloadResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { NOISE_LIMITS } from '~/core/effects/noise'
@@ -38,17 +38,7 @@ const run = async () => {
   view?.setBathymetry(1, null)
   running.value = true
   updatePointsOnPreview()
-  const gridType = s.gridInfo === 'cs2play' ? 'cs2' : s.gridInfo
-  const grid = {
-    lng: s.lng,
-    lat: s.lat,
-    sizeKm: s.size,
-    angle: s.angle,
-    outputResolution: s.resolution,
-    previewResolution: previewResolution.value,
-    sampling: (mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center') as 'vertex' | 'cell-center',
-    paddingMeters: proxyPaddingMeters(),
-  }
+  const grid = gridInput()
   const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
   try {
     const proxyPromise = buildProxy(
@@ -81,6 +71,81 @@ const run = async () => {
     if (e.name !== 'CancelledError') errorMessage.value = e.message
   } finally {
     running.value = false
+  }
+}
+
+/** Range of the Ver2 map settings as a proxy grid input */
+const gridInput = () => {
+  const s = mapbox.value.settings
+  const gridType = s.gridInfo === 'cs2play' ? 'cs2' : s.gridInfo
+  return {
+    lng: s.lng,
+    lat: s.lat,
+    sizeKm: s.size,
+    angle: s.angle,
+    outputResolution: s.resolution,
+    previewResolution: previewResolution.value,
+    sampling: (mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center') as 'vertex' | 'cell-center',
+    paddingMeters: proxyPaddingMeters(),
+  }
+}
+
+// DL M1 (ADR 0009 / 0013): the Preview range at the output resolution with the panel's stage settings
+const dlFormat = ref<'png' | 'raw'>('png')
+const dlMaxChunk = ref(2048)
+const dlRunning = ref(false)
+const dlProgress = ref<DownloadProgress>()
+const dlResult = shallowRef<Omit<DownloadResult, 'bytes'>>()
+const dlError = ref('')
+watch(dlMaxChunk, (v) => {
+  const r = Math.min(Math.max(Math.round(v || 256), 256), 8192)
+  if (r !== v) dlMaxChunk.value = r
+})
+/** Plain copy of reactive settings for postMessage */
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+const runDownload = async () => {
+  const s = mapbox.value.settings
+  dlRunning.value = true
+  dlError.value = ''
+  dlResult.value = undefined
+  dlProgress.value = undefined
+  try {
+    const res = await download({
+      grid: gridInput(),
+      sourceId: sourceId.value,
+      keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken },
+      lineClasses: [...lineClasses.value],
+      maxChunk: dlMaxChunk.value,
+      effects: clone(effects),
+      erosion: erosionActive.value ? clone(erosion) : null,
+      water: stageEnabled.value
+        ? {
+            ...clone(stage),
+            useBathymetry: useBathymetry.value,
+            thinWater: thinWater.value,
+            waterLines: waterLines.value,
+            lineWidth: lineWidth.value,
+            depthPoints: correctionEnabled.value ? clone(depthPoints.value) : null,
+          }
+        : null,
+      format: dlFormat.value,
+      encode: { type: s.type, baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
+    }, (p) => { dlProgress.value = p })
+    const { bytes, ...info } = res
+    dlResult.value = info
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: dlFormat.value === 'png' ? 'image/png' : 'application/octet-stream' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `heightmap-v3-${res.n}.${dlFormat.value}`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  } catch (error) {
+    const e = error as Error
+    if (e.name !== 'CancelledError') dlError.value = e.message
+  } finally {
+    dlRunning.value = false
   }
 }
 
@@ -635,11 +700,61 @@ onBeforeUnmount(() => {
         <label><input v-model="showCorrection" type="checkbox"> Contours (10 m)</label>
         <span class="stats">{{ viewMode === '2d' ? 'Double-click: add, drag: move, right-click: delete' : 'Switch to 2D to edit points' }}</span>
       </div>
+      <div v-show="water" class="row">
+        <span class="stats">Download</span>
+        <label>Format
+          <select v-model="dlFormat">
+            <option value="png">PNG</option>
+            <option value="raw">RAW</option>
+          </select>
+        </label>
+        <label>Max chunk <input v-model.number="dlMaxChunk" type="number" min="256" max="8192" step="256" class="num" @keydown="blockDecimal"> px</label>
+        <button :disabled="dlRunning || running" @click="runDownload">Download</button>
+        <button :disabled="!dlRunning" @click="cancelProxy">Cancel</button>
+      </div>
+      <div v-if="dlProgress" class="row">
+        <div class="dl-grid" :style="{ gridTemplateColumns: `repeat(${dlProgress.cols}, 10px)` }">
+          <span v-for="(st, i) in dlProgress.chunks" :key="i" :class="['dl-cell', st]" />
+        </div>
+        <span class="stats">{{ dlProgress.phase }}{{ dlProgress.step ? `: ${dlProgress.step}` : '' }}</span>
+      </div>
+      <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
+      <div v-if="dlResult" class="row stats">
+        {{ dlResult.n }} px, {{ dlResult.chunks }} chunk(s) of {{ dlResult.core }} + padding {{ dlResult.padding }} × 2,
+        seam blend ±{{ dlResult.blend }} px,
+        {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m,
+        stages: {{ dlResult.stages.join(', ') || 'none' }},
+        fetch {{ (dlResult.ms.fetch / 1000).toFixed(1) }} s, stages {{ (dlResult.ms.stages / 1000).toFixed(1) }} s,
+        encode {{ (dlResult.ms.encode / 1000).toFixed(1) }} s, total {{ (dlResult.ms.total / 1000).toFixed(1) }} s
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.dl-grid {
+  display: grid;
+  gap: 2px;
+}
+
+.dl-cell {
+  width: 10px;
+  height: 10px;
+  background: #555;
+}
+
+.dl-cell.fetching {
+  background: #c9a227;
+}
+
+.dl-cell.processing {
+  background: #3a7bd5;
+}
+
+.dl-cell.done {
+  background: #3f9f4f;
+}
+
 /* Layout only; this panel is a temporary developer tool */
 .v3-dev {
   position: absolute;

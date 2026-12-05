@@ -13,6 +13,16 @@ import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
 import { buildWaterFields, type WaterFields } from '~/core/water/distance'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
+import initPipeline from '~~/wasm/pipeline_lib/pkg'
+import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
+import { chunkGrid } from '~/core/proxy/grid'
+import { axisWeight, blendSamples, planChunks, storedRange, type Chunk } from '~/core/dl/plan'
+import { encodeRow, encodeTransform, type EncodeSettings } from '~/core/dl/encode'
+import { clearDlDir, openDlDir, readChunk, writeChunk } from '~/core/dl/opfs'
+import { runChunkStages, type ChunkEffects } from '~/core/dl/stages'
+import type { ErosionParams } from '~/core/effects/erosion'
+import { coarseCorrection, correctionFromCoarse, type DepthPoint } from '~/core/water/depthCorrection'
+import { profileTable, type WaterProfile } from '~/core/water/profile'
 
 export interface ProxyRequest {
   grid: ProxyGridInput
@@ -101,6 +111,62 @@ export interface BathymetryResult {
   }
 }
 
+/** Water stage settings of a DL (WaterStageParams of the preview plus its options) */
+export interface DownloadWater {
+  depthOcean: number
+  depthFresh: number
+  ocean: WaterProfile
+  fresh: WaterProfile
+  landOffset: number
+  useBathymetry: boolean
+  thinWater: boolean
+  waterLines: boolean
+  lineWidth: number
+  /** Area depth correction points (ADR 0007), or null when off */
+  depthPoints: DepthPoint[] | null
+}
+
+export interface DownloadJob {
+  /** The whole output grid; previewResolution is ignored (the DL uses the output resolution) */
+  grid: ProxyGridInput
+  sourceId: AvailableSourceId
+  keys: SourceKeys
+  lineClasses: WaterwayClass[]
+  /** Largest chunk core side (samples) */
+  maxChunk: number
+  effects: ChunkEffects
+  /** null: no erosion */
+  erosion: ErosionParams | null
+  /** null: water stages off */
+  water: DownloadWater | null
+  format: 'raw' | 'png'
+  encode: EncodeSettings
+}
+
+export interface DownloadProgress {
+  phase: 'chunks' | 'encoding' | 'done'
+  cols: number
+  /** State per chunk, row by row */
+  chunks: ('waiting' | 'fetching' | 'processing' | 'done')[]
+  /** Step of the running chunk */
+  step: string
+}
+
+export interface DownloadResult {
+  bytes: Uint8Array
+  n: number
+  min: number
+  max: number
+  chunks: number
+  core: number
+  padding: number
+  /** Half width of the seam crossfade (samples; 0 without erosion or with one chunk) */
+  blend: number
+  /** Stages that ran (check of the settings the DL used) */
+  stages: string[]
+  ms: { total: number, fetch: number, stages: number, encode: number }
+}
+
 /** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
 const WATER_ZOOM_OFFSET = 1
 const VECTOR_CACHE_BYTES = 64 * 1024 * 1024
@@ -140,24 +206,41 @@ class FetchCoordinatorWorker {
     this.scheduler.cancel()
   }
 
+  /** A check that throws CancelledError once cancel() or a new buildProxy has run */
+  private canceller() {
+    const generation = this.generation
+    return () => {
+      if (generation !== this.generation) throw new CancelledError()
+    }
+  }
+
   public async buildProxy(
     request: ProxyRequest,
     onProgress?: (p: ProxyProgress) => void,
     onInterim?: (r: ProxyResult) => void,
   ): Promise<ProxyResult> {
     this.cancel()
-    const generation = this.generation
-    const check = () => {
-      if (generation !== this.generation) throw new CancelledError()
-    }
+    const check = this.canceller()
+    const result = await this.assembleDem(createProxyGrid(request.grid), request.sourceId, request.keys, check, onProgress, onInterim)
+    return Comlink.transfer(result, [result.data.buffer])
+  }
+
+  /** DEM on any proxy grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample */
+  private async assembleDem(
+    grid: ProxyGrid,
+    sourceId: AvailableSourceId,
+    keys: SourceKeys,
+    check: () => void,
+    onProgress?: (p: ProxyProgress) => void,
+    onInterim?: (r: ProxyResult) => void,
+  ): Promise<ProxyResult> {
     const t0 = performance.now()
     const statsAtStart = this.scheduler.getStats()
     let decodeMs = 0
     this.ensureDecoders()
 
-    const source = getSource(request.sourceId)
-    const key = getSourceKey(source, request.keys)
-    const grid = createProxyGrid(request.grid)
+    const source = getSource(sourceId)
+    const key = getSourceKey(source, keys)
     const zoom = requiredZoom(grid, source.maxZoom, source.minZoom)
     const plan = planTiles(grid, zoom, source.tileSize)
     const ts = source.tileSize
@@ -267,7 +350,7 @@ class FetchCoordinatorWorker {
       report('assembling')
       const result = finish(false)
       report('done')
-      return Comlink.transfer(result, [result.data.buffer])
+      return result
     } catch (error) {
       if (error instanceof AuthError || error instanceof CancelledError) {
         this.scheduler.cancel()
@@ -281,14 +364,15 @@ class FetchCoordinatorWorker {
    * Call right after buildProxy; it does not cancel the running build, and buildProxy / cancel cancel it.
    */
   public async buildWater(request: WaterRequest): Promise<WaterResult> {
-    const generation = this.generation
-    const check = () => {
-      if (generation !== this.generation) throw new CancelledError()
-    }
+    const result = await this.assembleWater(createProxyGrid(request.grid), request.keys, request.lineClasses, this.canceller())
+    return Comlink.transfer(result, waterBuffers(result))
+  }
+
+  /** Water mask and distance fields on any proxy grid */
+  private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> {
     const t0 = performance.now()
     const source = waterVectorSource
-    const key = getSourceKey(source, request.keys)
-    const grid = createProxyGrid(request.grid)
+    const key = getSourceKey(source, keys)
     const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
     const plan = planTiles(grid, zoom, WORLD_TILE_SIZE)
     const rasterizer = new WaterRasterizer(grid, zoom)
@@ -334,11 +418,11 @@ class FetchCoordinatorWorker {
           rasterizer.addTile(plan.tileX0 + t.col, t.y, layer.extent, features)
         }
         const ways = tile.layers.waterway
-        if (ways && request.lineClasses.length > 0) {
+        if (ways && lineClasses.length > 0) {
           const lines: { x: number, y: number }[][] = []
           for (let i = 0; i < ways.length; i++) {
             const f = ways.feature(i)
-            if (f.type !== 2 || !acceptWaterway(f.properties as Record<string, unknown>, request.lineClasses)) continue
+            if (f.type !== 2 || !acceptWaterway(f.properties as Record<string, unknown>, lineClasses)) continue
             lines.push(...f.loadGeometry())
           }
           rasterizer.addWaterways(plan.tileX0 + t.col, t.y, ways.extent, lines)
@@ -373,7 +457,7 @@ class FetchCoordinatorWorker {
           ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tThin - tFields, thin: now - tThin },
         },
       }
-      return Comlink.transfer(result, [mask.buffer, fields.sdf.buffer, fields.toOcean.buffer, fields.toFresh.buffer, fields.estuary.buffer, thin.thinDist.buffer, thin.thinHalf.buffer, lineDist.buffer, mesh.positions.buffer, mesh.types.buffer, mesh.indices.buffer])
+      return result
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error
@@ -386,15 +470,16 @@ class FetchCoordinatorWorker {
    * Missing tiles are filled from the surroundings (no delayed refetch; test).
    */
   public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
-    const generation = this.generation
-    const check = () => {
-      if (generation !== this.generation) throw new CancelledError()
-    }
+    const result = await this.assembleBathymetry(createProxyGrid(request.grid), request.keys, this.canceller())
+    return Comlink.transfer(result, [result.data.buffer])
+  }
+
+  /** Seabed on any proxy grid */
+  private async assembleBathymetry(grid: ProxyGrid, keys: SourceKeys, check: () => void): Promise<BathymetryResult> {
     const t0 = performance.now()
     this.ensureDecoders()
     const source = getSource('maptiler-ocean')
-    const key = getSourceKey(source, request.keys)
-    const grid = createProxyGrid(request.grid)
+    const key = getSourceKey(source, keys)
     const zoom = requiredZoom(grid, source.maxZoom, source.minZoom)
     const plan = planTiles(grid, zoom, source.tileSize)
     const ts = source.tileSize
@@ -464,10 +549,162 @@ class FetchCoordinatorWorker {
           ms: { total: now - t0, fetchDecode: tResample - t0, resample: now - tResample },
         },
       }
-      return Comlink.transfer(result, [data.buffer])
+      return result
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error
+    }
+  }
+
+  /**
+   * DL M1 (ADR 0009 / 0013): chunks one after another (fetch → resample → stages 2–6 → crop → OPFS), then a
+   * second pass converts to 16 bit. Cancelled by cancel() or a new buildProxy
+   */
+  public async download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
+    const check = this.canceller()
+    const t0 = performance.now()
+    await Promise.all([initPipeline(), initPng()])
+    const whole = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution })
+    const plan = planChunks(whole.n, job.maxChunk)
+    const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
+    const report = (phase: DownloadProgress['phase'], step = '') => onProgress?.({ phase, cols: plan.cols, chunks: [...states], step })
+    const w = job.water
+    const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
+    const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
+    const useBathymetry = !!w && w.useBathymetry
+    const n = whole.n
+    const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
+    const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
+    let fetchMs = 0
+    let stagesMs = 0
+
+    await clearDlDir()
+    const dir = await openDlDir()
+    const name = (c: Chunk) => `chunk_${c.row}_${c.col}.f32`
+    try {
+      for (const c of plan.chunks) {
+        states[c.index] = 'fetching'
+        report('chunks')
+        const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
+        const tf = performance.now()
+        const [dem, water, bathymetry] = await Promise.all([
+          this.assembleDem(g, job.sourceId, job.keys, check),
+          this.assembleWater(g, job.keys, job.lineClasses, check),
+          useBathymetry ? this.assembleBathymetry(g, job.keys, check) : null,
+        ])
+        check()
+        fetchMs += performance.now() - tf
+        states[c.index] = 'processing'
+        const ts = performance.now()
+        const h = runChunkStages(dem.data, g, c.index, job.effects, job.erosion, {
+          fields: {
+            mask: water.mask,
+            sdf: water.sdf,
+            toOcean: water.toOcean,
+            toFresh: water.toFresh,
+            estuary: water.estuary,
+            thinDist: water.thinDist,
+            thinHalf: water.thinHalf,
+            lineDist: water.lineDist,
+            correction: coarse ? correctionFromCoarse(coarse, g) : null,
+            bathymetry: bathymetry?.data ?? null,
+          },
+          settings: w
+            ? {
+                depthOcean: w.depthOcean,
+                depthFresh: w.depthFresh,
+                widthOcean: w.ocean.waterWidth,
+                widthFresh: w.fresh.waterWidth,
+                landWidthOcean: w.ocean.landWidth,
+                landWidthFresh: w.fresh.landWidth,
+                landOffset: w.landOffset,
+                useBathymetry,
+                thinWater: w.thinWater,
+                waterLines: w.waterLines,
+                lineWidth: w.lineWidth,
+                spacing: g.spacing,
+              }
+            : null,
+          table,
+        }, step => report('chunks', step))
+        // Crop the stored part (owned part plus the crossfade band; within the padding since blend ≤ padding)
+        const rx = storedRange(c.x, blend, n)
+        const ry = storedRange(c.y, blend, n)
+        const ox = g.padding + rx.ext0 - c.x.start
+        const oy = g.padding + ry.ext0 - c.y.start
+        const sw = rx.ext1 - rx.ext0
+        const sh = ry.ext1 - ry.ext0
+        const stored = new Float32Array(sw * sh)
+        for (let y = 0; y < sh; y++) stored.set(h.subarray((oy + y) * g.side + ox, (oy + y) * g.side + ox + sw), y * sw)
+        await writeChunk(dir, name(c), stored)
+        stagesMs += performance.now() - ts
+        check()
+        states[c.index] = 'done'
+        report('chunks')
+      }
+
+      // Pass 2: weighted sum of the chunks (crossfade at the seams; weight 1 on owned samples without it), then
+      // 16 bit (big-endian) over the whole image
+      report('encoding')
+      const te = performance.now()
+      const image = new Float32Array(n * n)
+      for (const c of plan.chunks) {
+        const stored = await readChunk(dir, name(c))
+        const rx = storedRange(c.x, blend, n)
+        const ry = storedRange(c.y, blend, n)
+        const sw = rx.ext1 - rx.ext0
+        const wx = new Float64Array(sw)
+        for (let x = 0; x < sw; x++) wx[x] = axisWeight(c.x, blend, n, rx.ext0 + x)
+        for (let y = ry.ext0; y < ry.ext1; y++) {
+          const wy = axisWeight(c.y, blend, n, y)
+          if (wy === 0) continue
+          const src = (y - ry.ext0) * sw
+          const dst = y * n + rx.ext0
+          for (let x = 0; x < sw; x++) {
+            const w = wy * wx[x]!
+            if (w !== 0) image[dst + x] += w * stored[src + x]!
+          }
+        }
+      }
+      check()
+      let min = Infinity
+      let max = -Infinity
+      for (let i = 0; i < image.length; i++) {
+        const v = image[i]!
+        if (v < min) min = v
+        if (v > max) max = v
+      }
+      const t = encodeTransform(job.encode, min, max)
+      const be = new Uint8Array(n * n * 2)
+      for (let y = 0; y < n; y++) encodeRow(image.subarray(y * n, (y + 1) * n), be, y * n, t)
+      check()
+      // encode_png returns { data: Uint8Array } (as Ver2 uses it)
+      const bytes: Uint8Array = job.format === 'png' ? new Uint8Array((encode_png({ data: be }, n, n, 'Grayscale', 'Sixteen', 'Best') as { data: Uint8Array }).data) : be
+      const now = performance.now()
+      report('done')
+      const result: DownloadResult = {
+        bytes,
+        n,
+        min,
+        max,
+        chunks: plan.chunks.length,
+        core: plan.core,
+        padding: whole.padding,
+        blend,
+        stages: [
+          ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
+          ...(job.effects.sharpen.enabled && job.effects.sharpen.amount > 0 ? ['sharpen'] : []),
+          ...(job.effects.noise.enabled && job.effects.noise.amplitude > 0 ? ['noise'] : []),
+          ...(job.erosion?.hydraulic ? ['hydraulic'] : []),
+          ...(job.erosion?.thermal ? ['thermal'] : []),
+          ...(w ? ['water'] : []),
+          ...(coarse ? ['depth correction'] : []),
+        ],
+        ms: { total: now - t0, fetch: fetchMs, stages: stagesMs, encode: now - te },
+      }
+      return Comlink.transfer(result, [bytes.buffer as ArrayBuffer])
+    } finally {
+      await clearDlDir()
     }
   }
 
@@ -494,3 +731,17 @@ const statsSince = (start: SchedulerStats, now: SchedulerStats): SchedulerStats 
   requestMs: now.requestMs - start.requestMs,
   concurrency: now.concurrency,
 })
+
+const waterBuffers = (w: WaterResult): ArrayBuffer[] => [
+  w.mask.buffer,
+  w.sdf.buffer,
+  w.toOcean.buffer,
+  w.toFresh.buffer,
+  w.estuary.buffer,
+  w.thinDist.buffer,
+  w.thinHalf.buffer,
+  w.lineDist.buffer,
+  w.mesh.positions.buffer,
+  w.mesh.types.buffer,
+  w.mesh.indices.buffer,
+] as ArrayBuffer[]

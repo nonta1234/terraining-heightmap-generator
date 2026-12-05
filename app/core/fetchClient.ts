@@ -9,6 +9,9 @@ import type {
   WaterResult,
   BathymetryRequest,
   BathymetryResult,
+  DownloadJob,
+  DownloadProgress,
+  DownloadResult,
 } from '~/core/workers/fetchCoordinatorWorker'
 
 let remote: Comlink.Remote<FetchCoordinatorWorkerType> | undefined
@@ -43,3 +46,9 @@ export type { WaterResult }
 export const buildBathymetry = (request: BathymetryRequest): Promise<BathymetryResult> => getCoordinator().buildBathymetry(request)
 
 export type { BathymetryResult }
+
+/** DL M1 (ADR 0009 / 0013); cancelled by cancelProxy or a new buildProxy */
+export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> =>
+  getCoordinator().download(job, onProgress ? Comlink.proxy(onProgress) : undefined)
+
+export type { DownloadJob, DownloadProgress, DownloadResult }

@@ -129,16 +129,19 @@ export const fbm = (mx: number, my: number, p: Pick<NoiseParams, 'scale' | 'octa
 /**
  * The whole stage on the CPU (reference for wasm/pipeline_lib and the preview shader in preview/effects.ts).
  * Grid: side² samples with `padding` samples on each side of the n² core; map-frame meters are measured from the
- * core center. Land only (mask 0), above the elevation threshold, on slopes steeper than the slope threshold
+ * center of the whole range. For a DL chunk, origin (i, j) is the global core index of the chunk's core index 0 and
+ * n is the whole grid's n, so chunks reproduce the undivided grid exactly. Land only (mask 0), above the elevation threshold, on slopes steeper than the slope threshold
  * (central differences of the input, clamped at the edge), faded in from the shoreline.
  */
 export const applyNoise = (
   input: Float32Array,
-  grid: { side: number, padding: number, n: number, spacing: number },
+  grid: { side: number, padding: number, n: number, spacing: number, origin?: { i: number, j: number } },
   p: NoiseParams,
   water: { mask: Uint8Array, sdf: Float32Array } | null,
 ): Float32Array => {
   const { side, padding, n, spacing } = grid
+  const oi = grid.origin?.i ?? 0
+  const oj = grid.origin?.j ?? 0
   const out = new Float32Array(input.length)
   const half = (n - 1) / 2
   const at = (x: number, y: number) => input[Math.min(Math.max(y, 0), side - 1) * side + Math.min(Math.max(x, 0), side - 1)]!
@@ -161,7 +164,7 @@ export const applyNoise = (
         else a *= (deg - p.slope) / p.slopeFade
       }
       let v = h
-      if (a > 0) v += p.amplitude * a * fbm((x - padding - half) * spacing, (y - padding - half) * spacing, p, spacing)
+      if (a > 0) v += p.amplitude * a * fbm((x - padding + oi - half) * spacing, (y - padding + oj - half) * spacing, p, spacing)
       out[i] = v
     }
   }

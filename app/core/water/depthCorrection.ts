@@ -5,7 +5,7 @@
  * Interpolation: thin-plate spline RBF with a linear term, clamped to the points' min..max,
  * computed on a coarse COARSE_SIZE² grid and upsampled to the proxy grid with a cubic B-spline (ADR 0007 §1 / §2).
  */
-import type { ProxyGrid } from '~/core/proxy/grid'
+import { globalIndex, globalN, type ProxyGrid } from '~/core/proxy/grid'
 import { B_SPLINE } from '~/core/proxy/resample'
 
 export interface DepthPoint {
@@ -121,8 +121,10 @@ export const coarseCorrection = (points: DepthPoint[]): Float32Array => {
  * Normalized map coordinate of proxy sample index i (same for both axes).
  * Offset from the center is (i − padding − (n − 1) / 2) × spacing (ProxyGrid), divided by the map side L.
  */
-export const sampleToNormalized = (grid: ProxyGrid, i: number) =>
-  0.5 + (i - grid.padding - (grid.n - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
+export const sampleToNormalized = (grid: ProxyGrid, i: number, axis: 'x' | 'y' = 'x') =>
+  grid.origin
+    ? 0.5 + (globalIndex(grid, i, axis) - (globalN(grid) - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
+    : 0.5 + (i - grid.padding - (grid.n - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
 
 export const normalizedToSample = (grid: ProxyGrid, u: number) =>
   grid.padding + (grid.n - 1) / 2 + (u - 0.5) * grid.sizeKm * 1000 / grid.spacing
@@ -131,16 +133,17 @@ export const normalizedToSample = (grid: ProxyGrid, u: number) =>
  * Correction on the proxy grid (side²): cubic B-spline of the coarse grid, separable because the normalized
  * coordinates are axis-aligned with the grid. The padding takes the edge value (positions clamped to 0..1, as Ver2).
  */
-export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid): Float32Array => {
-  const coarse = coarseCorrection(points)
+export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid): Float32Array =>
+  correctionFromCoarse(coarseCorrection(points), grid)
+
+/** Taps and weights of the B-spline per sample index along one axis */
+const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y') => {
   const side = grid.side
-  const K = COARSE_SIZE
-  const last = K - 1
-  // Taps and weights per sample index (both axes use the same mapping)
+  const last = COARSE_SIZE - 1
   const taps = new Int32Array(side * 4)
   const weights = new Float32Array(side * 4)
   for (let i = 0; i < side; i++) {
-    const u = Math.min(Math.max(sampleToNormalized(grid, i), 0), 1)
+    const u = Math.min(Math.max(sampleToNormalized(grid, i, axis), 0), 1)
     const c = u * last
     const f = Math.floor(c)
     const t = c - f
@@ -149,31 +152,43 @@ export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid): Float32
       weights[i * 4 + k] = B_SPLINE(k - 1 - t)
     }
   }
+  return { taps, weights }
+}
+
+/**
+ * Correction on a grid from the coarse grid (coarseCorrection, computed once per DL and shared by the chunks).
+ * The axes are mapped separately, so DL chunks (grid.origin) use their own offsets along x and y
+ */
+export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid): Float32Array => {
+  const side = grid.side
+  const K = COARSE_SIZE
+  const x = axisTaps(grid, 'x')
+  const y = grid.origin ? axisTaps(grid, 'y') : x
   // Horizontal pass: K rows x side columns
   const tmp = new Float32Array(K * side)
   for (let r = 0; r < K; r++) {
     const row = r * K
     for (let i = 0; i < side; i++) {
       const b = i * 4
-      tmp[r * side + i] = weights[b] * coarse[row + taps[b]] + weights[b + 1] * coarse[row + taps[b + 1]]
-        + weights[b + 2] * coarse[row + taps[b + 2]] + weights[b + 3] * coarse[row + taps[b + 3]]
+      tmp[r * side + i] = x.weights[b]! * coarse[row + x.taps[b]!]! + x.weights[b + 1]! * coarse[row + x.taps[b + 1]!]!
+        + x.weights[b + 2]! * coarse[row + x.taps[b + 2]!]! + x.weights[b + 3]! * coarse[row + x.taps[b + 3]!]!
     }
   }
   // Vertical pass
   const out = new Float32Array(side * side)
   for (let j = 0; j < side; j++) {
     const b = j * 4
-    const r0 = taps[b] * side
-    const r1 = taps[b + 1] * side
-    const r2 = taps[b + 2] * side
-    const r3 = taps[b + 3] * side
-    const w0 = weights[b]
-    const w1 = weights[b + 1]
-    const w2 = weights[b + 2]
-    const w3 = weights[b + 3]
+    const r0 = y.taps[b]! * side
+    const r1 = y.taps[b + 1]! * side
+    const r2 = y.taps[b + 2]! * side
+    const r3 = y.taps[b + 3]! * side
+    const w0 = y.weights[b]!
+    const w1 = y.weights[b + 1]!
+    const w2 = y.weights[b + 2]!
+    const w3 = y.weights[b + 3]!
     const o = j * side
     for (let i = 0; i < side; i++) {
-      out[o + i] = w0 * tmp[r0 + i] + w1 * tmp[r1 + i] + w2 * tmp[r2 + i] + w3 * tmp[r3 + i]
+      out[o + i] = w0 * tmp[r0 + i]! + w1 * tmp[r1 + i]! + w2 * tmp[r2 + i]! + w3 * tmp[r3 + i]!
     }
   }
   return out

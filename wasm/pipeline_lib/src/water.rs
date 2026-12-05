@@ -77,9 +77,20 @@ pub struct WaterStageSettings {
     pub spacing: f64,
 }
 
-pub fn apply(heights: &[f32], f: &WaterStageFields, s: &WaterStageSettings, table: &[f32]) -> Vec<f32> {
+pub fn apply(
+    heights: &[f32],
+    f: &WaterStageFields,
+    s: &WaterStageSettings,
+    table: &[f32],
+) -> Vec<f32> {
     let sp = s.spacing;
-    let estuary_weight = |dm: f64| if s.width_ocean > 0.0 { smoothstep(0.0, 1.0, dm / s.width_ocean) } else { 1.0 };
+    let estuary_weight = |dm: f64| {
+        if s.width_ocean > 0.0 {
+            smoothstep(0.0, 1.0, dm / s.width_ocean)
+        } else {
+            1.0
+        }
+    };
     let thin_lower = |i: usize, t_f: f64| {
         if !s.thin_water {
             return 0.0;
@@ -92,7 +103,11 @@ pub fn apply(heights: &[f32], f: &WaterStageFields, s: &WaterStageSettings, tabl
         let core = fmax(THIN_CORE_PX * sp, hw);
         let k = 1.0 - smoothstep(core, core + THIN_FALLOFF_PX * sp, dist);
         let fade = 1.0 - smoothstep(THIN_FADE_START_PX, THIN_MAX_WIDTH_PX, 2.0 * hw / sp);
-        let p = if s.width_fresh > 0.0 { profile_at(table, 2, hw / s.width_fresh) } else { 1.0 };
+        let p = if s.width_fresh > 0.0 {
+            profile_at(table, 2, hw / s.width_fresh)
+        } else {
+            1.0
+        };
         t_f * p * k * fade
     };
     let line_lower = |i: usize, t_f: f64| {
@@ -106,7 +121,11 @@ pub fn apply(heights: &[f32], f: &WaterStageFields, s: &WaterStageSettings, tabl
         let hw = 0.5 * s.line_width;
         let core = fmax(THIN_CORE_PX * sp, hw);
         let k = 1.0 - smoothstep(core, core + THIN_FALLOFF_PX * sp, dist);
-        let p = if s.width_fresh > 0.0 { profile_at(table, 2, hw / s.width_fresh) } else { 1.0 };
+        let p = if s.width_fresh > 0.0 {
+            profile_at(table, 2, hw / s.width_fresh)
+        } else {
+            1.0
+        };
         t_f * p * k
     };
     let mut out = vec![0f32; heights.len()];
@@ -123,14 +142,28 @@ pub fn apply(heights: &[f32], f: &WaterStageFields, s: &WaterStageSettings, tabl
                 _ => s.depth_ocean,
             };
             let t_o = fmax(base + c, 0.0);
-            let d_o = t_o * if s.width_ocean > 0.0 { profile_at(table, 0, -d / s.width_ocean) } else { 1.0 };
-            let d_f = t_f * if s.width_fresh > 0.0 { profile_at(table, 2, -d / s.width_fresh) } else { 1.0 };
+            let d_o = t_o
+                * if s.width_ocean > 0.0 {
+                    profile_at(table, 0, -d / s.width_ocean)
+                } else {
+                    1.0
+                };
+            let d_f = t_f
+                * if s.width_fresh > 0.0 {
+                    profile_at(table, 2, -d / s.width_fresh)
+                } else {
+                    1.0
+                };
             if ocean {
                 out[i] = (-d_o) as f32;
                 continue;
             }
             let w = estuary_weight(f.estuary[i] as f64);
-            out[i] = (h * w - fmax(mix(d_o, d_f, w), fmax(thin_lower(i, t_f), line_lower(i, t_f)))) as f32;
+            out[i] = (h * w
+                - fmax(
+                    mix(d_o, d_f, w),
+                    fmax(thin_lower(i, t_f), line_lower(i, t_f)),
+                )) as f32;
             continue;
         }
         if m & 4 != 0 {
@@ -139,8 +172,16 @@ pub fn apply(heights: &[f32], f: &WaterStageFields, s: &WaterStageSettings, tabl
         }
         let mut land = h;
         if s.land_offset != 0.0 {
-            let so = if s.land_width_ocean > 0.0 { profile_at(table, 1, f.to_ocean[i] as f64 / s.land_width_ocean) } else { 1.0 };
-            let sf = if s.land_width_fresh > 0.0 { profile_at(table, 3, f.to_fresh[i] as f64 / s.land_width_fresh) } else { 1.0 };
+            let so = if s.land_width_ocean > 0.0 {
+                profile_at(table, 1, f.to_ocean[i] as f64 / s.land_width_ocean)
+            } else {
+                1.0
+            };
+            let sf = if s.land_width_fresh > 0.0 {
+                profile_at(table, 3, f.to_fresh[i] as f64 / s.land_width_fresh)
+            } else {
+                1.0
+            };
             land += s.land_offset * fmin(so, sf);
         }
         out[i] = (land - fmax(thin_lower(i, t_f), line_lower(i, t_f))) as f32;

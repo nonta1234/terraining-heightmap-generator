@@ -32,9 +32,15 @@ pub fn gaussian_pass(input: &[f32], side: usize, along_x: bool, sigma: f64) -> V
             let mut sum = input[y * side + x] as f64;
             for (k, w) in weights.iter().enumerate().skip(1) {
                 let (a, b) = if along_x {
-                    (input[y * side + (x + k).min(last)], input[y * side + x.saturating_sub(k)])
+                    (
+                        input[y * side + (x + k).min(last)],
+                        input[y * side + x.saturating_sub(k)],
+                    )
                 } else {
-                    (input[(y + k).min(last) * side + x], input[y.saturating_sub(k) * side + x])
+                    (
+                        input[(y + k).min(last) * side + x],
+                        input[y.saturating_sub(k) * side + x],
+                    )
                 };
                 sum += w * (a as f64 + b as f64);
             }
@@ -96,7 +102,13 @@ pub fn combine(a: &[f32], b: &[f32], sharpen: bool, p: &BlurSharpenParams) -> Ve
 }
 
 /// The whole stage: Blur, then Sharpen on the blurred result
-pub fn apply(input: &[f32], side: usize, spacing: f64, blur: &BlurSharpenParams, sharpen: &BlurSharpenParams) -> Vec<f32> {
+pub fn apply(
+    input: &[f32],
+    side: usize,
+    spacing: f64,
+    blur: &BlurSharpenParams,
+    sharpen: &BlurSharpenParams,
+) -> Vec<f32> {
     let mut current = input.to_vec();
     for (p, is_sharpen) in [(blur, false), (sharpen, true)] {
         if !p.enabled || p.amount <= 0.0 {
@@ -106,7 +118,12 @@ pub fn apply(input: &[f32], side: usize, spacing: f64, blur: &BlurSharpenParams,
         if sigma <= 0.0 {
             continue;
         }
-        let g = gaussian_pass(&gaussian_pass(&current, side, true, sigma), side, false, sigma);
+        let g = gaussian_pass(
+            &gaussian_pass(&current, side, true, sigma),
+            side,
+            false,
+            sigma,
+        );
         current = combine(&current, &g, is_sharpen, p);
     }
     current
@@ -130,7 +147,13 @@ pub fn apply_blur_sharpen(
     sharpen_threshold: f64,
     sharpen_fade: f64,
 ) -> Vec<f32> {
-    let blur = BlurSharpenParams { enabled: blur_enabled, amount: blur_amount, radius: blur_radius, threshold: blur_threshold, fade: blur_fade };
+    let blur = BlurSharpenParams {
+        enabled: blur_enabled,
+        amount: blur_amount,
+        radius: blur_radius,
+        threshold: blur_threshold,
+        fade: blur_fade,
+    };
     let sharpen = BlurSharpenParams {
         enabled: sharpen_enabled,
         amount: sharpen_amount,

@@ -40,6 +40,12 @@ export interface ProxyGrid {
   centerY: number
   /** z0 world pixels per meter at this location */
   worldPxPerMeter: number
+  /**
+   * DL chunks only (ADR 0009): the chunk's core index 0 is sample (i, j) of the whole output grid with n samples per
+   * side. Stages that depend on the position in the whole range (Noise, area depth correction) use it, so that a
+   * chunk gives exactly the values of the undivided grid. Absent for the preview and the undivided grid
+   */
+  origin?: { i: number, j: number, n: number }
 }
 
 export const WORLD_TILE_SIZE = 512
@@ -121,3 +127,32 @@ export const requiredZoom = (grid: ProxyGrid, maxZoom: number, minZoom = 0) => {
  * When downscaling (scale > 1) the kernel is widened by the scale to avoid aliasing.
  */
 export const kernelRadius = (scale: number) => 2 * Math.max(scale, 1)
+
+/**
+ * Index of local sample i (axis x or y) in the whole output grid's core, and the whole grid's n.
+ * Integer arithmetic, so chunks and the undivided grid agree exactly
+ */
+export const globalIndex = (grid: ProxyGrid, i: number, axis: 'x' | 'y') => {
+  const shift = grid.origin ? (axis === 'x' ? grid.origin.i : grid.origin.j) : 0
+  return i - grid.padding + shift
+}
+
+export const globalN = (grid: ProxyGrid) => grid.origin?.n ?? grid.n
+
+/**
+ * Grid of one DL chunk (ADR 0009): `core` samples per side starting at core index (i0, j0) of `whole`, with the
+ * whole grid's spacing, rotation, scale and padding. The center moves along the rotated axes, so the chunk samples
+ * the same world positions as the undivided grid
+ */
+export const chunkGrid = (whole: ProxyGrid, i0: number, j0: number, core: number): ProxyGrid => {
+  const toWorld = gridToWorld(whole, 0)
+  const c = toWorld.map(whole.padding + i0 + (core - 1) / 2, whole.padding + j0 + (core - 1) / 2)
+  return {
+    ...whole,
+    n: core,
+    side: core + 2 * whole.padding,
+    centerX: c.x,
+    centerY: c.y,
+    origin: { i: i0, j: j0, n: whole.n },
+  }
+}
