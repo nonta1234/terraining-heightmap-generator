@@ -19,7 +19,7 @@ class DlChunkWorker {
     this.ready ??= init()
     await this.ready
     const t0 = performance.now()
-    const { grid: g, chunk: c, n, blend } = task
+    const { grid: g, chunk: c, n, blend, outer } = task
     if (task.gbs.steps > 0) onStep?.('oversampling')
     const mosaic = subdivideMosaicWasm(task.dem, task.gbs.steps, task.gbs)
     onStep?.('resample')
@@ -34,9 +34,9 @@ class DlChunkWorker {
       settings: task.settings,
       table: task.table,
     }, onStep)
-    // Stored part: within the padding since blend ≤ padding
-    const rx = storedRange(c.x, blend, n)
-    const ry = storedRange(c.y, blend, n)
+    // Stored part: within the padding since blend and outer ≤ padding
+    const rx = storedRange(c.x, blend, n, outer)
+    const ry = storedRange(c.y, blend, n, outer)
     const ox = g.padding + rx.ext0 - c.x.start
     const oy = g.padding + ry.ext0 - c.y.start
     const sw = rx.ext1 - rx.ext0

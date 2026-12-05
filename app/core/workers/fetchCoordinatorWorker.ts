@@ -23,6 +23,7 @@ import { encodeRow, encodeTransform, type EncodeSettings } from '~/core/dl/encod
 import { clearDlDir, openDlDir, readChunk } from '~/core/dl/opfs'
 import type { ChunkEffects } from '~/core/dl/stages'
 import { chunkTaskBuffers, type ChunkTask } from '~/core/dl/chunkTask'
+import { composeWorldMap, playableGrid, ringWorldPixels } from '~/core/dl/cs2'
 import { chunkBytes, memoryBudget, parallelChunks } from '~/core/dl/budget'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
@@ -156,10 +157,14 @@ export interface DownloadJob {
   water: DownloadWater | null
   format: 'raw' | 'png'
   encode: EncodeSettings
+  /** CS2: `grid` is the world map; the playable map (central quarter, 4 × finer) is made too and put into it */
+  cs2: boolean
 }
 
 export interface DownloadProgress {
   phase: 'chunks' | 'encoding' | 'done'
+  /** Output being made ('heightmap', 'playable map', 'world map') */
+  output: string
   cols: number
   /** State per chunk, row by row */
   chunks: ('waiting' | 'fetching' | 'processing' | 'done')[]
@@ -167,13 +172,11 @@ export interface DownloadProgress {
   step: string
 }
 
-export interface DownloadResult {
-  bytes: Uint8Array
-  /** DEM source used */
-  sourceId: AvailableSourceId
+/** One output grid of a DL (pass 1) */
+export interface DownloadOutputStats {
+  output: string
   n: number
-  min: number
-  max: number
+  spacing: number
   chunks: number
   core: number
   padding: number
@@ -185,9 +188,23 @@ export interface DownloadResult {
   memory: { perChunk: number, budget: number }
   /** Half width of the seam crossfade (samples; 0 without erosion or with one chunk) */
   blend: number
+  ms: { fetch: number, stages: number }
+}
+
+export interface DownloadResult {
+  /** Files to save (CS2: heightmap and worldmap) */
+  files: { name: string, bytes: Uint8Array }[]
+  /** DEM source used */
+  sourceId: AvailableSourceId
+  /** Elevation range of all outputs (they share the 16-bit scale) */
+  min: number
+  max: number
+  outputs: DownloadOutputStats[]
+  /** CS2: width of the crossfade outside the playable area (world pixels) */
+  cs2Ring?: number
   /** Stages that ran (check of the settings the DL used) */
   stages: string[]
-  ms: { total: number, fetch: number, stages: number, encode: number }
+  ms: { total: number, encode: number }
 }
 
 /** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
@@ -649,15 +666,116 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * DL (ADR 0009 / 0013). Pass 1: chunks in parallel; this worker fetches each chunk (one scheduler keeps the API
-   * limits) and a chunk worker resamples, runs stages 2–6 and writes the result to OPFS. Pass 2 blends the seams and
-   * converts to 16 bit. Cancelled by cancel() or a new buildProxy
+   * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended); CS2 makes the
+   * playable map and the world map and puts the first into the second. All outputs share one 16-bit scale.
+   * Cancelled by cancel() or a new buildProxy
    */
   public async download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
     const check = this.canceller()
     const t0 = performance.now()
     await this.initWasm()
-    const whole = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution })
+    await clearDlDir()
+    const aborted = new Promise<never>((_, reject) => {
+      this.abortDl = reject
+    })
+    aborted.catch(() => undefined)
+    const world = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution })
+    try {
+      const images: { name: string, image: Float32Array, n: number, outer: number }[] = []
+      const outputs: DownloadOutputStats[] = []
+      let cs2Ring: number | undefined
+      if (job.cs2) {
+        const playable = playableGrid(world, job.grid.paddingMeters)
+        cs2Ring = ringWorldPixels(world, playable)
+        const p = await this.renderOutput('playable map', playable, 4 * cs2Ring, job, check, aborted, onProgress)
+        const w = await this.renderOutput('world map', world, 0, job, check, aborted, onProgress)
+        composeWorldMap(w.image, world.n, p.image, cs2Ring)
+        images.push({ name: 'heightmap', image: p.image, n: playable.n, outer: 4 * cs2Ring }, { name: 'worldmap', image: w.image, n: world.n, outer: 0 })
+        outputs.push(p.stats, w.stats)
+      } else {
+        const o = await this.renderOutput('heightmap', world, 0, job, check, aborted, onProgress)
+        images.push({ name: 'heightmap', image: o.image, n: world.n, outer: 0 })
+        outputs.push(o.stats)
+      }
+
+      // 16 bit (big-endian) with one scale for all outputs (Ver2: min / max over the heightmap and the world map)
+      onProgress?.({ phase: 'encoding', output: images.map(i => i.name).join(' + '), cols: 1, chunks: [], step: '' })
+      const te = performance.now()
+      let min = Infinity
+      let max = -Infinity
+      const row = (im: (typeof images)[number], y: number) => {
+        const side = im.n + 2 * im.outer
+        const o = (y + im.outer) * side + im.outer
+        return im.image.subarray(o, o + im.n)
+      }
+      for (const im of images) {
+        for (let y = 0; y < im.n; y++) {
+          const r = row(im, y)
+          for (let i = 0; i < r.length; i++) {
+            const v = r[i]!
+            if (v < min) min = v
+            if (v > max) max = v
+          }
+        }
+      }
+      const t = encodeTransform(job.encode, min, max)
+      const files: DownloadResult['files'] = []
+      for (const im of images) {
+        const be = new Uint8Array(im.n * im.n * 2)
+        for (let y = 0; y < im.n; y++) encodeRow(row(im, y), be, y * im.n, t)
+        check()
+        // encode_png returns { data: Uint8Array } (as Ver2 uses it)
+        const bytes: Uint8Array = job.format === 'png' ? new Uint8Array((encode_png({ data: be }, im.n, im.n, 'Grayscale', 'Sixteen', 'Best') as { data: Uint8Array }).data) : be
+        files.push({ name: `${im.name}-v3-${im.n}.${job.format}`, bytes })
+      }
+      const now = performance.now()
+      onProgress?.({ phase: 'done', output: '', cols: 1, chunks: [], step: '' })
+      const w = job.water
+      const z = outputs[0]!.zoom
+      const result: DownloadResult = {
+        files,
+        sourceId: job.sourceId,
+        min,
+        max,
+        outputs,
+        cs2Ring,
+        stages: [
+          ...(z.target > z.fetched ? [`oversampling x${2 ** (z.target - z.fetched)}`] : []),
+          ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
+          ...(job.effects.sharpen.enabled && job.effects.sharpen.amount > 0 ? ['sharpen'] : []),
+          ...(job.effects.noise.enabled && job.effects.noise.amplitude > 0 ? ['noise'] : []),
+          ...(job.erosion?.hydraulic ? ['hydraulic'] : []),
+          ...(job.erosion?.thermal ? ['thermal'] : []),
+          ...(w ? ['water'] : []),
+          ...(w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? ['depth correction'] : []),
+        ],
+        ms: { total: now - t0, encode: now - te },
+      }
+      return Comlink.transfer(result, files.map(f => f.bytes.buffer as ArrayBuffer))
+    } finally {
+      // A failed chunk ends the DL: release the waits of the other workers before terminating them
+      this.abortDl?.(new CancelledError())
+      this.abortDl = undefined
+      this.stopChunkWorkers()
+      await clearDlDir()
+    }
+  }
+
+  /**
+   * One output grid of a DL. Pass 1: chunks in parallel; this worker fetches each chunk (one scheduler keeps the API
+   * limits) and a chunk worker resamples, runs stages 2–6 and writes its stored part to OPFS. Pass 2: weighted sum of
+   * the chunks (crossfade at the seams; weight 1 on owned samples without it). Returns the image with `outer`
+   * samples kept beyond the edge on each side (side n + 2 × outer)
+   */
+  private async renderOutput(
+    output: string,
+    whole: ProxyGrid,
+    outer: number,
+    job: DownloadJob,
+    check: () => void,
+    aborted: Promise<never>,
+    onProgress?: (p: DownloadProgress) => void,
+  ): Promise<{ image: Float32Array, stats: DownloadOutputStats }> {
     const plan = planChunks(whole.n, job.maxChunk)
     const chunkSide = plan.core + 2 * whole.padding
     const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel)
@@ -665,6 +783,7 @@ class FetchCoordinatorWorker {
     const steps = new Map<number, string>()
     const report = (phase: DownloadProgress['phase']) => onProgress?.({
       phase,
+      output,
       cols: plan.cols,
       chunks: [...states],
       step: [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
@@ -682,19 +801,15 @@ class FetchCoordinatorWorker {
     let fetchMs = 0
     let stagesMs = 0
 
-    await clearDlDir()
-    await openDlDir()
-    const name = (c: Chunk) => `chunk_${c.row}_${c.col}.f32`
+    const dir = await openDlDir()
+    const prefix = output.replace(/\W+/g, '_')
+    const name = (c: Chunk) => `${prefix}_${c.row}_${c.col}.f32`
     this.stopChunkWorkers()
     for (let i = 0; i < parallel; i++) {
       const worker = new DlChunkWorker()
       this.chunkWorkers.push({ remote: Comlink.wrap<DlChunkWorkerType>(worker), worker })
     }
     const workers = [...this.chunkWorkers]
-    const aborted = new Promise<never>((_, reject) => {
-      this.abortDl = reject
-    })
-    aborted.catch(() => undefined)
     let next = 0
     let failed = false
 
@@ -717,6 +832,7 @@ class FetchCoordinatorWorker {
         grid: g,
         n,
         blend,
+        outer,
         fileName: name(c),
         dem: dem.mosaic!,
         gbs: { ...job.oversampling, steps: targetZoom - dem.stats.zoom },
@@ -766,67 +882,48 @@ class FetchCoordinatorWorker {
       report('chunks')
     }
 
-    try {
-      // Each worker takes the next chunk when it is free; fetching of a chunk overlaps the stages of the others
-      await Promise.all(workers.map(async (slot) => {
-        while (!failed && next < plan.chunks.length) {
-          const c = plan.chunks[next++]!
-          try {
-            await processChunk(slot, c)
-          } catch (error) {
-            failed = true
-            throw error
-          }
+    // Each worker takes the next chunk when it is free; fetching of a chunk overlaps the stages of the others
+    await Promise.all(workers.map(async (slot) => {
+      while (!failed && next < plan.chunks.length) {
+        const c = plan.chunks[next++]!
+        try {
+          await processChunk(slot, c)
+        } catch (error) {
+          failed = true
+          throw error
         }
-      }))
-      this.stopChunkWorkers()
-      const dir = await openDlDir()
+      }
+    }))
+    this.stopChunkWorkers()
 
-      // Pass 2: weighted sum of the chunks (crossfade at the seams; weight 1 on owned samples without it), then
-      // 16 bit (big-endian) over the whole image
-      report('encoding')
-      const te = performance.now()
-      const image = new Float32Array(n * n)
-      for (const c of plan.chunks) {
-        const stored = await readChunk(dir, name(c))
-        const rx = storedRange(c.x, blend, n)
-        const ry = storedRange(c.y, blend, n)
-        const sw = rx.ext1 - rx.ext0
-        const wx = new Float64Array(sw)
-        for (let x = 0; x < sw; x++) wx[x] = axisWeight(c.x, blend, n, rx.ext0 + x)
-        for (let y = ry.ext0; y < ry.ext1; y++) {
-          const wy = axisWeight(c.y, blend, n, y)
-          if (wy === 0) continue
-          const src = (y - ry.ext0) * sw
-          const dst = y * n + rx.ext0
-          for (let x = 0; x < sw; x++) {
-            const w = wy * wx[x]!
-            if (w !== 0) image[dst + x] += w * stored[src + x]!
-          }
+    report('encoding')
+    const side = n + 2 * outer
+    const image = new Float32Array(side * side)
+    for (const c of plan.chunks) {
+      const stored = await readChunk(dir, name(c))
+      const rx = storedRange(c.x, blend, n, outer)
+      const ry = storedRange(c.y, blend, n, outer)
+      const sw = rx.ext1 - rx.ext0
+      const wx = new Float64Array(sw)
+      for (let x = 0; x < sw; x++) wx[x] = axisWeight(c.x, blend, n, rx.ext0 + x)
+      for (let y = ry.ext0; y < ry.ext1; y++) {
+        const wy = axisWeight(c.y, blend, n, y)
+        if (wy === 0) continue
+        const src = (y - ry.ext0) * sw
+        const dst = (y + outer) * side + rx.ext0 + outer
+        for (let x = 0; x < sw; x++) {
+          const wt = wy * wx[x]!
+          if (wt !== 0) image[dst + x] += wt * stored[src + x]!
         }
       }
-      check()
-      let min = Infinity
-      let max = -Infinity
-      for (let i = 0; i < image.length; i++) {
-        const v = image[i]!
-        if (v < min) min = v
-        if (v > max) max = v
-      }
-      const t = encodeTransform(job.encode, min, max)
-      const be = new Uint8Array(n * n * 2)
-      for (let y = 0; y < n; y++) encodeRow(image.subarray(y * n, (y + 1) * n), be, y * n, t)
-      check()
-      // encode_png returns { data: Uint8Array } (as Ver2 uses it)
-      const bytes: Uint8Array = job.format === 'png' ? new Uint8Array((encode_png({ data: be }, n, n, 'Grayscale', 'Sixteen', 'Best') as { data: Uint8Array }).data) : be
-      const now = performance.now()
-      report('done')
-      const result: DownloadResult = {
-        bytes,
-        sourceId: job.sourceId,
+    }
+    check()
+    return {
+      image,
+      stats: {
+        output,
         n,
-        min,
-        max,
+        spacing: whole.spacing,
         chunks: plan.chunks.length,
         core: plan.core,
         padding: whole.padding,
@@ -834,34 +931,11 @@ class FetchCoordinatorWorker {
         parallel,
         memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget() },
         blend,
-        stages: [
-          ...(targetZoom > fetchedZoom ? [`oversampling x${2 ** (targetZoom - fetchedZoom)}`] : []),
-          ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
-          ...(job.effects.sharpen.enabled && job.effects.sharpen.amount > 0 ? ['sharpen'] : []),
-          ...(job.effects.noise.enabled && job.effects.noise.amplitude > 0 ? ['noise'] : []),
-          ...(job.erosion?.hydraulic ? ['hydraulic'] : []),
-          ...(job.erosion?.thermal ? ['thermal'] : []),
-          ...(w ? ['water'] : []),
-          ...(coarse ? ['depth correction'] : []),
-        ],
-        ms: { total: now - t0, fetch: fetchMs, stages: stagesMs, encode: now - te },
-      }
-      return Comlink.transfer(result, [bytes.buffer as ArrayBuffer])
-    } finally {
-      // A failed chunk ends the DL: release the waits of the other workers before terminating them
-      this.abortDl?.(new CancelledError())
-      this.abortDl = undefined
-      this.stopChunkWorkers()
-      await clearDlDir()
+        ms: { fetch: fetchMs, stages: stagesMs },
+      },
     }
   }
 
-  /**
-   * Development: position of a zoom level's pixels relative to the source's max zoom, around (lng, lat). The max-zoom
-   * tile at the point is box-averaged down to `zoom` (2 × 2 per level, so its pixels stand for their centers) and
-   * compared with the same area of the tile at `zoom`. Result in pixels of `zoom`: + = the level's value belongs
-   * further right / down than its pixel center. Least squares on P(x) ≈ D(x) + d · ∇D over the area interior
-   */
   /**
    * Development: registration of source B against source A at `zoom` around (lng, lat). Fits B − A ≈ c + d · ∇A on the
    * tile (c: elevation offset, d: B's pixel x holds A's value at x + d, in pixels of `zoom`). `residual` removes the two
@@ -927,6 +1001,12 @@ class FetchCoordinatorWorker {
     }
   }
 
+  /**
+   * Development: position of a zoom level's pixels relative to the source's max zoom, around (lng, lat). The max-zoom
+   * tile at the point is box-averaged down to `zoom` (2 × 2 per level, so its pixels stand for their centers) and
+   * compared with the same area of the tile at `zoom`. Result in pixels of `zoom`: + = the level's value belongs
+   * further right / down than its pixel center. Least squares on P(x) ≈ D(x) + d · ∇D over the area interior
+   */
   public async zoomAlignment(sourceId: AvailableSourceId, keys: SourceKeys, lng: number, lat: number, zoom: number, refZoom?: number) {
     this.ensureDecoders()
     const source = getSource(sourceId)
