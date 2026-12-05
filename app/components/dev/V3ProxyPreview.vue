@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // Temporary developer panel for the Ver3 fetch phase (ADR 0017 / 0018 / 0012).
 // Uses the Ver2 map settings for the range and rotation. Open the app with ?v3=true.
-import { buildBathymetry, buildProxy, buildWater, cancelProxy, download, type BathymetryResult, type DownloadProgress, type DownloadResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
+import { buildBathymetry, buildProxy, buildWater, cancelProxy, download, sourceAlignment, zoomAlignment, type BathymetryResult, type DownloadProgress, type DownloadResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_DEFAULTS, EROSION_LIMITS, type ErosionParams } from '~/core/effects/erosion'
+import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/proxy/gbs'
 import { cancelErosion, erode } from '~/core/erosionClient'
 import { EFFECT_DEFAULTS, EFFECT_FADE_LIMIT, EFFECT_MAX_RADIUS_M, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/preview/effects'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
@@ -42,7 +43,7 @@ const run = async () => {
   const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
   try {
     const proxyPromise = buildProxy(
-      { grid, sourceId: sourceId.value, keys },
+      { grid, sourceId: sourceId.value, keys, oversampling: clone(oversampling) },
       (p) => { progress.value = p },
       (r) => { show(r) },
     )
@@ -93,6 +94,14 @@ const gridInput = () => {
 // DL M1 (ADR 0009 / 0013): the Preview range at the output resolution with the panel's stage settings
 const dlFormat = ref<'png' | 'raw'>('png')
 const dlMaxChunk = ref(2048)
+/** GBS Oversampling (ADR 0011): preview and DL (Settings tab, user decision 2026-12-05). Steps 0–3 = Off / x2 / x4 / x8 */
+const oversampling = reactive<GbsParams>({ ...GBS_DEFAULTS })
+watch(oversampling, () => {
+  for (const k of ['margin', 'enhance', 'damping'] as const) {
+    const r = Math.min(Math.max(Math.round(oversampling[k] || 0), 0), GBS_LIMITS[k])
+    if (r !== oversampling[k]) oversampling[k] = r
+  }
+}, { deep: true })
 /** Chunks in flight; 0 = auto (memory budget and cores) */
 const dlParallel = ref(0)
 const dlRunning = ref(false)
@@ -125,6 +134,7 @@ const runDownload = async () => {
       lineClasses: [...lineClasses.value],
       maxChunk: dlMaxChunk.value,
       parallel: dlParallel.value,
+      oversampling: clone(oversampling),
       effects: clone(effects),
       erosion: erosionActive.value ? clone(erosion) : null,
       water: stageEnabled.value
@@ -167,8 +177,53 @@ const viewMode = ref<'2d' | '3d'>('3d')
 const exaggeration = ref(1)
 const colorPreset = ref<'grayscale' | 'hypsometric'>('grayscale')
 
+// Development: shift of a GBS preview against the Off preview of the same grid (least squares on the core, in px)
+let offReference: { key: string, data: Float32Array } | undefined
+const gbsShiftText = ref('')
+const compareWithOff = (r: ProxyResult) => {
+  if (r.interim) return
+  const g = r.grid
+  const key = JSON.stringify([g.n, g.padding, g.spacing, g.centerX, g.centerY, g.angle, sourceId.value])
+  if (r.stats.targetZoom === r.stats.zoom) {
+    offReference = { key, data: r.data.slice() }
+    gbsShiftText.value = 'Off preview kept as the reference for GBS previews of this range'
+    return
+  }
+  if (!offReference || offReference.key !== key) {
+    gbsShiftText.value = 'No Off preview of this range to compare with: run Preview with Oversampling Off first'
+    return
+  }
+  const a = offReference.data
+  const b = r.data
+  const side = g.side
+  let sxx = 0
+  let sxy = 0
+  let syy = 0
+  let sxr = 0
+  let syr = 0
+  for (let y = g.padding; y < g.padding + g.n; y++) {
+    for (let x = g.padding; x < g.padding + g.n; x++) {
+      const i = y * side + x
+      const gx = (a[i + 1]! - a[i - 1]!) / 2
+      const gy = (a[i + side]! - a[i - side]!) / 2
+      const res = b[i]! - a[i]!
+      sxx += gx * gx
+      sxy += gx * gy
+      syy += gy * gy
+      sxr += gx * res
+      syr += gy * res
+    }
+  }
+  const det = sxx * syy - sxy * sxy
+  // b(x) ≈ a(x) + d · ∇a  ⇔  b(x) = a(x + d): the GBS preview shows the terrain of x + d at x, i.e. moved by −d
+  const dx = -(syy * sxr - sxy * syr) / det
+  const dy = -(sxx * syr - sxy * sxr) / det
+  gbsShiftText.value = `GBS z${r.stats.zoom} → z${r.stats.targetZoom} vs Off: terrain moved (${dx.toFixed(3)}, ${dy.toFixed(3)}) px (+ = right / down)`
+}
+
 const show = async (r: ProxyResult) => {
   result.value = r
+  compareWithOff(r)
   await nextTick()
   if (!viewRef.value) return
   try {
@@ -200,6 +255,52 @@ const effectError = ref('')
 
 // Development: preview shaders against the CPU references (which the Wasm port matches bit for bit)
 const parityText = ref('')
+// Development: are the source's zoom levels aligned (GBS fetches lower zooms)? Parent vs the box average of children
+const alignText = ref('')
+const alignSource = ref<AvailableSourceId>('maptiler')
+const compareA = ref<AvailableSourceId>('mapbox')
+const compareB = ref<AvailableSourceId>('maptiler-ocean')
+const compareZoom = ref(7)
+/** Compare the shorelines (terrain 0 at sea, bathymetry 0 on land) instead of the elevations */
+const compareCoast = ref(true)
+watch(compareZoom, (v) => {
+  const r = Math.min(Math.max(Math.round(v || 0), 0), 14)
+  if (r !== v) compareZoom.value = r
+})
+const runSourceAlignment = async () => {
+  const s = mapbox.value.settings
+  alignText.value = 'Checking…'
+  try {
+    const coast = compareCoast.value
+    const r = await sourceAlignment(compareA.value, compareB.value, { maptiler: s.accessTokenMT, mapbox: s.accessToken }, s.lng, s.lat, compareZoom.value, coast)
+    alignText.value = `${compareB.value} vs ${compareA.value} at z${compareZoom.value}${coast ? ' (shorelines)' : ''}: shift (${r.dx.toFixed(3)}, ${r.dy.toFixed(3)}) px, `
+      + `after level corrections (${r.residual.dx.toFixed(3)}, ${r.residual.dy.toFixed(3)}) px, `
+      + (coast ? `land share offset ${r.offset.toFixed(3)}, shoreline samples ${r.shore}, rms ${r.rmsBefore.toFixed(3)} → ${r.rmsAfter.toFixed(3)}` : `elevation offset ${r.offset.toFixed(2)} m, rms ${r.rmsBefore.toFixed(2)} → ${r.rmsAfter.toFixed(2)} m`)
+  } catch (error) {
+    alignText.value = `Source alignment failed: ${(error as Error).message}`
+  }
+}
+const runAlignment = async () => {
+  const s = mapbox.value.settings
+  alignText.value = 'Checking…'
+  try {
+    // Chain of adjacent levels from z14 down: s(z) = d(z vs z + 1) + s(z + 1) / 2, in pixels of z, s(14) = 0
+    const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
+    const lines: string[] = []
+    let sx = 0
+    let sy = 0
+    const max = alignSource.value === 'maptiler-ocean' ? 7 : 14
+    for (let z = max - 1; z >= Math.max(max - 8, 0); z--) {
+      const r = await zoomAlignment(alignSource.value, keys, s.lng, s.lat, z, z + 1)
+      sx = r.dx + sx / 2
+      sy = r.dy + sy / 2
+      lines.push(`z${z} ${sx.toFixed(3)}, ${sy.toFixed(3)} (step ${r.dx.toFixed(3)}, rms ${r.rmsBefore.toFixed(2)} → ${r.rmsAfter.toFixed(2)})`)
+    }
+    alignText.value = `${alignSource.value} vs z${max}: ${lines.join('; ')}`
+  } catch (error) {
+    alignText.value = `Alignment check failed: ${(error as Error).message}`
+  }
+}
 const runParityCheck = () => {
   try {
     const r = view?.parityCheck()
@@ -588,13 +689,52 @@ onBeforeUnmount(() => {
         <button :disabled="running" @click="run">Preview</button>
         <button :disabled="!running" @click="cancelProxy">Cancel</button>
         <button v-show="result" @click="runParityCheck">Parity check</button>
+
+      </div>
+      <div class="row">
+        <label>Oversampling
+          <select v-model.number="oversampling.steps">
+            <option :value="0">Off</option>
+            <option :value="1">x2</option>
+            <option :value="2">x4</option>
+            <option :value="3">x8</option>
+          </select>
+        </label>
+        <label>Margin <input v-model.number="oversampling.margin" type="number" min="0" :max="GBS_LIMITS.margin" step="1" class="num" @keydown="blockDecimal"> %</label>
+        <label>Enhance <input v-model.number="oversampling.enhance" type="number" min="0" :max="GBS_LIMITS.enhance" step="1" class="num" @keydown="blockDecimal"> %</label>
+        <label>Damping <input v-model.number="oversampling.damping" type="number" min="0" :max="GBS_LIMITS.damping" step="1" class="num" @keydown="blockDecimal"> %</label>
+        <span class="stats">(pseudo-detail; applies on the next Preview and on Download)</span>
       </div>
       <div v-if="progress" class="row">{{ progress.phase }}: {{ progress.done }} / {{ progress.total }}</div>
       <div v-if="errorMessage" class="row error">{{ errorMessage }}</div>
       <div v-if="parityText" class="row stats">{{ parityText }}</div>
+      <div class="row">
+        <select v-model="alignSource">
+          <option value="maptiler">MapTiler</option>
+          <option value="mapbox">Mapbox</option>
+          <option value="maptiler-ocean">MapTiler Ocean</option>
+        </select>
+        <button @click="runAlignment">Zoom alignment</button>
+        <select v-model="compareA">
+          <option value="maptiler">MapTiler</option>
+          <option value="mapbox">Mapbox</option>
+          <option value="maptiler-ocean">MapTiler Ocean</option>
+        </select>
+        <span class="stats">vs</span>
+        <select v-model="compareB">
+          <option value="maptiler">MapTiler</option>
+          <option value="mapbox">Mapbox</option>
+          <option value="maptiler-ocean">MapTiler Ocean</option>
+        </select>
+        <label>at z <input v-model.number="compareZoom" type="number" min="0" max="14" step="1" class="num" @keydown="blockDecimal"></label>
+        <label><input v-model="compareCoast" type="checkbox"> Shorelines</label>
+        <button @click="runSourceAlignment">Source alignment</button>
+      </div>
+      <div v-if="alignText" class="row stats">{{ alignText }}</div>
+      <div v-if="gbsShiftText" class="row stats">{{ gbsShiftText }}</div>
       <div v-if="result" class="row stats">
         n {{ result.grid.n }} + padding {{ result.grid.padding }} × 2 = {{ result.grid.side }} px,
-        {{ result.grid.spacing.toFixed(2) }} m/px, z{{ result.stats.zoom }},
+        {{ result.grid.spacing.toFixed(2) }} m/px, z{{ result.stats.zoom }}{{ result.stats.targetZoom !== result.stats.zoom ? ` → z${result.stats.targetZoom} (GBS)` : '' }},
         tiles {{ result.stats.tiles }} (cache {{ result.stats.fromCache }}, parent {{ result.stats.fromParent }}, missing {{ result.stats.missingTiles }}),
         requests {{ result.stats.scheduler.requests }}, retries {{ result.stats.scheduler.retries }},
         {{ (result.stats.scheduler.bytes / 1048576).toFixed(1) }} MB,
@@ -728,7 +868,8 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
       <div v-if="dlResult" class="row stats">
-        {{ dlResult.n }} px, {{ dlResult.chunks }} chunk(s) of {{ dlResult.core }} + padding {{ dlResult.padding }} × 2,
+        {{ dlResult.sourceId }}, {{ dlResult.n }} px, {{ dlResult.chunks }} chunk(s) of {{ dlResult.core }} + padding {{ dlResult.padding }} × 2,
+        DEM z{{ dlResult.zoom.fetched }}{{ dlResult.zoom.fetched !== dlResult.zoom.target ? ` → z${dlResult.zoom.target} (GBS)` : '' }},
         seam blend ±{{ dlResult.blend }} px, parallel {{ dlResult.parallel }}
         (≈ {{ (dlResult.memory.perChunk / 1048576).toFixed(0) }} MB per chunk, budget {{ (dlResult.memory.budget / 1048576).toFixed(0) }} MB),
         {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m,

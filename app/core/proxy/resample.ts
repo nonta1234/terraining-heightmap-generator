@@ -32,6 +32,11 @@ export interface Mosaic {
   originX: number
   originY: number
   zoom: number
+  /**
+   * Sub-pixel position of the values (pixels of this zoom, both axes): pixel j stands for world j + 0.5 + shift
+   * (the source's levelShift; doubled by each GBS step). Absent: 0
+   */
+  shift?: number
 }
 
 /**
@@ -57,9 +62,10 @@ export const mosaicAffine = (mosaic: Mosaic, grid: ProxyGrid) => {
   const o = map(0, 0)
   const a = map(1, 0)
   const b = map(0, 1)
+  const shift = mosaic.shift ?? 0
   return {
-    x0: o.x - mosaic.originX - 0.5,
-    y0: o.y - mosaic.originY - 0.5,
+    x0: o.x - mosaic.originX - 0.5 - shift,
+    y0: o.y - mosaic.originY - 0.5 - shift,
     dxi: a.x - o.x,
     dyi: a.y - o.y,
     dxj: b.x - o.x,

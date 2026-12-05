@@ -2,7 +2,8 @@
  * resampleToGrid with the Wasm port (wasm/pipeline_lib/src/resample.rs, bit-identical to resample.ts).
  * Call `await init()` of pipeline_lib before use.
  */
-import { resample_to_grid } from '~~/wasm/pipeline_lib/pkg'
+import { resample_to_grid, subdivide_mosaic } from '~~/wasm/pipeline_lib/pkg'
+import type { GbsParams } from './gbs'
 import { gridToWorld, type ProxyGrid } from './grid'
 import { mosaicAffine, type Mosaic } from './resample'
 
@@ -19,4 +20,18 @@ export const seabedOnGrid = (mosaic: Mosaic, grid: ProxyGrid): Float32Array => {
   const data = resampleToGridWasm(mosaic, grid, 'b-spline')
   for (let i = 0; i < data.length; i++) if (data[i]! > 0) data[i] = 0
   return data
+}
+
+/** GBS Oversampling of a filled mosaic with the Wasm port (subdivideMosaic in gbs.ts) */
+export const subdivideMosaicWasm = (m: Mosaic, steps: number, p: GbsParams): Mosaic => {
+  if (steps <= 0) return m
+  let { width, height, originX, originY } = m
+  for (let i = 0; i < steps; i++) {
+    width = (width - 4) * 2
+    height = (height - 4) * 2
+    originX = (originX + 2) * 2
+    originY = (originY + 2) * 2
+  }
+  const data = subdivide_mosaic(m.data, m.width, m.height, m.originX, m.originY, m.zoom, steps, p.margin, p.enhance, p.damping)
+  return { data, width, height, originX, originY, zoom: m.zoom + steps, shift: (m.shift ?? 0) * 2 ** steps }
 }
