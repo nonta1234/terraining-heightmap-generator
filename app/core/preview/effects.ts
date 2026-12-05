@@ -227,6 +227,28 @@ void main() {
 }
 `
 
+/** out = a + b (stage 4: erosion delta on top of the stage input) */
+const addShader = /* glsl */ `
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uA;
+uniform sampler2D uB;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  gl_FragColor = vec4(texelFetch(uA, p, 0).r + texelFetch(uB, p, 0).r, 0.0, 0.0, 1.0);
+}
+`
+
+/** Copy into an RGBA32F target for reading back (RGBA / FLOAT is the readable format of float targets) */
+const copyShader = /* glsl */ `
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uA;
+void main() {
+  gl_FragColor = vec4(texelFetch(uA, ivec2(gl_FragCoord.xy), 0).r, 0.0, 0.0, 1.0);
+}
+`
+
 export class EffectPipeline {
   private scene = new Scene()
   private camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -234,6 +256,8 @@ export class EffectPipeline {
   private gaussian: ShaderMaterial
   private combine: ShaderMaterial
   private noise: ShaderMaterial
+  private add: ShaderMaterial
+  private copy: ShaderMaterial
   private targets: WebGLRenderTarget[] = []
   private side = 0
 
@@ -275,6 +299,8 @@ export class EffectPipeline {
       depthTest: false,
       depthWrite: false,
     })
+    this.add = new ShaderMaterial({ vertexShader, fragmentShader: addShader, uniforms: { uA: { value: null }, uB: { value: null } }, depthTest: false, depthWrite: false })
+    this.copy = new ShaderMaterial({ vertexShader, fragmentShader: copyShader, uniforms: { uA: { value: null } }, depthTest: false, depthWrite: false })
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.gaussian)
     this.quad.frustumCulled = false
     this.scene.add(this.quad)
@@ -289,12 +315,12 @@ export class EffectPipeline {
    * Run the stage. Returns the texture for the later stages: the source itself when nothing is enabled.
    * spacing: sample spacing (m) of the grid
    */
-  public run(source: Texture, grid: { side: number, padding: number, n: number, spacing: number }, params: EffectParams, mask: Texture | null): Texture {
+  public run(source: Texture, grid: { side: number, padding: number, n: number, spacing: number }, params: EffectParams, mask: Texture | null, erosionDelta: Texture | null = null): Texture {
     const { side, spacing } = grid
     const blur = params.blur.enabled && params.blur.amount > 0 ? sigmaPx(params.blur.radius, spacing) : 0
     const sharpen = params.sharpen.enabled && params.sharpen.amount > 0 ? sigmaPx(params.sharpen.radius, spacing) : 0
     const noise = params.noise.enabled && params.noise.amplitude > 0
-    if (blur <= 0 && sharpen <= 0 && !noise) return source
+    if (blur <= 0 && sharpen <= 0 && !noise && !erosionDelta) return source
     if (!this.supported) throw new Error('This device cannot render float textures, so Blur / Sharpen cannot be previewed.')
     this.ensureTargets(side)
     const [t0, t1, t2, t3] = this.targets as [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget]
@@ -316,6 +342,16 @@ export class EffectPipeline {
     if (noise) {
       const out = current === t2.texture ? t3 : t2
       this.applyNoise(current, mask, grid, params.noise, out)
+      current = out.texture
+    }
+    if (erosionDelta) {
+      const out = current === t2.texture ? t3 : t2
+      const u = this.add.uniforms
+      u.uA!.value = current
+      u.uB!.value = erosionDelta
+      this.quad.material = this.add
+      this.renderer.setRenderTarget(out)
+      this.renderer.render(this.scene, this.camera)
       current = out.texture
     }
     this.renderer.setRenderTarget(previous)
@@ -369,6 +405,33 @@ export class EffectPipeline {
     this.renderer.render(this.scene, this.camera)
   }
 
+  /** Read a single-channel float texture (side²) back to the CPU */
+  public readback(texture: Texture, side: number): Float32Array {
+    if (!this.supported) throw new Error('This device cannot read float textures back, so Erosion cannot run.')
+    const target = new WebGLRenderTarget(side, side, {
+      type: FloatType,
+      minFilter: NearestFilter,
+      magFilter: NearestFilter,
+      depthBuffer: false,
+      generateMipmaps: false,
+    })
+    const previous = this.renderer.getRenderTarget()
+    try {
+      this.copy.uniforms.uA!.value = texture
+      this.quad.material = this.copy
+      this.renderer.setRenderTarget(target)
+      this.renderer.render(this.scene, this.camera)
+      const rgba = new Float32Array(side * side * 4)
+      this.renderer.readRenderTargetPixels(target, 0, 0, side, side, rgba)
+      const out = new Float32Array(side * side)
+      for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4]!
+      return out
+    } finally {
+      this.renderer.setRenderTarget(previous)
+      target.dispose()
+    }
+  }
+
   private ensureTargets(side: number) {
     if (this.side === side && this.targets.length === 4) return
     for (const t of this.targets) t.dispose()
@@ -389,6 +452,8 @@ export class EffectPipeline {
     this.gaussian.dispose()
     this.combine.dispose()
     this.noise.dispose()
+    this.add.dispose()
+    this.copy.dispose()
     this.quad.geometry.dispose()
   }
 }

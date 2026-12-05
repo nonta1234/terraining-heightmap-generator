@@ -5,6 +5,8 @@ import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryRe
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { NOISE_LIMITS } from '~/core/effects/noise'
+import { EROSION_DEFAULTS, EROSION_LIMITS, type ErosionParams } from '~/core/effects/erosion'
+import { cancelErosion, erode } from '~/core/erosionClient'
 import { EFFECT_DEFAULTS, EFFECT_FADE_LIMIT, EFFECT_MAX_RADIUS_M, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/preview/effects'
 import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
 import { WATERWAY_CLASSES, type WaterwayClass } from '~/core/water/rasterize'
@@ -111,6 +113,7 @@ const show = async (r: ProxyResult) => {
       pushEffects()
     }
     view.setProxy(r.grid, r.data)
+    inputVersion.value++
     applyWater()
     applyBathymetry()
     applyCorrection()
@@ -153,6 +156,84 @@ watch(effects, () => {
   pushEffects()
 }, { deep: true })
 
+// Stage 4: Erosion (ADR 0021, ADR 0015 §3). Toggle starts the computation; Update recomputes when stale
+const erosion = reactive<ErosionParams>({ ...EROSION_DEFAULTS })
+/** Bumped when the proxy or the water mask changes (part of the erosion input) */
+const inputVersion = ref(0)
+const erosionKey = computed(() => {
+  const { enabled: _, ...p } = erosion
+  return JSON.stringify([inputVersion.value, effects.blur, effects.sharpen, effects.noise, p])
+})
+let erosionCache: { key: string, side: number, delta: Float32Array } | undefined
+const erosionCacheKey = ref('')
+const erosionRunning = ref(false)
+const erosionProgress = ref('')
+const erosionError = ref('')
+let erosionRun = 0
+const erosionStale = computed(() => erosion.enabled && !erosionRunning.value && erosionCacheKey.value !== erosionKey.value)
+
+const runErosion = async () => {
+  const r = result.value
+  if (!view || !r) return
+  const run = ++erosionRun
+  const key = erosionKey.value
+  erosionRunning.value = true
+  erosionError.value = ''
+  erosionProgress.value = '0%'
+  try {
+    const input = view.readErosionInput()
+    if (!input) return
+    const mask = water.value && water.value.grid.side === r.grid.side ? water.value.mask : null
+    const out = await erode(input, { side: r.grid.side, spacing: r.grid.spacing }, JSON.parse(JSON.stringify(erosion)) as ErosionParams, mask, (done, total) => {
+      if (run === erosionRun) erosionProgress.value = `${Math.floor(done / total * 100)}%`
+    })
+    if (run !== erosionRun) return
+    erosionCache = { key, side: r.grid.side, delta: out.delta }
+    erosionCacheKey.value = key
+    erosionProgress.value = `${(out.ms / 1000).toFixed(1)} s`
+    if (erosion.enabled) view.setErosionDelta(r.grid.side, out.delta)
+  } catch (error) {
+    const e = error as Error
+    if (run === erosionRun && e.name !== 'CancelledError') erosionError.value = e.message
+  } finally {
+    if (run === erosionRun) erosionRunning.value = false
+  }
+}
+const stopErosion = () => {
+  erosionRun++
+  erosionRunning.value = false
+  erosionProgress.value = ''
+  void cancelErosion()
+}
+watch(() => erosion.enabled, (on) => {
+  if (!on) {
+    stopErosion()
+    view?.setErosionDelta(1, null)
+    return
+  }
+  // Same input and settings as the cached result: use it without computing
+  if (erosionCache && erosionCache.key === erosionKey.value) view?.setErosionDelta(erosionCache.side, erosionCache.delta)
+  else void runErosion()
+})
+/** Update: recompute with the latest input; pressing it while computing cancels */
+const onErosionUpdate = () => {
+  if (erosionRunning.value) stopErosion()
+  else void runErosion()
+}
+watch(erosion, () => {
+  const fixed = {
+    rain: Math.min(Math.max(Math.round(erosion.rain || 1), 1), EROSION_LIMITS.rain),
+    maxTravel: Math.min(Math.max(Math.round(erosion.maxTravel || 1), 1), EROSION_LIMITS.maxTravel),
+    brushRadius: Math.min(Math.max(Math.round(erosion.brushRadius || 0), 0), EROSION_LIMITS.brushRadius),
+    strength: Math.min(Math.max(Math.round(erosion.strength || 1), 1), EROSION_LIMITS.strength),
+    carry: Math.min(Math.max(Math.round(erosion.carry || 1), 1), EROSION_LIMITS.carry),
+    seed: Math.min(Math.max(Math.round(erosion.seed || 0), 0), EROSION_LIMITS.seed),
+  }
+  for (const [k, v] of Object.entries(fixed) as [keyof typeof fixed, number][]) {
+    if (erosion[k] !== v) erosion[k] = v
+  }
+}, { deep: true })
+
 const showWater = ref(true)
 const thinWater = ref(false)
 watch(thinWater, v => view?.setThinWater(v))
@@ -175,6 +256,7 @@ const applyWater = () => {
   const w = water.value
   if (!view || !w || !result.value || result.value.grid.side !== w.grid.side) return
   view.setWater(w.grid.side, w)
+  inputVersion.value++ // erosion skips water
   view.setThinWater(thinWater.value)
   view.setWaterLines(waterLines.value, lineWidth.value)
   pushStage()
@@ -346,182 +428,215 @@ const resetPoints = () => {
   selectedPoint.value = -1
 }
 onBeforeUnmount(() => {
+  stopErosion()
   cancelAnimationFrame(correctionFrame)
   view?.dispose()
 })
 </script>
 
 <template>
-  <div class="v3-proxy-preview">
-    <div class="row">
-      <label>Source
-        <select v-model="sourceId">
-          <option value="maptiler">MapTiler</option>
-          <option value="mapbox">Mapbox</option>
-        </select>
-      </label>
-      <label>Preview resolution
-        <select v-model.number="previewResolution">
-          <option :value="512">512</option>
-          <option :value="1024">1024</option>
-          <option :value="2048">2048</option>
-        </select>
-      </label>
-      <button :disabled="running" @click="run">Preview</button>
-      <button :disabled="!running" @click="cancelProxy">Cancel</button>
+  <div class="v3-dev">
+    <div v-show="result" class="panel preview-panel">
+      <div class="row">
+        <button :disabled="viewMode === '2d'" @click="viewMode = '2d'">2D</button>
+        <button :disabled="viewMode === '3d'" @click="viewMode = '3d'">3D</button>
+        <button @click="view?.resetCamera()">Reset view</button>
+        <label>Exaggeration
+          <input v-model.number="exaggeration" type="number" min="1" max="20" step="1" style="width: 4em" @keydown="blockDecimal">
+        </label>
+        <label>Colors
+          <select v-model="colorPreset">
+            <option value="grayscale">Grayscale</option>
+            <option value="hypsometric">Hypsometric</option>
+          </select>
+        </label>
+        <label><input v-model="showWater" type="checkbox"> Water surface</label>
+        <label><input v-model="showDistance" type="checkbox"> Distance lines (100 m)</label>
+      </div>
+      <div v-if="pointsNotice" class="row" :class="pointsNotice.warning ? 'warning' : 'stats'">{{ pointsNotice.text }}</div>
+      <div class="view-wrap">
+        <div ref="viewRef" class="view" @contextmenu.prevent @dblclick="onViewDoubleClick"></div>
+        <svg v-if="editPoints" class="points">
+          <g v-for="sp in screenPoints" :key="sp.i">
+            <template v-if="sp.s">
+              <circle
+                :cx="sp.s.x"
+                :cy="sp.s.y"
+                r="6"
+                class="handle"
+                :class="{ selected: sp.i === selectedPoint, corner: sp.i < CORNER_COUNT }"
+                @pointerdown.stop="onPointDown($event, sp.i)"
+                @pointermove="onPointMove"
+                @pointerup="onPointUp"
+                @pointercancel="onPointUp"
+                @dblclick.stop
+                @contextmenu.prevent.stop="removePoint(sp.i)"
+              />
+              <text :x="sp.s.x + 9" :y="sp.s.y + 4" class="point-label">{{ sp.p.depth }}</text>
+            </template>
+          </g>
+        </svg>
+      </div>
     </div>
-    <div v-if="progress" class="row">{{ progress.phase }}: {{ progress.done }} / {{ progress.total }}</div>
-    <div v-if="errorMessage" class="row error">{{ errorMessage }}</div>
-    <div v-if="result" class="row stats">
-      n {{ result.grid.n }} + padding {{ result.grid.padding }} × 2 = {{ result.grid.side }} px,
-      {{ result.grid.spacing.toFixed(2) }} m/px, z{{ result.stats.zoom }},
-      tiles {{ result.stats.tiles }} (cache {{ result.stats.fromCache }}, parent {{ result.stats.fromParent }}, missing {{ result.stats.missingTiles }}),
-      requests {{ result.stats.scheduler.requests }}, retries {{ result.stats.scheduler.retries }},
-      {{ (result.stats.scheduler.bytes / 1048576).toFixed(1) }} MB,
-      fetch+decode {{ result.stats.ms.fetchDecode.toFixed(0) }} ms
-      (avg request {{ avg(result.stats.scheduler.requestMs, result.stats.scheduler.requests) }} ms,
-      avg decode {{ avg(result.stats.ms.decode, result.stats.tiles - result.stats.fromCache) }} ms,
-      concurrency {{ Object.values(result.stats.scheduler.concurrency).join('/') }}), resample {{ result.stats.ms.resample.toFixed(0) }} ms,
-      total {{ result.stats.ms.total.toFixed(0) }} ms{{ result.interim ? ' (interim)' : '' }}
-    </div>
-    <div v-if="waterError" class="row error">Water: {{ waterError }}</div>
-    <div v-if="water" class="row stats">
-      water z{{ water.stats.zoom }}, tiles {{ water.stats.tiles }} (cache {{ water.stats.fromCache }}, missing {{ water.stats.missingTiles }}),
-      rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
-      thin water {{ water.stats.thinPoints }} points, lines {{ water.stats.lineSegments }} segments, {{ water.stats.ms.thin.toFixed(0) }} ms,
-      total {{ water.stats.ms.total.toFixed(0) }} ms
-    </div>
-    <div v-if="bathymetryError" class="row error">Bathymetry: {{ bathymetryError }}</div>
-    <div v-if="bathymetry" class="row stats">
-      bathymetry z{{ bathymetry.stats.zoom }}, tiles {{ bathymetry.stats.tiles }} (cache {{ bathymetry.stats.fromCache }}, parent {{ bathymetry.stats.fromParent }}, missing {{ bathymetry.stats.missingTiles }}),
-      x{{ (1 / bathymetry.stats.scale).toFixed(1) }} upsampling, resample {{ bathymetry.stats.ms.resample.toFixed(0) }} ms,
-      total {{ bathymetry.stats.ms.total.toFixed(0) }} ms
-    </div>
-    <div v-show="result" class="row">
-      <button :disabled="viewMode === '2d'" @click="viewMode = '2d'">2D</button>
-      <button :disabled="viewMode === '3d'" @click="viewMode = '3d'">3D</button>
-      <button @click="view?.resetCamera()">Reset view</button>
-      <label>Exaggeration
-        <input v-model.number="exaggeration" type="number" min="1" max="20" step="1" style="width: 4em" @keydown="blockDecimal">
-      </label>
-      <label>Colors
-        <select v-model="colorPreset">
-          <option value="grayscale">Grayscale</option>
-          <option value="hypsometric">Hypsometric</option>
-        </select>
-      </label>
-      <label><input v-model="showWater" type="checkbox"> Water surface</label>
-      <label><input v-model="showDistance" type="checkbox"> Distance lines (100 m)</label>
-    </div>
-    <div v-show="result" class="row">
-      <label><input v-model="effects.blur.enabled" type="checkbox"> Blur</label>
-      <label>Amount <input v-model.number="effects.blur.amount" type="number" min="0" max="100" step="1" class="num" @keydown="blockDecimal"> %</label>
-      <label>Radius <input v-model.number="effects.blur.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
-      <label>Threshold <input v-model.number="effects.blur.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
-      <label>Fade <input v-model.number="effects.blur.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
-    </div>
-    <div v-show="result" class="row">
-      <label><input v-model="effects.sharpen.enabled" type="checkbox"> Sharpen</label>
-      <label>Amount <input v-model.number="effects.sharpen.amount" type="number" min="0" max="200" step="1" class="num" @keydown="blockDecimal"> %</label>
-      <label>Radius <input v-model.number="effects.sharpen.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
-      <label>Threshold <input v-model.number="effects.sharpen.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
-      <label>Fade <input v-model.number="effects.sharpen.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
-    </div>
-    <div v-show="result" class="row">
-      <label><input v-model="effects.noise.enabled" type="checkbox"> Noise</label>
-      <label>Amplitude <input v-model.number="effects.noise.amplitude" type="number" min="0" :max="NOISE_LIMITS.amplitude" step="1" class="num" @keydown="blockDecimal"> m</label>
-      <label>Scale <input v-model.number="effects.noise.scale" type="number" :min="NOISE_LIMITS.scaleMin" :max="NOISE_LIMITS.scaleMax" step="10" class="num" @keydown="blockDecimal"> m</label>
-      <label>Octaves <input v-model.number="effects.noise.octaves" type="number" min="1" :max="NOISE_LIMITS.octaves" step="1" class="num" @keydown="blockDecimal"></label>
-      <label>Seed <input v-model.number="effects.noise.seed" type="number" min="0" :max="NOISE_LIMITS.seed" step="1" class="num" @keydown="blockDecimal"></label>
-    </div>
-    <div v-show="result" class="row">
-      <label>Threshold <input v-model.number="effects.noise.threshold" type="number" :min="-NOISE_LIMITS.threshold" :max="NOISE_LIMITS.threshold" step="10" class="num" @keydown="blockDecimal"> m</label>
-      <label>Fade <input v-model.number="effects.noise.fade" type="number" min="0" :max="NOISE_LIMITS.fade" step="10" class="num" @keydown="blockDecimal"> m</label>
-      <label>Slope <input v-model.number="effects.noise.slope" type="number" min="0" :max="NOISE_LIMITS.slope" step="1" class="num" @keydown="blockDecimal"> °</label>
-      <label>Slope fade <input v-model.number="effects.noise.slopeFade" type="number" min="0" :max="NOISE_LIMITS.slopeFade" step="1" class="num" @keydown="blockDecimal"> °</label>
-    </div>
-    <div v-if="effectError" class="row error">{{ effectError }}</div>
-    <div v-show="water" class="row">
-      <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
-      <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
-      <button :disabled="editing === 'fresh'" @click="editing = 'fresh'">Fresh water</button>
-      <label>Land offset (common)
-        <input v-model.number="stage.landOffset" type="number" min="0" :max="PROFILE_LIMITS.landOffset" step="1" class="num" @keydown="blockDecimal"> m
-      </label>
-    </div>
-    <div v-show="water" class="row">
-      <label><input v-model="thinWater" type="checkbox"> Thin water channels</label>
-      <label><input v-model="waterLines" type="checkbox"> Water lines</label>
-      <label>Line width
-        <input v-model.number="lineWidth" type="number" min="1" :max="MAX_LINE_WIDTH_M" step="1" class="num" @keydown="blockDecimal"> m
-      </label>
-      <label v-for="c in WATERWAY_CLASSES" :key="c"><input v-model="lineClasses" type="checkbox" :value="c"> {{ c }}</label>
-      <span class="stats">(classes apply on the next Preview)</span>
-    </div>
-    <div v-show="water" class="row">
-      <label v-if="editing === 'ocean'"><input v-model="useBathymetry" type="checkbox" :disabled="!bathymetry"> Use bathymetry</label>
-      <label v-if="editing === 'ocean'" :class="{ unused: oceanDepthUnused }">Depth <input v-model.number="stage.depthOcean" type="number" min="0" step="1" class="num" :disabled="oceanDepthUnused" @keydown="blockDecimal"> m</label>
-      <label v-else>Depth <input v-model.number="stage.depthFresh" type="number" min="0" step="1" class="num" @keydown="blockDecimal"> m</label>
-      <label>Water width
-        <input v-model.number="stage[editing].waterWidth" type="number" min="0" :max="limits.water" step="10" class="num" @keydown="blockDecimal"> m
-      </label>
-      <label>Land width
-        <input v-model.number="stage[editing].landWidth" type="number" min="0" :max="limits.land" step="10" class="num" @keydown="blockDecimal"> m
-      </label>
-    </div>
-    <div v-show="water" class="row">
-      <ProfileEditor v-model:water="stage[editing].water" v-model:land="stage[editing].land" />
-    </div>
-    <div v-show="water" class="row">
-      <label><input v-model="correctionEnabled" type="checkbox"> Area depth correction</label>
-      <label :class="{ unused: selectedPoint < 0 }">Point
-        <input v-model.number="selectedDepth" type="number" :min="-DEPTH_CORRECTION_LIMIT" :max="DEPTH_CORRECTION_LIMIT" step="1" class="num" :disabled="selectedPoint < 0" @keydown="blockDecimal"> m
-      </label>
-      <button :disabled="selectedPoint < CORNER_COUNT" @click="removePoint(selectedPoint)">Delete point</button>
-      <button @click="resetPoints">Reset points</button>
-      <label><input v-model="showCorrection" type="checkbox"> Contours (10 m)</label>
-      <span class="stats">{{ viewMode === '2d' ? 'Double-click: add, drag: move, right-click: delete' : 'Switch to 2D to edit points' }}</span>
-    </div>
-    <div v-if="pointsNotice" class="row" :class="pointsNotice.warning ? 'warning' : 'stats'">{{ pointsNotice.text }}</div>
-    <div v-show="result" class="view-wrap">
-      <div ref="viewRef" class="view" @contextmenu.prevent @dblclick="onViewDoubleClick"></div>
-      <svg v-if="editPoints" class="points">
-        <g v-for="sp in screenPoints" :key="sp.i">
-          <template v-if="sp.s">
-            <circle
-              :cx="sp.s.x"
-              :cy="sp.s.y"
-              r="6"
-              class="handle"
-              :class="{ selected: sp.i === selectedPoint, corner: sp.i < CORNER_COUNT }"
-              @pointerdown.stop="onPointDown($event, sp.i)"
-              @pointermove="onPointMove"
-              @pointerup="onPointUp"
-              @pointercancel="onPointUp"
-              @dblclick.stop
-              @contextmenu.prevent.stop="removePoint(sp.i)"
-            />
-            <text :x="sp.s.x + 9" :y="sp.s.y + 4" class="point-label">{{ sp.p.depth }}</text>
-          </template>
-        </g>
-      </svg>
+    <div class="panel settings-panel">
+      <div class="row">
+        <label>Source
+          <select v-model="sourceId">
+            <option value="maptiler">MapTiler</option>
+            <option value="mapbox">Mapbox</option>
+          </select>
+        </label>
+        <label>Preview resolution
+          <select v-model.number="previewResolution">
+            <option :value="512">512</option>
+            <option :value="1024">1024</option>
+            <option :value="2048">2048</option>
+          </select>
+        </label>
+        <button :disabled="running" @click="run">Preview</button>
+        <button :disabled="!running" @click="cancelProxy">Cancel</button>
+      </div>
+      <div v-if="progress" class="row">{{ progress.phase }}: {{ progress.done }} / {{ progress.total }}</div>
+      <div v-if="errorMessage" class="row error">{{ errorMessage }}</div>
+      <div v-if="result" class="row stats">
+        n {{ result.grid.n }} + padding {{ result.grid.padding }} × 2 = {{ result.grid.side }} px,
+        {{ result.grid.spacing.toFixed(2) }} m/px, z{{ result.stats.zoom }},
+        tiles {{ result.stats.tiles }} (cache {{ result.stats.fromCache }}, parent {{ result.stats.fromParent }}, missing {{ result.stats.missingTiles }}),
+        requests {{ result.stats.scheduler.requests }}, retries {{ result.stats.scheduler.retries }},
+        {{ (result.stats.scheduler.bytes / 1048576).toFixed(1) }} MB,
+        fetch+decode {{ result.stats.ms.fetchDecode.toFixed(0) }} ms
+        (avg request {{ avg(result.stats.scheduler.requestMs, result.stats.scheduler.requests) }} ms,
+        avg decode {{ avg(result.stats.ms.decode, result.stats.tiles - result.stats.fromCache) }} ms,
+        concurrency {{ Object.values(result.stats.scheduler.concurrency).join('/') }}), resample {{ result.stats.ms.resample.toFixed(0) }} ms,
+        total {{ result.stats.ms.total.toFixed(0) }} ms{{ result.interim ? ' (interim)' : '' }}
+      </div>
+      <div v-if="waterError" class="row error">Water: {{ waterError }}</div>
+      <div v-if="water" class="row stats">
+        water z{{ water.stats.zoom }}, tiles {{ water.stats.tiles }} (cache {{ water.stats.fromCache }}, missing {{ water.stats.missingTiles }}),
+        rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
+        thin water {{ water.stats.thinPoints }} points, lines {{ water.stats.lineSegments }} segments, {{ water.stats.ms.thin.toFixed(0) }} ms,
+        total {{ water.stats.ms.total.toFixed(0) }} ms
+      </div>
+      <div v-if="bathymetryError" class="row error">Bathymetry: {{ bathymetryError }}</div>
+      <div v-if="bathymetry" class="row stats">
+        bathymetry z{{ bathymetry.stats.zoom }}, tiles {{ bathymetry.stats.tiles }} (cache {{ bathymetry.stats.fromCache }}, parent {{ bathymetry.stats.fromParent }}, missing {{ bathymetry.stats.missingTiles }}),
+        x{{ (1 / bathymetry.stats.scale).toFixed(1) }} upsampling, resample {{ bathymetry.stats.ms.resample.toFixed(0) }} ms,
+        total {{ bathymetry.stats.ms.total.toFixed(0) }} ms
+      </div>
+      <div v-show="result" class="row">
+        <label><input v-model="effects.blur.enabled" type="checkbox"> Blur</label>
+        <label>Amount <input v-model.number="effects.blur.amount" type="number" min="0" max="100" step="1" class="num" @keydown="blockDecimal"> %</label>
+        <label>Radius <input v-model.number="effects.blur.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
+        <label>Threshold <input v-model.number="effects.blur.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+        <label>Fade <input v-model.number="effects.blur.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+      </div>
+      <div v-show="result" class="row">
+        <label><input v-model="effects.sharpen.enabled" type="checkbox"> Sharpen</label>
+        <label>Amount <input v-model.number="effects.sharpen.amount" type="number" min="0" max="200" step="1" class="num" @keydown="blockDecimal"> %</label>
+        <label>Radius <input v-model.number="effects.sharpen.radius" type="number" min="1" :max="EFFECT_MAX_RADIUS_M" step="1" class="num" @keydown="blockDecimal"> m</label>
+        <label>Threshold <input v-model.number="effects.sharpen.threshold" type="number" :min="-EFFECT_THRESHOLD_LIMIT" :max="EFFECT_THRESHOLD_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+        <label>Fade <input v-model.number="effects.sharpen.fade" type="number" min="0" :max="EFFECT_FADE_LIMIT" step="10" class="num" @keydown="blockDecimal"> m</label>
+      </div>
+      <div v-show="result" class="row">
+        <label><input v-model="effects.noise.enabled" type="checkbox"> Noise</label>
+        <label>Amplitude <input v-model.number="effects.noise.amplitude" type="number" min="0" :max="NOISE_LIMITS.amplitude" step="1" class="num" @keydown="blockDecimal"> m</label>
+        <label>Scale <input v-model.number="effects.noise.scale" type="number" :min="NOISE_LIMITS.scaleMin" :max="NOISE_LIMITS.scaleMax" step="10" class="num" @keydown="blockDecimal"> m</label>
+        <label>Octaves <input v-model.number="effects.noise.octaves" type="number" min="1" :max="NOISE_LIMITS.octaves" step="1" class="num" @keydown="blockDecimal"></label>
+        <label>Seed <input v-model.number="effects.noise.seed" type="number" min="0" :max="NOISE_LIMITS.seed" step="1" class="num" @keydown="blockDecimal"></label>
+      </div>
+      <div v-show="result" class="row">
+        <label>Threshold <input v-model.number="effects.noise.threshold" type="number" :min="-NOISE_LIMITS.threshold" :max="NOISE_LIMITS.threshold" step="10" class="num" @keydown="blockDecimal"> m</label>
+        <label>Fade <input v-model.number="effects.noise.fade" type="number" min="0" :max="NOISE_LIMITS.fade" step="10" class="num" @keydown="blockDecimal"> m</label>
+        <label>Slope <input v-model.number="effects.noise.slope" type="number" min="0" :max="NOISE_LIMITS.slope" step="1" class="num" @keydown="blockDecimal"> °</label>
+        <label>Slope fade <input v-model.number="effects.noise.slopeFade" type="number" min="0" :max="NOISE_LIMITS.slopeFade" step="1" class="num" @keydown="blockDecimal"> °</label>
+      </div>
+      <div v-if="effectError" class="row error">{{ effectError }}</div>
+      <div v-show="result" class="row">
+        <label><input v-model="erosion.enabled" type="checkbox"> Erosion<span v-if="erosionStale" class="stale-dot" title="Result is out of date"></span></label>
+        <button :disabled="!erosion.enabled || (!erosionStale && !erosionRunning)" @click="onErosionUpdate">{{ erosionRunning ? 'Cancel' : 'Update' }}</button>
+        <span class="stats">{{ erosionRunning ? `Computing ${erosionProgress}` : erosionProgress }}</span>
+      </div>
+      <div v-show="result" class="row">
+        <label>Rain <input v-model.number="erosion.rain" type="number" min="1" :max="EROSION_LIMITS.rain" step="10" class="num" @keydown="blockDecimal"> %</label>
+        <label>Max travel <input v-model.number="erosion.maxTravel" type="number" min="1" :max="EROSION_LIMITS.maxTravel" step="10" class="num" @keydown="blockDecimal"> m</label>
+        <label>Brush <input v-model.number="erosion.brushRadius" type="number" min="0" :max="EROSION_LIMITS.brushRadius" step="1" class="num" @keydown="blockDecimal"> m</label>
+        <label>Strength <input v-model.number="erosion.strength" type="number" min="1" :max="EROSION_LIMITS.strength" step="10" class="num" @keydown="blockDecimal"> %</label>
+        <label>Carry <input v-model.number="erosion.carry" type="number" min="1" :max="EROSION_LIMITS.carry" step="10" class="num" @keydown="blockDecimal"> %</label>
+        <label>Seed <input v-model.number="erosion.seed" type="number" min="0" :max="EROSION_LIMITS.seed" step="1" class="num" @keydown="blockDecimal"></label>
+      </div>
+      <div v-if="erosionError" class="row error">Erosion: {{ erosionError }}</div>
+      <div v-show="water" class="row">
+        <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
+        <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
+        <button :disabled="editing === 'fresh'" @click="editing = 'fresh'">Fresh water</button>
+        <label>Land offset (common)
+          <input v-model.number="stage.landOffset" type="number" min="0" :max="PROFILE_LIMITS.landOffset" step="1" class="num" @keydown="blockDecimal"> m
+        </label>
+      </div>
+      <div v-show="water" class="row">
+        <label><input v-model="thinWater" type="checkbox"> Thin water channels</label>
+        <label><input v-model="waterLines" type="checkbox"> Water lines</label>
+        <label>Line width
+          <input v-model.number="lineWidth" type="number" min="1" :max="MAX_LINE_WIDTH_M" step="1" class="num" @keydown="blockDecimal"> m
+        </label>
+        <label v-for="c in WATERWAY_CLASSES" :key="c"><input v-model="lineClasses" type="checkbox" :value="c"> {{ c }}</label>
+        <span class="stats">(classes apply on the next Preview)</span>
+      </div>
+      <div v-show="water" class="row">
+        <label v-if="editing === 'ocean'"><input v-model="useBathymetry" type="checkbox" :disabled="!bathymetry"> Use bathymetry</label>
+        <label v-if="editing === 'ocean'" :class="{ unused: oceanDepthUnused }">Depth <input v-model.number="stage.depthOcean" type="number" min="0" step="1" class="num" :disabled="oceanDepthUnused" @keydown="blockDecimal"> m</label>
+        <label v-else>Depth <input v-model.number="stage.depthFresh" type="number" min="0" step="1" class="num" @keydown="blockDecimal"> m</label>
+        <label>Water width
+          <input v-model.number="stage[editing].waterWidth" type="number" min="0" :max="limits.water" step="10" class="num" @keydown="blockDecimal"> m
+        </label>
+        <label>Land width
+          <input v-model.number="stage[editing].landWidth" type="number" min="0" :max="limits.land" step="10" class="num" @keydown="blockDecimal"> m
+        </label>
+      </div>
+      <div v-show="water" class="row">
+        <ProfileEditor v-model:water="stage[editing].water" v-model:land="stage[editing].land" />
+      </div>
+      <div v-show="water" class="row">
+        <label><input v-model="correctionEnabled" type="checkbox"> Area depth correction</label>
+        <label :class="{ unused: selectedPoint < 0 }">Point
+          <input v-model.number="selectedDepth" type="number" :min="-DEPTH_CORRECTION_LIMIT" :max="DEPTH_CORRECTION_LIMIT" step="1" class="num" :disabled="selectedPoint < 0" @keydown="blockDecimal"> m
+        </label>
+        <button :disabled="selectedPoint < CORNER_COUNT" @click="removePoint(selectedPoint)">Delete point</button>
+        <button @click="resetPoints">Reset points</button>
+        <label><input v-model="showCorrection" type="checkbox"> Contours (10 m)</label>
+        <span class="stats">{{ viewMode === '2d' ? 'Double-click: add, drag: move, right-click: delete' : 'Switch to 2D to edit points' }}</span>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 /* Layout only; this panel is a temporary developer tool */
-.v3-proxy-preview {
+.v3-dev {
   position: absolute;
   top: 58px;
   right: 58px;
   z-index: 10;
-  max-width: 540px;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12px;
+}
+
+.panel {
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   padding: 8px;
   background: rgb(0 0 0 / 80%);
-  font-size: 12px;
+}
+
+.preview-panel {
+  width: 528px;
+  flex: none;
+}
+
+.settings-panel {
+  max-width: 540px;
 }
 
 .row {
@@ -553,6 +668,16 @@ label.unused {
 
 .warning {
   color: #fc6;
+}
+
+.stale-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: #f90;
+  vertical-align: middle;
 }
 
 .view-wrap {

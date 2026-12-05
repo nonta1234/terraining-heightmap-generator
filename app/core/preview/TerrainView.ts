@@ -33,7 +33,7 @@ import type { ProxyGrid } from '~/core/proxy/grid'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import type { WaterMesh } from '~/core/water/polygons'
 import { profileLut, SIDE_OPTIONS, type WaterProfile } from '~/core/water/profile'
-import { EffectPipeline, type EffectParams } from './effects'
+import { EFFECT_DEFAULTS, EffectPipeline, type EffectParams } from './effects'
 import { terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
 
 export type ViewMode = '2d' | '3d'
@@ -57,6 +57,9 @@ export interface WaterStageParams {
 }
 
 const PROFILE_LUT_SIZE = 256
+
+/** All effect stages off */
+const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
 
 /** Maximum mesh segments per side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
 const MAX_SEGMENTS = 511
@@ -82,6 +85,8 @@ export class TerrainView {
   private effects: EffectPipeline
   private effectParams: EffectParams | null = null
   private effectsDirty = false
+  /** Stage 4: erosion as a change of height on top of the stage input (ADR 0015 §3) */
+  private erosionTexture?: DataTexture
   /** Called when stage 2 cannot run (message), or with '' when it runs again */
   public onEffectError?: (message: string) => void
   private rampTexture: DataTexture
@@ -230,6 +235,10 @@ export class TerrainView {
       throw new Error(`The preview (${grid.side} px) exceeds this device's maximum texture size (${maxSize} px). Lower the preview resolution.`)
     }
 
+    if (this.erosionTexture && this.grid?.side !== grid.side) {
+      this.erosionTexture.dispose()
+      this.erosionTexture = undefined
+    }
     this.grid = grid
     this.heightTexture?.dispose()
     const texture = createDataTexture(data, grid.side, FloatType)
@@ -287,6 +296,27 @@ export class TerrainView {
     this.requestRender()
   }
 
+  /** Erosion delta (m per sample, side²) or null; kept by reference */
+  public setErosionDelta(side: number, data: Float32Array | null) {
+    this.erosionTexture?.dispose()
+    this.erosionTexture = data && this.grid && side === this.grid.side ? createDataTexture(data, side, FloatType) : undefined
+    this.effectsDirty = true
+    this.requestRender()
+  }
+
+  /** Heights after stages 2–3 (the erosion input) read back from the GPU; null before a proxy is shown */
+  public readErosionInput(): Float32Array | null {
+    const raw = this.heightTexture
+    const g = this.grid
+    if (!raw || !g) return null
+    const tex = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.maskTexture ?? null, null)
+    // The run reused the display targets: draw the displayed result again on the next frame
+    this.effectsDirty = true
+    this.requestRender()
+    if (tex === raw) return (raw.image.data as Float32Array).slice()
+    return this.effects.readback(tex, g.side)
+  }
+
   /** Run stage 2 and point every material at its output */
   private updateEffects() {
     this.effectsDirty = false
@@ -294,9 +324,9 @@ export class TerrainView {
     const g = this.grid
     if (!raw || !g) return
     let out: Texture = raw
-    if (this.effectParams) {
+    if (this.effectParams || this.erosionTexture) {
       try {
-        out = this.effects.run(raw, g, this.effectParams, this.maskTexture ?? null)
+        out = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.maskTexture ?? null, this.erosionTexture ?? null)
         this.onEffectError?.('')
       } catch (error) {
         this.onEffectError?.((error as Error).message)
@@ -567,6 +597,7 @@ export class TerrainView {
     this.disposeWaterTextures()
     this.bathymetryTexture?.dispose()
     this.correctionTexture?.dispose()
+    this.erosionTexture?.dispose()
     this.effects.dispose()
     this.profileTexture.dispose()
     this.emptyMask.dispose()
