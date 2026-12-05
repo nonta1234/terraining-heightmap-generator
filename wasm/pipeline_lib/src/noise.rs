@@ -105,16 +105,33 @@ pub struct NoiseParams {
     pub shore_fade: f64,
 }
 
+/// Placement of the grid in the whole range: `padding` samples around the core, core index 0 at global core index
+/// (origin_i, origin_j), `n` samples per side of the whole grid (applyNoise in noise.ts)
+#[derive(Clone, Copy)]
+pub struct NoiseGrid {
+    pub side: usize,
+    pub padding: f64,
+    pub n: f64,
+    pub spacing: f64,
+    pub origin_i: f64,
+    pub origin_j: f64,
+}
+
 /// The whole stage (applyNoise in noise.ts). `water` = (mask, signed distance to the shoreline) or None
 pub fn apply(
     input: &[f32],
-    side: usize,
-    padding: f64,
-    n: f64,
-    spacing: f64,
+    g: &NoiseGrid,
     p: &NoiseParams,
     water: Option<(&[u8], &[f32])>,
 ) -> Vec<f32> {
+    let NoiseGrid {
+        side,
+        padding,
+        n,
+        spacing,
+        origin_i,
+        origin_j,
+    } = *g;
     let mut out = vec![0f32; input.len()];
     let half = (n - 1.0) / 2.0;
     let last = side as isize - 1;
@@ -156,8 +173,8 @@ pub fn apply(
             }
             let mut v = h;
             if a > 0.0 {
-                let mx = (x as f64 - padding - half) * spacing;
-                let my = (y as f64 - padding - half) * spacing;
+                let mx = (x as f64 - padding + origin_i - half) * spacing;
+                let my = (y as f64 - padding + origin_j - half) * spacing;
                 v += p.amplitude * a * fbm(mx, my, p.scale, p.octaves, p.seed, spacing);
             }
             out[i] = v as f32;
@@ -175,6 +192,8 @@ pub fn apply_noise(
     padding: f64,
     n: f64,
     spacing: f64,
+    origin_i: f64,
+    origin_j: f64,
     amplitude: f64,
     scale: f64,
     octaves: u32,
@@ -202,5 +221,17 @@ pub fn apply_noise(
         (Some(m), Some(s)) => Some((&m[..], &s[..])),
         _ => None,
     };
-    apply(input, side, padding, n, spacing, &p, water)
+    apply(
+        input,
+        &NoiseGrid {
+            side,
+            padding,
+            n,
+            spacing,
+            origin_i,
+            origin_j,
+        },
+        &p,
+        water,
+    )
 }
