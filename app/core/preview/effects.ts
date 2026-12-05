@@ -123,7 +123,8 @@ void main() {
 /**
  * Stage 3: Noise (ADR 0020), same formulas as app/core/effects/noise.ts.
  * Added on land samples only (water mask 0), limited by elevation (above the threshold) and slope (steeper than
- * the slope threshold; slope from central differences of the stage input).
+ * the slope threshold; slope from central differences of the stage input), and faded in from the shoreline over
+ * Shore fade m (shoreWeight in noise.ts; signed distance of the water polygons).
  */
 const noiseShader = /* glsl */ `
 precision highp float;
@@ -132,6 +133,9 @@ precision highp sampler2D;
 uniform sampler2D uInput;
 uniform sampler2D uMask;
 uniform bool uHasMask;
+uniform sampler2D uSdf;
+uniform bool uHasSdf;
+uniform float uShoreFade;
 uniform float uSide;
 uniform float uPadding;
 uniform float uInner;
@@ -205,6 +209,7 @@ void main() {
   float h = at(p);
   float a = 1.0;
   if (uHasMask && int(texelFetch(uMask, p, 0).r * 255.0 + 0.5) != 0) a = 0.0; // land only
+  if (uHasSdf && uShoreFade > 0.0) a *= smoothstep(0.0, uShoreFade, texelFetch(uSdf, p, 0).r);
   // Elevation: above the threshold (Ver2 get_ll_alpha)
   if (h >= uThreshold + uFade) a *= 1.0;
   else if (h <= uThreshold) a = 0.0;
@@ -283,6 +288,9 @@ export class EffectPipeline {
         uInput: { value: null },
         uMask: { value: null },
         uHasMask: { value: false },
+        uSdf: { value: null },
+        uHasSdf: { value: false },
+        uShoreFade: { value: 0 },
         uSide: { value: 1 },
         uPadding: { value: 0 },
         uInner: { value: 1 },
@@ -315,7 +323,7 @@ export class EffectPipeline {
    * Run the stage. Returns the texture for the later stages: the source itself when nothing is enabled.
    * spacing: sample spacing (m) of the grid
    */
-  public run(source: Texture, grid: { side: number, padding: number, n: number, spacing: number }, params: EffectParams, mask: Texture | null, erosionDelta: Texture | null = null): Texture {
+  public run(source: Texture, grid: { side: number, padding: number, n: number, spacing: number }, params: EffectParams, water: { mask: Texture, sdf: Texture } | null, erosionDelta: Texture | null = null): Texture {
     const { side, spacing } = grid
     const blur = params.blur.enabled && params.blur.amount > 0 ? sigmaPx(params.blur.radius, spacing) : 0
     const sharpen = params.sharpen.enabled && params.sharpen.amount > 0 ? sigmaPx(params.sharpen.radius, spacing) : 0
@@ -341,7 +349,7 @@ export class EffectPipeline {
     }
     if (noise) {
       const out = current === t2.texture ? t3 : t2
-      this.applyNoise(current, mask, grid, params.noise, out)
+      this.applyNoise(current, water, grid, params.noise, out)
       current = out.texture
     }
     if (erosionDelta) {
@@ -383,11 +391,14 @@ export class EffectPipeline {
     this.renderer.render(this.scene, this.camera)
   }
 
-  private applyNoise(input: Texture, mask: Texture | null, grid: { side: number, padding: number, n: number, spacing: number }, p: NoiseParams, target: WebGLRenderTarget) {
+  private applyNoise(input: Texture, water: { mask: Texture, sdf: Texture } | null, grid: { side: number, padding: number, n: number, spacing: number }, p: NoiseParams, target: WebGLRenderTarget) {
     const u = this.noise.uniforms
     u.uInput!.value = input
-    u.uMask!.value = mask ?? input
-    u.uHasMask!.value = !!mask
+    u.uMask!.value = water?.mask ?? input
+    u.uHasMask!.value = !!water
+    u.uSdf!.value = water?.sdf ?? input
+    u.uHasSdf!.value = !!water
+    u.uShoreFade!.value = Math.max(p.shoreFade, 0)
     u.uSide!.value = grid.side
     u.uPadding!.value = grid.padding
     u.uInner!.value = grid.n

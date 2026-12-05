@@ -149,6 +149,7 @@ watch(effects, () => {
     fade: clampInt(n.fade, 0, NOISE_LIMITS.fade),
     slope: clampInt(n.slope, 0, NOISE_LIMITS.slope),
     slopeFade: clampInt(n.slopeFade, 0, NOISE_LIMITS.slopeFade),
+    shoreFade: clampInt(n.shoreFade, 0, NOISE_LIMITS.shoreFade),
   }
   for (const [k, v] of Object.entries(fixed) as [keyof typeof fixed, number][]) {
     if (n[k] !== v) n[k] = v
@@ -554,6 +555,7 @@ onBeforeUnmount(() => {
         <label>Fade <input v-model.number="effects.noise.fade" type="number" min="0" :max="NOISE_LIMITS.fade" step="10" class="num" @keydown="blockDecimal"> m</label>
         <label>Slope <input v-model.number="effects.noise.slope" type="number" min="0" :max="NOISE_LIMITS.slope" step="1" class="num" @keydown="blockDecimal"> °</label>
         <label>Slope fade <input v-model.number="effects.noise.slopeFade" type="number" min="0" :max="NOISE_LIMITS.slopeFade" step="1" class="num" @keydown="blockDecimal"> °</label>
+        <label>Shore fade <input v-model.number="effects.noise.shoreFade" type="number" min="0" :max="NOISE_LIMITS.shoreFade" step="10" class="num" @keydown="blockDecimal"> m</label>
       </div>
       <div v-if="effectError" class="row error">{{ effectError }}</div>
       <div v-show="result" class="row">

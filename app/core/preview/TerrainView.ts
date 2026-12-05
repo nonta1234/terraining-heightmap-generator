@@ -309,12 +309,17 @@ export class TerrainView {
     const raw = this.heightTexture
     const g = this.grid
     if (!raw || !g) return null
-    const tex = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.maskTexture ?? null, null)
+    const tex = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.effectWater(), null)
     // The run reused the display targets: draw the displayed result again on the next frame
     this.effectsDirty = true
     this.requestRender()
     const reference = (raw.image.data as Float32Array).slice()
     return { input: tex === raw ? reference.slice() : this.effects.readback(tex, g.side), reference }
+  }
+
+  /** Water data for the effect stages (land only, shore fade of the noise); null until the water arrives */
+  private effectWater() {
+    return this.maskTexture && this.sdfTexture ? { mask: this.maskTexture, sdf: this.sdfTexture } : null
   }
 
   /** Run stage 2 and point every material at its output */
@@ -326,7 +331,7 @@ export class TerrainView {
     let out: Texture = raw
     if (this.effectParams || this.erosionTexture) {
       try {
-        out = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.maskTexture ?? null, this.erosionTexture ?? null)
+        out = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.effectWater(), this.erosionTexture ?? null)
         this.onEffectError?.('')
       } catch (error) {
         this.onEffectError?.((error as Error).message)

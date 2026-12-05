@@ -25,6 +25,8 @@ export interface NoiseParams {
   /** Slope limit (deg): applies on slopes steeper than the threshold, full from threshold + fade; 0 = everywhere */
   slope: number
   slopeFade: number
+  /** Distance from the shoreline (m) over which the noise fades in (0 at the shoreline, smoothstep); 0 = no fade */
+  shoreFade: number
 }
 
 /** The elevation default is an impossible value, so the stage acts nowhere until a threshold is set (as Ver2) */
@@ -38,6 +40,7 @@ export const NOISE_DEFAULTS: NoiseParams = {
   fade: 0,
   slope: 0,
   slopeFade: 5,
+  shoreFade: 100,
 }
 
 export const NOISE_LIMITS = {
@@ -50,6 +53,7 @@ export const NOISE_LIMITS = {
   fade: 1000,
   slope: 90,
   slopeFade: 45,
+  shoreFade: 500,
 } as const
 
 /** Multiplier that brings the simplex sum to [−1, 1]: measured raw peak ±0.01008 over 2.25 M samples (2026-12-05) */
@@ -60,6 +64,17 @@ const G2 = 0.21132486540518713 // (3 − √3) / 6
 const S = 0.7071067811865476
 const GRAD_X = [1, -1, 0, 0, S, -S, S, -S]
 const GRAD_Y = [0, 0, 1, -1, S, S, -S, -S]
+
+/**
+ * Weight of the noise near the shoreline (ADR 0020): smoothstep from 0 at the shoreline to 1 at `fade` m inland.
+ * `sdf` is the signed distance to the shoreline (m, land +, the union of ocean and fresh water polygons).
+ * Without water data the caller uses 1.
+ */
+export const shoreWeight = (sdf: number, fade: number) => {
+  if (fade <= 0) return 1
+  const t = Math.min(Math.max(sdf / fade, 0), 1)
+  return t * t * (3 - 2 * t)
+}
 
 /** PCG hash (32-bit unsigned) */
 export const pcg = (v: number) => {
