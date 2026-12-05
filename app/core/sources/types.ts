@@ -21,6 +21,12 @@ export interface RasterDemSource {
   /** Initial number of concurrent requests (ADR 0012 §2) */
   concurrency: number
   attribution: string
+  /**
+   * Sub-pixel position of the zoom levels relative to maxZoom (pixels of that zoom, both axes; + = a pixel's value
+   * belongs further right / down than its center). The provider's pyramid is not made by 2 × 2 averaging, so the
+   * levels are offset from each other (measured with the dev panel's Zoom alignment). Absent: 0
+   */
+  levelShift?: (zoom: number) => number
 }
 
 /** Vector tile source for water polygons (ADR 0005 §17) */

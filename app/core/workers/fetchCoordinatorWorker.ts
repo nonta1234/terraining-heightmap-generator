@@ -6,7 +6,8 @@ import { getSource, getSourceKey, waterVectorSource, type AvailableSourceId } fr
 import type { RasterDemSource, SourceKeys } from '~/core/sources/types'
 import { createProxyGrid, gridToWorld, requiredZoom, WORLD_TILE_SIZE, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
 import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
-import { resampleToGridWasm, seabedOnGrid } from '~/core/proxy/resampleWasm'
+import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
+import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/proxy/gbs'
 import { planTiles } from '~/core/fetch/plan'
 import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
@@ -33,6 +34,8 @@ export interface ProxyRequest {
   grid: ProxyGridInput
   sourceId: AvailableSourceId
   keys: SourceKeys
+  /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
+  oversampling?: GbsParams
 }
 
 export interface ProxyProgress {
@@ -42,7 +45,10 @@ export interface ProxyProgress {
 }
 
 export interface ProxyStats {
+  /** Fetched zoom */
   zoom: number
+  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */
+  targetZoom: number
   tiles: number
   fromCache: number
   /** Tiles with no data, filled from the parent zoom */
@@ -144,6 +150,8 @@ export interface DownloadJob {
   effects: ChunkEffects
   /** null: no erosion */
   erosion: ErosionParams | null
+  /** GBS Oversampling (ADR 0011); steps 0 = Off */
+  oversampling: GbsParams
   /** null: water stages off */
   water: DownloadWater | null
   format: 'raw' | 'png'
@@ -161,12 +169,16 @@ export interface DownloadProgress {
 
 export interface DownloadResult {
   bytes: Uint8Array
+  /** DEM source used */
+  sourceId: AvailableSourceId
   n: number
   min: number
   max: number
   chunks: number
   core: number
   padding: number
+  /** DEM zoom: required by the output, and fetched (lower by the oversampling steps) */
+  zoom: { target: number, fetched: number }
   /** Chunks that were processed at the same time */
   parallel: number
   /** Estimated peak per chunk worker and the budget (bytes) */
@@ -270,7 +282,18 @@ class FetchCoordinatorWorker {
   ): Promise<ProxyResult> {
     this.cancel()
     const check = this.canceller()
-    const result = await this.assembleDem(createProxyGrid(request.grid), request.sourceId, request.keys, check, onProgress, onInterim)
+    const grid = createProxyGrid(request.grid)
+    const gbs = request.oversampling
+    let fetchZoom: number | undefined
+    if (gbs && gbs.steps > 0) {
+      // Fetch at the DL's zoom (n below the output's) and subdivide up to the preview's zoom only: GBS levels depend
+      // on the world position alone, so the preview shows the level the DL passes through (ADR 0011)
+      const source = getSource(request.sourceId)
+      const output = createProxyGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
+      const dlFetch = requiredZoom(output, source.maxZoom, source.minZoom) - gbs.steps
+      fetchZoom = Math.max(Math.min(requiredZoom(grid, source.maxZoom, source.minZoom), dlFetch), source.minZoom)
+    }
+    const result = await this.assembleDem(grid, request.sourceId, request.keys, check, { onProgress, onInterim, fetchZoom, gbs })
     return Comlink.transfer(result, [result.data.buffer])
   }
 
@@ -283,17 +306,25 @@ class FetchCoordinatorWorker {
 
   /**
    * DEM on any proxy grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.
-   * With `keepMosaic` the filled mosaic is returned instead of resampling (`data` is empty): a DL chunk worker resamples
+   * keepMosaic: return the filled mosaic instead of resampling (`data` is empty); a DL chunk worker resamples.
+   * fetchZoom: fetch at this zoom (≤ the required one) for GBS Oversampling (ADR 0011), with the plan widened by the
+   * pixels the subdivision consumes. Without keepMosaic the mosaic is subdivided with `gbs` up to the required zoom
+   * before resampling; with keepMosaic the chunk worker does it. `stats.zoom` is the fetched zoom
    */
   private async assembleDem(
     grid: ProxyGrid,
     sourceId: AvailableSourceId,
     keys: SourceKeys,
     check: () => void,
-    onProgress?: (p: ProxyProgress) => void,
-    onInterim?: (r: ProxyResult) => void,
-    keepMosaic = false,
+    opts: {
+      onProgress?: (p: ProxyProgress) => void
+      onInterim?: (r: ProxyResult) => void
+      keepMosaic?: boolean
+      fetchZoom?: number
+      gbs?: GbsParams
+    } = {},
   ): Promise<ProxyResult & { mosaic?: Mosaic }> {
+    const { onProgress, onInterim, keepMosaic = false, gbs } = opts
     await this.initWasm()
     const t0 = performance.now()
     const statsAtStart = this.scheduler.getStats()
@@ -302,8 +333,9 @@ class FetchCoordinatorWorker {
 
     const source = getSource(sourceId)
     const key = getSourceKey(source, keys)
-    const zoom = requiredZoom(grid, source.maxZoom, source.minZoom)
-    const plan = planTiles(grid, zoom, source.tileSize)
+    const targetZoom = requiredZoom(grid, source.maxZoom, source.minZoom)
+    const zoom = Math.min(opts.fetchZoom ?? targetZoom, targetZoom)
+    const plan = planTiles(grid, zoom, source.tileSize, zoom < targetZoom ? GBS_PLAN_MARGIN_PX : 0)
     const ts = source.tileSize
     const cols = plan.tileX1 - plan.tileX0 + 1
     const rows = plan.tileY1 - plan.tileY0 + 1
@@ -314,6 +346,7 @@ class FetchCoordinatorWorker {
       originX: plan.tileX0 * ts,
       originY: plan.tileY0 * ts,
       zoom,
+      shift: source.levelShift?.(zoom) ?? 0,
     }
 
     const total = plan.tiles.length
@@ -370,7 +403,9 @@ class FetchCoordinatorWorker {
         const filledPixels = fillMissing(work, mosaic.width, mosaic.height)
         const tResample = performance.now()
         const filled = { ...mosaic, data: work }
-        const data = keepMosaic && !interim ? new Float32Array(0) : resampleToGridWasm(filled, grid)
+        const data = keepMosaic && !interim
+          ? new Float32Array(0)
+          : resampleToGridWasm(gbs && zoom < targetZoom ? subdivideMosaicWasm(filled, targetZoom - zoom, gbs) : filled, grid)
         const now = performance.now()
         return {
           grid,
@@ -379,6 +414,7 @@ class FetchCoordinatorWorker {
           interim,
           stats: {
             zoom,
+            targetZoom,
             tiles: total,
             fromCache,
             fromParent,
@@ -551,6 +587,7 @@ class FetchCoordinatorWorker {
       originX: plan.tileX0 * ts,
       originY: plan.tileY0 * ts,
       zoom,
+      shift: source.levelShift?.(zoom) ?? 0,
     }
     let fromCache = 0
     let fromParent = 0
@@ -639,6 +676,9 @@ class FetchCoordinatorWorker {
     const n = whole.n
     const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
     const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
+    const demSource = getSource(job.sourceId)
+    const targetZoom = requiredZoom(whole, demSource.maxZoom, demSource.minZoom)
+    const fetchedZoom = Math.max(targetZoom - job.oversampling.steps, demSource.minZoom)
     let fetchMs = 0
     let stagesMs = 0
 
@@ -664,7 +704,7 @@ class FetchCoordinatorWorker {
       const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
       const tf = performance.now()
       const [dem, water, bathymetry] = await Promise.all([
-        this.assembleDem(g, job.sourceId, job.keys, check, undefined, undefined, true),
+        this.assembleDem(g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom }),
         this.assembleWater(g, job.keys, job.lineClasses, check),
         useBathymetry ? this.assembleBathymetry(g, job.keys, check, true) : null,
       ])
@@ -679,6 +719,7 @@ class FetchCoordinatorWorker {
         blend,
         fileName: name(c),
         dem: dem.mosaic!,
+        gbs: { ...job.oversampling, steps: targetZoom - dem.stats.zoom },
         bathymetry: bathymetry?.mosaic ?? null,
         water: {
           mask: water.mask,
@@ -782,16 +823,19 @@ class FetchCoordinatorWorker {
       report('done')
       const result: DownloadResult = {
         bytes,
+        sourceId: job.sourceId,
         n,
         min,
         max,
         chunks: plan.chunks.length,
         core: plan.core,
         padding: whole.padding,
+        zoom: { target: targetZoom, fetched: fetchedZoom },
         parallel,
         memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget() },
         blend,
         stages: [
+          ...(targetZoom > fetchedZoom ? [`oversampling x${2 ** (targetZoom - fetchedZoom)}`] : []),
           ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
           ...(job.effects.sharpen.enabled && job.effects.sharpen.amount > 0 ? ['sharpen'] : []),
           ...(job.effects.noise.enabled && job.effects.noise.amplitude > 0 ? ['noise'] : []),
@@ -810,6 +854,150 @@ class FetchCoordinatorWorker {
       this.stopChunkWorkers()
       await clearDlDir()
     }
+  }
+
+  /**
+   * Development: position of a zoom level's pixels relative to the source's max zoom, around (lng, lat). The max-zoom
+   * tile at the point is box-averaged down to `zoom` (2 × 2 per level, so its pixels stand for their centers) and
+   * compared with the same area of the tile at `zoom`. Result in pixels of `zoom`: + = the level's value belongs
+   * further right / down than its pixel center. Least squares on P(x) ≈ D(x) + d · ∇D over the area interior
+   */
+  /**
+   * Development: registration of source B against source A at `zoom` around (lng, lat). Fits B − A ≈ c + d · ∇A on the
+   * tile (c: elevation offset, d: B's pixel x holds A's value at x + d, in pixels of `zoom`). `residual` removes the two
+   * sources' levelShift (d − (s_B − s_A)): the misregistration that remains after the corrections.
+   * coast: compare the shorelines instead of the elevations. Terrain sources are 0 at sea and bathymetry is 0 on land,
+   * so each tile becomes a land mask (terrain > 0, bathymetry ≥ 0), smoothed by a 5 × 5 box so that it has gradients
+   * across the shoreline; then the same fit (c absorbs a different land share)
+   */
+  public async sourceAlignment(a: AvailableSourceId, b: AvailableSourceId, keys: SourceKeys, lng: number, lat: number, zoom: number, coast = false) {
+    this.ensureDecoders()
+    const n = 2 ** zoom
+    const s = Math.sin(lat * Math.PI / 180)
+    const tx = Math.floor((lng + 180) / 360 * n)
+    const ty = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n)
+    const load = async (id: AvailableSourceId) => {
+      const source = getSource(id)
+      const k = `${source.id}/${zoom}/${tx}/${ty}`
+      const tile = this.cache.get(k) ?? (await this.loadRasterTile(source, k, source.url(zoom, tx, ty, getSourceKey(source, keys)))).tile
+      if (!tile) throw new Error(`No tile ${k}`)
+      return { tile: coast ? landMask(tile, source.tileSize, source.role === 'bathymetry') : tile, shift: source.levelShift?.(zoom) ?? 0, size: source.tileSize }
+    }
+    const [A, B] = await Promise.all([load(a), load(b)])
+    const ts = A.size
+    // Samples on the shoreline (where the smoothed mask of A is neither land nor sea)
+    let shore = 0
+    if (coast) for (let i = 0; i < A.tile.length; i++) if (A.tile[i]! > 0.05 && A.tile[i]! < 0.95) shore++
+    // Normal equations of r = c + dx gx + dy gy
+    const m = new Float64Array(9)
+    const v = new Float64Array(3)
+    let rms0 = 0
+    let count = 0
+    for (let y = 2; y < ts - 2; y++) {
+      for (let x = 2; x < ts - 2; x++) {
+        const i = y * ts + x
+        const f = [1, (A.tile[i + 1]! - A.tile[i - 1]!) / 2, (A.tile[i + ts]! - A.tile[i - ts]!) / 2]
+        const r = B.tile[i]! - A.tile[i]!
+        for (let p = 0; p < 3; p++) {
+          v[p] += f[p]! * r
+          for (let q = 0; q < 3; q++) m[p * 3 + q] += f[p]! * f[q]!
+        }
+        rms0 += r * r
+        count++
+      }
+    }
+    const sol = solve3(m, v)
+    let rms1 = 0
+    for (let y = 2; y < ts - 2; y++) {
+      for (let x = 2; x < ts - 2; x++) {
+        const i = y * ts + x
+        const r = B.tile[i]! - A.tile[i]! - sol[0]! - sol[1]! * (A.tile[i + 1]! - A.tile[i - 1]!) / 2 - sol[2]! * (A.tile[i + ts]! - A.tile[i - ts]!) / 2
+        rms1 += r * r
+      }
+    }
+    const expected = B.shift - A.shift
+    return {
+      offset: sol[0]!,
+      dx: sol[1]!,
+      dy: sol[2]!,
+      residual: { dx: sol[1]! - expected, dy: sol[2]! - expected },
+      rmsBefore: Math.sqrt(rms0 / count),
+      rmsAfter: Math.sqrt(rms1 / count),
+      shore,
+    }
+  }
+
+  public async zoomAlignment(sourceId: AvailableSourceId, keys: SourceKeys, lng: number, lat: number, zoom: number, refZoom?: number) {
+    this.ensureDecoders()
+    const source = getSource(sourceId)
+    const key = getSourceKey(source, keys)
+    const ref = refZoom ?? source.maxZoom
+    const tileAt = (z: number) => {
+      const n = 2 ** z
+      const s = Math.sin(lat * Math.PI / 180)
+      return { x: Math.floor((lng + 180) / 360 * n), y: Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n) }
+    }
+    const load = async (z: number, x: number, y: number) => {
+      const k = `${source.id}/${z}/${x}/${y}`
+      const tile = this.cache.get(k) ?? (await this.loadRasterTile(source, k, source.url(z, x, y, key))).tile
+      if (!tile) throw new Error(`No tile ${k}`)
+      return tile
+    }
+    const ts = source.tileSize
+    const f = 2 ** (ref - zoom)
+    const r = tileAt(ref)
+    const fine = await load(ref, r.x, r.y)
+    // The max-zoom tile covers a (ts / f)² block of the zoom tile, starting at (ox, oy)
+    const px = Math.floor(r.x / f)
+    const py = Math.floor(r.y / f)
+    const parent = await load(zoom, px, py)
+    const bs = ts / f
+    const ox = (r.x - px * f) * bs
+    const oy = (r.y - py * f) * bs
+    // D: box average of f × f fine pixels per zoom pixel
+    const d = new Float64Array(bs * bs)
+    for (let y = 0; y < bs; y++) {
+      for (let x = 0; x < bs; x++) {
+        let sum = 0
+        for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) sum += fine[(y * f + j) * ts + x * f + i]!
+        d[y * bs + x] = sum / (f * f)
+      }
+    }
+    const p = (x: number, y: number) => parent[(oy + y) * ts + ox + x]!
+    let sxx = 0
+    let sxy = 0
+    let syy = 0
+    let sxr = 0
+    let syr = 0
+    let rms0 = 0
+    let count = 0
+    for (let y = 2; y < bs - 2; y++) {
+      for (let x = 2; x < bs - 2; x++) {
+        const i = y * bs + x
+        const gx = (d[i + 1]! - d[i - 1]!) / 2
+        const gy = (d[i + bs]! - d[i - bs]!) / 2
+        const res = p(x, y) - d[i]!
+        sxx += gx * gx
+        sxy += gx * gy
+        syy += gy * gy
+        sxr += gx * res
+        syr += gy * res
+        rms0 += res * res
+        count++
+      }
+    }
+    const det = sxx * syy - sxy * sxy
+    const dx = (syy * sxr - sxy * syr) / det
+    const dy = (sxx * syr - sxy * sxr) / det
+    let rms1 = 0
+    for (let y = 2; y < bs - 2; y++) {
+      for (let x = 2; x < bs - 2; x++) {
+        const i = y * bs + x
+        const res = p(x, y) - d[i]! - dx * (d[i + 1]! - d[i - 1]!) / 2 - dy * (d[i + bs]! - d[i - bs]!) / 2
+        rms1 += res * res
+      }
+    }
+    return { ref, dx, dy, rmsBefore: Math.sqrt(rms0 / count), rmsAfter: Math.sqrt(rms1 / count) }
   }
 
   public dispose() {
@@ -849,3 +1037,37 @@ const waterBuffers = (w: WaterResult): ArrayBuffer[] => [
   w.mesh.types.buffer,
   w.mesh.indices.buffer,
 ] as ArrayBuffer[]
+
+/** Solve the symmetric 3 × 3 system m x = v (Cramer's rule) */
+const solve3 = (m: Float64Array, v: Float64Array): number[] => {
+  const det = (a: number[]) => a[0]! * (a[4]! * a[8]! - a[5]! * a[7]!) - a[1]! * (a[3]! * a[8]! - a[5]! * a[6]!) + a[2]! * (a[3]! * a[7]! - a[4]! * a[6]!)
+  const base = [...m]
+  const d = det(base)
+  return [0, 1, 2].map((c) => {
+    const a = [...base]
+    for (let r = 0; r < 3; r++) a[r * 3 + c] = v[r]!
+    return det(a) / d
+  })
+}
+
+/** Land mask of a DEM tile (terrain > 0 m, or bathymetry ≥ 0 m) smoothed by a 5 × 5 box (edges clamped) */
+const landMask = (tile: Float32Array, ts: number, bathymetry: boolean): Float32Array => {
+  const m = new Float32Array(tile.length)
+  for (let i = 0; i < tile.length; i++) m[i] = (bathymetry ? tile[i]! >= 0 : tile[i]! > 0) ? 1 : 0
+  const pass = (src: Float32Array, alongX: boolean) => {
+    const out = new Float32Array(src.length)
+    for (let y = 0; y < ts; y++) {
+      for (let x = 0; x < ts; x++) {
+        let sum = 0
+        for (let k = -2; k <= 2; k++) {
+          const xx = alongX ? Math.min(Math.max(x + k, 0), ts - 1) : x
+          const yy = alongX ? y : Math.min(Math.max(y + k, 0), ts - 1)
+          sum += src[yy * ts + xx]!
+        }
+        out[y * ts + x] = sum / 5
+      }
+    }
+    return out
+  }
+  return pass(pass(m, true), false)
+}

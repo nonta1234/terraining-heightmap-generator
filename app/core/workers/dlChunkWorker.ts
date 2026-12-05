@@ -1,11 +1,11 @@
 /**
- * DL chunk worker (ADR 0009 / 0010): resample the fetched mosaics to the chunk grid, run stages 2–6 with the Wasm
+ * DL chunk worker (ADR 0009 / 0010): GBS Oversampling (ADR 0011), resample the fetched mosaics to the chunk grid, run stages 2–6 with the Wasm
  * port, crop the stored part (owned part plus the seam crossfade band) and write it to OPFS.
  * Several of these run in parallel; the fetch coordinator feeds them and terminates them on cancel.
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { resampleToGridWasm, seabedOnGrid } from '~/core/proxy/resampleWasm'
+import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
 import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
@@ -20,8 +20,10 @@ class DlChunkWorker {
     await this.ready
     const t0 = performance.now()
     const { grid: g, chunk: c, n, blend } = task
+    if (task.gbs.steps > 0) onStep?.('oversampling')
+    const mosaic = subdivideMosaicWasm(task.dem, task.gbs.steps, task.gbs)
     onStep?.('resample')
-    const dem = resampleToGridWasm(task.dem, g)
+    const dem = resampleToGridWasm(mosaic, g)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
     const h = runChunkStages(dem, g, c.index, task.effects, task.erosion, {
       fields: {

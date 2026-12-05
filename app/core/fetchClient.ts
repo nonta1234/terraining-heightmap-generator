@@ -52,3 +52,11 @@ export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) =>
   getCoordinator().download(job, onProgress ? Comlink.proxy(onProgress) : undefined)
 
 export type { DownloadJob, DownloadProgress, DownloadResult }
+
+/** Development: alignment of the source's zoom levels (parent tile vs the box average of its children) */
+export const zoomAlignment = (sourceId: ProxyRequest['sourceId'], keys: ProxyRequest['keys'], lng: number, lat: number, zoom: number, refZoom?: number) =>
+  getCoordinator().zoomAlignment(sourceId, keys, lng, lat, zoom, refZoom)
+
+/** Development: registration of source B against source A at one tile */
+export const sourceAlignment = (a: ProxyRequest['sourceId'], b: ProxyRequest['sourceId'], keys: ProxyRequest['keys'], lng: number, lat: number, zoom: number, coast = false) =>
+  getCoordinator().sourceAlignment(a, b, keys, lng, lat, zoom, coast)

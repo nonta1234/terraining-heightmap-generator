@@ -4,6 +4,7 @@ import type { ChunkEffects } from './stages'
 import type { ErosionParams } from '~/core/effects/erosion'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { Mosaic } from '~/core/proxy/resample'
+import type { GbsParams } from '~/core/proxy/gbs'
 import type { WaterStageFields, WaterStageSettings } from '~/core/water/stage'
 
 export interface ChunkTask {
@@ -14,8 +15,10 @@ export interface ChunkTask {
   /** Half width of the seam crossfade (samples) */
   blend: number
   fileName: string
-  /** Filled DEM mosaic (resampled in the worker) */
+  /** Filled DEM mosaic (subdivided and resampled in the worker) */
   dem: Mosaic
+  /** GBS Oversampling; steps = target zoom − the mosaic's zoom */
+  gbs: GbsParams
   /** Filled Ocean mosaic, or null when the bathymetry is not used */
   bathymetry: Mosaic | null
   water: Omit<WaterStageFields, 'correction' | 'bathymetry'>
