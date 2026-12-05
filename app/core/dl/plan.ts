@@ -57,10 +57,13 @@ export const blendSamples = (plan: ChunkPlan, spacing: number, padding: number) 
   return Math.max(Math.min(Math.round(SEAM_BLEND_M / spacing), padding, Math.floor(narrowest / 2)), 0)
 }
 
-/** Range [ext0, ext1) of an axis that a chunk stores: its owned part plus B beyond each inner seam */
-export const storedRange = (a: ChunkAxis, b: number, n: number) => ({
-  ext0: a.own0 > 0 ? a.own0 - b : 0,
-  ext1: a.own1 < n ? a.own1 + b : n,
+/**
+ * Range [ext0, ext1) of an axis that a chunk stores: its owned part plus B beyond each inner seam, and `outer`
+ * samples beyond the whole grid's edge (in the padding; the CS2 playable map keeps a ring for the world map)
+ */
+export const storedRange = (a: ChunkAxis, b: number, n: number, outer = 0) => ({
+  ext0: a.own0 > 0 ? a.own0 - b : -outer,
+  ext1: a.own1 < n ? a.own1 + b : n + outer,
 })
 
 /** Weight of a chunk at global index x of an axis (0 outside its stored range) */
@@ -69,7 +72,8 @@ export const axisWeight = (a: ChunkAxis, b: number, n: number, x: number) => {
     const t = Math.min(Math.max((x - seam + b + 0.5) / (2 * b), 0), 1)
     return t * t * (3 - 2 * t)
   }
-  if (b === 0) return x >= a.own0 && x < a.own1 ? 1 : 0
+  // The edge chunks also own the ring beyond the whole grid (storedRange's outer)
+  if (b === 0) return (a.own0 === 0 || x >= a.own0) && (a.own1 === n || x < a.own1) ? 1 : 0
   const rise = a.own0 > 0 ? ramp(a.own0) : 1
   const fall = a.own1 < n ? 1 - ramp(a.own1) : 1
   return rise * fall

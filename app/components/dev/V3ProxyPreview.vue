@@ -106,7 +106,7 @@ watch(oversampling, () => {
 const dlParallel = ref(0)
 const dlRunning = ref(false)
 const dlProgress = ref<DownloadProgress>()
-const dlResult = shallowRef<Omit<DownloadResult, 'bytes'>>()
+const dlResult = shallowRef<Omit<DownloadResult, 'files'> & { fileNames: string[] }>()
 const dlError = ref('')
 watch(dlParallel, (v) => {
   const r = Math.min(Math.max(Math.round(v || 0), 0), 8)
@@ -149,15 +149,19 @@ const runDownload = async () => {
         : null,
       format: dlFormat.value,
       encode: { type: s.type, baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
+      // CS2 (world map grid in the settings): the playable map is made too (user decision 2026-12-06)
+      cs2: s.gridInfo === 'cs2' || s.gridInfo === 'cs2play',
     }, (p) => { dlProgress.value = p })
-    const { bytes, ...info } = res
-    dlResult.value = info
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: dlFormat.value === 'png' ? 'image/png' : 'application/octet-stream' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `heightmap-v3-${res.n}.${dlFormat.value}`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    const { files, ...info } = res
+    dlResult.value = { ...info, fileNames: files.map(f => f.name) }
+    for (const f of files) {
+      const url = URL.createObjectURL(new Blob([f.bytes as BlobPart], { type: dlFormat.value === 'png' ? 'image/png' : 'application/octet-stream' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = f.name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    }
   } catch (error) {
     const e = error as Error
     if (e.name !== 'CancelledError') dlError.value = e.message
@@ -864,18 +868,20 @@ onBeforeUnmount(() => {
         <div class="dl-grid" :style="{ gridTemplateColumns: `repeat(${dlProgress.cols}, 10px)` }">
           <span v-for="(st, i) in dlProgress.chunks" :key="i" :class="['dl-cell', st]" />
         </div>
-        <span class="stats">{{ dlProgress.phase }}{{ dlProgress.step ? `: ${dlProgress.step}` : '' }}</span>
+        <span class="stats">{{ dlProgress.output }} {{ dlProgress.phase }}{{ dlProgress.step ? `: ${dlProgress.step}` : '' }}</span>
       </div>
       <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
       <div v-if="dlResult" class="row stats">
-        {{ dlResult.sourceId }}, {{ dlResult.n }} px, {{ dlResult.chunks }} chunk(s) of {{ dlResult.core }} + padding {{ dlResult.padding }} × 2,
-        DEM z{{ dlResult.zoom.fetched }}{{ dlResult.zoom.fetched !== dlResult.zoom.target ? ` → z${dlResult.zoom.target} (GBS)` : '' }},
-        seam blend ±{{ dlResult.blend }} px, parallel {{ dlResult.parallel }}
-        (≈ {{ (dlResult.memory.perChunk / 1048576).toFixed(0) }} MB per chunk, budget {{ (dlResult.memory.budget / 1048576).toFixed(0) }} MB),
-        {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m,
-        stages: {{ dlResult.stages.join(', ') || 'none' }},
-        fetch {{ (dlResult.ms.fetch / 1000).toFixed(1) }} s, stages {{ (dlResult.ms.stages / 1000).toFixed(1) }} s,
+        {{ dlResult.sourceId }}, {{ dlResult.fileNames.join(' + ') }}, {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m (shared scale),
+        stages: {{ dlResult.stages.join(', ') || 'none' }},{{ dlResult.cs2Ring !== undefined ? ` playable crossfade ${dlResult.cs2Ring} px outside,` : '' }}
         encode {{ (dlResult.ms.encode / 1000).toFixed(1) }} s, total {{ (dlResult.ms.total / 1000).toFixed(1) }} s
+      </div>
+      <div v-for="o in dlResult?.outputs ?? []" :key="o.output" class="row stats">
+        {{ o.output }}: {{ o.n }} px at {{ o.spacing.toFixed(2) }} m/px, {{ o.chunks }} chunk(s) of {{ o.core }} + padding {{ o.padding }} × 2,
+        DEM z{{ o.zoom.fetched }}{{ o.zoom.fetched !== o.zoom.target ? ` → z${o.zoom.target} (GBS)` : '' }},
+        seam blend ±{{ o.blend }} px, parallel {{ o.parallel }}
+        (≈ {{ (o.memory.perChunk / 1048576).toFixed(0) }} MB per chunk, budget {{ (o.memory.budget / 1048576).toFixed(0) }} MB),
+        fetch {{ (o.ms.fetch / 1000).toFixed(1) }} s, stages {{ (o.ms.stages / 1000).toFixed(1) }} s
       </div>
     </div>
   </div>

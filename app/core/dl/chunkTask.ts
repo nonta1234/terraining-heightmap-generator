@@ -14,6 +14,8 @@ export interface ChunkTask {
   n: number
   /** Half width of the seam crossfade (samples) */
   blend: number
+  /** Samples kept beyond the whole grid's edge (storedRange) */
+  outer: number
   fileName: string
   /** Filled DEM mosaic (subdivided and resampled in the worker) */
   dem: Mosaic

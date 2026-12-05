@@ -12,6 +12,7 @@ import type {
   DownloadJob,
   DownloadProgress,
   DownloadResult,
+  DownloadOutputStats,
 } from '~/core/workers/fetchCoordinatorWorker'
 
 let remote: Comlink.Remote<FetchCoordinatorWorkerType> | undefined
@@ -51,7 +52,7 @@ export type { BathymetryResult }
 export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> =>
   getCoordinator().download(job, onProgress ? Comlink.proxy(onProgress) : undefined)
 
-export type { DownloadJob, DownloadProgress, DownloadResult }
+export type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult }
 
 /** Development: alignment of the source's zoom levels (parent tile vs the box average of its children) */
 export const zoomAlignment = (sourceId: ProxyRequest['sourceId'], keys: ProxyRequest['keys'], lng: number, lat: number, zoom: number, refZoom?: number) =>
