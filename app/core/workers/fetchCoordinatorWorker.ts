@@ -5,7 +5,8 @@ import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
 import { getSource, getSourceKey, waterVectorSource, type AvailableSourceId } from '~/core/sources/definitions'
 import type { RasterDemSource, SourceKeys } from '~/core/sources/types'
 import { createProxyGrid, gridToWorld, requiredZoom, WORLD_TILE_SIZE, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
-import { B_SPLINE, fillMissing, resampleToGrid, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
+import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
+import { resampleToGridWasm, seabedOnGrid } from '~/core/proxy/resampleWasm'
 import { planTiles } from '~/core/fetch/plan'
 import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
@@ -18,10 +19,14 @@ import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
 import { chunkGrid } from '~/core/proxy/grid'
 import { axisWeight, blendSamples, planChunks, storedRange, type Chunk } from '~/core/dl/plan'
 import { encodeRow, encodeTransform, type EncodeSettings } from '~/core/dl/encode'
-import { clearDlDir, openDlDir, readChunk, writeChunk } from '~/core/dl/opfs'
-import { runChunkStages, type ChunkEffects } from '~/core/dl/stages'
+import { clearDlDir, openDlDir, readChunk } from '~/core/dl/opfs'
+import type { ChunkEffects } from '~/core/dl/stages'
+import { chunkTaskBuffers, type ChunkTask } from '~/core/dl/chunkTask'
+import { chunkBytes, memoryBudget, parallelChunks } from '~/core/dl/budget'
+import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
+import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
 import type { ErosionParams } from '~/core/effects/erosion'
-import { coarseCorrection, correctionFromCoarse, type DepthPoint } from '~/core/water/depthCorrection'
+import { coarseCorrection, type DepthPoint } from '~/core/water/depthCorrection'
 import { profileTable, type WaterProfile } from '~/core/water/profile'
 
 export interface ProxyRequest {
@@ -134,6 +139,8 @@ export interface DownloadJob {
   lineClasses: WaterwayClass[]
   /** Largest chunk core side (samples) */
   maxChunk: number
+  /** Chunks in flight; 0 = from the memory budget and the cores */
+  parallel: number
   effects: ChunkEffects
   /** null: no erosion */
   erosion: ErosionParams | null
@@ -160,6 +167,10 @@ export interface DownloadResult {
   chunks: number
   core: number
   padding: number
+  /** Chunks that were processed at the same time */
+  parallel: number
+  /** Estimated peak per chunk worker and the budget (bytes) */
+  memory: { perChunk: number, budget: number }
   /** Half width of the seam crossfade (samples; 0 without erosion or with one chunk) */
   blend: number
   /** Stages that ran (check of the settings the DL used) */
@@ -200,10 +211,48 @@ class FetchCoordinatorWorker {
     return slot.remote.decode(Comlink.transfer(bytes, [bytes]), { format: source.format, encoding: source.encoding })
   }
 
-  /** Drop the queue and abort running requests (Preview pressed again, range changed) */
+  /** Chunk workers of the running DL */
+  private chunkWorkers: { remote: Comlink.Remote<DlChunkWorkerType>, worker: Worker }[] = []
+  /** Rejects the waits on the chunk workers of the running DL (a terminated worker never answers) */
+  private abortDl?: (error: Error) => void
+
+  private stopChunkWorkers() {
+    for (const w of this.chunkWorkers) {
+      w.remote[Comlink.releaseProxy]()
+      w.worker.terminate()
+    }
+    this.chunkWorkers = []
+  }
+
+  /** Raster tiles being fetched and decoded, shared by concurrent requests of the same tile (DL chunks overlap) */
+  private tileLoads = new Map<string, Promise<{ tile?: Float32Array, status: FetchOutcome['status'], decodeMs: number }>>()
+
+  /**
+   * Fetch and decode one raster tile once, however many callers ask for it at the same time. The scheduler shares the
+   * response bytes of concurrent requests, and decode() transfers them, so the decode must be shared too
+   */
+  private loadRasterTile(source: RasterDemSource, k: string, url: string) {
+    let load = this.tileLoads.get(k)
+    if (!load) {
+      load = (async () => {
+        const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url)
+        if (outcome.status !== 'ok') return { status: outcome.status, decodeMs: 0 }
+        const t = performance.now()
+        const tile = await this.decode(outcome.bytes, source)
+        this.cache.set(k, tile)
+        return { tile, status: 'ok' as const, decodeMs: performance.now() - t }
+      })().finally(() => this.tileLoads.delete(k))
+      this.tileLoads.set(k, load)
+    }
+    return load
+  }
+
+  /** Drop the queue and abort running requests (Preview pressed again, range changed); stops a running DL */
   public cancel() {
     this.generation++
     this.scheduler.cancel()
+    this.stopChunkWorkers()
+    this.abortDl?.(new CancelledError())
   }
 
   /** A check that throws CancelledError once cancel() or a new buildProxy has run */
@@ -225,7 +274,17 @@ class FetchCoordinatorWorker {
     return Comlink.transfer(result, [result.data.buffer])
   }
 
-  /** DEM on any proxy grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample */
+  /** Wasm modules of this worker (resample, DL stages are in the chunk workers) */
+  private wasmReady?: Promise<unknown>
+  private initWasm() {
+    this.wasmReady ??= Promise.all([initPipeline(), initPng()])
+    return this.wasmReady
+  }
+
+  /**
+   * DEM on any proxy grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.
+   * With `keepMosaic` the filled mosaic is returned instead of resampling (`data` is empty): a DL chunk worker resamples
+   */
   private async assembleDem(
     grid: ProxyGrid,
     sourceId: AvailableSourceId,
@@ -233,7 +292,9 @@ class FetchCoordinatorWorker {
     check: () => void,
     onProgress?: (p: ProxyProgress) => void,
     onInterim?: (r: ProxyResult) => void,
-  ): Promise<ProxyResult> {
+    keepMosaic = false,
+  ): Promise<ProxyResult & { mosaic?: Mosaic }> {
+    await this.initWasm()
     const t0 = performance.now()
     const statsAtStart = this.scheduler.getStats()
     let decodeMs = 0
@@ -268,15 +329,10 @@ class FetchCoordinatorWorker {
       const k = cacheKey(z, x, y)
       const cached = this.cache.get(k)
       if (cached) return { tile: cached, outcome: 'ok' }
-      const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, source.url(z, x, y, key))
+      const loaded = await this.loadRasterTile(source, k, source.url(z, x, y, key))
       check()
-      if (outcome.status !== 'ok') return { outcome: outcome.status }
-      const tDecode = performance.now()
-      const tile = await this.decode(outcome.bytes, source)
-      decodeMs += performance.now() - tDecode
-      check()
-      this.cache.set(k, tile)
-      return { tile, outcome: 'ok' }
+      decodeMs += loaded.decodeMs
+      return { tile: loaded.tile, outcome: loaded.status }
     }
 
     type PlannedTile = (typeof plan.tiles)[number]
@@ -309,15 +365,17 @@ class FetchCoordinatorWorker {
     try {
       await Promise.all(plan.tiles.map(loadOne))
 
-      const finish = (interim: boolean): ProxyResult => {
+      const finish = (interim: boolean): ProxyResult & { mosaic?: Mosaic } => {
         const work = new Float32Array(mosaic.data) // keep the mosaic intact for later refetch
         const filledPixels = fillMissing(work, mosaic.width, mosaic.height)
         const tResample = performance.now()
-        const data = resampleToGrid({ ...mosaic, data: work }, grid)
+        const filled = { ...mosaic, data: work }
+        const data = keepMosaic && !interim ? new Float32Array(0) : resampleToGridWasm(filled, grid)
         const now = performance.now()
         return {
           grid,
           data,
+          ...(keepMosaic && !interim ? { mosaic: filled } : {}),
           interim,
           stats: {
             zoom,
@@ -474,8 +532,9 @@ class FetchCoordinatorWorker {
     return Comlink.transfer(result, [result.data.buffer])
   }
 
-  /** Seabed on any proxy grid */
-  private async assembleBathymetry(grid: ProxyGrid, keys: SourceKeys, check: () => void): Promise<BathymetryResult> {
+  /** Seabed on any proxy grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
+  private async assembleBathymetry(grid: ProxyGrid, keys: SourceKeys, check: () => void, keepMosaic = false): Promise<BathymetryResult & { mosaic?: Mosaic }> {
+    await this.initWasm()
     const t0 = performance.now()
     this.ensureDecoders()
     const source = getSource('maptiler-ocean')
@@ -504,13 +563,9 @@ class FetchCoordinatorWorker {
         fromCache++
         return { tile: cached, status: 'ok' }
       }
-      const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, source.url(z, x, y, key))
+      const loaded = await this.loadRasterTile(source, k, source.url(z, x, y, key))
       check()
-      if (outcome.status !== 'ok') return { status: outcome.status }
-      const tile = await this.decode(outcome.bytes, source)
-      check()
-      this.cache.set(k, tile)
-      return { tile, status: 'ok' }
+      return { tile: loaded.tile, status: loaded.status }
     }
 
     try {
@@ -532,13 +587,13 @@ class FetchCoordinatorWorker {
       }))
       const tResample = performance.now()
       fillMissing(mosaic.data, mosaic.width, mosaic.height)
-      const data = resampleToGrid(mosaic, grid, B_SPLINE)
-      for (let i = 0; i < data.length; i++) if (data[i] > 0) data[i] = 0
+      const data = keepMosaic ? new Float32Array(0) : seabedOnGrid(mosaic, grid)
       check()
       const now = performance.now()
-      const result: BathymetryResult = {
+      const result: BathymetryResult & { mosaic?: Mosaic } = {
         grid,
         data,
+        ...(keepMosaic ? { mosaic } : {}),
         stats: {
           zoom,
           tiles: plan.tiles.length,
@@ -557,17 +612,26 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * DL M1 (ADR 0009 / 0013): chunks one after another (fetch → resample → stages 2–6 → crop → OPFS), then a
-   * second pass converts to 16 bit. Cancelled by cancel() or a new buildProxy
+   * DL (ADR 0009 / 0013). Pass 1: chunks in parallel; this worker fetches each chunk (one scheduler keeps the API
+   * limits) and a chunk worker resamples, runs stages 2–6 and writes the result to OPFS. Pass 2 blends the seams and
+   * converts to 16 bit. Cancelled by cancel() or a new buildProxy
    */
   public async download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
     const check = this.canceller()
     const t0 = performance.now()
-    await Promise.all([initPipeline(), initPng()])
+    await this.initWasm()
     const whole = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution })
     const plan = planChunks(whole.n, job.maxChunk)
+    const chunkSide = plan.core + 2 * whole.padding
+    const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel)
     const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
-    const report = (phase: DownloadProgress['phase'], step = '') => onProgress?.({ phase, cols: plan.cols, chunks: [...states], step })
+    const steps = new Map<number, string>()
+    const report = (phase: DownloadProgress['phase']) => onProgress?.({
+      phase,
+      cols: plan.cols,
+      chunks: [...states],
+      step: [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
+    })
     const w = job.water
     const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
     const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
@@ -579,69 +643,103 @@ class FetchCoordinatorWorker {
     let stagesMs = 0
 
     await clearDlDir()
-    const dir = await openDlDir()
+    await openDlDir()
     const name = (c: Chunk) => `chunk_${c.row}_${c.col}.f32`
-    try {
-      for (const c of plan.chunks) {
-        states[c.index] = 'fetching'
-        report('chunks')
-        const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
-        const tf = performance.now()
-        const [dem, water, bathymetry] = await Promise.all([
-          this.assembleDem(g, job.sourceId, job.keys, check),
-          this.assembleWater(g, job.keys, job.lineClasses, check),
-          useBathymetry ? this.assembleBathymetry(g, job.keys, check) : null,
-        ])
-        check()
-        fetchMs += performance.now() - tf
-        states[c.index] = 'processing'
-        const ts = performance.now()
-        const h = runChunkStages(dem.data, g, c.index, job.effects, job.erosion, {
-          fields: {
-            mask: water.mask,
-            sdf: water.sdf,
-            toOcean: water.toOcean,
-            toFresh: water.toFresh,
-            estuary: water.estuary,
-            thinDist: water.thinDist,
-            thinHalf: water.thinHalf,
-            lineDist: water.lineDist,
-            correction: coarse ? correctionFromCoarse(coarse, g) : null,
-            bathymetry: bathymetry?.data ?? null,
-          },
-          settings: w
-            ? {
-                depthOcean: w.depthOcean,
-                depthFresh: w.depthFresh,
-                widthOcean: w.ocean.waterWidth,
-                widthFresh: w.fresh.waterWidth,
-                landWidthOcean: w.ocean.landWidth,
-                landWidthFresh: w.fresh.landWidth,
-                landOffset: w.landOffset,
-                useBathymetry,
-                thinWater: w.thinWater,
-                waterLines: w.waterLines,
-                lineWidth: w.lineWidth,
-                spacing: g.spacing,
-              }
-            : null,
-          table,
-        }, step => report('chunks', step))
-        // Crop the stored part (owned part plus the crossfade band; within the padding since blend ≤ padding)
-        const rx = storedRange(c.x, blend, n)
-        const ry = storedRange(c.y, blend, n)
-        const ox = g.padding + rx.ext0 - c.x.start
-        const oy = g.padding + ry.ext0 - c.y.start
-        const sw = rx.ext1 - rx.ext0
-        const sh = ry.ext1 - ry.ext0
-        const stored = new Float32Array(sw * sh)
-        for (let y = 0; y < sh; y++) stored.set(h.subarray((oy + y) * g.side + ox, (oy + y) * g.side + ox + sw), y * sw)
-        await writeChunk(dir, name(c), stored)
-        stagesMs += performance.now() - ts
-        check()
-        states[c.index] = 'done'
-        report('chunks')
+    this.stopChunkWorkers()
+    for (let i = 0; i < parallel; i++) {
+      const worker = new DlChunkWorker()
+      this.chunkWorkers.push({ remote: Comlink.wrap<DlChunkWorkerType>(worker), worker })
+    }
+    const workers = [...this.chunkWorkers]
+    const aborted = new Promise<never>((_, reject) => {
+      this.abortDl = reject
+    })
+    aborted.catch(() => undefined)
+    let next = 0
+    let failed = false
+
+    const processChunk = async (slot: (typeof workers)[number], c: Chunk) => {
+      states[c.index] = 'fetching'
+      report('chunks')
+      const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
+      const tf = performance.now()
+      const [dem, water, bathymetry] = await Promise.all([
+        this.assembleDem(g, job.sourceId, job.keys, check, undefined, undefined, true),
+        this.assembleWater(g, job.keys, job.lineClasses, check),
+        useBathymetry ? this.assembleBathymetry(g, job.keys, check, true) : null,
+      ])
+      check()
+      fetchMs += performance.now() - tf
+      states[c.index] = 'processing'
+      report('chunks')
+      const task: ChunkTask = {
+        chunk: c,
+        grid: g,
+        n,
+        blend,
+        fileName: name(c),
+        dem: dem.mosaic!,
+        bathymetry: bathymetry?.mosaic ?? null,
+        water: {
+          mask: water.mask,
+          sdf: water.sdf,
+          toOcean: water.toOcean,
+          toFresh: water.toFresh,
+          estuary: water.estuary,
+          thinDist: water.thinDist,
+          thinHalf: water.thinHalf,
+          lineDist: water.lineDist,
+        },
+        coarse,
+        settings: w
+          ? {
+              depthOcean: w.depthOcean,
+              depthFresh: w.depthFresh,
+              widthOcean: w.ocean.waterWidth,
+              widthFresh: w.fresh.waterWidth,
+              landWidthOcean: w.ocean.landWidth,
+              landWidthFresh: w.fresh.landWidth,
+              landOffset: w.landOffset,
+              useBathymetry,
+              thinWater: w.thinWater,
+              waterLines: w.waterLines,
+              lineWidth: w.lineWidth,
+              spacing: g.spacing,
+            }
+          : null,
+        table,
+        effects: job.effects,
+        erosion: job.erosion,
       }
+      const out = await Promise.race([
+        slot.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string) => {
+          steps.set(c.index, step)
+          report('chunks')
+        })),
+        aborted,
+      ])
+      check()
+      stagesMs += out.ms
+      steps.delete(c.index)
+      states[c.index] = 'done'
+      report('chunks')
+    }
+
+    try {
+      // Each worker takes the next chunk when it is free; fetching of a chunk overlaps the stages of the others
+      await Promise.all(workers.map(async (slot) => {
+        while (!failed && next < plan.chunks.length) {
+          const c = plan.chunks[next++]!
+          try {
+            await processChunk(slot, c)
+          } catch (error) {
+            failed = true
+            throw error
+          }
+        }
+      }))
+      this.stopChunkWorkers()
+      const dir = await openDlDir()
 
       // Pass 2: weighted sum of the chunks (crossfade at the seams; weight 1 on owned samples without it), then
       // 16 bit (big-endian) over the whole image
@@ -690,6 +788,8 @@ class FetchCoordinatorWorker {
         chunks: plan.chunks.length,
         core: plan.core,
         padding: whole.padding,
+        parallel,
+        memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget() },
         blend,
         stages: [
           ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
@@ -704,6 +804,10 @@ class FetchCoordinatorWorker {
       }
       return Comlink.transfer(result, [bytes.buffer as ArrayBuffer])
     } finally {
+      // A failed chunk ends the DL: release the waits of the other workers before terminating them
+      this.abortDl?.(new CancelledError())
+      this.abortDl = undefined
+      this.stopChunkWorkers()
       await clearDlDir()
     }
   }

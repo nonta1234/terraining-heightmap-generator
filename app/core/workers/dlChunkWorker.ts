@@ -1,0 +1,51 @@
+/**
+ * DL chunk worker (ADR 0009 / 0010): resample the fetched mosaics to the chunk grid, run stages 2–6 with the Wasm
+ * port, crop the stored part (owned part plus the seam crossfade band) and write it to OPFS.
+ * Several of these run in parallel; the fetch coordinator feeds them and terminates them on cancel.
+ */
+import * as Comlink from 'comlink'
+import init from '~~/wasm/pipeline_lib/pkg'
+import { resampleToGridWasm, seabedOnGrid } from '~/core/proxy/resampleWasm'
+import { correctionFromCoarse } from '~/core/water/depthCorrection'
+import { storedRange } from '~/core/dl/plan'
+import { openDlDir, writeChunk } from '~/core/dl/opfs'
+import { runChunkStages } from '~/core/dl/stages'
+import type { ChunkTask } from '~/core/dl/chunkTask'
+
+class DlChunkWorker {
+  private ready?: Promise<unknown>
+
+  public async process(task: ChunkTask, onStep?: (step: string) => void): Promise<{ ms: number }> {
+    this.ready ??= init()
+    await this.ready
+    const t0 = performance.now()
+    const { grid: g, chunk: c, n, blend } = task
+    onStep?.('resample')
+    const dem = resampleToGridWasm(task.dem, g)
+    const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
+    const h = runChunkStages(dem, g, c.index, task.effects, task.erosion, {
+      fields: {
+        ...task.water,
+        correction: task.coarse ? correctionFromCoarse(task.coarse, g) : null,
+        bathymetry,
+      },
+      settings: task.settings,
+      table: task.table,
+    }, onStep)
+    // Stored part: within the padding since blend ≤ padding
+    const rx = storedRange(c.x, blend, n)
+    const ry = storedRange(c.y, blend, n)
+    const ox = g.padding + rx.ext0 - c.x.start
+    const oy = g.padding + ry.ext0 - c.y.start
+    const sw = rx.ext1 - rx.ext0
+    const sh = ry.ext1 - ry.ext0
+    const stored = new Float32Array(sw * sh)
+    for (let y = 0; y < sh; y++) stored.set(h.subarray((oy + y) * g.side + ox, (oy + y) * g.side + ox + sw), y * sw)
+    onStep?.('write')
+    await writeChunk(await openDlDir(), task.fileName, stored)
+    return { ms: performance.now() - t0 }
+  }
+}
+
+Comlink.expose(new DlChunkWorker())
+export type DlChunkWorkerType = InstanceType<typeof DlChunkWorker>

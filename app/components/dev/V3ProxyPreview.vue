@@ -93,10 +93,16 @@ const gridInput = () => {
 // DL M1 (ADR 0009 / 0013): the Preview range at the output resolution with the panel's stage settings
 const dlFormat = ref<'png' | 'raw'>('png')
 const dlMaxChunk = ref(2048)
+/** Chunks in flight; 0 = auto (memory budget and cores) */
+const dlParallel = ref(0)
 const dlRunning = ref(false)
 const dlProgress = ref<DownloadProgress>()
 const dlResult = shallowRef<Omit<DownloadResult, 'bytes'>>()
 const dlError = ref('')
+watch(dlParallel, (v) => {
+  const r = Math.min(Math.max(Math.round(v || 0), 0), 8)
+  if (r !== v) dlParallel.value = r
+})
 watch(dlMaxChunk, (v) => {
   const r = Math.min(Math.max(Math.round(v || 256), 256), 8192)
   if (r !== v) dlMaxChunk.value = r
@@ -118,6 +124,7 @@ const runDownload = async () => {
       keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken },
       lineClasses: [...lineClasses.value],
       maxChunk: dlMaxChunk.value,
+      parallel: dlParallel.value,
       effects: clone(effects),
       erosion: erosionActive.value ? clone(erosion) : null,
       water: stageEnabled.value
@@ -709,6 +716,7 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <label>Max chunk <input v-model.number="dlMaxChunk" type="number" min="256" max="8192" step="256" class="num" @keydown="blockDecimal"> px</label>
+        <label>Parallel <input v-model.number="dlParallel" type="number" min="0" max="8" step="1" class="num" @keydown="blockDecimal"> (0: auto)</label>
         <button :disabled="dlRunning || running" @click="runDownload">Download</button>
         <button :disabled="!dlRunning" @click="cancelProxy">Cancel</button>
       </div>
@@ -721,7 +729,8 @@ onBeforeUnmount(() => {
       <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
       <div v-if="dlResult" class="row stats">
         {{ dlResult.n }} px, {{ dlResult.chunks }} chunk(s) of {{ dlResult.core }} + padding {{ dlResult.padding }} × 2,
-        seam blend ±{{ dlResult.blend }} px,
+        seam blend ±{{ dlResult.blend }} px, parallel {{ dlResult.parallel }}
+        (≈ {{ (dlResult.memory.perChunk / 1048576).toFixed(0) }} MB per chunk, budget {{ (dlResult.memory.budget / 1048576).toFixed(0) }} MB),
         {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m,
         stages: {{ dlResult.stages.join(', ') || 'none' }},
         fetch {{ (dlResult.ms.fetch / 1000).toFixed(1) }} s, stages {{ (dlResult.ms.stages / 1000).toFixed(1) }} s,

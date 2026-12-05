@@ -1,0 +1,258 @@
+//! Resampling of the DEM mosaic to the proxy / chunk grid (ADR 0008). Mirrors `resampleWidened` and
+//! `resampleBicubic` in `app/core/proxy/resample.ts` operation by operation; the affine map (mosaicAffine) is computed
+//! in TS and passed in, so gridToWorld stays in one place.
+
+use wasm_bindgen::prelude::*;
+
+/// Cubic of the Mitchell-Netravali family (bcCubic in resample.ts)
+#[derive(Clone, Copy)]
+struct Cubic {
+    p0: f64,
+    p1: f64,
+    p3: f64,
+    q0: f64,
+    q1: f64,
+    q2: f64,
+    q3: f64,
+}
+
+impl Cubic {
+    fn new(b: f64, c: f64) -> Self {
+        Cubic {
+            p0: 2.0 - 1.5 * b - c,
+            p1: -3.0 + 2.0 * b + c,
+            p3: 1.0 - b / 3.0,
+            q0: -b / 6.0 - c,
+            q1: b + 5.0 * c,
+            q2: -2.0 * b - 8.0 * c,
+            q3: (4.0 / 3.0) * b + 4.0 * c,
+        }
+    }
+
+    #[inline]
+    fn at(&self, x: f64) -> f64 {
+        let ax = if x < 0.0 { -x } else { x };
+        if ax < 1.0 {
+            return ((self.p0 * ax + self.p1) * ax) * ax + self.p3;
+        }
+        if ax < 2.0 {
+            return ((self.q0 * ax + self.q1) * ax + self.q2) * ax + self.q3;
+        }
+        0.0
+    }
+}
+
+/// Affine map from grid indices (i, j) to mosaic pixel coordinates centered on pixel centers (mosaicAffine)
+#[derive(Clone, Copy)]
+pub struct Affine {
+    pub x0: f64,
+    pub y0: f64,
+    pub dxi: f64,
+    pub dyi: f64,
+    pub dxj: f64,
+    pub dyj: f64,
+}
+
+#[inline]
+fn clamp(v: i64, max: i64) -> i64 {
+    if v < 0 {
+        0
+    } else if v > max {
+        max
+    } else {
+        v
+    }
+}
+
+/// kernelRadius in grid.ts
+#[inline]
+fn kernel_radius(scale: f64) -> f64 {
+    2.0 * if scale > 1.0 { scale } else { 1.0 }
+}
+
+fn widened(
+    data: &[f32],
+    width: usize,
+    height: usize,
+    side: usize,
+    a: &Affine,
+    scale: f64,
+    cubic: Cubic,
+) -> Vec<f32> {
+    let mut out = vec![0f32; side * side];
+    let max_x = width as i64 - 1;
+    let max_y = height as i64 - 1;
+    let radius = kernel_radius(scale);
+    let inv = 1.0 / scale;
+    let max_taps = (2.0 * radius).ceil() as usize + 1;
+    let mut wx = vec![0f64; max_taps];
+    let mut ix = vec![0usize; max_taps];
+    let mut wy = vec![0f64; max_taps];
+    let mut iy = vec![0usize; max_taps];
+    for j in 0..side {
+        let row_x = a.x0 + j as f64 * a.dxj;
+        let row_y = a.y0 + j as f64 * a.dyj;
+        for i in 0..side {
+            let sx = row_x + i as f64 * a.dxi;
+            let sy = row_y + i as f64 * a.dyi;
+            let xa = (sx - radius).floor() as i64 + 1;
+            let xb = (sx + radius).ceil() as i64 - 1;
+            let ya = (sy - radius).floor() as i64 + 1;
+            let yb = (sy + radius).ceil() as i64 - 1;
+            let nx = (xb - xa + 1) as usize;
+            let ny = (yb - ya + 1) as usize;
+            let mut sum_wx = 0.0;
+            for (k, w) in wx.iter_mut().enumerate().take(nx) {
+                *w = cubic.at(((xa + k as i64) as f64 - sx) * inv);
+                sum_wx += *w;
+            }
+            let mut sum_wy = 0.0;
+            for (k, w) in wy.iter_mut().enumerate().take(ny) {
+                *w = cubic.at(((ya + k as i64) as f64 - sy) * inv);
+                sum_wy += *w;
+            }
+            let mut sum = 0.0;
+            if xa >= 0 && xb <= max_x && ya >= 0 && yb <= max_y {
+                let mut row = ya as usize * width + xa as usize;
+                for &wyb in wy.iter().take(ny) {
+                    let mut v = 0.0;
+                    for (k, &w) in wx.iter().enumerate().take(nx) {
+                        v += w * data[row + k] as f64;
+                    }
+                    sum += wyb * v;
+                    row += width;
+                }
+            } else {
+                for (k, x) in ix.iter_mut().enumerate().take(nx) {
+                    *x = clamp(xa + k as i64, max_x) as usize;
+                }
+                for (k, y) in iy.iter_mut().enumerate().take(ny) {
+                    *y = clamp(ya + k as i64, max_y) as usize * width;
+                }
+                for b in 0..ny {
+                    let row = iy[b];
+                    let mut v = 0.0;
+                    for k in 0..nx {
+                        v += wx[k] * data[row + ix[k]] as f64;
+                    }
+                    sum += wy[b] * v;
+                }
+            }
+            out[j * side + i] = (sum / (sum_wx * sum_wy)) as f32;
+        }
+    }
+    out
+}
+
+fn bicubic(
+    data: &[f32],
+    width: usize,
+    height: usize,
+    side: usize,
+    a: &Affine,
+    cubic: Cubic,
+) -> Vec<f32> {
+    let mut out = vec![0f32; side * side];
+    let max_x = width as i64 - 1;
+    let max_y = height as i64 - 1;
+    let d = |k: usize| data[k] as f64;
+    for j in 0..side {
+        let row_x = a.x0 + j as f64 * a.dxj;
+        let row_y = a.y0 + j as f64 * a.dyj;
+        for i in 0..side {
+            let sx = row_x + i as f64 * a.dxi;
+            let sy = row_y + i as f64 * a.dyi;
+            let fx = sx.floor();
+            let fy = sy.floor();
+            let tx = sx - fx;
+            let ty = sy - fy;
+            let (fx, fy) = (fx as i64, fy as i64);
+            let wx0 = cubic.at(1.0 + tx);
+            let wx1 = cubic.at(tx);
+            let wx2 = cubic.at(1.0 - tx);
+            let wx3 = cubic.at(2.0 - tx);
+            let mut sum = 0.0;
+            if fx >= 1 && fx + 2 <= max_x && fy >= 1 && fy + 2 <= max_y {
+                let mut row = (fy - 1) as usize * width + fx as usize - 1;
+                for k in 0..4 {
+                    let v = wx0 * d(row) + wx1 * d(row + 1) + wx2 * d(row + 2) + wx3 * d(row + 3);
+                    sum += cubic.at(k as f64 - 1.0 - ty) * v;
+                    row += width;
+                }
+            } else {
+                let xa = clamp(fx - 1, max_x) as usize;
+                let xb = clamp(fx, max_x) as usize;
+                let xc = clamp(fx + 1, max_x) as usize;
+                let xd = clamp(fx + 2, max_x) as usize;
+                for k in 0..4 {
+                    let row = clamp(fy - 1 + k, max_y) as usize * width;
+                    let v = wx0 * d(row + xa)
+                        + wx1 * d(row + xb)
+                        + wx2 * d(row + xc)
+                        + wx3 * d(row + xd);
+                    sum += cubic.at(k as f64 - 1.0 - ty) * v;
+                }
+            }
+            out[j * side + i] = sum as f32;
+        }
+    }
+    out
+}
+
+/// resampleToGrid in resample.ts. kernel 0: Mitchell-Netravali (DEM), 1: cubic B-spline (bathymetry)
+pub fn resample(
+    data: &[f32],
+    width: usize,
+    height: usize,
+    side: usize,
+    a: &Affine,
+    scale: f64,
+    kernel: u8,
+) -> Vec<f32> {
+    let cubic = if kernel == 1 {
+        Cubic::new(1.0, 0.0)
+    } else {
+        Cubic::new(1.0 / 3.0, 1.0 / 3.0)
+    };
+    if scale > 1.0 {
+        widened(data, width, height, side, a, scale, cubic)
+    } else {
+        bicubic(data, width, height, side, a, cubic)
+    }
+}
+
+/// Wasm entry: resample a mosaic (width × height, NaN already filled) to a side² grid. The affine map and the scale
+/// come from mosaicAffine / gridToWorld in TS
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn resample_to_grid(
+    data: &[f32],
+    width: usize,
+    height: usize,
+    side: usize,
+    x0: f64,
+    y0: f64,
+    dxi: f64,
+    dyi: f64,
+    dxj: f64,
+    dyj: f64,
+    scale: f64,
+    kernel: u8,
+) -> Vec<f32> {
+    resample(
+        data,
+        width,
+        height,
+        side,
+        &Affine {
+            x0,
+            y0,
+            dxi,
+            dyi,
+            dxj,
+            dyj,
+        },
+        scale,
+        kernel,
+    )
+}

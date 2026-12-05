@@ -8,4 +8,5 @@ pub mod blur;
 pub mod erosion;
 pub mod hash;
 pub mod noise;
+pub mod resample;
 pub mod water;
