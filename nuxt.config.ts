@@ -112,7 +112,7 @@ export default defineNuxtConfig({
     },
     plugins: [
       wasm(),
-      wasmpack(['./wasm/png_lib', './wasm/effects_lib', './wasm/tiles_lib']),
+      wasmpack(['./wasm/png_lib', './wasm/effects_lib', './wasm/tiles_lib', './wasm/pipeline_lib']),
     ],
     worker: {
       format: 'es',

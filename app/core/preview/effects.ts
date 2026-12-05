@@ -1,5 +1,6 @@
 /**
  * Pipeline stages 2 (Blur / Sharpen, ADR 0019) and 3 (Noise, ADR 0020) on the GPU (ADR 0015 §1 / §3).
+ * Same formulas as the CPU references app/core/effects/blurSharpen.ts and noise.ts.
  * Separable Gaussian passes into R32F render targets; the result replaces the height texture for the later stages.
  * - Blur:    B = mix(H, G_blur(H), amount)
  * - Sharpen: S = B + amount × (B − G_sharp(B))   (unsharp mask)
@@ -20,11 +21,9 @@ import {
   type WebGLRenderer,
 } from 'three'
 import { NOISE_DEFAULTS, NOISE_LIMITS, SIMPLEX_SCALE, type NoiseParams } from '~/core/effects/noise'
+import { MAX_TAPS, sigmaPx, tapsFor, type BlurSharpenParams } from '~/core/effects/blurSharpen'
 
-/** Upper limit of the radius (m) of Blur and of Sharpen (user decision 2026-12-05: 200 m) */
-export const EFFECT_MAX_RADIUS_M = 200
-/** Maximum taps on each side of a pass (GLSL loops need a constant bound) */
-const MAX_TAPS = 256
+export { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 
 /**
  * threshold / fade (m) limit the stage by elevation, as Ver2 (smthThres / smthFade, shrpThres / shrpFade):
@@ -34,8 +33,8 @@ const MAX_TAPS = 256
  * (user's design, confirmed 2026-12-05).
  */
 export interface EffectParams {
-  blur: { enabled: boolean, amount: number, radius: number, threshold: number, fade: number }
-  sharpen: { enabled: boolean, amount: number, radius: number, threshold: number, fade: number }
+  blur: BlurSharpenParams
+  sharpen: BlurSharpenParams
   /** Stage 3 (ADR 0020) */
   noise: NoiseParams
 }
@@ -49,7 +48,8 @@ export const EFFECT_DEFAULTS: EffectParams = {
 export const EFFECT_THRESHOLD_LIMIT = 10000
 export const EFFECT_FADE_LIMIT = 1000
 
-const vertexShader = /* glsl */ `
+/** Full-screen quad vertex shader of the passes (also used by TerrainView's stage readback) */
+export const vertexShader = /* glsl */ `
 void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }
@@ -372,13 +372,13 @@ export class EffectPipeline {
     u.uSide!.value = side
     u.uDir!.value = dir
     u.uSigma!.value = sigma
-    u.uTaps!.value = Math.min(Math.ceil(3 * sigma), MAX_TAPS)
+    u.uTaps!.value = tapsFor(sigma)
     this.quad.material = this.gaussian
     this.renderer.setRenderTarget(target)
     this.renderer.render(this.scene, this.camera)
   }
 
-  private mix(a: Texture, b: Texture, p: EffectParams['blur'], mode: number, target: WebGLRenderTarget) {
+  private mix(a: Texture, b: Texture, p: BlurSharpenParams, mode: number, target: WebGLRenderTarget) {
     const u = this.combine.uniforms
     u.uA!.value = a
     u.uB!.value = b
@@ -418,7 +418,13 @@ export class EffectPipeline {
 
   /** Read a single-channel float texture (side²) back to the CPU */
   public readback(texture: Texture, side: number): Float32Array {
-    if (!this.supported) throw new Error('This device cannot read float textures back, so Erosion cannot run.')
+    this.copy.uniforms.uA!.value = texture
+    return this.renderAndRead(this.copy, side)
+  }
+
+  /** Render a material that writes vec4(v, 0, 0, 1) over the side² grid and read v back */
+  public renderAndRead(material: ShaderMaterial, side: number): Float32Array {
+    if (!this.supported) throw new Error('This device cannot read float textures back.')
     const target = new WebGLRenderTarget(side, side, {
       type: FloatType,
       minFilter: NearestFilter,
@@ -428,8 +434,7 @@ export class EffectPipeline {
     })
     const previous = this.renderer.getRenderTarget()
     try {
-      this.copy.uniforms.uA!.value = texture
-      this.quad.material = this.copy
+      this.quad.material = material
       this.renderer.setRenderTarget(target)
       this.renderer.render(this.scene, this.camera)
       const rgba = new Float32Array(side * side * 4)
@@ -470,4 +475,3 @@ export class EffectPipeline {
 }
 
 /** σ in samples for a radius (reach, m) truncated at 3σ */
-const sigmaPx = (radiusM: number, spacing: number) => Math.min(radiusM, EFFECT_MAX_RADIUS_M) / 3 / spacing

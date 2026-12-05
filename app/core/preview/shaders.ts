@@ -187,6 +187,15 @@ float finalHeightAt(vec2 g) {
 }
 `
 
+/** Water stages of every sample into a render target (parity check against app/core/water/stage.ts) */
+export const stageReadbackFragmentShader = /* glsl */ `
+${common}
+${waterStage}
+void main() {
+  gl_FragColor = vec4(stagedSample(ivec2(gl_FragCoord.xy)), 0.0, 0.0, 1.0);
+}
+`
+
 export const terrainVertexShader = /* glsl */ `
 ${common}
 ${waterStage}

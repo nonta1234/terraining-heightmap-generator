@@ -32,9 +32,12 @@ import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import type { WaterMesh } from '~/core/water/polygons'
-import { profileLut, SIDE_OPTIONS, type WaterProfile } from '~/core/water/profile'
-import { EFFECT_DEFAULTS, EffectPipeline, type EffectParams } from './effects'
-import { terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
+import { PROFILE_LUT_SIZE, profileTable, type WaterProfile } from '~/core/water/profile'
+import { applyBlurSharpen } from '~/core/effects/blurSharpen'
+import { applyNoise } from '~/core/effects/noise'
+import { applyWaterStage } from '~/core/water/stage'
+import { EFFECT_DEFAULTS, EffectPipeline, vertexShader as passVertexShader, type EffectParams } from './effects'
+import { stageReadbackFragmentShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
 
 export type ViewMode = '2d' | '3d'
 
@@ -56,7 +59,29 @@ export interface WaterStageParams {
   landOffset: number
 }
 
-const PROFILE_LUT_SIZE = 256
+
+/** Difference between the preview (GPU) and the CPU reference of a stage (m) */
+export interface ParityDiff {
+  max: number
+  mean: number
+  /** Sample with the largest difference */
+  at: { x: number, y: number }
+}
+
+const diffOf = (gpu: Float32Array, cpu: Float32Array, side: number): ParityDiff => {
+  let max = 0
+  let sum = 0
+  let at = 0
+  for (let i = 0; i < gpu.length; i++) {
+    const d = Math.abs(gpu[i]! - cpu[i]!)
+    sum += d
+    if (d > max) {
+      max = d
+      at = i
+    }
+  }
+  return { max, mean: sum / gpu.length, at: { x: at % side, y: Math.floor(at / side) } }
+}
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
@@ -304,6 +329,79 @@ export class TerrainView {
     this.requestRender()
   }
 
+  /**
+   * Development: compare the preview shaders with the CPU references (blurSharpen.ts, noise.ts, water/stage.ts,
+   * which the Wasm port matches bit for bit). Effects: stages 2–3 from the raw proxy. Water: the water stages
+   * on the heights the view currently shows (after effects and erosion). null where a stage is off
+   */
+  public parityCheck(): { effects: ParityDiff | null, water: ParityDiff | null } | null {
+    const raw = this.heightTexture
+    const g = this.grid
+    if (!raw || !g) return null
+    const { side, padding, n, spacing } = g
+    const heights = raw.image.data as Float32Array
+    const mask = this.maskTexture?.image.data as Uint8Array | undefined
+    const sdf = this.sdfTexture?.image.data as Float32Array | undefined
+    const waterArrays = mask && sdf ? { mask, sdf } : null
+    let effects: ParityDiff | null = null
+    const p = this.effectParams ?? NO_EFFECTS
+    const tex = this.effects.run(raw, g, p, this.effectWater(), null)
+    if (tex !== raw) {
+      const gpu = this.effects.readback(tex, side)
+      let cpu = applyBlurSharpen(heights, side, spacing, p.blur, p.sharpen)
+      if (p.noise.enabled && p.noise.amplitude > 0) cpu = applyNoise(cpu, { side, padding, n, spacing }, p.noise, waterArrays)
+      effects = diffOf(gpu, cpu, side)
+    }
+    this.effectsDirty = true
+    this.requestRender()
+    let water: ParityDiff | null = null
+    const st = this.stage
+    const data = (t?: DataTexture) => t?.image.data as Float32Array | undefined
+    if (st && mask && sdf) {
+      const shown = this.material2d.uniforms.uHeight.value as Texture
+      const input = shown === raw ? heights : this.effects.readback(shown, side)
+      const material = new ShaderMaterial({
+        vertexShader: passVertexShader,
+        fragmentShader: stageReadbackFragmentShader,
+        uniforms: this.material2d.uniforms,
+        depthTest: false,
+        depthWrite: false,
+      })
+      try {
+        const gpu = this.effects.renderAndRead(material, side)
+        const cpu = applyWaterStage(input, {
+          mask,
+          sdf,
+          toOcean: data(this.toOceanTexture)!,
+          toFresh: data(this.toFreshTexture)!,
+          estuary: data(this.estuaryTexture)!,
+          thinDist: data(this.thinDistTexture)!,
+          thinHalf: data(this.thinHalfTexture)!,
+          lineDist: data(this.lineDistTexture)!,
+          correction: data(this.correctionTexture) ?? null,
+          bathymetry: data(this.bathymetryTexture) ?? null,
+        }, {
+          depthOcean: st.depthOcean,
+          depthFresh: st.depthFresh,
+          widthOcean: st.ocean.waterWidth,
+          widthFresh: st.fresh.waterWidth,
+          landWidthOcean: st.ocean.landWidth,
+          landWidthFresh: st.fresh.landWidth,
+          landOffset: st.landOffset,
+          useBathymetry: this.useBathymetry,
+          thinWater: this.thinWater,
+          waterLines: this.waterLines.on,
+          lineWidth: this.waterLines.width,
+          spacing,
+        }, this.profileData)
+        water = diffOf(gpu, cpu, side)
+      } finally {
+        material.dispose()
+      }
+    }
+    return { effects, water }
+  }
+
   /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a proxy is shown */
   public readErosionInput(): { input: Float32Array, reference: Float32Array } | null {
     const raw = this.heightTexture
@@ -461,13 +559,7 @@ export class TerrainView {
   public setWaterStage(params: WaterStageParams | null) {
     this.stage = params
     if (params) {
-      const rows = [
-        profileLut(params.ocean.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
-        profileLut(params.ocean.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
-        profileLut(params.fresh.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
-        profileLut(params.fresh.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
-      ]
-      rows.forEach((lut, r) => this.profileData.set(lut, r * PROFILE_LUT_SIZE))
+      this.profileData.set(profileTable(params.ocean, params.fresh))
       this.profileTexture.needsUpdate = true
     }
     this.applyWaterUniforms()

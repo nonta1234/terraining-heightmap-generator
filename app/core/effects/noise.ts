@@ -125,3 +125,45 @@ export const fbm = (mx: number, my: number, p: Pick<NoiseParams, 'scale' | 'octa
   }
   return norm > 0 ? sum / norm : 0
 }
+
+/**
+ * The whole stage on the CPU (reference for wasm/pipeline_lib and the preview shader in preview/effects.ts).
+ * Grid: side² samples with `padding` samples on each side of the n² core; map-frame meters are measured from the
+ * core center. Land only (mask 0), above the elevation threshold, on slopes steeper than the slope threshold
+ * (central differences of the input, clamped at the edge), faded in from the shoreline.
+ */
+export const applyNoise = (
+  input: Float32Array,
+  grid: { side: number, padding: number, n: number, spacing: number },
+  p: NoiseParams,
+  water: { mask: Uint8Array, sdf: Float32Array } | null,
+): Float32Array => {
+  const { side, padding, n, spacing } = grid
+  const out = new Float32Array(input.length)
+  const half = (n - 1) / 2
+  const at = (x: number, y: number) => input[Math.min(Math.max(y, 0), side - 1) * side + Math.min(Math.max(x, 0), side - 1)]!
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const i = y * side + x
+      const h = input[i]!
+      let a = 1
+      if (water && water.mask[i] !== 0) a = 0
+      if (water && p.shoreFade > 0) a *= shoreWeight(water.sdf[i]!, p.shoreFade)
+      if (h >= p.threshold + p.fade) a *= 1
+      else if (h <= p.threshold) a = 0
+      else a *= (h - p.threshold) / p.fade
+      if (a > 0 && p.slope > 0) {
+        const gx = (at(x + 1, y) - at(x - 1, y)) / (2 * spacing)
+        const gy = (at(x, y + 1) - at(x, y - 1)) / (2 * spacing)
+        const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) * 180 / Math.PI
+        if (deg >= p.slope + p.slopeFade) a *= 1
+        else if (deg <= p.slope) a = 0
+        else a *= (deg - p.slope) / p.slopeFade
+      }
+      let v = h
+      if (a > 0) v += p.amplitude * a * fbm((x - padding - half) * spacing, (y - padding - half) * spacing, p, spacing)
+      out[i] = v
+    }
+  }
+  return out
+}

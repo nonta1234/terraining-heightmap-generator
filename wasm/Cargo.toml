@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "effects_lib",
     "png_lib",
+    "pipeline_lib",
     "tiles_lib",
 ]
 
@@ -11,3 +12,7 @@ panic = 'abort'
 lto = true
 codegen-units = 1
 opt-level = "s"
+
+# Pipeline stages are compute-bound: optimize for speed (the other crates keep "s")
+[profile.release.package.pipeline_lib]
+opt-level = 3

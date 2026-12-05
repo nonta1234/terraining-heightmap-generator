@@ -12,7 +12,8 @@
     "lint:fix": "eslint . --fix",
     "wasm:png": "wasm-pack build ./wasm/png_lib --target web",
     "wasm:effects": "wasm-pack build ./wasm/effects_lib --target web",
-    "wasm:tiles": "wasm-pack build ./wasm/tiles_lib --target web"
+    "wasm:tiles": "wasm-pack build ./wasm/tiles_lib --target web",
+    "wasm:pipeline": "wasm-pack build ./wasm/pipeline_lib --target web"
   },
   "devDependencies": {
     "@fortawesome/fontawesome-svg-core": "^6.4.0",

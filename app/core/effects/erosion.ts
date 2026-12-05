@@ -1,7 +1,8 @@
 /**
  * Pipeline stage 4: hydraulic erosion with droplets (ADR 0021; method after Beyer 2015 / Lague), then thermal
  * erosion (talus relaxation, ThermalRelaxer below). Each has its own toggle; the order is fixed.
- * Reference implementation in TS (the DL will port it to Rust).
+ * Reference implementation in TS; wasm/pipeline_lib/src/erosion.rs follows it operation by operation (f64 arithmetic,
+ * f32 storage, sqrt instead of hypot) so that both give bit-identical results.
  *
  * - Droplets start at positions from a PCG hash of (seed, index) over the whole grid (core + padding, so droplets
  *   from the padding flow into the core) and are processed in index order: the same input and parameters always
@@ -138,7 +139,7 @@ export class DropletEroder {
     let sum = 0
     for (let y = -reach; y <= reach; y++) {
       for (let x = -reach; x <= reach; x++) {
-        const d = Math.hypot(x, y)
+        const d = Math.sqrt(x * x + y * y)
         if (d >= r) continue
         dx.push(x)
         dy.push(y)
@@ -187,7 +188,7 @@ export class DropletEroder {
         const height = h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy
         dirX = dirX * INERTIA - gx * (1 - INERTIA)
         dirY = dirY * INERTIA - gy * (1 - INERTIA)
-        const len = Math.hypot(dirX, dirY)
+        const len = Math.sqrt(dirX * dirX + dirY * dirY)
         if (len < 1e-12) break
         dirX /= len
         dirY /= len
@@ -258,13 +259,13 @@ export class DropletEroder {
     const y1 = Math.min(cy + reach, side - 1)
     let sum = 0
     for (let by = y0; by <= y1; by++) {
-      for (let bx = x0; bx <= x1; bx++) sum += Math.max(rad - Math.hypot(bx - x, by - y), 0)
+      for (let bx = x0; bx <= x1; bx++) sum += Math.max(rad - Math.sqrt((bx - x) * (bx - x) + (by - y) * (by - y)), 0)
     }
     if (sum <= 0) return
     const scale = amount / sum
     for (let by = y0; by <= y1; by++) {
       for (let bx = x0; bx <= x1; bx++) {
-        const w = rad - Math.hypot(bx - x, by - y)
+        const w = rad - Math.sqrt((bx - x) * (bx - x) + (by - y) * (by - y))
         if (w > 0) h[by * side + bx] = h[by * side + bx]! + w * scale
       }
     }
@@ -306,7 +307,7 @@ export class ThermalRelaxer {
     this.iterations = thermalIterations(grid.spacing)
     const angle = Math.min(Math.max(params.talusAngle, EROSION_LIMITS.talusAngleMin), EROSION_LIMITS.talusAngleMax)
     this.tan = Math.tan(angle * Math.PI / 180)
-    this.dist = Float64Array.from(NEIGHBOR_DX, (x, k) => Math.hypot(x, NEIGHBOR_DY[k]!) * grid.spacing)
+    this.dist = Float64Array.from(NEIGHBOR_DX, (x, k) => Math.sqrt(x * x + NEIGHBOR_DY[k]! * NEIGHBOR_DY[k]!) * grid.spacing)
   }
 
   public get heights() {

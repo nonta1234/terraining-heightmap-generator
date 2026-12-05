@@ -125,6 +125,20 @@ const show = async (r: ProxyResult) => {
 // Stage 2: Blur / Sharpen (ADR 0015). Amount in %, radius in m (reach, 3σ; max 200 m)
 const effects = reactive<EffectParams>(JSON.parse(JSON.stringify(EFFECT_DEFAULTS)) as EffectParams)
 const effectError = ref('')
+
+// Development: preview shaders against the CPU references (which the Wasm port matches bit for bit)
+const parityText = ref('')
+const runParityCheck = () => {
+  try {
+    const r = view?.parityCheck()
+    if (!r) return
+    const fmt = (name: string, d: { max: number, mean: number, at: { x: number, y: number } } | null) =>
+      d ? `${name}: max ${d.max.toExponential(2)} m at (${d.at.x}, ${d.at.y}), mean ${d.mean.toExponential(2)} m` : `${name}: off`
+    parityText.value = `${fmt('Blur / Sharpen / Noise', r.effects)}; ${fmt('Water stages', r.water)}`
+  } catch (error) {
+    parityText.value = `Parity check failed: ${(error as Error).message}`
+  }
+}
 const pushEffects = () => view?.setEffects(JSON.parse(JSON.stringify(effects)) as EffectParams)
 watch(effects, () => {
   for (const k of ['blur', 'sharpen'] as const) {
@@ -501,9 +515,11 @@ onBeforeUnmount(() => {
         </label>
         <button :disabled="running" @click="run">Preview</button>
         <button :disabled="!running" @click="cancelProxy">Cancel</button>
+        <button v-show="result" @click="runParityCheck">Parity check</button>
       </div>
       <div v-if="progress" class="row">{{ progress.phase }}: {{ progress.done }} / {{ progress.total }}</div>
       <div v-if="errorMessage" class="row error">{{ errorMessage }}</div>
+      <div v-if="parityText" class="row stats">{{ parityText }}</div>
       <div v-if="result" class="row stats">
         n {{ result.grid.n }} + padding {{ result.grid.padding }} × 2 = {{ result.grid.side }} px,
         {{ result.grid.spacing.toFixed(2) }} m/px, z{{ result.stats.zoom }},

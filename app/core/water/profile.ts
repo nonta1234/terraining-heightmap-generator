@@ -130,3 +130,22 @@ export const profileLut = (interior: ProfilePoint[], size: number, options: Prof
   for (let i = 0; i < size; i++) out[i] = f(i / (size - 1))
   return out
 }
+
+/** Entries per side in the profile table */
+export const PROFILE_LUT_SIZE = 256
+
+/**
+ * Profile table of the water stages: 4 rows of PROFILE_LUT_SIZE entries (ocean water, ocean land, fresh water,
+ * fresh land). The preview uploads it as a texture, the DL passes it to Wasm, so both read the same values
+ */
+export const profileTable = (ocean: WaterProfile, fresh: WaterProfile): Float32Array => {
+  const out = new Float32Array(PROFILE_LUT_SIZE * 4)
+  const rows = [
+    profileLut(ocean.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
+    profileLut(ocean.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
+    profileLut(fresh.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
+    profileLut(fresh.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
+  ]
+  rows.forEach((lut, r) => out.set(lut, r * PROFILE_LUT_SIZE))
+  return out
+}
