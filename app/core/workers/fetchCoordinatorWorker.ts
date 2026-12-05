@@ -16,14 +16,14 @@ import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
 import { buildWaterFields, type WaterFields } from '~/core/water/distance'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import initPipeline from '~~/wasm/pipeline_lib/pkg'
-import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
+import initPng, { PngStream } from '~~/wasm/png_lib/pkg'
 import { chunkGrid } from '~/core/proxy/grid'
 import { axisWeight, blendSamples, planChunks, storedRange, type Chunk } from '~/core/dl/plan'
 import { encodeRow, encodeTransform, type EncodeSettings } from '~/core/dl/encode'
-import { clearDlDir, openDlDir, readChunk } from '~/core/dl/opfs'
+import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from '~/core/dl/opfs'
 import type { ChunkEffects } from '~/core/dl/stages'
 import { chunkTaskBuffers, type ChunkTask } from '~/core/dl/chunkTask'
-import { composeWorldMap, playableGrid, ringWorldPixels } from '~/core/dl/cs2'
+import { composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from '~/core/dl/cs2'
 import { chunkBytes, memoryBudget, parallelChunks } from '~/core/dl/budget'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
@@ -159,15 +159,17 @@ export interface DownloadJob {
   encode: EncodeSettings
   /** CS2: `grid` is the world map; the playable map (central quarter, 4 × finer) is made too and put into it */
   cs2: boolean
+  /** Development: the first attempt of chunk 0 fails as if its worker crashed (checks the retry) */
+  simulateFailure?: boolean
 }
 
 export interface DownloadProgress {
-  phase: 'chunks' | 'encoding' | 'done'
+  phase: 'chunks' | 'assembling' | 'encoding' | 'done'
   /** Output being made ('heightmap', 'playable map', 'world map') */
   output: string
   cols: number
   /** State per chunk, row by row */
-  chunks: ('waiting' | 'fetching' | 'processing' | 'done')[]
+  chunks: ('waiting' | 'fetching' | 'processing' | 'retrying' | 'done' | 'retried')[]
   /** Step of the running chunk */
   step: string
 }
@@ -188,12 +190,14 @@ export interface DownloadOutputStats {
   memory: { perChunk: number, budget: number }
   /** Half width of the seam crossfade (samples; 0 without erosion or with one chunk) */
   blend: number
-  ms: { fetch: number, stages: number }
+  /** Chunk attempts that failed and were run again */
+  retries: number
+  ms: { fetch: number, stages: number, assemble: number }
 }
 
 export interface DownloadResult {
   /** Files to save (CS2: heightmap and worldmap) */
-  files: { name: string, bytes: Uint8Array }[]
+  files: { name: string, file: File }[]
   /** DEM source used */
   sourceId: AvailableSourceId
   /** Elevation range of all outputs (they share the 16-bit scale) */
@@ -202,6 +206,8 @@ export interface DownloadResult {
   outputs: DownloadOutputStats[]
   /** CS2: width of the crossfade outside the playable area (world pixels) */
   cs2Ring?: number
+  /** Chunk attempts that failed and were run again */
+  retries: number
   /** Stages that ran (check of the settings the DL used) */
   stages: string[]
   ms: { total: number, encode: number }
@@ -209,6 +215,10 @@ export interface DownloadResult {
 
 /** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
 const WATER_ZOOM_OFFSET = 1
+/** DL pass 2 and encoding: samples per band (64 MB of f32) */
+const BAND_SAMPLES = 16 * 1024 * 1024
+/** DL: attempts after the first for a failed chunk (ADR 0013) */
+const MAX_CHUNK_RETRIES = 2
 const VECTOR_CACHE_BYTES = 64 * 1024 * 1024
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
@@ -241,7 +251,7 @@ class FetchCoordinatorWorker {
   }
 
   /** Chunk workers of the running DL */
-  private chunkWorkers: { remote: Comlink.Remote<DlChunkWorkerType>, worker: Worker }[] = []
+  private chunkWorkers: { remote: Comlink.Remote<DlChunkWorkerType>, worker: Worker, crashed: Promise<never> }[] = []
   /** Rejects the waits on the chunk workers of the running DL (a terminated worker never answers) */
   private abortDl?: (error: Error) => void
 
@@ -666,79 +676,127 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended); CS2 makes the
-   * playable map and the world map and puts the first into the second. All outputs share one 16-bit scale.
-   * Cancelled by cancel() or a new buildProxy
+   * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled
+   * band by band into an f32 image file in OPFS; CS2 makes the playable map first and puts its 4 × 4 means into the
+   * world map rows. All outputs share one 16-bit scale, so the files are encoded (RAW or streamed PNG) after all
+   * images are assembled. Memory stays at the chunks in flight plus one band. Cancelled by cancel() or a new buildProxy
    */
   public async download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
     const check = this.canceller()
     const t0 = performance.now()
     await this.initWasm()
     await clearDlDir()
+    const outDir = await openOutDir()
     const aborted = new Promise<never>((_, reject) => {
       this.abortDl = reject
     })
     aborted.catch(() => undefined)
     const world = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution })
     try {
-      const images: { name: string, image: Float32Array, n: number, outer: number }[] = []
+      const dir = await openDlDir()
+      const images: { name: string, file: string, n: number }[] = []
       const outputs: DownloadOutputStats[] = []
+      let retries = 0
+      let min = Infinity
+      let max = -Infinity
+      const range = (row: Float32Array) => {
+        for (let i = 0; i < row.length; i++) {
+          const v = row[i]!
+          if (v < min) min = v
+          if (v > max) max = v
+        }
+      }
+      /** Output rows 0 … n − 1 go to the image file (after `edit`), with the elevation range */
+      const imageSink = async (name: string, n: number, edit?: (row: Float32Array, y: number) => void) => {
+        const file = `${name}.image.f32`
+        images.push({ name, file, n })
+        const out = await openAppender(dir, file)
+        return {
+          row(y: number, row: Float32Array) {
+            if (y < 0 || y >= n) return
+            edit?.(row, y)
+            range(row)
+            out.append(row)
+          },
+          close: () => out.close(),
+        }
+      }
+      const render = async (output: string, grid: ProxyGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
+        const o = await this.renderOutput(output, grid, outer, job, check, aborted, sink, onProgress)
+        outputs.push(o.stats)
+        retries += o.retries
+      }
+
       let cs2Ring: number | undefined
       if (job.cs2) {
         const playable = playableGrid(world, job.grid.paddingMeters)
-        cs2Ring = ringWorldPixels(world, playable)
-        const p = await this.renderOutput('playable map', playable, 4 * cs2Ring, job, check, aborted, onProgress)
-        const w = await this.renderOutput('world map', world, 0, job, check, aborted, onProgress)
-        composeWorldMap(w.image, world.n, p.image, cs2Ring)
-        images.push({ name: 'heightmap', image: p.image, n: playable.n, outer: 4 * cs2Ring }, { name: 'worldmap', image: w.image, n: world.n, outer: 0 })
-        outputs.push(p.stats, w.stats)
+        const ring = ringWorldPixels(world, playable)
+        cs2Ring = ring
+        const outer = 4 * ring
+        const means = playableMeans(world.n, ring)
+        const ps = await imageSink('heightmap', playable.n)
+        try {
+          // The ring rows feed the means only; the core rows also go to the image (outer samples cut off)
+          await render('playable map', playable, outer, (y, row) => {
+            means.addRow(y + outer, row)
+            ps.row(y, row.subarray(outer, outer + playable.n))
+          })
+        } finally {
+          ps.close()
+        }
+        const ws = await imageSink('worldmap', world.n, (row, y) => composeWorldRow(row, y, world.n, means, ring))
+        try {
+          await render('world map', world, 0, ws.row)
+        } finally {
+          ws.close()
+        }
       } else {
-        const o = await this.renderOutput('heightmap', world, 0, job, check, aborted, onProgress)
-        images.push({ name: 'heightmap', image: o.image, n: world.n, outer: 0 })
-        outputs.push(o.stats)
+        const hs = await imageSink('heightmap', world.n)
+        try {
+          await render('heightmap', world, 0, hs.row)
+        } finally {
+          hs.close()
+        }
       }
 
       // 16 bit (big-endian) with one scale for all outputs (Ver2: min / max over the heightmap and the world map)
-      onProgress?.({ phase: 'encoding', output: images.map(i => i.name).join(' + '), cols: 1, chunks: [], step: '' })
       const te = performance.now()
-      let min = Infinity
-      let max = -Infinity
-      const row = (im: (typeof images)[number], y: number) => {
-        const side = im.n + 2 * im.outer
-        const o = (y + im.outer) * side + im.outer
-        return im.image.subarray(o, o + im.n)
-      }
-      for (const im of images) {
-        for (let y = 0; y < im.n; y++) {
-          const r = row(im, y)
-          for (let i = 0; i < r.length; i++) {
-            const v = r[i]!
-            if (v < min) min = v
-            if (v > max) max = v
-          }
-        }
-      }
       const t = encodeTransform(job.encode, min, max)
       const files: DownloadResult['files'] = []
       for (const im of images) {
-        const be = new Uint8Array(im.n * im.n * 2)
-        for (let y = 0; y < im.n; y++) encodeRow(row(im, y), be, y * im.n, t)
-        check()
-        // encode_png returns { data: Uint8Array } (as Ver2 uses it)
-        const bytes: Uint8Array = job.format === 'png' ? new Uint8Array((encode_png({ data: be }, im.n, im.n, 'Grayscale', 'Sixteen', 'Best') as { data: Uint8Array }).data) : be
-        files.push({ name: `${im.name}-v3-${im.n}.${job.format}`, bytes })
+        const fileName = `${im.name}-v3-${im.n}.${job.format}`
+        const rows = Math.max(1, Math.floor(BAND_SAMPLES / im.n))
+        const out = await openAppender(outDir, fileName)
+        const png = job.format === 'png' ? new PngStream(im.n, im.n, 'Best') : null
+        try {
+          for (let y0 = 0; y0 < im.n; y0 += rows) {
+            check()
+            onProgress?.({ phase: 'encoding', output: im.name, cols: 1, chunks: [], step: `${Math.round(100 * y0 / im.n)}%` })
+            const h = Math.min(rows, im.n - y0)
+            const heights = await readFloats(dir, im.file, y0 * im.n, h * im.n)
+            const be = new Uint8Array(h * im.n * 2)
+            encodeRow(heights, be, 0, t)
+            out.append(png ? png.push(be) : be)
+          }
+          if (png) out.append(png.finish())
+        } finally {
+          png?.free()
+          out.close()
+        }
+        files.push({ name: fileName, file: await out.file() })
       }
       const now = performance.now()
       onProgress?.({ phase: 'done', output: '', cols: 1, chunks: [], step: '' })
       const w = job.water
       const z = outputs[0]!.zoom
-      const result: DownloadResult = {
+      return {
         files,
         sourceId: job.sourceId,
         min,
         max,
         outputs,
         cs2Ring,
+        retries,
         stages: [
           ...(z.target > z.fetched ? [`oversampling x${2 ** (z.target - z.fetched)}`] : []),
           ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
@@ -751,7 +809,6 @@ class FetchCoordinatorWorker {
         ],
         ms: { total: now - t0, encode: now - te },
       }
-      return Comlink.transfer(result, files.map(f => f.bytes.buffer as ArrayBuffer))
     } finally {
       // A failed chunk ends the DL: release the waits of the other workers before terminating them
       this.abortDl?.(new CancelledError())
@@ -761,11 +818,23 @@ class FetchCoordinatorWorker {
     }
   }
 
+  /** A DL chunk worker; `crashed` rejects when the worker fails outside a call (e.g. out of memory) */
+  private startChunkWorker() {
+    const worker = new DlChunkWorker()
+    const crashed = new Promise<never>((_, reject) => {
+      worker.addEventListener('error', e => reject(new Error(`Chunk worker crashed: ${e.message || 'unknown error'}`)))
+      worker.addEventListener('messageerror', () => reject(new Error('Chunk worker: message could not be read')))
+    })
+    crashed.catch(() => undefined)
+    return { remote: Comlink.wrap<DlChunkWorkerType>(worker), worker, crashed }
+  }
+
   /**
    * One output grid of a DL. Pass 1: chunks in parallel; this worker fetches each chunk (one scheduler keeps the API
-   * limits) and a chunk worker resamples, runs stages 2–6 and writes its stored part to OPFS. Pass 2: weighted sum of
-   * the chunks (crossfade at the seams; weight 1 on owned samples without it). Returns the image with `outer`
-   * samples kept beyond the edge on each side (side n + 2 × outer)
+   * limits) and a chunk worker resamples, runs stages 2–6 and writes its stored part to OPFS. A failed chunk is run
+   * again on a new worker (MAX_CHUNK_RETRIES; not after an auth error or a cancel); the other chunks keep their files.
+   * Pass 2: weighted sum of the chunks (crossfade at the seams; weight 1 on owned samples without it), band by band;
+   * each row (y from −outer to n + outer − 1, side n + 2 × outer) is handed to `sink` in order, then reused
    */
   private async renderOutput(
     output: string,
@@ -774,19 +843,20 @@ class FetchCoordinatorWorker {
     job: DownloadJob,
     check: () => void,
     aborted: Promise<never>,
+    sink: (y: number, row: Float32Array) => void,
     onProgress?: (p: DownloadProgress) => void,
-  ): Promise<{ image: Float32Array, stats: DownloadOutputStats }> {
+  ): Promise<{ stats: DownloadOutputStats, retries: number }> {
     const plan = planChunks(whole.n, job.maxChunk)
     const chunkSide = plan.core + 2 * whole.padding
     const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel)
     const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
     const steps = new Map<number, string>()
-    const report = (phase: DownloadProgress['phase']) => onProgress?.({
+    const report = (phase: DownloadProgress['phase'], step?: string) => onProgress?.({
       phase,
       output,
       cols: plan.cols,
       chunks: [...states],
-      step: [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
+      step: step ?? [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
     })
     const w = job.water
     const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
@@ -800,21 +870,19 @@ class FetchCoordinatorWorker {
     const fetchedZoom = Math.max(targetZoom - job.oversampling.steps, demSource.minZoom)
     let fetchMs = 0
     let stagesMs = 0
+    let retries = 0
 
     const dir = await openDlDir()
     const prefix = output.replace(/\W+/g, '_')
     const name = (c: Chunk) => `${prefix}_${c.row}_${c.col}.f32`
     this.stopChunkWorkers()
-    for (let i = 0; i < parallel; i++) {
-      const worker = new DlChunkWorker()
-      this.chunkWorkers.push({ remote: Comlink.wrap<DlChunkWorkerType>(worker), worker })
-    }
-    const workers = [...this.chunkWorkers]
+    for (let i = 0; i < parallel; i++) this.chunkWorkers.push(this.startChunkWorker())
     let next = 0
     let failed = false
 
-    const processChunk = async (slot: (typeof workers)[number], c: Chunk) => {
-      states[c.index] = 'fetching'
+    // A chunk run again stays 'retrying' until it is done (its refetch is quick from the cache), then 'retried'
+    const processChunk = async (slot: number, c: Chunk, attempt: number) => {
+      if (attempt === 0) states[c.index] = 'fetching'
       report('chunks')
       const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
       const tf = performance.now()
@@ -825,7 +893,7 @@ class FetchCoordinatorWorker {
       ])
       check()
       fetchMs += performance.now() - tf
-      states[c.index] = 'processing'
+      if (attempt === 0) states[c.index] = 'processing'
       report('chunks')
       const task: ChunkTask = {
         chunk: c,
@@ -868,26 +936,52 @@ class FetchCoordinatorWorker {
         effects: job.effects,
         erosion: job.erosion,
       }
+      const worker = this.chunkWorkers[slot]!
+      if (job.simulateFailure && c.index === 0 && attempt === 0) {
+        worker.worker.dispatchEvent(new ErrorEvent('error', { message: 'simulated crash' }))
+      }
       const out = await Promise.race([
-        slot.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string) => {
+        worker.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string) => {
           steps.set(c.index, step)
           report('chunks')
         })),
+        worker.crashed,
         aborted,
       ])
       check()
       stagesMs += out.ms
       steps.delete(c.index)
-      states[c.index] = 'done'
+      states[c.index] = attempt === 0 ? 'done' : 'retried'
       report('chunks')
     }
 
+    const runChunk = async (slot: number, c: Chunk) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await processChunk(slot, c, attempt)
+          return
+        } catch (error) {
+          if (error instanceof AuthError || error instanceof CancelledError || failed || attempt >= MAX_CHUNK_RETRIES) throw error
+          check()
+          retries++
+          states[c.index] = 'retrying'
+          steps.set(c.index, `retry ${attempt + 1} (${error instanceof Error ? error.message : String(error)})`)
+          report('chunks')
+          // The worker may be broken (crash, out of memory): run the chunk again on a new one
+          const old = this.chunkWorkers[slot]!
+          old.remote[Comlink.releaseProxy]()
+          old.worker.terminate()
+          this.chunkWorkers[slot] = this.startChunkWorker()
+        }
+      }
+    }
+
     // Each worker takes the next chunk when it is free; fetching of a chunk overlaps the stages of the others
-    await Promise.all(workers.map(async (slot) => {
+    await Promise.all(this.chunkWorkers.map(async (_, slot) => {
       while (!failed && next < plan.chunks.length) {
         const c = plan.chunks[next++]!
         try {
-          await processChunk(slot, c)
+          await runChunk(slot, c)
         } catch (error) {
           failed = true
           throw error
@@ -896,31 +990,47 @@ class FetchCoordinatorWorker {
     }))
     this.stopChunkWorkers()
 
-    report('encoding')
+    // Pass 2, band by band: rows [b0, b1) of the image (−outer … n + outer), each chunk adds its weighted rows
+    const ta = performance.now()
     const side = n + 2 * outer
-    const image = new Float32Array(side * side)
-    for (const c of plan.chunks) {
-      const stored = await readChunk(dir, name(c))
+    const rows = Math.max(1, Math.floor(BAND_SAMPLES / side))
+    const band = new Float32Array(rows * side)
+    const ranges = plan.chunks.map((c) => {
       const rx = storedRange(c.x, blend, n, outer)
       const ry = storedRange(c.y, blend, n, outer)
       const sw = rx.ext1 - rx.ext0
       const wx = new Float64Array(sw)
       for (let x = 0; x < sw; x++) wx[x] = axisWeight(c.x, blend, n, rx.ext0 + x)
-      for (let y = ry.ext0; y < ry.ext1; y++) {
-        const wy = axisWeight(c.y, blend, n, y)
-        if (wy === 0) continue
-        const src = (y - ry.ext0) * sw
-        const dst = (y + outer) * side + rx.ext0 + outer
-        for (let x = 0; x < sw; x++) {
-          const wt = wy * wx[x]!
-          if (wt !== 0) image[dst + x] += wt * stored[src + x]!
+      return { c, rx, ry, sw, wx }
+    })
+    for (let b0 = -outer; b0 < n + outer; b0 += rows) {
+      check()
+      report('assembling', `${Math.round(100 * (b0 + outer) / side)}%`)
+      const b1 = Math.min(b0 + rows, n + outer)
+      band.fill(0)
+      for (const { c, rx, ry, sw, wx } of ranges) {
+        const y0 = Math.max(b0, ry.ext0)
+        const y1 = Math.min(b1, ry.ext1)
+        if (y0 >= y1) continue
+        const stored = await readFloats(dir, name(c), (y0 - ry.ext0) * sw, (y1 - y0) * sw)
+        for (let y = y0; y < y1; y++) {
+          const wy = axisWeight(c.y, blend, n, y)
+          if (wy === 0) continue
+          const src = (y - y0) * sw
+          const dst = (y - b0) * side + rx.ext0 + outer
+          for (let x = 0; x < sw; x++) {
+            const wt = wy * wx[x]!
+            if (wt !== 0) band[dst + x] += wt * stored[src + x]!
+          }
         }
       }
+      for (let y = b0; y < b1; y++) sink(y, band.subarray((y - b0) * side, (y - b0 + 1) * side))
     }
     check()
     return {
-      image,
+      retries,
       stats: {
+        retries,
         output,
         n,
         spacing: whole.spacing,
@@ -931,7 +1041,7 @@ class FetchCoordinatorWorker {
         parallel,
         memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget() },
         blend,
-        ms: { fetch: fetchMs, stages: stagesMs },
+        ms: { fetch: fetchMs, stages: stagesMs, assemble: performance.now() - ta },
       },
     }
   }
