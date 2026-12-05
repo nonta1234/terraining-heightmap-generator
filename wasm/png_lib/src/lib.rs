@@ -84,3 +84,66 @@ pub fn decode_png(data: JsValue) -> Result<JsValue, JsValue> {
     Ok(serde_wasm_bindgen::to_value(&decoded_data)
         .map_err(|err| JsError::new(&format!("decode_png: Failed to serialize decoded data: {}", err)))?)
 }
+
+/// Bytes written by the encoder, drained by the caller after each push
+#[derive(Clone, Default)]
+struct SharedBuf(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl std::io::Write for SharedBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Row-streaming encoder for 16-bit grayscale PNG (Terraining Ver3 DL, ADR 0013): push big-endian rows in order,
+/// write each returned piece to the file, then finish. Memory stays at the deflate window plus one push
+#[wasm_bindgen]
+pub struct PngStream {
+    writer: Option<png::StreamWriter<'static, SharedBuf>>,
+    out: SharedBuf,
+}
+
+#[wasm_bindgen]
+impl PngStream {
+    /// compression: "Default" | "Fast" | "Best"
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u32, height: u32, compression: &str) -> Result<PngStream, JsValue> {
+        let out = SharedBuf::default();
+        let mut encoder = png::Encoder::new(out.clone(), width, height);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_compression(match compression {
+            "Fast" => png::Compression::Fast,
+            "Best" => png::Compression::Best,
+            _ => png::Compression::Default,
+        });
+        let writer = encoder
+            .write_header()
+            .and_then(|w| w.into_stream_writer())
+            .map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
+        Ok(PngStream { writer: Some(writer), out })
+    }
+
+    fn drain(&self) -> Vec<u8> {
+        std::mem::take(&mut *self.out.0.borrow_mut())
+    }
+
+    /// Whole rows of 16-bit big-endian samples; returns the PNG bytes produced so far
+    pub fn push(&mut self, rows: &[u8]) -> Result<Vec<u8>, JsValue> {
+        use std::io::Write;
+        let w = self.writer.as_mut().ok_or_else(|| JsError::new("PngStream: finished"))?;
+        w.write_all(rows).map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
+        Ok(self.drain())
+    }
+
+    /// Ends the image (all rows must have been pushed); returns the last bytes
+    pub fn finish(&mut self) -> Result<Vec<u8>, JsValue> {
+        let w = self.writer.take().ok_or_else(|| JsError::new("PngStream: finished"))?;
+        w.finish().map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
+        Ok(self.drain())
+    }
+}

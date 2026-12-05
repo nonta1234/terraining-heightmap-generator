@@ -24,30 +24,42 @@ export const ringWorldPixels = (world: ProxyGrid, playable: ProxyGrid) =>
   Math.max(Math.min(Math.round(CS2_RING_M / world.spacing), Math.floor(playable.padding / 4)), 0)
 
 /**
- * Put the playable map into the world map (in place). `playable` has side n + 2 × 4R (ring of R world pixels on each
- * side); inside the playable area the weight is 1, at Chebyshev distance o (world px) outside it 1 − smoothstep
+ * 4 × 4 means of the playable map with its ring, in world pixels: side n / 4 + 2R, entry (jj, ii) is world pixel
+ * (c0 − R + ii, c0 − R + jj). Rows of the playable image (side n + 2 × 4R, ring included) are added in any order
  */
-export const composeWorldMap = (world: Float32Array, n: number, playable: Float32Array, ringR: number) => {
+export const playableMeans = (n: number, ringR: number) => {
+  const side = n / 4 + 2 * ringR
+  const ps = n + 8 * ringR
+  const data = new Float64Array(side * side)
+  return {
+    side,
+    data,
+    /** Row y (0 … ps − 1) of the playable image, ring included */
+    addRow(y: number, row: Float32Array) {
+      const o = (y >> 2) * side
+      for (let x = 0; x < ps; x++) data[o + (x >> 2)]! += row[x]! / 16
+    },
+  }
+}
+
+/**
+ * Put the playable map into world row J (n samples, in place). Inside the playable area the weight is 1; at Chebyshev
+ * distance o (world px) outside it 1 − smoothstep((o − 0.5) / R); rows outside the ring are left as they are
+ */
+export const composeWorldRow = (row: Float32Array, J: number, n: number, means: { side: number, data: Float64Array }, ringR: number) => {
   const nb = n / 4
   const c0 = (n - nb) / 2
-  const outer = 4 * ringR
-  const ps = n + 2 * outer
-  for (let J = c0 - ringR; J < c0 + nb + ringR; J++) {
-    const oy = Math.max(c0 - J, J - (c0 + nb - 1), 0)
-    for (let I = c0 - ringR; I < c0 + nb + ringR; I++) {
-      const ox = Math.max(c0 - I, I - (c0 + nb - 1), 0)
-      const o = Math.max(ox, oy)
-      let w = 1
-      if (o > 0) {
-        const t = (o - 0.5) / ringR
-        w = 1 - t * t * (3 - 2 * t)
-      }
-      let sum = 0
-      const py = 4 * (J - c0) + outer
-      const px = 4 * (I - c0) + outer
-      for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) sum += playable[(py + b) * ps + px + a]!
-      const k = J * n + I
-      world[k] = w * (sum / 16) + (1 - w) * world[k]!
+  if (J < c0 - ringR || J >= c0 + nb + ringR) return
+  const oy = Math.max(c0 - J, J - (c0 + nb - 1), 0)
+  const mo = (J - c0 + ringR) * means.side
+  for (let I = c0 - ringR; I < c0 + nb + ringR; I++) {
+    const ox = Math.max(c0 - I, I - (c0 + nb - 1), 0)
+    const o = Math.max(ox, oy)
+    let w = 1
+    if (o > 0) {
+      const t = (o - 0.5) / ringR
+      w = 1 - t * t * (3 - 2 * t)
     }
+    row[I] = w * means.data[mo + I - c0 + ringR]! + (1 - w) * row[I]!
   }
 }

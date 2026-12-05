@@ -105,6 +105,8 @@ watch(oversampling, () => {
 /** Chunks in flight; 0 = auto (memory budget and cores) */
 const dlParallel = ref(0)
 const dlRunning = ref(false)
+/** Development: the first attempt of chunk 0 fails (checks the retry) */
+const dlSimulateFailure = ref(false)
 const dlProgress = ref<DownloadProgress>()
 const dlResult = shallowRef<Omit<DownloadResult, 'files'> & { fileNames: string[] }>()
 const dlError = ref('')
@@ -151,16 +153,18 @@ const runDownload = async () => {
       encode: { type: s.type, baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
       // CS2 (world map grid in the settings): the playable map is made too (user decision 2026-12-06)
       cs2: s.gridInfo === 'cs2' || s.gridInfo === 'cs2play',
+      simulateFailure: dlSimulateFailure.value,
     }, (p) => { dlProgress.value = p })
     const { files, ...info } = res
     dlResult.value = { ...info, fileNames: files.map(f => f.name) }
     for (const f of files) {
-      const url = URL.createObjectURL(new Blob([f.bytes as BlobPart], { type: dlFormat.value === 'png' ? 'image/png' : 'application/octet-stream' }))
+      // The File reads from OPFS (kept until the next DL), so the image is not held in memory
+      const url = URL.createObjectURL(f.file)
       const a = document.createElement('a')
       a.href = url
       a.download = f.name
       a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
     }
   } catch (error) {
     const e = error as Error
@@ -861,6 +865,7 @@ onBeforeUnmount(() => {
         </label>
         <label>Max chunk <input v-model.number="dlMaxChunk" type="number" min="256" max="8192" step="256" class="num" @keydown="blockDecimal"> px</label>
         <label>Parallel <input v-model.number="dlParallel" type="number" min="0" max="8" step="1" class="num" @keydown="blockDecimal"> (0: auto)</label>
+        <label><input v-model="dlSimulateFailure" type="checkbox"> Simulate a chunk failure</label>
         <button :disabled="dlRunning || running" @click="runDownload">Download</button>
         <button :disabled="!dlRunning" @click="cancelProxy">Cancel</button>
       </div>
@@ -872,7 +877,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
       <div v-if="dlResult" class="row stats">
-        {{ dlResult.sourceId }}, {{ dlResult.fileNames.join(' + ') }}, {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m (shared scale),
+        {{ dlResult.sourceId }}, {{ dlResult.fileNames.join(' + ') }}, {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m (shared scale),{{ dlResult.retries ? ` ${dlResult.retries} chunk retry(s),` : '' }}
         stages: {{ dlResult.stages.join(', ') || 'none' }},{{ dlResult.cs2Ring !== undefined ? ` playable crossfade ${dlResult.cs2Ring} px outside,` : '' }}
         encode {{ (dlResult.ms.encode / 1000).toFixed(1) }} s, total {{ (dlResult.ms.total / 1000).toFixed(1) }} s
       </div>
@@ -881,7 +886,7 @@ onBeforeUnmount(() => {
         DEM z{{ o.zoom.fetched }}{{ o.zoom.fetched !== o.zoom.target ? ` → z${o.zoom.target} (GBS)` : '' }},
         seam blend ±{{ o.blend }} px, parallel {{ o.parallel }}
         (≈ {{ (o.memory.perChunk / 1048576).toFixed(0) }} MB per chunk, budget {{ (o.memory.budget / 1048576).toFixed(0) }} MB),
-        fetch {{ (o.ms.fetch / 1000).toFixed(1) }} s, stages {{ (o.ms.stages / 1000).toFixed(1) }} s
+        fetch {{ (o.ms.fetch / 1000).toFixed(1) }} s, stages {{ (o.ms.stages / 1000).toFixed(1) }} s, assemble {{ (o.ms.assemble / 1000).toFixed(1) }} s{{ o.retries ? `, ${o.retries} chunk retry(s)` : '' }}
       </div>
     </div>
   </div>
@@ -905,6 +910,16 @@ onBeforeUnmount(() => {
 
 .dl-cell.processing {
   background: #3a7bd5;
+}
+
+.dl-cell.retrying {
+  background: #d5533a;
+}
+
+.dl-cell.retried {
+  background: #3f9f4f;
+  outline: 2px solid #d5533a;
+  outline-offset: -2px;
 }
 
 .dl-cell.done {
