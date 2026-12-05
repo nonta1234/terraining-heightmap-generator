@@ -35,6 +35,8 @@ export interface Mosaic {
 }
 
 /**
+ * Reference implementation on the CPU; wasm/pipeline_lib/src/resample.rs follows it operation by operation
+ * (resampleWasm.ts calls it). Keep the two in step.
  * Sample the mosaic at the proxy grid positions with bicubic interpolation.
  * DEM pixel j is centered at world coordinate j + 0.5 (ADR 0008).
  * When downscaling (source px per proxy px > 1) the kernel is widened by the scale and normalized,
@@ -50,7 +52,7 @@ export const resampleToGrid = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKern
  * Affine coefficients of gridToWorld in mosaic pixel coordinates centered on pixel centers:
  * (sx, sy) = (x0 + i * dxi + j * dxj, y0 + i * dyi + j * dyj). Avoids an object per sample.
  */
-const mosaicAffine = (mosaic: Mosaic, grid: ProxyGrid) => {
+export const mosaicAffine = (mosaic: Mosaic, grid: ProxyGrid) => {
   const { map } = gridToWorld(grid, mosaic.zoom)
   const o = map(0, 0)
   const a = map(1, 0)
