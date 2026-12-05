@@ -304,8 +304,8 @@ export class TerrainView {
     this.requestRender()
   }
 
-  /** Heights after stages 2–3 (the erosion input) read back from the GPU; null before a proxy is shown */
-  public readErosionInput(): Float32Array | null {
+  /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a proxy is shown */
+  public readErosionInput(): { input: Float32Array, reference: Float32Array } | null {
     const raw = this.heightTexture
     const g = this.grid
     if (!raw || !g) return null
@@ -313,8 +313,8 @@ export class TerrainView {
     // The run reused the display targets: draw the displayed result again on the next frame
     this.effectsDirty = true
     this.requestRender()
-    if (tex === raw) return (raw.image.data as Float32Array).slice()
-    return this.effects.readback(tex, g.side)
+    const reference = (raw.image.data as Float32Array).slice()
+    return { input: tex === raw ? reference.slice() : this.effects.readback(tex, g.side), reference }
   }
 
   /** Run stage 2 and point every material at its output */

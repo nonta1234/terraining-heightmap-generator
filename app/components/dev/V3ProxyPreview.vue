@@ -160,9 +160,12 @@ watch(effects, () => {
 const erosion = reactive<ErosionParams>({ ...EROSION_DEFAULTS })
 /** Bumped when the proxy or the water mask changes (part of the erosion input) */
 const inputVersion = ref(0)
+/** Either kind of erosion is on */
+const erosionActive = computed(() => erosion.hydraulic || erosion.thermal)
+/** Identifies the result: the input and the settings of the kinds that are on */
 const erosionKey = computed(() => {
-  const { enabled: _, ...p } = erosion
-  return JSON.stringify([inputVersion.value, effects.blur, effects.sharpen, effects.noise, p])
+  const { hydraulic, thermal, talusAngle, ...h } = erosion
+  return JSON.stringify([inputVersion.value, effects.blur, effects.sharpen, effects.noise, hydraulic ? h : null, thermal ? talusAngle : null])
 })
 let erosionCache: { key: string, side: number, delta: Float32Array } | undefined
 const erosionCacheKey = ref('')
@@ -170,7 +173,7 @@ const erosionRunning = ref(false)
 const erosionProgress = ref('')
 const erosionError = ref('')
 let erosionRun = 0
-const erosionStale = computed(() => erosion.enabled && !erosionRunning.value && erosionCacheKey.value !== erosionKey.value)
+const erosionStale = computed(() => erosionActive.value && !erosionRunning.value && erosionCacheKey.value !== erosionKey.value)
 
 const runErosion = async () => {
   const r = result.value
@@ -181,17 +184,17 @@ const runErosion = async () => {
   erosionError.value = ''
   erosionProgress.value = '0%'
   try {
-    const input = view.readErosionInput()
-    if (!input) return
+    const read = view.readErosionInput()
+    if (!read) return
     const mask = water.value && water.value.grid.side === r.grid.side ? water.value.mask : null
-    const out = await erode(input, { side: r.grid.side, spacing: r.grid.spacing }, JSON.parse(JSON.stringify(erosion)) as ErosionParams, mask, (done, total) => {
-      if (run === erosionRun) erosionProgress.value = `${Math.floor(done / total * 100)}%`
+    const out = await erode(read.input, read.reference, { side: r.grid.side, spacing: r.grid.spacing }, JSON.parse(JSON.stringify(erosion)) as ErosionParams, mask, (phase, done, total) => {
+      if (run === erosionRun) erosionProgress.value = `${phase === 'hydraulic' ? 'Hydraulic' : 'Thermal'} ${Math.floor(done / total * 100)}%`
     })
     if (run !== erosionRun) return
     erosionCache = { key, side: r.grid.side, delta: out.delta }
     erosionCacheKey.value = key
     erosionProgress.value = `${(out.ms / 1000).toFixed(1)} s`
-    if (erosion.enabled) view.setErosionDelta(r.grid.side, out.delta)
+    if (erosionActive.value) view.setErosionDelta(r.grid.side, out.delta)
   } catch (error) {
     const e = error as Error
     if (run === erosionRun && e.name !== 'CancelledError') erosionError.value = e.message
@@ -205,8 +208,9 @@ const stopErosion = () => {
   erosionProgress.value = ''
   void cancelErosion()
 }
-watch(() => erosion.enabled, (on) => {
-  if (!on) {
+// A toggle changes the result: show the cached one if it matches, else compute; both off removes the delta
+watch(() => [erosion.hydraulic, erosion.thermal], () => {
+  if (!erosionActive.value) {
     stopErosion()
     view?.setErosionDelta(1, null)
     return
@@ -228,6 +232,7 @@ watch(erosion, () => {
     strength: Math.min(Math.max(Math.round(erosion.strength || 1), 1), EROSION_LIMITS.strength),
     carry: Math.min(Math.max(Math.round(erosion.carry || 1), 1), EROSION_LIMITS.carry),
     seed: Math.min(Math.max(Math.round(erosion.seed || 0), 0), EROSION_LIMITS.seed),
+    talusAngle: Math.min(Math.max(Math.round(erosion.talusAngle || EROSION_LIMITS.talusAngleMin), EROSION_LIMITS.talusAngleMin), EROSION_LIMITS.talusAngleMax),
   }
   for (const [k, v] of Object.entries(fixed) as [keyof typeof fixed, number][]) {
     if (erosion[k] !== v) erosion[k] = v
@@ -552,8 +557,10 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="effectError" class="row error">{{ effectError }}</div>
       <div v-show="result" class="row">
-        <label><input v-model="erosion.enabled" type="checkbox"> Erosion<span v-if="erosionStale" class="stale-dot" title="Result is out of date"></span></label>
-        <button :disabled="!erosion.enabled || (!erosionStale && !erosionRunning)" @click="onErosionUpdate">{{ erosionRunning ? 'Cancel' : 'Update' }}</button>
+        <span class="stats">Erosion<span v-if="erosionStale" class="stale-dot" title="Result is out of date"></span></span>
+        <label><input v-model="erosion.hydraulic" type="checkbox"> Hydraulic</label>
+        <label><input v-model="erosion.thermal" type="checkbox"> Thermal</label>
+        <button :disabled="!erosionActive || (!erosionStale && !erosionRunning)" @click="onErosionUpdate">{{ erosionRunning ? 'Cancel' : 'Update' }}</button>
         <span class="stats">{{ erosionRunning ? `Computing ${erosionProgress}` : erosionProgress }}</span>
       </div>
       <div v-show="result" class="row">
@@ -563,6 +570,10 @@ onBeforeUnmount(() => {
         <label>Strength <input v-model.number="erosion.strength" type="number" min="1" :max="EROSION_LIMITS.strength" step="10" class="num" @keydown="blockDecimal"> %</label>
         <label>Carry <input v-model.number="erosion.carry" type="number" min="1" :max="EROSION_LIMITS.carry" step="10" class="num" @keydown="blockDecimal"> %</label>
         <label>Seed <input v-model.number="erosion.seed" type="number" min="0" :max="EROSION_LIMITS.seed" step="1" class="num" @keydown="blockDecimal"></label>
+      </div>
+      <div v-show="result" class="row">
+        <label>Talus angle <input v-model.number="erosion.talusAngle" type="number" :min="EROSION_LIMITS.talusAngleMin" :max="EROSION_LIMITS.talusAngleMax" step="1" class="num" @keydown="blockDecimal"> °</label>
+        <span class="stats">(thermal: only steepness that is not in the source DEM collapses)</span>
       </div>
       <div v-if="erosionError" class="row error">Erosion: {{ erosionError }}</div>
       <div v-show="water" class="row">

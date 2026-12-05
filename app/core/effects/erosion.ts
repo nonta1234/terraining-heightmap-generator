@@ -1,5 +1,6 @@
 /**
- * Pipeline stage 4: hydraulic erosion with droplets (ADR 0021; method after Beyer 2015 / Lague).
+ * Pipeline stage 4: hydraulic erosion with droplets (ADR 0021; method after Beyer 2015 / Lague), then thermal
+ * erosion (talus relaxation, ThermalRelaxer below). Each has its own toggle; the order is fixed.
  * Reference implementation in TS (the DL will port it to Rust).
  *
  * - Droplets start at positions from a PCG hash of (seed, index) over the whole grid (core + padding, so droplets
@@ -21,7 +22,8 @@
 import { pcg } from './noise'
 
 export interface ErosionParams {
-  enabled: boolean
+  /** Hydraulic erosion (droplets) on/off */
+  hydraulic: boolean
   /** Droplets per area in % (100 = one droplet per REFERENCE_SPACING_M² square), independent of the grid */
   rain: number
   /** Maximum travel distance of a droplet (m), at most 500 (ADR 0009) */
@@ -33,16 +35,22 @@ export interface ErosionParams {
   /** Sediment capacity in % of CAPACITY_M: more carries more, so channels get deeper */
   carry: number
   seed: number
+  /** Thermal erosion (talus relaxation) on/off */
+  thermal: boolean
+  /** Talus angle (deg): slopes steeper than this collapse, unless the reference DEM is already that steep */
+  talusAngle: number
 }
 
 export const EROSION_DEFAULTS: ErosionParams = {
-  enabled: false,
+  hydraulic: false,
   rain: 100,
   maxTravel: 200,
   brushRadius: 20,
   strength: 100,
   carry: 100,
   seed: 0,
+  thermal: false,
+  talusAngle: 35,
 }
 
 export const EROSION_LIMITS = {
@@ -52,7 +60,10 @@ export const EROSION_LIMITS = {
   strength: 300,
   carry: 300,
   seed: 65535,
+  talusAngleMin: 10,
+  talusAngleMax: 60,
 } as const
+
 
 /** Grid spacing (m) where the constants below were calibrated; other grids are scaled to match it */
 export const REFERENCE_SPACING_M = 14
@@ -69,6 +80,15 @@ const DEPOSIT_SPEED = 0.3
 const GRAVITY = 4
 /** Evaporation per 10 m of travel; per step it is scaled by spacing / 10 m */
 const EVAPORATION_PER_10M = 0.01
+
+/** Thermal erosion: iterations at REFERENCE_SPACING_M; other grids scale them by reference / spacing (ADR 0021) */
+export const THERMAL_ITERATIONS_AT_REFERENCE = 20
+/** Fewest iterations on coarse grids (convergence) */
+const THERMAL_MIN_ITERATIONS = 8
+/** Share of the largest excess moved per iteration (Jacobi update, stable at 0.5) */
+const THERMAL_FACTOR = 0.5
+/** Reach of the thermal stage (m): material moves at most one sample per iteration */
+export const THERMAL_REACH_M = THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M
 
 export interface ErosionGrid {
   side: number
@@ -255,5 +275,81 @@ export class DropletEroder {
     const out = new Float32Array(input.length)
     for (let i = 0; i < out.length; i++) out[i] = this.heights[i]! - input[i]!
     return out
+  }
+}
+
+const NEIGHBOR_DX = [1, -1, 0, 0, 1, -1, 1, -1]
+const NEIGHBOR_DY = [0, 0, 1, -1, 1, 1, -1, -1]
+
+export const thermalIterations = (spacing: number) =>
+  Math.max(Math.ceil(THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M / spacing), THERMAL_MIN_ITERATIONS)
+
+/**
+ * Thermal erosion by talus relaxation (ADR 0021). Each iteration, every land sample whose drop to a lower neighbour
+ * (8 neighbours) exceeds the allowed difference moves THERMAL_FACTOR × its largest excess to those neighbours, in
+ * proportion to each excess. All samples read the previous iteration (Jacobi), so the result does not depend on the
+ * visiting order and stays deterministic.
+ * Allowed difference = max(tan(talus) × distance, the same pair's difference in the reference DEM): steepness that
+ * was already in the reference (real cliffs) stays; only steepness created by the pipeline collapses.
+ * Water samples neither give nor receive.
+ */
+export class ThermalRelaxer {
+  public readonly iterations: number
+  private a: Float32Array
+  private b: Float32Array
+  private tan: number
+  private dist: Float64Array
+
+  constructor(heights: Float32Array, private reference: Float32Array, private grid: ErosionGrid, params: ErosionParams, private mask: Uint8Array | null) {
+    this.a = heights.slice()
+    this.b = new Float32Array(heights.length)
+    this.iterations = thermalIterations(grid.spacing)
+    const angle = Math.min(Math.max(params.talusAngle, EROSION_LIMITS.talusAngleMin), EROSION_LIMITS.talusAngleMax)
+    this.tan = Math.tan(angle * Math.PI / 180)
+    this.dist = Float64Array.from(NEIGHBOR_DX, (x, k) => Math.hypot(x, NEIGHBOR_DY[k]!) * grid.spacing)
+  }
+
+  public get heights() {
+    return this.a
+  }
+
+  /** One iteration */
+  public step() {
+    const { side } = this.grid
+    const a = this.a
+    const b = this.b
+    const ref = this.reference
+    const mask = this.mask
+    b.set(a)
+    const excess = new Float64Array(8)
+    const offsets = NEIGHBOR_DX.map((x, k) => NEIGHBOR_DY[k]! * side + x)
+    for (let y = 1; y < side - 1; y++) {
+      for (let x = 1; x < side - 1; x++) {
+        const i = y * side + x
+        if (mask && (mask[i]! & 3) !== 0) continue
+        const hi = a[i]!
+        let sum = 0
+        let largest = 0
+        for (let k = 0; k < 8; k++) {
+          const j = i + offsets[k]!
+          let e = 0
+          if (!mask || (mask[j]! & 3) === 0) {
+            e = hi - a[j]! - Math.max(this.tan * this.dist[k]!, ref[i]! - ref[j]!)
+            if (e < 0) e = 0
+          }
+          excess[k] = e
+          sum += e
+          if (e > largest) largest = e
+        }
+        if (largest <= 0) continue
+        const move = THERMAL_FACTOR * largest
+        b[i] = b[i]! - move
+        for (let k = 0; k < 8; k++) {
+          if (excess[k]! > 0) b[i + offsets[k]!] = b[i + offsets[k]!]! + move * excess[k]! / sum
+        }
+      }
+    }
+    this.a = b
+    this.b = a
   }
 }

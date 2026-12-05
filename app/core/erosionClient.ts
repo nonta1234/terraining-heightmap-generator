@@ -11,13 +11,14 @@ const getWorker = () => {
   return remote
 }
 
-/** Run the erosion; the input is copied (not transferred) so the caller keeps it */
+/** Run the erosion; the inputs are copied (not transferred) so the caller keeps them */
 export const erode = (
   input: Float32Array,
+  reference: Float32Array,
   grid: ErosionGrid,
   params: ErosionParams,
   mask: Uint8Array | null,
-  onProgress?: (done: number, total: number) => void,
-) => getWorker().erode(input, grid, params, mask, onProgress ? Comlink.proxy(onProgress) : undefined)
+  onProgress?: (phase: 'hydraulic' | 'thermal', done: number, total: number) => void,
+) => getWorker().erode(input, reference, grid, params, mask, onProgress ? Comlink.proxy(onProgress) : undefined)
 
 export const cancelErosion = () => getWorker().cancel()
