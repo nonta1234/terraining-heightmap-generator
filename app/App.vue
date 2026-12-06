@@ -26,11 +26,16 @@ updateDebugMode(mode)
 // Ver3 fetch-phase developer panel (temporary)
 const showV3 = String(useRoute().query.v3 || 'false') === 'true'
 
+// Ver3 UI under construction (?ui=v3). The Ver2 UI stays the default until it is ready
+const isV3Ui = String(useRoute().query.ui || '') === 'v3'
+
 const { updateViewMode } = useViewMode()
 const vMode = String(useRoute().query.view || 'world')
 updateViewMode(vMode)
 
 onMounted(async () => {
+  // The Ver3 UI has no Ver2 canvases or Ver2 worker
+  if (isV3Ui) return
   const osTileCanvas = tileCanvasRef.value!.transferControlToOffscreen()
   const osWaterCanvas = waterCanvasRef.value!.transferControlToOffscreen()
   const osWaterWayCanvas = waterWayCanvasRef.value!.transferControlToOffscreen()
@@ -63,7 +68,8 @@ useListen('map:reload', () => {
 </script>
 
 <template>
-  <div id="map-container">
+  <V3App v-if="isV3Ui" />
+  <div v-else id="map-container">
     <MapBox>
       <InfoPanel />
       <DownloadPanel />
