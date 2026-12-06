@@ -40,8 +40,9 @@ export interface EffectParams {
 }
 
 export const EFFECT_DEFAULTS: EffectParams = {
-  blur: { enabled: false, amount: 100, radius: 30, threshold: -10000, fade: 0 },
-  sharpen: { enabled: false, amount: 100, radius: 30, threshold: 10000, fade: 0 },
+  // Thresholds and fades: user decision 2026-12-07 (blur under 500 m, sharpen above 1000 m, 100 m fades)
+  blur: { enabled: false, amount: 100, radius: 30, threshold: 500, fade: 100 },
+  sharpen: { enabled: false, amount: 100, radius: 30, threshold: 1000, fade: 100 },
   noise: NOISE_DEFAULTS,
 }
 /** Input ranges (m), as Ver2 */

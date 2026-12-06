@@ -1,21 +1,91 @@
 <script setup lang="ts">
-// Modify tab panel: one tab per pipeline stage, in the fixed order (ADR 0015). Skeleton: the tabs and the 2D switch
-// of Seabed & Depth; the on / off switches, the parameters and the reset come next. Water Area Slope has no on / off
-// switch: it always runs (user decision 2026-12-06); only its thin water channels and water lines can be turned off
+// Modify tab panel: one tab per pipeline stage, in the fixed order (ADR 0015), then the selected stage (layout A, user
+// decision 2026-12-07). Each section head has its on / off switch and a reset (parameters back to the defaults, the
+// switch stays); the parameters are number fields only (user decision 2026-12-07). Seabed & Depth and Water Area Slope
+// have no on / off switch: they always run (user decision 2026-12-06); thin water channels and water lines can be off.
+// The values live in usePipelineStages
 import type { ViewMode } from '~/core/preview/TerrainView'
+import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/preview/effects'
+import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
+import { NOISE_LIMITS } from '~/core/effects/noise'
+import { EROSION_LIMITS } from '~/core/effects/erosion'
+import { PROFILE_LIMITS } from '~/core/water/profile'
+import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
 
 type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
 
-const stages: { id: StageId, label: string }[] = [
-  { id: 'blurSharpen', label: 'Blur / Sharpen' },
-  { id: 'noise', label: 'Noise' },
-  { id: 'erosion', label: 'Erosion' },
-  { id: 'seabedDepth', label: 'Seabed & Depth' },
-  { id: 'waterSlope', label: 'Water Area Slope' },
+const session = usePreviewSession()
+const st = usePipelineStages()
+const { effects, erosion, waterStage, water, correction } = st
+
+const stages = computed(() => [
+  { id: 'blurSharpen' as const, label: 'Blur / Sharpen', on: effects.blur.enabled || effects.sharpen.enabled },
+  { id: 'noise' as const, label: 'Noise', on: effects.noise.enabled },
+  { id: 'erosion' as const, label: 'Erosion', on: st.erosionActive.value, stale: st.erosionStale.value },
+  // Always run: no on / off mark
+  { id: 'seabedDepth' as const, label: 'Seabed & Depth' },
+  { id: 'waterSlope' as const, label: 'Water Area Slope' },
+])
+const current = ref<StageId>('blurSharpen')
+
+/** One number field: the value is target[key] */
+interface Field {
+  key: string
+  label: string
+  target: Record<string, number>
+  min: number
+  max: number
+  unit?: string
+  step?: number
+}
+const f = (target: object, key: string, label: string, min: number, max: number, unit?: string): Field =>
+  ({ target: target as Record<string, number>, key, label, min, max, unit })
+
+const blurFields = [
+  f(effects.blur, 'amount', 'Amount', 0, 100, '%'),
+  f(effects.blur, 'radius', 'Radius', 1, EFFECT_MAX_RADIUS_M, 'm'),
+  f(effects.blur, 'threshold', 'Threshold', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
+  f(effects.blur, 'fade', 'Fade', 0, EFFECT_FADE_LIMIT, 'm'),
+]
+const sharpenFields = [
+  f(effects.sharpen, 'amount', 'Amount', 0, 200, '%'),
+  f(effects.sharpen, 'radius', 'Radius', 1, EFFECT_MAX_RADIUS_M, 'm'),
+  f(effects.sharpen, 'threshold', 'Threshold', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
+  f(effects.sharpen, 'fade', 'Fade', 0, EFFECT_FADE_LIMIT, 'm'),
+]
+const n = effects.noise
+const noiseFields = [
+  f(n, 'amplitude', 'Amplitude', 0, NOISE_LIMITS.amplitude, 'm'),
+  f(n, 'scale', 'Scale', NOISE_LIMITS.scaleMin, NOISE_LIMITS.scaleMax, 'm'),
+  f(n, 'octaves', 'Octaves', 1, NOISE_LIMITS.octaves),
+  f(n, 'seed', 'Seed', 0, NOISE_LIMITS.seed),
+  f(n, 'threshold', 'Threshold', -NOISE_LIMITS.threshold, NOISE_LIMITS.threshold, 'm'),
+  f(n, 'fade', 'Fade', 0, NOISE_LIMITS.fade, 'm'),
+  f(n, 'slope', 'Slope', 0, NOISE_LIMITS.slope, '°'),
+  f(n, 'slopeFade', 'Slope fade', 0, NOISE_LIMITS.slopeFade, '°'),
+  f(n, 'shoreFade', 'Shore fade', 0, NOISE_LIMITS.shoreFade, 'm'),
+]
+const hydraulicFields = [
+  f(erosion, 'rain', 'Rain', 1, EROSION_LIMITS.rain, '%'),
+  f(erosion, 'maxTravel', 'Max travel', 1, EROSION_LIMITS.maxTravel, 'm'),
+  f(erosion, 'brushRadius', 'Brush', 0, EROSION_LIMITS.brushRadius, 'm'),
+  f(erosion, 'strength', 'Strength', 1, EROSION_LIMITS.strength, '%'),
+  f(erosion, 'carry', 'Carry', 1, EROSION_LIMITS.carry, '%'),
+  f(erosion, 'seed', 'Seed', 0, EROSION_LIMITS.seed),
+]
+const thermalFields = [
+  f(erosion, 'talusAngle', 'Talus angle', EROSION_LIMITS.talusAngleMin, EROSION_LIMITS.talusAngleMax, '°'),
 ]
 
-const session = usePreviewSession()
-const current = ref<StageId>('blurSharpen')
+/** With the seabed of the last Preview the ocean depth comes from it; the field is not used (ADR 0006 §4) */
+const oceanDepthUnused = computed(() => !!session.snapshot.value?.bathymetry && session.seabedStatus.value === 'ready')
+
+// Shore profile of one water kind at a time
+const editing = ref<'ocean' | 'fresh'>('ocean')
+const profileFields = computed(() => [
+  f(waterStage[editing.value], 'waterWidth', 'Water width', 0, PROFILE_LIMITS[editing.value].water, 'm'),
+  f(waterStage[editing.value], 'landWidth', 'Land width', 0, PROFILE_LIMITS[editing.value].land, 'm'),
+])
 
 // Depth points are edited in 2D only: Seabed & Depth switches to 2D, and leaving it brings the previous mode back
 let modeBefore: ViewMode | undefined
@@ -38,10 +108,13 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
   if (!step) return
   e.preventDefault()
-  const next = stages[(index + step + stages.length) % stages.length]!
+  const list = stages.value
+  const next = list[(index + step + list.length) % list.length]!
   current.value = next.id
   document.getElementById(`v3-stage-tab-${next.id}`)?.focus()
 }
+
+const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 </script>
 
 <template>
@@ -61,42 +134,254 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
         @click="current = stage.id"
         @keydown="onKeydown($event, i)"
       >
-        {{ stage.label }}
+        <!-- On / off mark of the stages that have a switch; the always-run stages keep the space empty -->
+        <span class="mark" :class="{ on: stage.on, off: stage.on === false }" aria-hidden="true"></span>
+        <span class="stage-label">{{ stage.label }}</span>
+        <span v-if="stage.on !== undefined" class="visually-hidden">{{ stage.on ? '(on)' : '(off)' }}</span>
+        <span v-if="stage.stale" class="stale-dot" title="The erosion result is out of date"></span>
       </button>
     </div>
+
     <section
       :id="`v3-stage-${current}`"
       class="stage-body"
       role="tabpanel"
       :aria-labelledby="`v3-stage-tab-${current}`"
     >
-      <p class="placeholder">Stage settings come here.</p>
+      <!-- Stage 2: Blur / Sharpen -->
+      <template v-if="current === 'blurSharpen'">
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-blur">Blur</label>
+            <ToggleSwitch v-model="effects.blur.enabled" name="v3-blur" label="Blur" />
+            <button type="button" class="icon-button" title="Reset the blur parameters" aria-label="Reset blur" @click="st.resetBlur()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="rows">
+            <div v-for="x in blurFields" :key="x.key" class="row">
+              <label class="label" :for="`v3-blur-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`v3-blur-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+            </div>
+          </div>
+        </div>
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-sharpen">Sharpen</label>
+            <ToggleSwitch v-model="effects.sharpen.enabled" name="v3-sharpen" label="Sharpen" />
+            <button type="button" class="icon-button" title="Reset the sharpen parameters" aria-label="Reset sharpen" @click="st.resetSharpen()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="rows">
+            <div v-for="x in sharpenFields" :key="x.key" class="row">
+              <label class="label" :for="`v3-sharpen-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`v3-sharpen-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- Stage 3: Noise -->
+      <div v-else-if="current === 'noise'" class="section">
+        <div class="section-head">
+          <label class="section-title" for="v3-noise">Noise</label>
+          <ToggleSwitch v-model="effects.noise.enabled" name="v3-noise" label="Noise" />
+          <button type="button" class="icon-button" title="Reset the noise parameters" aria-label="Reset noise" @click="st.resetNoise()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+        </div>
+        <div class="rows">
+          <div v-for="x in noiseFields" :key="x.key" class="row">
+            <label class="label" :for="`v3-noise-${x.key}`">{{ x.label }}</label>
+            <NumberInput v-model="x.target[x.key]" :input-id="`v3-noise-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Stage 4: Erosion. The switches start the computation; Update recomputes a stale result (ADR 0015 §3) -->
+      <template v-else-if="current === 'erosion'">
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-hydraulic">Hydraulic</label>
+            <ToggleSwitch v-model="erosion.hydraulic" name="v3-hydraulic" label="Hydraulic erosion" />
+            <button type="button" class="icon-button" title="Reset the hydraulic erosion parameters" aria-label="Reset hydraulic erosion" @click="st.resetHydraulic()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="rows">
+            <div v-for="x in hydraulicFields" :key="x.key" class="row">
+              <label class="label" :for="`v3-erosion-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`v3-erosion-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+            </div>
+          </div>
+        </div>
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-thermal">Thermal</label>
+            <ToggleSwitch v-model="erosion.thermal" name="v3-thermal" label="Thermal erosion" />
+            <button type="button" class="icon-button" title="Reset the thermal erosion parameters" aria-label="Reset thermal erosion" @click="st.resetThermal()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="rows">
+            <div v-for="x in thermalFields" :key="x.key" class="row">
+              <label class="label" :for="`v3-erosion-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`v3-erosion-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+            </div>
+          </div>
+          <p class="hint">Only steepness that is not in the source DEM collapses.</p>
+        </div>
+        <div class="update-row">
+          <button
+            type="button"
+            class="tonal-button"
+            :disabled="!st.erosionActive.value || (!st.erosionStale.value && !st.erosionRunning.value)"
+            @click="st.updateErosion()"
+          >
+            {{ st.erosionRunning.value ? 'Cancel' : 'Update' }}
+          </button>
+          <span class="status" role="status">
+            {{ st.erosionRunning.value ? `Computing ${st.erosionProgress.value}`
+              : st.erosionStale.value ? 'Out of date: press Update' : st.erosionProgress.value }}
+          </span>
+        </div>
+        <p v-if="st.erosionError.value" class="error" role="alert">{{ st.erosionError.value }}</p>
+      </template>
+
+      <!-- Stage 6: Seabed & Depth (always runs) -->
+      <template v-else-if="current === 'seabedDepth'">
+        <div class="section">
+          <div class="section-head">
+            <h3 class="section-title">Depth</h3>
+            <button type="button" class="icon-button" title="Reset the depths" aria-label="Reset depths" @click="st.resetDepth()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <label class="label" for="v3-depth-ocean">Ocean</label>
+              <NumberInput v-model="waterStage.depthOcean" input-id="v3-depth-ocean" class="control field" :min="0" :max="9999" unit="m" :disabled="oceanDepthUnused" />
+            </div>
+            <div class="row">
+              <label class="label" for="v3-depth-fresh">Fresh water</label>
+              <NumberInput v-model="waterStage.depthFresh" input-id="v3-depth-fresh" class="control field" :min="0" :max="9999" unit="m" />
+            </div>
+          </div>
+          <p v-if="oceanDepthUnused" class="hint">The ocean depth comes from the bathymetry.</p>
+        </div>
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-correction">Area depth correction</label>
+            <ToggleSwitch v-model="correction.enabled" name="v3-correction" label="Area depth correction" />
+            <button type="button" class="icon-button" title="Reset the correction points" aria-label="Reset correction points" @click="st.resetCorrection()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <p class="hint">Editing the points on the 2D preview comes next.</p>
+        </div>
+      </template>
+
+      <!-- Stage 7: Water Area Slope (always runs) -->
+      <template v-else>
+        <div class="section">
+          <div class="section-head">
+            <h3 class="section-title">Shore profile</h3>
+            <button type="button" class="icon-button" title="Reset the shore profiles and the land offset" aria-label="Reset shore profiles" @click="st.resetProfile()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="segmented" role="group" aria-label="Water kind">
+            <button type="button" :aria-pressed="editing === 'ocean'" :class="{ selected: editing === 'ocean' }" @click="editing = 'ocean'">Ocean</button>
+            <button type="button" :aria-pressed="editing === 'fresh'" :class="{ selected: editing === 'fresh' }" @click="editing = 'fresh'">Fresh water</button>
+          </div>
+          <div class="rows">
+            <div v-for="x in profileFields" :key="`${editing}-${x.key}`" class="row">
+              <label class="label" :for="`v3-profile-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`v3-profile-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+            </div>
+          </div>
+          <ProfileEditor v-model:water="waterStage[editing].water" v-model:land="waterStage[editing].land" class="profile" />
+          <div class="rows">
+            <div class="row">
+              <label class="label" for="v3-land-offset">Land offset</label>
+              <NumberInput v-model="waterStage.landOffset" input-id="v3-land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" unit="m" />
+            </div>
+          </div>
+        </div>
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-thin-water">Thin water channels</label>
+            <ToggleSwitch v-model="water.thinWater" name="v3-thin-water" label="Thin water channels" />
+          </div>
+        </div>
+        <div class="section">
+          <div class="section-head">
+            <label class="section-title" for="v3-water-lines">Water lines</label>
+            <ToggleSwitch v-model="water.waterLines" name="v3-water-lines" label="Water lines" />
+            <button type="button" class="icon-button" title="Reset the line width" aria-label="Reset water lines" @click="st.resetWaterLines()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <label class="label" for="v3-line-width">Line width</label>
+              <NumberInput v-model="water.lineWidth" input-id="v3-line-width" class="control field" :min="1" :max="MAX_LINE_WIDTH_M" unit="m" />
+            </div>
+          </div>
+        </div>
+      </template>
     </section>
   </div>
 </template>
 
 <style lang="scss" scoped>
+@use "@/assets/scss/v3-panel" as panel;
+
+@include panel.controls;
+
+// One label width for every section, so the fields line up from section to section
+.rows {
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+}
+
 .pipeline-panel {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  // Between the stage card and the stage settings
+  gap: 1.5rem;
 }
 
 .stage-tabs {
   display: flex;
   flex-direction: column;
   gap: .125rem;
+  // A card two tones lighter than the panel (user decision 2026-12-07)
+  padding: .5rem;
+  border-radius: 1rem;
+  background-color: var(--md-sys-color-surface-container-highest);
 }
 
 .stage-tab {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
   border: none;
   background: transparent;
   color: var(--md-sys-color-on-surface-variant);
   font: inherit;
   text-align: left;
-  padding: .25rem .75rem;
+  padding: .375rem .75rem;
   border-radius: 9999px;
   cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+  }
 
   // Same selected colors as the phase tabs
   &.active {
@@ -105,7 +390,167 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   }
 }
 
-.placeholder {
+.stage-label {
+  flex: 1 1 auto;
+}
+
+// On: filled primary; off: outline; always-run stages: empty space of the same width
+.mark {
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+
+  &.on {
+    background-color: var(--md-sys-color-primary);
+  }
+
+  &.off {
+    box-shadow: inset 0 0 0 1.5px var(--md-sys-color-outline);
+  }
+}
+
+// The erosion result is out of date (ADR 0015 §3)
+.stale-dot {
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background-color: var(--md-custom-color-edit);
+}
+
+.stage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+// Sections are parted by 2rem, a 1px line and 2rem (user decision 2026-12-07)
+.section + .section,
+.section + .update-row {
+  padding-top: 2rem;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+
+// Title, then the switch and the reset at the right end
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.25rem;
+}
+
+.section-title {
+  flex: 1 1 auto;
+  margin: 0;
+  color: var(--md-sys-color-on-surface);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.hint {
   color: var(--md-sys-color-on-surface-variant);
+  font-size: .875em;
+}
+
+.error {
+  color: var(--md-sys-color-error);
+}
+
+.update-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.status {
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+// M3 filled tonal button
+.tonal-button {
+  height: 2.5rem;
+  padding: 0 1.5rem;
+  border: none;
+  border-radius: 9999px;
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+  }
+
+  &:disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+    cursor: default;
+  }
+}
+
+// M3 segmented button: Ocean | Fresh water
+.segmented {
+  display: flex;
+
+  button {
+    flex: 1 1 0;
+    height: 2.25rem;
+    border: 1px solid var(--md-sys-color-outline);
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    cursor: pointer;
+
+    &:first-child {
+      border-radius: 9999px 0 0 9999px;
+    }
+
+    &:last-child {
+      margin-left: -1px;
+      border-radius: 0 9999px 9999px 0;
+    }
+
+    &:hover:not(.selected) {
+      background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--md-sys-color-primary);
+      outline-offset: -2px;
+    }
+
+    &.selected {
+      background-color: var(--md-sys-color-secondary-container);
+      color: var(--md-sys-color-on-secondary-container);
+    }
+  }
+}
+
+// The developer profile editor at the panel width (its look is a later step)
+.profile :deep(.graph) {
+  width: 100%;
+  height: auto;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 </style>
