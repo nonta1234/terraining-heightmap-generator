@@ -4,8 +4,10 @@
  * and free control points in between (x in (0, 1), y in [0, 1]; y does not have to be monotonic).
  * Interpolation: monotone piecewise cubic (PCHIP, Fritsch–Carlson), so there is no overshoot between points.
  * The combined curve S of §22 is −P on the water side and P on the land side.
- * The land side always has slope 0 at its inner end (t = 1), so that it joins the offset land without a kink
- * (user decision 2026-12-04).
+ * Both sides have slope 0 at both ends (user decision 2026-12-07; the land side's inner end since 2026-12-04): at the
+ * shoreline (t = 0), at the seabed (water side, t = 1) and at the offset land (land side, t = 1), so the profile joins
+ * each of them without a kink. The one exception is a side with no control points (the Linear preset): it stays a
+ * straight line, kinks included (user decision 2026-12-07).
  */
 
 export interface ProfilePoint {
@@ -94,23 +96,16 @@ const pchipSlopes = (pts: ProfilePoint[]) => {
   return { h, m }
 }
 
-export interface ProfileCurveOptions {
-  /** Slope 0 at t = 1 (land side) */
-  flatEnd?: boolean
-}
-
-/** Options of each side */
-export const SIDE_OPTIONS = {
-  water: {},
-  land: { flatEnd: true },
-} as const satisfies Record<'water' | 'land', ProfileCurveOptions>
-
 /** Sampler of one side: P(t) for t in [0, 1] (clamped) */
-export const profileCurve = (interior: ProfilePoint[], options: ProfileCurveOptions = {}) => {
+export const profileCurve = (interior: ProfilePoint[]) => {
   const pts = fullPoints(interior)
   const { h, m } = pchipSlopes(pts)
-  // Slope 0 keeps the Fritsch–Carlson condition, so the last interval still does not overshoot
-  if (options.flatEnd) m[m.length - 1] = 0
+  // Flat ends, except a side with no control points (Linear: a straight line). Slope 0 keeps the Fritsch–Carlson
+  // condition, so the end intervals still do not overshoot
+  if (pts.length > 2) {
+    m[0] = 0
+    m[m.length - 1] = 0
+  }
   return (t: number) => {
     const x = Math.min(Math.max(t, 0), 1)
     let k = 0
@@ -124,8 +119,8 @@ export const profileCurve = (interior: ProfilePoint[], options: ProfileCurveOpti
 }
 
 /** Look-up table of one side with `size` entries at t = i / (size − 1) */
-export const profileLut = (interior: ProfilePoint[], size: number, options: ProfileCurveOptions = {}): Float32Array => {
-  const f = profileCurve(interior, options)
+export const profileLut = (interior: ProfilePoint[], size: number): Float32Array => {
+  const f = profileCurve(interior)
   const out = new Float32Array(size)
   for (let i = 0; i < size; i++) out[i] = f(i / (size - 1))
   return out
@@ -141,10 +136,10 @@ export const PROFILE_LUT_SIZE = 256
 export const profileTable = (ocean: WaterProfile, fresh: WaterProfile): Float32Array => {
   const out = new Float32Array(PROFILE_LUT_SIZE * 4)
   const rows = [
-    profileLut(ocean.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
-    profileLut(ocean.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
-    profileLut(fresh.water, PROFILE_LUT_SIZE, SIDE_OPTIONS.water),
-    profileLut(fresh.land, PROFILE_LUT_SIZE, SIDE_OPTIONS.land),
+    profileLut(ocean.water, PROFILE_LUT_SIZE),
+    profileLut(ocean.land, PROFILE_LUT_SIZE),
+    profileLut(fresh.water, PROFILE_LUT_SIZE),
+    profileLut(fresh.land, PROFILE_LUT_SIZE),
   ]
   rows.forEach((lut, r) => out.set(lut, r * PROFILE_LUT_SIZE))
   return out
