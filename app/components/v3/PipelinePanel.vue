@@ -90,19 +90,20 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
 .stage-tab {
   border: none;
   background: transparent;
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
   font: inherit;
   text-align: left;
-  padding: .25rem .5rem;
+  padding: .25rem .75rem;
+  border-radius: 9999px;
   cursor: pointer;
 
   &.active {
-    color: $textColor;
-    background-color: $inputBgF;
+    color: var(--md-sys-color-on-secondary-container);
+    background-color: var(--md-sys-color-secondary-container);
   }
 }
 
 .placeholder {
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
 }
 </style>

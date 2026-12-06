@@ -31,12 +31,12 @@ const layers = computed(() => [
   gap: 1rem;
   min-height: 2.5rem;
   padding: 0 1rem;
-  color: $textAlt;
-  @include opaque;
+  color: var(--md-sys-color-on-surface-variant);
+  background: var(--md-sys-color-surface-container);
 }
 
 .num {
   font-variant-numeric: tabular-nums;
-  color: $textColor;
+  color: var(--md-sys-color-on-surface);
 }
 </style>

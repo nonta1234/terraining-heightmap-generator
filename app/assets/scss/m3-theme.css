@@ -1,0 +1,54 @@
+/* Material 3 color roles of the Ver3 UI (dark). Generated, do not edit by hand.
+ * Source: seed #365ca8 (hue of the slate panel #1E2330), variant Expressive, spec 2025, dark,
+ * contrast 0, @material/material-color-utilities 0.4.0 */
+:root {
+  --md-sys-color-background: #080e1b;
+  --md-sys-color-error: #ff716c;
+  --md-sys-color-error-container: #8a1a1e;
+  --md-sys-color-inverse-on-surface: #4f5565;
+  --md-sys-color-inverse-primary: #475e92;
+  --md-sys-color-inverse-surface: #faf8ff;
+  --md-sys-color-on-background: #dde5ff;
+  --md-sys-color-on-error: #490006;
+  --md-sys-color-on-error-container: #ff9993;
+  --md-sys-color-on-primary: #2e4679;
+  --md-sys-color-on-primary-container: #243d6f;
+  --md-sys-color-on-primary-fixed: #0b2859;
+  --md-sys-color-on-primary-fixed-variant: #2e4679;
+  --md-sys-color-on-secondary: #2e453c;
+  --md-sys-color-on-secondary-container: #90aa9e;
+  --md-sys-color-on-secondary-fixed: #354d43;
+  --md-sys-color-on-secondary-fixed-variant: #52695f;
+  --md-sys-color-on-surface: #dde5ff;
+  --md-sys-color-on-surface-variant: #9fabcb;
+  --md-sys-color-on-tertiary: #006b4c;
+  --md-sys-color-on-tertiary-container: #006245;
+  --md-sys-color-on-tertiary-fixed: #004d35;
+  --md-sys-color-on-tertiary-fixed-variant: #006d4d;
+  --md-sys-color-outline: #6a7593;
+  --md-sys-color-outline-variant: #3c4863;
+  --md-sys-color-primary: #c0d1ff;
+  --md-sys-color-primary-container: #acc3fe;
+  --md-sys-color-primary-fixed: #acc3fe;
+  --md-sys-color-primary-fixed-dim: #9eb5ef;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-secondary: #b2ccc0;
+  --md-sys-color-secondary-container: #132a22;
+  --md-sys-color-secondary-fixed: #dcf7ea;
+  --md-sys-color-secondary-fixed-dim: #cee9dc;
+  --md-sys-color-shadow: #000000;
+  --md-sys-color-surface: #080e1b;
+  --md-sys-color-surface-bright: #1e2b49;
+  --md-sys-color-surface-container: #11192c;
+  --md-sys-color-surface-container-high: #151f36;
+  --md-sys-color-surface-container-highest: #1a253f;
+  --md-sys-color-surface-container-low: #0c1323;
+  --md-sys-color-surface-container-lowest: #000000;
+  --md-sys-color-surface-dim: #080e1b;
+  --md-sys-color-surface-tint: #c0d1ff;
+  --md-sys-color-surface-variant: #1a253f;
+  --md-sys-color-tertiary: #daffea;
+  --md-sys-color-tertiary-container: #8efecd;
+  --md-sys-color-tertiary-fixed: #8efecd;
+  --md-sys-color-tertiary-fixed-dim: #7fefbf;
+}

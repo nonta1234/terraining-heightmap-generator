@@ -1,13 +1,16 @@
 <script setup lang="ts">
-// Ver3 UI shell (skeleton). Structure only: the look is decided later, so the styles below are layout and the
-// existing Ver2 tokens. The side panel width follows the 2026-12-01 wireframe.
+// Ver3 UI shell. Colors are Material 3 roles (--md-sys-color-*, m3-theme.css): surfaces are told apart by tone,
+// not by borders or shadows. The side panel width follows the 2026-12-01 wireframe.
 const { phase, stage } = useV3Phase()
 </script>
 
 <template>
   <div class="v3-app">
     <header class="v3-header">
-      <span class="v3-brand">Terraining</span>
+      <span class="v3-brand">
+        <BrandIcon class="v3-brand-icon" />
+        Terraining
+      </span>
       <PhaseTabs />
     </header>
     <main class="v3-main">
@@ -33,7 +36,7 @@ const { phase, stage } = useV3Phase()
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
-  color: $textColor;
+  color: var(--md-sys-color-on-surface);
   // Inter at 16px is the base of the whole Ver3 UI (numbers use tabular-nums where they line up)
   font-family: 'Inter', sans-serif;
   font-size: 16px;
@@ -42,15 +45,25 @@ const { phase, stage } = useV3Phase()
 .v3-header {
   display: flex;
   align-items: center;
+  // The brand on the left, the phase tabs on the right
+  justify-content: space-between;
   gap: 1rem;
   flex: 0 0 auto;
   padding: 0 1rem;
   height: 3.25rem;
-  @include opaque;
+  background: var(--md-sys-color-surface);
 }
 
 .v3-brand {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
   font-weight: 700;
+}
+
+.v3-brand-icon {
+  // primary, not a green role: a green mountain mark reads too close to the Nuxt logo
+  color: var(--md-sys-color-primary);
 }
 
 .v3-main {
@@ -74,7 +87,7 @@ const { phase, stage } = useV3Phase()
   grid-area: side;
   overflow-y: auto;
   padding: 1rem;
-  @include opaque;
+  background: var(--md-sys-color-surface-container);
 }
 
 .v3-status {
