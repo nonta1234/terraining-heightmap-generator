@@ -31,7 +31,6 @@ const layers = computed(() => [
   gap: 1rem;
   min-height: 2.5rem;
   padding: 0 1rem;
-  font-size: .75rem;
   color: $textAlt;
   @include opaque;
 }

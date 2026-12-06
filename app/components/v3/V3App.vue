@@ -34,6 +34,9 @@ const { phase, stage } = useV3Phase()
   height: 100dvh;
   overflow: hidden;
   color: $textColor;
+  // Inter at 16px is the base of the whole Ver3 UI (numbers use tabular-nums where they line up)
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
 }
 
 .v3-header {
