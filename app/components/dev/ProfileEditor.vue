@@ -3,7 +3,7 @@
 // One graph: left = water side (S from −1 to 0), right = land side (0 to 1), center = shoreline (S = 0, fixed).
 // Drag points to move them (the array is re-sorted by x on every move), double-click to add,
 // right-click or drag outside the graph to remove.
-import { MIN_GAP, PROFILE_PRESETS, profileCurve, SIDE_OPTIONS, type ProfilePoint, type ProfilePreset } from '~/core/water/profile'
+import { MIN_GAP, PROFILE_PRESETS, profileCurve, type ProfilePoint, type ProfilePreset } from '~/core/water/profile'
 
 type Side = 'water' | 'land'
 
@@ -23,15 +23,29 @@ const REMOVE_MARGIN = 28
 const plotW = W - PAD * 2
 const plotH = H - PAD * 2
 
-// Graph coordinates (X in [−1, 1], S in [−1, 1]) <-> SVG pixels
-const toPx = (X: number, S: number) => ({ x: PAD + (X + 1) / 2 * plotW, y: PAD + (1 - S) / 2 * plotH })
-const fromPx = (px: number, py: number) => ({ X: (px - PAD) / plotW * 2 - 1, S: 1 - (py - PAD) / plotH * 2 })
+/** Water 3 : land 2 (user decision 2026-12-07; the water side has more points): the shoreline sits at 3/5 of the
+ * width, the water surface at 3/5 of the height from the bottom */
+const SPLIT = 0.6
+
+// Graph coordinates (X in [−1, 1], S in [−1, 1]) <-> SVG pixels; each side keeps its own scale on both axes
+const toPx = (X: number, S: number) => ({
+  x: PAD + (X < 0 ? (1 + X) * SPLIT : SPLIT + X * (1 - SPLIT)) * plotW,
+  y: PAD + (S >= 0 ? (1 - S) * (1 - SPLIT) : (1 - SPLIT) - S * SPLIT) * plotH,
+})
+const fromPx = (px: number, py: number) => {
+  const t = (px - PAD) / plotW
+  const u = (py - PAD) / plotH
+  return {
+    X: t < SPLIT ? t / SPLIT - 1 : (t - SPLIT) / (1 - SPLIT),
+    S: u < 1 - SPLIT ? 1 - u / (1 - SPLIT) : -(u - (1 - SPLIT)) / SPLIT,
+  }
+}
 
 /** Point of one side in graph coordinates */
 const graphPoint = (side: Side, p: ProfilePoint) => (side === 'water' ? toPx(-p.x, -p.y) : toPx(p.x, p.y))
 
 const curvePath = (side: Side) => {
-  const f = profileCurve(side === 'water' ? props.water : props.land, SIDE_OPTIONS[side])
+  const f = profileCurve(side === 'water' ? props.water : props.land)
   const parts: string[] = []
   for (let i = 0; i <= 100; i++) {
     const t = i / 100
@@ -122,11 +136,11 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
       @contextmenu.prevent
     >
       <rect :x="PAD" :y="PAD" :width="plotW" :height="plotH" class="frame" />
-      <rect :x="PAD" :y="origin.y" :width="plotW / 2" :height="plotH / 2" class="water-area" />
+      <rect :x="PAD" :y="origin.y" :width="plotW * SPLIT" :height="plotH * SPLIT" class="water-area" />
       <line :x1="corners.tl.x" :y1="origin.y" :x2="corners.br.x" :y2="origin.y" class="axis" />
       <line :x1="origin.x" :y1="corners.tl.y" :x2="origin.x" :y2="corners.br.y" class="axis" />
-      <text :x="PAD + 4" :y="PAD + 12" class="label">Water</text>
-      <text :x="W - PAD - 4" :y="H - PAD - 6" class="label end">Land</text>
+      <text :x="PAD + 5" :y="PAD + 17" class="label">Water</text>
+      <text :x="W - PAD - 5" :y="H - PAD - 7" class="label end">Land</text>
       <text :x="PAD" :y="H - 6" class="label">−W</text>
       <text :x="origin.x" :y="H - 6" class="label middle">shoreline</text>
       <text :x="W - PAD" :y="H - 6" class="label end">+W</text>
@@ -196,7 +210,8 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
 
 .label {
   fill: #fff;
-  font-size: 11px;
+  /* SVG units: the graph is scaled to its box (about 2/3 in the Ver3 side panel) */
+  font-size: 16px;
 }
 
 .label.middle {
