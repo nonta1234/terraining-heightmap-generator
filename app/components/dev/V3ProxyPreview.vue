@@ -877,16 +877,24 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
       <div v-if="dlResult" class="row stats">
-        {{ dlResult.sourceId }}, {{ dlResult.fileNames.join(' + ') }}, {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m (shared scale),{{ dlResult.retries ? ` ${dlResult.retries} chunk retry(s),` : '' }}
+        {{ dlResult.sourceId }}, {{ dlResult.fileNames.join(' + ') }}, {{ dlResult.min.toFixed(1) }} to {{ dlResult.max.toFixed(1) }} m (shared scale), padding {{ dlResult.paddingMeters }} m,{{ dlResult.retries ? ` ${dlResult.retries} chunk retry(s),` : '' }}
         stages: {{ dlResult.stages.join(', ') || 'none' }},{{ dlResult.cs2Ring !== undefined ? ` playable crossfade ${dlResult.cs2Ring} px outside,` : '' }}
         encode {{ (dlResult.ms.encode / 1000).toFixed(1) }} s, total {{ (dlResult.ms.total / 1000).toFixed(1) }} s
+      </div>
+      <div v-if="dlResult" class="row stats">
+        requests:
+        <span v-for="(t, id) in dlResult.requests" :key="id">
+          {{ id }} {{ t.requests }} ({{ t.unique }} distinct, {{ (t.bytes / 1048576).toFixed(0) }} MB, avg {{ t.requests ? (t.requestMs / t.requests).toFixed(0) : '-' }} ms);
+        </span>
       </div>
       <div v-for="o in dlResult?.outputs ?? []" :key="o.output" class="row stats">
         {{ o.output }}: {{ o.n }} px at {{ o.spacing.toFixed(2) }} m/px, {{ o.chunks }} chunk(s) of {{ o.core }} + padding {{ o.padding }} × 2,
         DEM z{{ o.zoom.fetched }}{{ o.zoom.fetched !== o.zoom.target ? ` → z${o.zoom.target} (GBS)` : '' }},
         seam blend ±{{ o.blend }} px, parallel {{ o.parallel }}
         (≈ {{ (o.memory.perChunk / 1048576).toFixed(0) }} MB per chunk, budget {{ (o.memory.budget / 1048576).toFixed(0) }} MB),
-        fetch {{ (o.ms.fetch / 1000).toFixed(1) }} s, stages {{ (o.ms.stages / 1000).toFixed(1) }} s, assemble {{ (o.ms.assemble / 1000).toFixed(1) }} s{{ o.retries ? `, ${o.retries} chunk retry(s)` : '' }}
+        fetch {{ (o.ms.fetch / 1000).toFixed(1) }} s, stages {{ (o.ms.stages / 1000).toFixed(1) }} s, assemble {{ (o.ms.assemble / 1000).toFixed(1) }} s,
+        water rasterize (coordinator) {{ (o.rasterizeMs / 1000).toFixed(1) }} s;
+        timeline (s): {{ o.timeline.map(t => `#${t.chunk}@${t.slot} f${t.fetch[0]}–${t.fetch[1]} p${t.process[0]}–${t.process[1]}`).join(', ') }}{{ o.retries ? `, ${o.retries} chunk retry(s)` : '' }}
       </div>
     </div>
   </div>

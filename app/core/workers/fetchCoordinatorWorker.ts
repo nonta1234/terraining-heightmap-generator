@@ -9,7 +9,7 @@ import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/pro
 import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
 import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/proxy/gbs'
 import { planTiles } from '~/core/fetch/plan'
-import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats } from '~/core/fetch/scheduler'
+import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats, type SourceTally } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
 import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type WaterwayClass } from '~/core/water/rasterize'
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
@@ -23,7 +23,8 @@ import { encodeRow, encodeTransform, type EncodeSettings } from '~/core/dl/encod
 import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from '~/core/dl/opfs'
 import type { ChunkEffects } from '~/core/dl/stages'
 import { chunkTaskBuffers, type ChunkTask } from '~/core/dl/chunkTask'
-import { composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from '~/core/dl/cs2'
+import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from '~/core/dl/cs2'
+import { dlPaddingMeters } from '~/core/dl/padding'
 import { chunkBytes, memoryBudget, parallelChunks } from '~/core/dl/budget'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
@@ -98,7 +99,7 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
-    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number }
+    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number }
   }
 }
 
@@ -139,7 +140,10 @@ export interface DownloadWater {
 }
 
 export interface DownloadJob {
-  /** The whole output grid; previewResolution is ignored (the DL uses the output resolution) */
+  /**
+   * The whole output grid; previewResolution is ignored (the DL uses the output resolution) and so is paddingMeters
+   * (the DL takes it from the stages that are on, dlPaddingMeters)
+   */
   grid: ProxyGridInput
   sourceId: AvailableSourceId
   keys: SourceKeys
@@ -193,6 +197,10 @@ export interface DownloadOutputStats {
   /** Chunk attempts that failed and were run again */
   retries: number
   ms: { fetch: number, stages: number, assemble: number }
+  /** Rasterizing the water tiles on the coordinator thread, summed over the chunks (the fields are built in the chunk workers) */
+  rasterizeMs: number
+  /** Development: per chunk attempt, the worker slot and the fetch / process intervals (s from the start of pass 1) */
+  timeline: { chunk: number, slot: number, fetch: [number, number], process: [number, number] }[]
 }
 
 export interface DownloadResult {
@@ -208,6 +216,10 @@ export interface DownloadResult {
   cs2Ring?: number
   /** Chunk attempts that failed and were run again */
   retries: number
+  /** Padding from the stages that are on (m; the CS2 playable map adds its ring) */
+  paddingMeters: number
+  /** Requests per source during this DL (requests > unique: tiles fetched again after leaving the cache) */
+  requests: Record<string, SourceTally>
   /** Stages that ran (check of the settings the DL used) */
   stages: string[]
   ms: { total: number, encode: number }
@@ -492,12 +504,47 @@ class FetchCoordinatorWorker {
   /** Water mask and distance fields on any proxy grid */
   private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> {
     const t0 = performance.now()
+    const r = await this.rasterizeWater(grid, keys, lineClasses, check, true)
+    const tFields = performance.now()
+    const { mask, segments, freshShore, lines } = r.raster
+    const { rasterizeMs, ...counts } = r.stats
+    const fields = buildWaterFields(mask, grid.side, grid.spacing, segments)
+    check()
+    const tThin = performance.now()
+    const thin = buildThinWater(freshShore, grid.side, grid.spacing)
+    const lineDist = buildLineDistance(lines, grid.side, grid.spacing)
+    check()
+    const tMesh = performance.now()
+    const mesh = r.meshBuilder!.finish()
+    const now = performance.now()
+    return {
+      grid,
+      mask,
+      mesh,
+      ...fields,
+      thinDist: thin.thinDist,
+      thinHalf: thin.thinHalf,
+      lineDist,
+      stats: {
+        ...counts,
+        thinPoints: thin.points,
+        ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tThin - tFields, thin: tMesh - tThin, mesh: now - tMesh },
+      },
+    }
+  }
+
+  /**
+   * Water vector tiles of a proxy grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
+   * water surface mesh when `mesh` (preview only). The distance fields are built from this by the caller: on this
+   * thread for the preview (assembleWater), in the chunk workers for a DL (they are the heavy part)
+   */
+  private async rasterizeWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) {
     const source = waterVectorSource
     const key = getSourceKey(source, keys)
     const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
     const plan = planTiles(grid, zoom, WORLD_TILE_SIZE)
     const rasterizer = new WaterRasterizer(grid, zoom)
-    const meshBuilder = new WaterMeshBuilder(rasterizer.toGrid)
+    const meshBuilder = mesh ? new WaterMeshBuilder(rasterizer.toGrid) : null
     let fromCache = 0
     let missingTiles = 0
     let rasterizeMs = 0
@@ -531,8 +578,8 @@ class FetchCoordinatorWorker {
             const properties = f.properties as Record<string, unknown>
             features.push({ properties, rings: f.loadGeometry() })
             const bit = classifyWater(properties)
-            if (bit) {
-              for (const polygon of f.asPolygons() ?? []) meshBuilder.addPolygon(plan.tileX0 + t.col, t.y, layer.extent, polygon, bit)
+            if (bit && meshBuilder) {
+              for (const polygon of f.asPolygons() ?? []) meshBuilder?.addPolygon(plan.tileX0 + t.col, t.y, layer.extent, polygon, bit)
             }
           }
           // Unwrapped tile x so that geometry lands on the right side of the antimeridian
@@ -550,35 +597,12 @@ class FetchCoordinatorWorker {
         }
         rasterizeMs += performance.now() - tr
       }))
-      const tFields = performance.now()
-      const { mask, segments, freshShore, lines } = rasterizer.finish()
-      const fields = buildWaterFields(mask, grid.side, grid.spacing, segments)
-      check()
-      const tThin = performance.now()
-      const thin = buildThinWater(freshShore, grid.side, grid.spacing)
-      const lineDist = buildLineDistance(lines, grid.side, grid.spacing)
-      check()
-      const now = performance.now()
-      const mesh = meshBuilder.finish()
-      const result: WaterResult = {
-        grid,
-        mask,
-        mesh,
-        ...fields,
-        thinDist: thin.thinDist,
-        thinHalf: thin.thinHalf,
-        lineDist,
-        stats: {
-          lineSegments: lines.length / 4,
-          thinPoints: thin.points,
-          zoom,
-          tiles: plan.tiles.length,
-          fromCache,
-          missingTiles,
-          ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tThin - tFields, thin: now - tThin },
-        },
+      const raster = rasterizer.finish()
+      return {
+        raster,
+        meshBuilder,
+        stats: { lineSegments: raster.lines.length / 4, zoom, tiles: plan.tiles.length, fromCache, missingTiles, rasterizeMs },
       }
-      return result
     } catch (error) {
       if (error instanceof AuthError) this.scheduler.cancel()
       throw error
@@ -691,7 +715,9 @@ class FetchCoordinatorWorker {
       this.abortDl = reject
     })
     aborted.catch(() => undefined)
-    const world = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution })
+    const paddingMeters = dlPaddingMeters(job)
+    const world = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution, paddingMeters })
+    this.scheduler.startTally()
     try {
       const dir = await openDlDir()
       const images: { name: string, file: string, n: number }[] = []
@@ -729,7 +755,8 @@ class FetchCoordinatorWorker {
 
       let cs2Ring: number | undefined
       if (job.cs2) {
-        const playable = playableGrid(world, job.grid.paddingMeters)
+        // The ring beyond the playable edge must be complete as well: it is inside the padding, so add its width
+        const playable = playableGrid(world, paddingMeters + CS2_RING_M)
         const ring = ringWorldPixels(world, playable)
         cs2Ring = ring
         const outer = 4 * ring
@@ -797,6 +824,8 @@ class FetchCoordinatorWorker {
         outputs,
         cs2Ring,
         retries,
+        paddingMeters,
+        requests: this.scheduler.takeTally(),
         stages: [
           ...(z.target > z.fetched ? [`oversampling x${2 ** (z.target - z.fetched)}`] : []),
           ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
@@ -814,6 +843,7 @@ class FetchCoordinatorWorker {
       this.abortDl?.(new CancelledError())
       this.abortDl = undefined
       this.stopChunkWorkers()
+      this.scheduler.takeTally()
       await clearDlDir()
     }
   }
@@ -871,6 +901,10 @@ class FetchCoordinatorWorker {
     let fetchMs = 0
     let stagesMs = 0
     let retries = 0
+    let rasterizeMs = 0
+    const timeline: DownloadOutputStats['timeline'] = []
+    const tp = performance.now()
+    const sec = (t: number) => Math.round((t - tp) / 100) / 10
 
     const dir = await openDlDir()
     const prefix = output.replace(/\W+/g, '_')
@@ -888,11 +922,13 @@ class FetchCoordinatorWorker {
       const tf = performance.now()
       const [dem, water, bathymetry] = await Promise.all([
         this.assembleDem(g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom }),
-        this.assembleWater(g, job.keys, job.lineClasses, check),
+        this.rasterizeWater(g, job.keys, job.lineClasses, check, false),
         useBathymetry ? this.assembleBathymetry(g, job.keys, check, true) : null,
       ])
       check()
-      fetchMs += performance.now() - tf
+      const tProcess = performance.now()
+      fetchMs += tProcess - tf
+      rasterizeMs += water.stats.rasterizeMs
       if (attempt === 0) states[c.index] = 'processing'
       report('chunks')
       const task: ChunkTask = {
@@ -905,16 +941,7 @@ class FetchCoordinatorWorker {
         dem: dem.mosaic!,
         gbs: { ...job.oversampling, steps: targetZoom - dem.stats.zoom },
         bathymetry: bathymetry?.mosaic ?? null,
-        water: {
-          mask: water.mask,
-          sdf: water.sdf,
-          toOcean: water.toOcean,
-          toFresh: water.toFresh,
-          estuary: water.estuary,
-          thinDist: water.thinDist,
-          thinHalf: water.thinHalf,
-          lineDist: water.lineDist,
-        },
+        water: water.raster,
         coarse,
         settings: w
           ? {
@@ -949,6 +976,7 @@ class FetchCoordinatorWorker {
         aborted,
       ])
       check()
+      timeline.push({ chunk: c.index, slot, fetch: [sec(tf), sec(tProcess)], process: [sec(tProcess), sec(performance.now())] })
       stagesMs += out.ms
       steps.delete(c.index)
       states[c.index] = attempt === 0 ? 'done' : 'retried'
@@ -1042,6 +1070,8 @@ class FetchCoordinatorWorker {
         memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget() },
         blend,
         ms: { fetch: fetchMs, stages: stagesMs, assemble: performance.now() - ta },
+        rasterizeMs,
+        timeline,
       },
     }
   }

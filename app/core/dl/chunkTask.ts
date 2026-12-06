@@ -5,7 +5,7 @@ import type { ErosionParams } from '~/core/effects/erosion'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { Mosaic } from '~/core/proxy/resample'
 import type { GbsParams } from '~/core/proxy/gbs'
-import type { WaterStageFields, WaterStageSettings } from '~/core/water/stage'
+import type { WaterStageSettings } from '~/core/water/stage'
 
 export interface ChunkTask {
   chunk: Chunk
@@ -23,7 +23,8 @@ export interface ChunkTask {
   gbs: GbsParams
   /** Filled Ocean mosaic, or null when the bathymetry is not used */
   bathymetry: Mosaic | null
-  water: Omit<WaterStageFields, 'correction' | 'bathymetry'>
+  /** Rasterized water (WaterRasterizer.finish); the worker builds the distance fields from it */
+  water: { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array }
   /** coarseCorrection() of the depth points, or null */
   coarse: Float32Array | null
   settings: WaterStageSettings | null

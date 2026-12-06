@@ -37,6 +37,7 @@ export class CancelledError extends Error {
 interface Job {
   url: string
   resolve: (o: FetchOutcome) => void
+  tally: { bytes: number, requestMs: number } | null
   reject: (e: unknown) => void
 }
 
@@ -62,11 +63,43 @@ export interface SchedulerStats {
   concurrency: Record<string, number>
 }
 
+/** Requests of one source during a tally (DL measurement): network requests, distinct tiles, bytes, durations */
+export interface SourceTally {
+  requests: number
+  unique: number
+  bytes: number
+  requestMs: number
+}
+
 export class FetchScheduler {
   private lanes = new Map<string, SourceLane>()
   private inflight = new Map<string, Promise<FetchOutcome>>()
   private controller = new AbortController()
   private stats: SchedulerStats = { requests: 0, retries: 0, bytes: 0, requestMs: 0, concurrency: {} }
+  private tally: Map<string, { requests: number, keys: Set<string>, bytes: number, requestMs: number }> | null = null
+
+  /** Start counting requests per source (keys only, never URLs) */
+  public startTally() {
+    this.tally = new Map()
+  }
+
+  /** Counts since startTally, then stop counting */
+  public takeTally(): Record<string, SourceTally> {
+    const out: Record<string, SourceTally> = {}
+    for (const [id, t] of this.tally ?? []) out[id] = { requests: t.requests, unique: t.keys.size, bytes: t.bytes, requestMs: t.requestMs }
+    this.tally = null
+    return out
+  }
+
+  private tallyOf(sourceId: string) {
+    if (!this.tally) return null
+    let t = this.tally.get(sourceId)
+    if (!t) {
+      t = { requests: 0, keys: new Set(), bytes: 0, requestMs: 0 }
+      this.tally.set(sourceId, t)
+    }
+    return t
+  }
 
   /** `key` identifies the request for de-duplication (e.g. source/z/x/y); the URL may contain an API key */
   public fetch(sourceId: string, initialConcurrency: number, key: string, url: string): Promise<FetchOutcome> {
@@ -78,8 +111,13 @@ export class FetchScheduler {
       lane = new SourceLane(initialConcurrency)
       this.lanes.set(sourceId, lane)
     }
+    const t = this.tallyOf(sourceId)
+    if (t) {
+      t.requests++
+      t.keys.add(key)
+    }
     const promise = new Promise<FetchOutcome>((resolve, reject) => {
-      lane.queue.push({ url, resolve, reject })
+      lane.queue.push({ url, resolve, reject, tally: t })
     }).finally(() => this.inflight.delete(key))
     this.inflight.set(key, promise)
     this.pump(sourceId, lane)
@@ -114,8 +152,15 @@ export class FetchScheduler {
       const job = lane.queue.shift()!
       lane.running++
       const signal = this.controller.signal
+      const t0 = performance.now()
       this.run(job.url, lane, signal)
-        .then(job.resolve, job.reject)
+        .then((o) => {
+          if (job.tally) {
+            job.tally.requestMs += performance.now() - t0
+            if (o.status === 'ok') job.tally.bytes += o.bytes.byteLength
+          }
+          job.resolve(o)
+        }, job.reject)
         .finally(() => {
           lane.running--
           this.pump(sourceId, lane)
