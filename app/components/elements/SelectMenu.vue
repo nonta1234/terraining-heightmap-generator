@@ -140,9 +140,17 @@ const toggleDropdown = (open?: boolean) => {
   }
 }
 
+/**
+ * Scroll the menu, and only the menu, so that the active option shows. Not scrollIntoView: on the first open the
+ * menu is still at the end of the page when this runs (its position applies on the next render), so scrollIntoView
+ * scrolled the page, and the page scroll closed the menu that the click had just opened
+ */
 const scrollActiveIntoView = () => {
-  if (activeIndex.value < 0) return
-  document.getElementById(optionId(activeIndex.value))?.scrollIntoView({ block: 'nearest' })
+  const menu = dropdownRef.value
+  const item = activeIndex.value < 0 ? null : document.getElementById(optionId(activeIndex.value))
+  if (!menu || !item) return
+  if (item.offsetTop < menu.scrollTop) menu.scrollTop = item.offsetTop
+  else if (item.offsetTop + item.offsetHeight > menu.scrollTop + menu.clientHeight) menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight
 }
 
 /** Open: move the highlight only (Enter, Space or a click commits). Closed: change the value at once */
