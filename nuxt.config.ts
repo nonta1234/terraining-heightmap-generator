@@ -128,7 +128,7 @@ export default defineNuxtConfig({
   modules: [
     '@nuxt/eslint',
     '@nuxtjs/device',
-    '@nuxtjs/google-fonts',
+    '@nuxt/fonts',
   ],
 
   components: [
@@ -174,14 +174,11 @@ export default defineNuxtConfig({
     },
   },
 
-  googleFonts: {
-    display: 'swap',
-    inject: true,
-    download: true,
-    preload: true,
-    families: {
-      Inter: [400, 700],
-    },
+  // Inter is the only font (400 / 700), self-hosted at build time from Google Fonts
+  fonts: {
+    families: [
+      { name: 'Inter', provider: 'google', weights: [400, 700], styles: ['normal'], display: 'swap', preload: true },
+    ],
   },
 
   compatibilityDate: '2026-12-01',
