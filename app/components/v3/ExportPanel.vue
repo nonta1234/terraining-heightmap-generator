@@ -78,6 +78,8 @@ const oversamplingLabel = computed(() => {
 .action {
   border: none;
   font: inherit;
+  // The main action keeps 16px above the 14px base, like Preview
+  font-size: 16px;
   font-weight: 700;
   color: var(--md-sys-color-on-primary);
   background-color: var(--md-sys-color-primary);

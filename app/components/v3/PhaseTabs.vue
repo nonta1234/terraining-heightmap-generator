@@ -72,6 +72,11 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     background-color: var(--md-sys-color-secondary-container);
   }
 
+  // Phones: narrower items so the four tabs fit one row
+  @media (max-width: 479px) {
+    padding: .375rem .625rem;
+  }
+
   // Drawn inside: the group clips anything outside the items
   &:focus-visible {
     outline: 2px solid var(--md-sys-color-primary);

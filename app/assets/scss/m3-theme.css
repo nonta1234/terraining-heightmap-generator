@@ -51,4 +51,8 @@
   --md-sys-color-tertiary-container: #ddc5f5;
   --md-sys-color-tertiary-fixed: #ddc5f5;
   --md-sys-color-tertiary-fixed-dim: #cfb8e7;
+  --md-custom-color-edit: #ffb95c;
+  --md-custom-color-on-edit: #462a00;
+  --md-custom-color-edit-container: #653e00;
+  --md-custom-color-on-edit-container: #ffddb7;
 }
