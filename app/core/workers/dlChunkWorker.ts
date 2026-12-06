@@ -7,6 +7,8 @@ import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
 import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
+import { buildWaterFields } from '~/core/water/distance'
+import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
 import { runChunkStages } from '~/core/dl/stages'
@@ -25,9 +27,21 @@ class DlChunkWorker {
     onStep?.('resample')
     const dem = resampleToGridWasm(mosaic, g)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
+    // Water fields (the same code as the preview's assembleWater; heavy, so built here in parallel)
+    onStep?.('water fields')
+    const { mask, segments, freshShore, lines } = task.water
+    const fields = buildWaterFields(mask, g.side, g.spacing, segments)
+    const thin = buildThinWater(freshShore, g.side, g.spacing)
     const h = runChunkStages(dem, g, c.index, task.effects, task.erosion, {
       fields: {
-        ...task.water,
+        mask,
+        sdf: fields.sdf,
+        toOcean: fields.toOcean,
+        toFresh: fields.toFresh,
+        estuary: fields.estuary,
+        thinDist: thin.thinDist,
+        thinHalf: thin.thinHalf,
+        lineDist: buildLineDistance(lines, g.side, g.spacing),
         correction: task.coarse ? correctionFromCoarse(task.coarse, g) : null,
         bathymetry,
       },
