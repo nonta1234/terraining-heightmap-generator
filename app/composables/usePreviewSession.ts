@@ -1,0 +1,263 @@
+// Ver3 UI: the last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
+// area on the Map tab does nothing until Preview is pressed again.
+// Skeleton: the area being edited still comes from the Ver2 map settings (the map and its handles are Ver2's).
+
+import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
+import { proxyPaddingMeters } from '~/core/proxy/padding'
+import { GBS_DEFAULTS, type GbsParams } from '~/core/proxy/gbs'
+import { EFFECT_DEFAULTS } from '~/core/preview/effects'
+import { PROFILE_PRESETS } from '~/core/water/profile'
+import type { WaterwayClass } from '~/core/water/rasterize'
+import type { AvailableSourceId } from '~/core/sources/definitions'
+import type { TerrainView, ViewMode, WaterStageParams } from '~/core/preview/TerrainView'
+
+/** Everything a Preview fixes: the area and the settings used for fetching */
+export interface PreviewSnapshot {
+  lng: number
+  lat: number
+  sizeKm: number
+  angle: number
+  outputResolution: number
+  /** Ver2 map type of the area (preset); the CS2 playable variant counts as CS2 */
+  gridType: GridType
+  sampling: 'vertex' | 'cell-center'
+  previewResolution: number
+  sourceId: AvailableSourceId
+  oversampling: GbsParams
+  lineClasses: WaterwayClass[]
+}
+
+export type GridType = Exclude<MapType, 'cs2play'>
+
+export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
+
+// Fixed for now; these move to the Settings tab and the Map tab
+const SOURCE_ID: AvailableSourceId = 'maptiler'
+const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']
+/** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
+const defaultWaterStage = (): WaterStageParams => ({
+  depthOcean: 40,
+  depthFresh: 40,
+  ocean: { waterWidth: 160, landWidth: 50, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
+  fresh: { waterWidth: 10, landWidth: 20, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
+  landOffset: 0,
+})
+
+const snapshot = shallowRef<PreviewSnapshot>()
+const proxyStatus = ref<LoadStatus>('idle')
+const waterStatus = ref<LoadStatus>('idle')
+const seabedStatus = ref<LoadStatus>('idle')
+const progress = ref<ProxyProgress>()
+const errorMessage = ref('')
+const viewMode = ref<ViewMode>('3d')
+
+// Large arrays stay out of Vue's reactivity
+let proxy: ProxyResult | undefined
+let water: WaterResult | undefined
+let seabed: BathymetryResult | undefined
+let view: TerrainView | undefined
+let container: HTMLElement | undefined
+/** Bumped by every run: results of an older run are dropped */
+let run = 0
+// Nuxt composables taken in setup (usePreviewSession), not in click handlers
+let mapbox: ReturnType<typeof useMapbox> | undefined
+let isMobileOrTablet: (() => boolean) | undefined
+
+const settings = () => mapbox!.value.settings
+const toGridType = (t: MapType): GridType => t === 'cs2play' ? 'cs2' : t
+
+const isCancelled = (e: unknown) => (e as Error).name === 'CancelledError'
+
+/** The area being edited (Ver2 settings for now) as a snapshot */
+const takeSnapshot = (): PreviewSnapshot => {
+  const s = settings()
+  const gridType = toGridType(s.gridInfo)
+  return {
+    lng: s.lng,
+    lat: s.lat,
+    sizeKm: s.size,
+    angle: s.angle,
+    outputResolution: s.resolution,
+    gridType,
+    sampling: mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center',
+    // ADR 0015 §5 default: phones and tablets 1024, desktop 2048 (a Settings tab item later)
+    previewResolution: isMobileOrTablet!() ? 1024 : 2048,
+    sourceId: SOURCE_ID,
+    oversampling: { ...GBS_DEFAULTS },
+    lineClasses: [...LINE_CLASSES],
+  }
+}
+
+const gridInput = (p: PreviewSnapshot) => ({
+  lng: p.lng,
+  lat: p.lat,
+  sizeKm: p.sizeKm,
+  angle: p.angle,
+  outputResolution: p.outputResolution,
+  previewResolution: p.previewResolution,
+  sampling: p.sampling,
+  paddingMeters: proxyPaddingMeters(),
+})
+
+/** The viewer is created on the first result (Three.js is loaded only then, ADR 0008) */
+const ensureView = async () => {
+  if (view || !container) return view
+  const mod = await import('~/core/preview/TerrainView')
+  if (view || !container) return view
+  view = new mod.TerrainView(container)
+  view.setMode(viewMode.value)
+  view.setColorStops(mod.COLOR_PRESETS.grayscale)
+  view.setEffects(JSON.parse(JSON.stringify(EFFECT_DEFAULTS)) as typeof EFFECT_DEFAULTS)
+  return view
+}
+
+const showProxy = async (r: ProxyResult, id: number) => {
+  const v = await ensureView()
+  if (!v || id !== run) return
+  proxy = r
+  v.setProxy(r.grid, r.data)
+  applyWater()
+  applySeabed()
+}
+
+/** Water layers need the proxy of the same grid */
+const applyWater = () => {
+  if (!view || !proxy || !water || water.grid.side !== proxy.grid.side) return
+  view.setWater(water.grid.side, water)
+  view.setThinWater(false)
+  view.setWaterLines(false, 10)
+  view.setWaterStage(defaultWaterStage())
+  view.setWaterDisplay(true, false)
+}
+
+const applySeabed = () => {
+  if (!view || !proxy || !seabed || seabed.grid.side !== proxy.grid.side) return
+  view.setBathymetry(seabed.grid.side, seabed.data)
+  view.setUseBathymetry(true)
+}
+
+const start = async () => {
+  const id = ++run
+  const p = takeSnapshot()
+  snapshot.value = p
+  proxy = undefined
+  water = undefined
+  seabed = undefined
+  view?.clearWater()
+  view?.setBathymetry(1, null)
+  errorMessage.value = ''
+  progress.value = undefined
+  proxyStatus.value = 'fetching'
+  waterStatus.value = 'fetching'
+  seabedStatus.value = 'fetching'
+
+  const s = settings()
+  const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
+  const grid = gridInput(p)
+
+  // Water polygons come from MapTiler regardless of the terrain source (ADR 0005)
+  buildWater({ grid, keys, lineClasses: p.lineClasses })
+    .then((w) => {
+      if (id !== run) return
+      water = w
+      waterStatus.value = 'ready'
+      applyWater()
+    })
+    .catch((e: unknown) => {
+      if (id === run) waterStatus.value = isCancelled(e) ? 'idle' : 'error'
+    })
+  // Seabed from MapTiler Ocean (ADR 0006)
+  buildBathymetry({ grid, keys })
+    .then((b) => {
+      if (id !== run) return
+      seabed = b
+      seabedStatus.value = 'ready'
+      applySeabed()
+    })
+    .catch((e: unknown) => {
+      if (id === run) seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
+    })
+
+  try {
+    const r = await buildProxy(
+      { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling },
+      (pr) => {
+        if (id === run) progress.value = pr
+      },
+      (interim) => {
+        if (id !== run) return
+        proxyStatus.value = 'interim'
+        void showProxy(interim, id)
+      },
+    )
+    if (id !== run) return
+    await showProxy(r, id)
+    proxyStatus.value = 'ready'
+  } catch (e) {
+    if (id !== run) return
+    if (isCancelled(e)) {
+      proxyStatus.value = 'idle'
+    } else {
+      proxyStatus.value = 'error'
+      errorMessage.value = (e as Error).message
+    }
+  }
+}
+
+const cancel = () => {
+  run++
+  void cancelProxy()
+  for (const s of [proxyStatus, waterStatus, seabedStatus]) {
+    if (s.value === 'fetching' || s.value === 'interim') s.value = 'idle'
+  }
+}
+
+const isEqualArea = (a: PreviewSnapshot, b: PreviewSnapshot) =>
+  a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle
+  && a.outputResolution === b.outputResolution && a.gridType === b.gridType
+
+export const usePreviewSession = () => {
+  mapbox ??= useMapbox()
+  isMobileOrTablet ??= useMobileOrTablet()
+  const busy = computed(() => proxyStatus.value === 'fetching' || proxyStatus.value === 'interim')
+  /** The area being edited differs from the last Preview: Modify and Download still show the last one */
+  const areaChanged = computed(() => {
+    if (!snapshot.value) return false
+    const s = settings()
+    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo) })
+  })
+
+  /** Called by the preview stage with its element; the viewer lives as long as the element */
+  const attach = (el: HTMLElement) => {
+    container = el
+  }
+  const detach = () => {
+    view?.dispose()
+    view = undefined
+    container = undefined
+  }
+
+  const setViewMode = (m: ViewMode) => {
+    viewMode.value = m
+    view?.setMode(m)
+  }
+  const resetCamera = () => view?.resetCamera()
+
+  return {
+    snapshot: readonly(snapshot),
+    proxyStatus: readonly(proxyStatus),
+    waterStatus: readonly(waterStatus),
+    seabedStatus: readonly(seabedStatus),
+    progress: readonly(progress),
+    errorMessage: readonly(errorMessage),
+    viewMode: readonly(viewMode),
+    busy,
+    areaChanged,
+    start,
+    cancel,
+    attach,
+    detach,
+    setViewMode,
+    resetCamera,
+  }
+}
