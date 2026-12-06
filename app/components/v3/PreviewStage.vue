@@ -34,6 +34,9 @@ const statusText = computed(() => {
 .preview-stage {
   position: absolute;
   inset: 0;
+  // Seen before the first Preview (otherwise the page white shows through). Once the viewer exists its canvas covers
+  // this: the 3D background stays black (user decision 2026-12-06), so the renderer's clear color is not themed
+  background: var(--md-sys-color-surface);
 }
 
 .view {
