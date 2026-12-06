@@ -1,7 +1,8 @@
 /**
  * Area depth correction (ADR 0007).
  * Points in coordinates normalized to the map range (x right, y down, 0..1) carry a correction C (m, positive = deeper)
- * that is added to the target depth T inside water (ADR 0005 §22).
+ * that is added to the target depth T inside water (ADR 0005 §22). C is 0 or more: deeper only, so the water never
+ * rises over the water surface (user decision 2026-12-07); the interpolation below stays within the points' range.
  * Interpolation: thin-plate spline RBF with a linear term, clamped to the points' min..max,
  * computed on a coarse COARSE_SIZE² grid and upsampled to the proxy grid with a cubic B-spline (ADR 0007 §1 / §2).
  */
@@ -11,11 +12,11 @@ import { B_SPLINE } from '~/core/proxy/resample'
 export interface DepthPoint {
   x: number
   y: number
-  /** Correction (m), positive = deeper */
+  /** Correction (m), 0..DEPTH_CORRECTION_LIMIT, deeper only */
   depth: number
 }
 
-/** Range of the correction input (m) */
+/** Upper limit of the correction input (m); the lower limit is 0 (deeper only, user decision 2026-12-07) */
 export const DEPTH_CORRECTION_LIMIT = 100
 
 /** Number of fixed corner points at the start of the list (ADR 0007 §3) */

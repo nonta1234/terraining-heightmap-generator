@@ -17,6 +17,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="preview-stage">
     <div ref="viewRef" class="view"></div>
+    <DepthPoints />
     <p v-if="!session.snapshot.value" class="notice">Press Preview on the Map tab.</p>
     <ViewControls v-if="session.snapshot.value" class="controls" />
   </div>
