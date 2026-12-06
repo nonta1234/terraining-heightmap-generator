@@ -50,6 +50,9 @@ const waterStatus = ref<LoadStatus>('idle')
 const seabedStatus = ref<LoadStatus>('idle')
 const progress = ref<ProxyProgress>()
 const errorMessage = ref('')
+/** Why the water / seabed layer failed (shown in the status bar) */
+const waterError = ref('')
+const seabedError = ref('')
 const viewMode = ref<ViewMode>('3d')
 
 // Large arrays stay out of Vue's reactivity
@@ -150,6 +153,8 @@ const start = async () => {
   view?.setBathymetry(1, null)
   view?.setUseBathymetry(false)
   errorMessage.value = ''
+  waterError.value = ''
+  seabedError.value = ''
   progress.value = undefined
   proxyStatus.value = 'fetching'
   waterStatus.value = 'fetching'
@@ -181,7 +186,9 @@ const start = async () => {
       applyWater()
     })
     .catch((e: unknown) => {
-      if (id === run) waterStatus.value = isCancelled(e) ? 'idle' : 'error'
+      if (id !== run) return
+      waterStatus.value = isCancelled(e) ? 'idle' : 'error'
+      if (!isCancelled(e)) waterError.value = (e as Error).message
     })
   // Seabed from MapTiler Ocean (ADR 0006), only when Bathymetry is on
   if (p.bathymetry) {
@@ -193,7 +200,9 @@ const start = async () => {
         applySeabed()
       })
       .catch((e: unknown) => {
-        if (id === run) seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
+        if (id !== run) return
+        seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
+        if (!isCancelled(e)) seabedError.value = (e as Error).message
       })
   }
 
@@ -260,6 +269,8 @@ export const usePreviewSession = () => {
     seabedStatus: readonly(seabedStatus),
     progress: readonly(progress),
     errorMessage: readonly(errorMessage),
+    waterError: readonly(waterError),
+    seabedError: readonly(seabedError),
     viewMode: readonly(viewMode),
     busy,
     areaChanged,
