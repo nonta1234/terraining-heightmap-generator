@@ -341,6 +341,8 @@ uniform float uSide;
 /** Area depth correction (m) on the grid, and whether to shade the water by it (the correction editing screen) */
 uniform sampler2D uCorrection;
 uniform bool uCorrectionShade;
+/** 1 in 3D, 0 in 2D */
+uniform float uDisplace;
 varying float vType;
 varying vec2 vArea;
 varying vec2 vGrid;
@@ -354,12 +356,13 @@ void main() {
   // Same color for ocean and fresh water (user decision 2026-12-04). Temporary color (final: ADR 0008, user decision)
   vec3 color = vec3(0.16, 0.38, 0.75);
   float alpha = uOpacity;
-  // Correction editing: the blue gets darker and more opaque with the correction (user decision 2026-12-07)
+  // Correction editing: the blue gets darker with the correction (user decision 2026-12-07). More opaque too in 2D
+  // only: in 3D the water stays see-through so that the carved bottom shows (user decision 2026-12-07)
   if (uCorrectionShade) {
     ivec2 i = ivec2(clamp(floor(vGrid + 0.5), vec2(0.0), vec2(uSide - 1.0)));
     float k = clamp(texelFetch(uCorrection, i, 0).r / SHADE_FULL_M, 0.0, 1.0);
     color = mix(color, vec3(0.02, 0.05, 0.16), k);
-    alpha = mix(uOpacity, 0.85, k);
+    if (uDisplace < 0.5) alpha = mix(uOpacity, 0.85, k);
   }
   gl_FragColor = vec4(color, alpha);
 }
