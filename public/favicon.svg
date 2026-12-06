@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <style>
-    .m { color: #365ca8; }
+    .m { color: #4b5e8b; }
     @media (prefers-color-scheme: dark) {
-      .m { color: #c0d1ff; }
+      .m { color: #b8c6ee; }
     }
   </style>
   <g class="m">

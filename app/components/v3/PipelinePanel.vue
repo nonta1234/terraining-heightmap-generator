@@ -97,6 +97,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   border-radius: 9999px;
   cursor: pointer;
 
+  // Same selected colors as the phase tabs
   &.active {
     color: var(--md-sys-color-on-secondary-container);
     background-color: var(--md-sys-color-secondary-container);

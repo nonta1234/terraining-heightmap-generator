@@ -65,7 +65,8 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     border-left: 1px solid var(--md-sys-color-outline-variant);
   }
 
-  // The selected tab gets the M3 selected segment colors (no check mark: these are tabs)
+  // The selected tab gets the M3 selected colors, secondary-container (no check mark: these are tabs). With Tonal
+  // Spot it is a bluish gray, quieter than the filled primary kept for the actions (Preview, Download)
   &.active {
     color: var(--md-sys-color-on-secondary-container);
     background-color: var(--md-sys-color-secondary-container);
@@ -73,7 +74,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
 
   // Drawn inside: the group clips anything outside the items
   &:focus-visible {
-    outline: 2px solid var(--md-sys-color-secondary);
+    outline: 2px solid var(--md-sys-color-primary);
     outline-offset: -4px;
   }
 }
