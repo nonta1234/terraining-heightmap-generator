@@ -50,6 +50,8 @@ onMounted(() => {
 
   mapbox.value.map?.on('zoom', () => {
     mapbox.value.settings.zoom = mapbox.value.map!.getZoom()
+    // Ver3: the move area keeps a minimum size on screen
+    if (props.v3) updateMoveArea(mapbox.value.map, mapbox.value.settings)
   })
 
   function addSource() {
@@ -107,7 +109,7 @@ onMounted(() => {
   function addGridLayer(styleName: string) {
     if (props.v3) {
       addHitLayers()
-      addGridLayersV3(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings.angle, !!mapbox.value.grid?.playArea)
+      addGridLayersV3(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings, !!mapbox.value.grid?.playArea)
       return
     }
     const gridColor = styleList[styleName!].grid
