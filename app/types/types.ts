@@ -22,6 +22,13 @@ const mapTypeSchema = z.union([
   z.literal('unity'),
   z.literal('ue'),
   z.literal('ocean'),
+  z.literal('custom'),
+])
+
+/** Pixel placement of the Custom preset (mapSpec sampling of the others) */
+const samplingSchema = z.union([
+  z.literal('vertex'),
+  z.literal('cell-center'),
 ])
 
 const depthPointSchema = z.object({
@@ -33,7 +40,7 @@ const depthPointSchema = z.object({
 export type LngLat = Extract<LngLatLike, [number, number]>
 export type HeightCalcType = 'manual' | 'limit' | 'maximize'
 export type Interpolation = 'bilinear' | 'bicubic'
-export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'ocean'
+export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'ocean' | 'custom'
 export type StyleType = Record<'label' | 'value' | 'before' | 'grid' | 'alpha', string>
 
 export type DepthPoint = {
@@ -136,6 +143,8 @@ export const settingsSchema = z.object({
   style: z.string(),
   userStyleURL: z.string().optional(),
   gridInfo: mapTypeSchema,
+  /** Custom preset (Ver3): where the pixels sit; the resolution is the resolution key */
+  customSampling: samplingSchema,
   elevationScale: z.number(),
   interpolation: interpolationSchema,
   noise: z.number(),
