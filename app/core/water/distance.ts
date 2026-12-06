@@ -144,7 +144,7 @@ export const estuaryDistance = (mask: Uint8Array, side: number, spacing: number,
 const STEPS = (() => {
   const out: number[] = []
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]] as const) {
-    out.push(dx, dy, Math.hypot(dx, dy))
+    out.push(dx, dy, Math.sqrt(dx * dx + dy * dy)) // sqrt, not hypot: same bits as the Rust port (water_fields.rs)
   }
   return out
 })()
@@ -226,7 +226,7 @@ const classifySegments = (mask: Uint8Array, side: number, xy: Float32Array): Seg
     const y0 = xy[s * 4 + 1]
     const x1 = xy[s * 4 + 2]
     const y1 = xy[s * 4 + 3]
-    const len = Math.hypot(x1 - x0, y1 - y0)
+    const len = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
     if (len === 0) continue
     const nx = -(y1 - y0) / len * 0.75
     const ny = (x1 - x0) / len * 0.75

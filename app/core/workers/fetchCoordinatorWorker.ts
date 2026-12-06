@@ -14,6 +14,7 @@ import { TileCache } from '~/core/fetch/tileCache'
 import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type WaterwayClass } from '~/core/water/rasterize'
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
 import { buildWaterFields, type WaterFields } from '~/core/water/distance'
+import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import initPipeline from '~~/wasm/pipeline_lib/pkg'
 import initPng, { PngStream } from '~~/wasm/png_lib/pkg'
@@ -76,6 +77,8 @@ export interface WaterRequest {
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
+  /** Development: also build the fields with the TS reference and compare (time, differing samples) */
+  compareTs?: boolean
 }
 
 export interface WaterResult extends WaterFields {
@@ -99,6 +102,8 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
+    /** compareTs: TS reference time and samples whose bits differ from the Wasm fields (all four fields) */
+    compare?: { tsMs: number, differing: number, segments: number }
     ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number }
   }
 }
@@ -497,20 +502,33 @@ class FetchCoordinatorWorker {
    * Call right after buildProxy; it does not cancel the running build, and buildProxy / cancel cancel it.
    */
   public async buildWater(request: WaterRequest): Promise<WaterResult> {
-    const result = await this.assembleWater(createProxyGrid(request.grid), request.keys, request.lineClasses, this.canceller())
+    const result = await this.assembleWater(createProxyGrid(request.grid), request.keys, request.lineClasses, this.canceller(), request.compareTs)
     return Comlink.transfer(result, waterBuffers(result))
   }
 
   /** Water mask and distance fields on any proxy grid */
-  private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> {
+  private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void, compareTs = false): Promise<WaterResult> {
+    await this.initWasm()
     const t0 = performance.now()
     const r = await this.rasterizeWater(grid, keys, lineClasses, check, true)
     const tFields = performance.now()
     const { mask, segments, freshShore, lines } = r.raster
     const { rasterizeMs, ...counts } = r.stats
-    const fields = buildWaterFields(mask, grid.side, grid.spacing, segments)
+    const fields = buildWaterFieldsWasm(mask, grid.side, grid.spacing, segments)
     check()
-    const tThin = performance.now()
+    const tDistance = performance.now()
+    let compare: WaterResult['stats']['compare']
+    if (compareTs) {
+      const tc = performance.now()
+      const ts = buildWaterFields(mask, grid.side, grid.spacing, segments)
+      const tsMs = performance.now() - tc
+      let differing = 0
+      for (const k of ['sdf', 'toOcean', 'toFresh', 'estuary'] as const) {
+        for (let i = 0; i < mask.length; i++) if (!Object.is(ts[k][i], fields[k][i])) differing++
+      }
+      compare = { tsMs, differing, segments: segments.length / 4 }
+    }
+    const tThin = performance.now() // after the comparison, so that it is not counted as thin water
     const thin = buildThinWater(freshShore, grid.side, grid.spacing)
     const lineDist = buildLineDistance(lines, grid.side, grid.spacing)
     check()
@@ -528,7 +546,8 @@ class FetchCoordinatorWorker {
       stats: {
         ...counts,
         thinPoints: thin.points,
-        ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tThin - tFields, thin: tMesh - tThin, mesh: now - tMesh },
+        compare,
+        ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tDistance - tFields, thin: tMesh - tThin, mesh: now - tMesh },
       },
     }
   }
