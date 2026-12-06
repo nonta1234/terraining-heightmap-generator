@@ -1,10 +1,7 @@
 <script setup lang="ts">
-// Status bar under the stage. Skeleton: the area center on the map, the water / seabed state on the preview
-const mapbox = useMapbox()
+// Status bar under the stage. Skeleton: the water / seabed state on the preview (the area center is in the header)
 const { stage } = useV3Phase()
 const session = usePreviewSession()
-
-const center = computed(() => `${mapbox.value.settings.lat.toFixed(4)}, ${mapbox.value.settings.lng.toFixed(4)}`)
 
 const layerText = (name: string, status: string) => {
   if (status === 'fetching') return `${name}: loading`
@@ -19,8 +16,7 @@ const layers = computed(() => [
 
 <template>
   <footer class="status-bar">
-    <span v-if="stage === 'map'">Center <span class="num">{{ center }}</span></span>
-    <span v-else-if="layers" role="status">{{ layers }}</span>
+    <span v-if="stage === 'preview' && layers" role="status">{{ layers }}</span>
   </footer>
 </template>
 
@@ -33,10 +29,5 @@ const layers = computed(() => [
   padding: 0 1rem;
   color: var(--md-sys-color-on-surface-variant);
   background: var(--md-sys-color-surface-container);
-}
-
-.num {
-  font-variant-numeric: tabular-nums;
-  color: var(--md-sys-color-on-surface);
 }
 </style>

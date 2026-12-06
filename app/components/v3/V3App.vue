@@ -10,9 +10,14 @@ const { phase, stage, setPhase } = useV3Phase()
       <!-- The brand goes back to the Map tab, like a home link -->
       <button type="button" class="v3-brand" title="Go to Map" @click="setPhase('map')">
         <BrandIcon class="v3-brand-icon" />
-        Terraining
+        <span class="v3-brand-name">Terraining</span>
       </button>
-      <PhaseTabs />
+      <!-- Everything right of the brand wraps inside this box, so nothing goes under the brand -->
+      <div class="v3-header-main">
+        <HeaderCoords />
+        <PlaceSearch />
+        <PhaseTabs class="v3-tabs" />
+      </div>
     </header>
     <main class="v3-main">
       <section class="v3-stage" aria-label="Stage">
@@ -38,21 +43,32 @@ const { phase, stage, setPhase } = useV3Phase()
   height: 100dvh;
   overflow: hidden;
   color: var(--md-sys-color-on-surface);
-  // Inter at 16px is the base of the whole Ver3 UI (numbers use tabular-nums where they line up)
+  // Inter at 14px is the base of the whole Ver3 UI (numbers use tabular-nums where they line up)
   font-family: 'Inter', sans-serif;
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .v3-header {
   display: flex;
-  align-items: center;
-  // The brand on the left, the phase tabs on the right
-  justify-content: space-between;
+  align-items: flex-start;
   gap: 1rem;
   flex: 0 0 auto;
-  padding: 0 1rem;
-  height: 3.25rem;
-  background: var(--md-sys-color-surface);
+  padding: .375rem 1rem;
+  min-height: 3.25rem;
+  // Same surface as the side panel and the status bar (user decision 2026-12-06): the stage is the only darker area
+  background: var(--md-sys-color-surface-container);
+}
+
+// The coordinates on the left, the phase tabs on the right. When the window is too narrow for one row, the tabs wrap
+// under the coordinates (still right-aligned by their auto margin); narrower still, the rotation / zoom pair wraps too
+// (HeaderCoords has one root per pair), then each field. All of it stays right of the brand
+.v3-header-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
 }
 
 .v3-brand {
@@ -66,13 +82,28 @@ const { phase, stage, setPhase } = useV3Phase()
   background: transparent;
   color: inherit;
   font: inherit;
+  // The brand keeps 16px above the 14px base
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
+  // As tall as the first row of fields / tabs, so the brand stays centered on it when the rest wraps
+  min-height: 2.375rem;
 
   &:focus-visible {
     outline: 2px solid var(--md-sys-color-primary);
     outline-offset: 0;
   }
+}
+
+// Phones: the mark only, so the fields and the tabs keep a usable width beside it
+@media (max-width: 479px) {
+  .v3-brand-name {
+    display: none;
+  }
+}
+
+.v3-tabs {
+  margin-left: auto;
 }
 
 .v3-brand-icon {
