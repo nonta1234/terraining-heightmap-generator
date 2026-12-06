@@ -1,9 +1,12 @@
 <script setup lang="ts">
 interface Props {
+  /** Id of the hidden checkbox, for an outer `<label for>`. The switch itself does not rely on it */
   name: string
   modelValue?: boolean
   value?: boolean
   disabled?: boolean
+  /** Accessible name when no outer label names the switch */
+  label?: string
 }
 
 interface Emits {
@@ -16,15 +19,34 @@ const emit = defineEmits<Emits>()
 const _value = computed(() => props.modelValue === undefined ? props.value : props.modelValue)
 
 const toggle = () => {
+  if (props.disabled) return
   emit('update:modelValue', !_value.value)
   emit('change', !_value.value)
+}
+
+const onKeydown = (e: KeyboardEvent) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  // No page scroll on Space, and one toggle per press (no auto-repeat)
+  e.preventDefault()
+  if (!e.repeat) toggle()
 }
 </script>
 
 <template>
   <div class="toggle-switch">
+    <!-- An outer <label for="name"> toggles through this checkbox -->
     <input :id="props.name" class="input" type="checkbox" :checked="_value" tabindex="-1" :disabled="props.disabled" @change="toggle">
-    <label :for="props.name" class="label" tabindex="0" :disabled="props.disabled" @keydown.enter="toggle" @keydown.space="toggle"></label>
+    <!-- Clicks are handled here, not through the id, so a repeated name cannot toggle another switch -->
+    <span
+      class="label"
+      role="switch"
+      :aria-checked="!!_value"
+      :aria-disabled="props.disabled || undefined"
+      :aria-label="props.label"
+      :tabindex="props.disabled ? -1 : 0"
+      @click="toggle"
+      @keydown="onKeydown"
+    ></span>
   </div>
 </template>
 
