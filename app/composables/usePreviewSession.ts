@@ -80,7 +80,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     angle: s.angle,
     outputResolution: s.resolution,
     gridType,
-    sampling: mapSpec[gridType].sampling,
+    sampling: samplingOf(s),
     // ADR 0015 §5 default: phones and tablets 1024, desktop 2048 (a Settings tab item later)
     previewResolution: isMobileOrTablet!() ? 1024 : 2048,
     // Map tab inputs, kept in the Ver2 settings keys of the same meaning (useMapbox / actualSeafloor)
@@ -224,7 +224,7 @@ const cancel = () => {
 const isEqualArea = (a: PreviewSnapshot, b: PreviewSnapshot) =>
   a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle
   && a.outputResolution === b.outputResolution && a.gridType === b.gridType
-  && a.sourceId === b.sourceId && a.bathymetry === b.bathymetry
+  && a.sampling === b.sampling && a.sourceId === b.sourceId && a.bathymetry === b.bathymetry
 
 export const usePreviewSession = () => {
   mapbox ??= useMapbox()
@@ -234,7 +234,7 @@ export const usePreviewSession = () => {
   const areaChanged = computed(() => {
     if (!snapshot.value) return false
     const s = settings()
-    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor })
+    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sampling: samplingOf(s), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor })
   })
 
   /** Called by the preview stage with its element; the viewer lives as long as the element */

@@ -1,4 +1,5 @@
 import type { LittoralArray, Settings, StyleList, GridSpec, MapSpecs } from '~/types/types'
+import type { SamplingMode } from '~/core/proxy/grid'
 
 export const NEED_TOKEN = 'You will need your own Mapbox access token\nto download the heightmap data for'
 export const ATTR = '\u00A9 Mapbox \u00A9 OpenStreetMap'
@@ -124,7 +125,26 @@ export const mapSpec: MapSpecs = {
     sampling: 'vertex',
     grid: gridEngine,
   },
+  // Ver3: any resolution and pixel placement (settings resolution / customSampling, see samplingOf); the Ver2 UI
+  // does not offer it
+  custom: {
+    name: 'Custom',
+    defaultSize: undefined,
+    defaultRes: 1025,
+    defaultEs: 512,
+    resolutions: [],
+    correction: 1,
+    sampling: 'vertex',
+    grid: gridEngine,
+  },
 }
+
+/** Resolution range of the Custom preset (px) */
+export const CUSTOM_RESOLUTION = { min: 16, max: 8193 } as const
+
+/** Pixel placement of the area: the Custom preset takes it from the settings, the others from mapSpec */
+export const samplingOf = (s: Pick<Settings, 'gridInfo' | 'customSampling'>): SamplingMode =>
+  s.gridInfo === 'custom' ? s.customSampling : mapSpec[s.gridInfo]!.sampling
 
 export const littoralArray: LittoralArray = {
   linear: [0.084, 0.188, 0.292, 0.396, 0.500, 0.604, 0.708, 0.812, 0.916],
@@ -165,6 +185,7 @@ export const initialValue: Settings = {
   riparian: 10,
   littArray: littoralArray.sine,
   actualSeafloor: false,
+  customSampling: 'vertex',
   smoothing: 0,
   smoothRadius: 1,
   smthThres: -10000,

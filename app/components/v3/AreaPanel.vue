@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mapSpec } from '~/utils/const'
+import { CUSTOM_RESOLUTION } from '~/utils/const'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
 // then Preview. Values apply on Enter / pick (the grid on the map follows); nothing is fetched until Preview.
 // The center, rotation and zoom are in the header
@@ -10,11 +10,11 @@ const download = useDownloadSession()
 const area = useAreaEdit()
 
 const s = computed(() => mapbox.value.settings)
-// Pixel spacing (mapSpec sampling): vertex presets put the first and last pixels on the edges, so the size spans
-// resolution - 1 intervals; cell-center (CS2) spans resolution intervals
+// Pixel spacing (sampling): vertex presets put the first and last pixels on the edges, so the size spans
+// resolution - 1 intervals; cell-center (CS2) spans resolution intervals. Custom takes the sampling from its setting
 const metersPerPixel = computed(() => {
   const n = s.value.resolution
-  const intervals = mapSpec[s.value.gridInfo].sampling === 'vertex' ? n - 1 : n
+  const intervals = samplingOf(s.value) === 'vertex' ? n - 1 : n
   return intervals > 0 ? s.value.size * 1000 / intervals : 0
 })
 
@@ -26,6 +26,13 @@ const presetOptions = [
   { value: 'cs2', label: 'CS2' },
   { value: 'unity', label: 'Unity' },
   { value: 'ue', label: 'UE' },
+  { value: 'custom', label: 'Custom' },
+]
+
+const isCustom = computed(() => s.value.gridInfo === 'custom')
+const samplingOptions = [
+  { value: 'vertex', label: 'Vertex' },
+  { value: 'cell-center', label: 'Cell center' },
 ]
 
 /** Mapbox needs the user's Mapbox key (Settings); without it only MapTiler is offered */
@@ -87,7 +94,27 @@ const onPreview = () => {
           <NumberInput v-model="mapbox.settings.wpCells" input-id="v3-cells" class="control field" :min="1" :max="32" :step="1" @change="area.changeCells()" />
         </div>
       </template>
-      <div class="row">
+      <template v-if="isCustom">
+        <!-- Custom: any resolution and pixel placement (user decision 2026-12-06) -->
+        <div class="row">
+          <label class="label" for="v3-resolution">Resolution</label>
+          <NumberInput
+            v-model="mapbox.settings.resolution"
+            input-id="v3-resolution"
+            class="control field"
+            :min="CUSTOM_RESOLUTION.min"
+            :max="CUSTOM_RESOLUTION.max"
+            :step="1"
+            unit="px"
+            @change="area.saveArea()"
+          />
+        </div>
+        <label class="row" for="v3-sampling">
+          <span class="label">Sampling</span>
+          <SelectMenu id="v3-sampling" v-model="mapbox.settings.customSampling" class="control" :options="samplingOptions" @change="area.saveArea()" />
+        </label>
+      </template>
+      <div v-else class="row">
         <label v-if="!resolutionFixed" class="label" for="v3-resolution">Resolution</label>
         <span v-else class="label">Resolution</span>
         <!-- Fixed by the game for CS1 / CS2, and by the cells with UE World Partition: shown, not editable -->

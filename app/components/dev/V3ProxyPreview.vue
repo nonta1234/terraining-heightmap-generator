@@ -88,7 +88,7 @@ const gridInput = () => {
     angle: s.angle,
     outputResolution: s.resolution,
     previewResolution: previewResolution.value,
-    sampling: (mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center') as 'vertex' | 'cell-center',
+    sampling: samplingOf({ gridInfo: gridType, customSampling: s.customSampling }),
     paddingMeters: proxyPaddingMeters(),
   }
 }

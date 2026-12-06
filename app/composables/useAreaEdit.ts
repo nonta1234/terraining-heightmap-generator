@@ -35,7 +35,7 @@ export const useAreaEdit = () => {
   const updatePlayLayer = () => {
     const map = mapbox.value.map
     if (!map) return
-    const hasPlay = s().gridInfo !== 'unity' && s().gridInfo !== 'ue'
+    const hasPlay = s().gridInfo === 'cs1' || s().gridInfo === 'cs2' || s().gridInfo === 'cs2play'
     if (!hasPlay && map.getLayer('playArea')) {
       map.removeLayer('playArea')
       map.removeSource('play')
@@ -67,5 +67,8 @@ export const useAreaEdit = () => {
     s().resolution = cellsResolution()
   }
 
-  return { minSize, maxSize, resolutions, changeSize, resetSize, changePreset, changeWorldPartition, changeCells }
+  /** Custom preset: resolution or sampling picked */
+  const saveArea = () => saveSettings(s())
+
+  return { minSize, maxSize, resolutions, changeSize, resetSize, changePreset, changeWorldPartition, changeCells, saveArea }
 }
