@@ -4,6 +4,9 @@ import type { Feature, LineString, Position, GeoJsonProperties } from 'geojson'
 import { NavigationControl } from 'mapbox-gl'
 import { effectRasterColorMix } from '~/utils/const'
 
+// v3: the Ver3 look of the area frame (blue frame, handle marks, dashed playable area); the hit areas stay the same
+const props = defineProps<{ v3?: boolean }>()
+
 const mapbox = useMapbox()
 const { debugMode } = useDebug()
 const { isMobile } = useDevice()
@@ -102,6 +105,11 @@ onMounted(() => {
   }
 
   function addGridLayer(styleName: string) {
+    if (props.v3) {
+      addHitLayers()
+      addGridLayersV3(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings.angle, !!mapbox.value.grid?.playArea)
+      return
+    }
     const gridColor = styleList[styleName!].grid
     const alpha = styleList[styleName!].alpha
 
@@ -167,6 +175,18 @@ onMounted(() => {
         'line-color': gridColor,
         'line-opacity': 0.7,
       },
+    })
+  }
+
+  /** Ver3: the move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle) */
+  function addHitLayers() {
+    const map = mapbox.value.map!
+    map.addLayer({ id: 'centerArea', type: 'fill', source: 'center', paint: { 'fill-color': 'rgba(0, 0, 0, 0)' } })
+    map.addLayer({
+      id: 'sideLines',
+      type: 'line',
+      source: 'side',
+      paint: { 'line-width': isMobile ? 20 : 10, 'line-color': GRID_BLUE, 'line-opacity': 0 },
     })
   }
 
@@ -392,15 +412,20 @@ onMounted(() => {
     gridState = 'none'
   }
 
+  /** Ver3: the foot of the rotate handle's stem lies on the top edge; there the handle wins over resizing */
+  function onRotateHandle(point: { x: number, y: number }) {
+    return !!props.v3 && !!mapbox.value.map?.queryRenderedFeatures([point.x, point.y], { layers: ['rotateArea'] }).length
+  }
+
   function setMouse() {
     // centerArea - move
     mapbox.value.map?.on('mouseenter', 'centerArea', () => {
-      mapbox.value.map!.setPaintProperty('centerArea', 'fill-opacity', 0.3)
+      if (!props.v3) mapbox.value.map!.setPaintProperty('centerArea', 'fill-opacity', 0.3)
       mapCanvas.value!.style.cursor = 'move'
     })
 
     mapbox.value.map?.on('mouseleave', 'centerArea', () => {
-      mapbox.value.map!.setPaintProperty('centerArea', 'fill-opacity', 0.2)
+      if (!props.v3) mapbox.value.map!.setPaintProperty('centerArea', 'fill-opacity', 0.2)
       mapCanvas.value!.style.cursor = ''
     })
 
@@ -425,12 +450,14 @@ onMounted(() => {
 
     // rotateArea - rotate
     mapbox.value.map?.on('mouseenter', 'rotateArea', () => {
-      mapbox.value.map!.setPaintProperty('rotateArea', 'fill-color', 'rgba(0, 0, 0, 0)')
-      mapCanvas.value!.style.cursor = 'move'
+      if (!props.v3) mapbox.value.map!.setPaintProperty('rotateArea', 'fill-color', 'rgba(0, 0, 0, 0)')
+      mapCanvas.value!.style.cursor = props.v3 ? ROTATE_CURSOR : 'move'
     })
 
     mapbox.value.map?.on('mouseleave', 'rotateArea', () => {
-      mapbox.value.map!.setPaintProperty('rotateArea', 'fill-color', 'rgba(0, 0, 0, 0)')
+      if (!props.v3) mapbox.value.map!.setPaintProperty('rotateArea', 'fill-color', 'rgba(0, 0, 0, 0)')
+      // Ver3: the pointer leaves the small handle while dragging; keep the rotate cursor until the drag ends
+      if (props.v3 && gridState === 'isRotate') return
       mapCanvas.value!.style.cursor = ''
     })
 
@@ -467,7 +494,7 @@ onMounted(() => {
     })
 
     mapbox.value.map?.on('mousedown', 'sideLines', (e) => {
-      if (gridState === 'none') {
+      if (gridState === 'none' && !onRotateHandle(e.point)) {
         e.preventDefault()
         onResizeStart(e)
         mapbox.value.map!.on('mousemove', onResize)
@@ -476,7 +503,7 @@ onMounted(() => {
     })
 
     mapbox.value.map?.on('touchstart', 'sideLines', (e) => {
-      if (gridState === 'none') {
+      if (gridState === 'none' && !onRotateHandle(e.point)) {
         if (e.points.length !== 1) { return }
         e.preventDefault()
         onResizeStart(e)

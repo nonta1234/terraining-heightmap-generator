@@ -186,6 +186,7 @@ export const setGrid = (mapbox: Ref<Mapbox>, lnglat: LngLat, panTo: boolean) => 
   (mapbox.value.map?.getSource('rotate') as GeoJSONSource).setData(mapbox.value.grid.rotateArea);
   (mapbox.value.map?.getSource('side') as GeoJSONSource).setData(mapbox.value.grid.sideLines);
   (mapbox.value.map?.getSource('direction') as GeoJSONSource).setData(mapbox.value.grid.direction)
+  updateGridHandles(mapbox.value.map, mapbox.value.grid, mapbox.value.settings.angle)
 
   mapbox.value.settings.zoom = mapbox.value.map!.getZoom()
 

@@ -42,7 +42,7 @@ export const useAreaEdit = () => {
     }
     else if (hasPlay && !map.getLayer('playArea')) {
       map.addSource('play', { type: 'geojson', data: mapbox.value.grid?.playArea })
-      map.addLayer({ id: 'playArea', type: 'fill', source: 'play', paint: { 'fill-color': 'green', 'fill-opacity': 0.23 } })
+      addPlayLineLayer(map)
     }
   }
 
