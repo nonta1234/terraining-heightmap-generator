@@ -8,7 +8,10 @@ export default defineComponent({
 interface Props {
   value?: number
   modelValue?: number
+  /** Precision: values snap to multiples of it, and it sets the decimals shown */
   step?: number
+  /** Arrow key amount; defaults to step. Keep it a multiple of step, or the snap undoes the move */
+  increment?: number
   max?: number
   min?: number
   disabled?: boolean
@@ -29,6 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
   value: undefined,
   modelValue: undefined,
   step: 1,
+  increment: undefined,
   max: 9999,
   min: 0,
   disabled: false,
@@ -81,6 +85,11 @@ watch(committedValue, (v) => {
 /** True while the text has been edited and not committed yet */
 let isDirty = false
 
+const arrowAmount = computed(() => props.increment ?? props.step)
+
+/** The value as read out, with its unit (e.g. "30 m") */
+const valueText = computed(() => props.unit ? `${displayText.value} ${props.unit}` : displayText.value)
+
 // The iOS decimal keypad has no minus sign
 const inputMode = computed(() => props.min < 0 ? 'text' : 'decimal')
 
@@ -89,7 +98,7 @@ const filter = (src: string) => {
     .replace(/[０-９．]/g, (s) => {
       return String.fromCharCode(s.charCodeAt(0) - 65248)
     })
-    .replace(/[‐－―ー]/g, '-')
+    .replace(/[‐－―ー−]/g, '-')
     .replace(/[^\-\d.]/g, '')
     .replace(/(?!^-)[^\d.]/g, '')
 }
@@ -144,11 +153,11 @@ const onKeydown = (e: KeyboardEvent) => {
   if (!isComposing) {
     if (e.key === 'ArrowUp') {
       e.preventDefault()
-      inputValue.value += props.step
+      inputValue.value += arrowAmount.value
       handleChange(inputValue.value)
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      inputValue.value -= props.step
+      inputValue.value -= arrowAmount.value
       handleChange(inputValue.value)
     } else if (e.key === 'Escape' && isDirty) {
       // Discard the typed text: back to the committed value, nothing emitted, focus kept.
@@ -181,9 +190,11 @@ const revert = () => {
       :class="props.inputClass"
       :disabled="props.disabled"
       v-bind="attrs"
-      :step="props.step"
-      :max="props.max"
-      :min="props.min"
+      role="spinbutton"
+      :aria-valuenow="props.textHidden ? undefined : committedValue()"
+      :aria-valuetext="props.textHidden ? undefined : valueText"
+      :aria-valuemin="props.min"
+      :aria-valuemax="props.max"
       @input="onInput"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
