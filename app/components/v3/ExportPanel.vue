@@ -63,7 +63,7 @@ const oversamplingLabel = computed(() => {
   gap: .25rem 1rem;
 
   dt {
-    color: $textAlt;
+    color: var(--md-sys-color-on-surface-variant);
   }
 }
 
@@ -72,18 +72,24 @@ const oversamplingLabel = computed(() => {
 }
 
 .placeholder {
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .action {
   border: none;
   font: inherit;
-  color: $textColor;
-  background-color: $inputBgF;
-  padding: .5rem;
+  font-weight: 700;
+  color: var(--md-sys-color-on-primary);
+  background-color: var(--md-sys-color-primary);
+  padding: .625rem 1.5rem;
+  border-radius: 9999px;
+  cursor: pointer;
 
+  // M3 disabled: on-surface at 12% (container) and 38% (content)
   &:disabled {
-    color: $textDisabled;
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+    cursor: default;
   }
 }
 </style>

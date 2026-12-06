@@ -26,8 +26,8 @@ const session = usePreviewSession()
   button {
     border: none;
     font: inherit;
-    color: $textColor;
-    background-color: $inputBgF;
+    color: var(--md-sys-color-on-surface);
+    background-color: var(--md-sys-color-surface-container-high);
     padding: .25rem .5rem;
     cursor: pointer;
   }

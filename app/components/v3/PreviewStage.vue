@@ -47,7 +47,7 @@ const statusText = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
   pointer-events: none;
 }
 
@@ -56,7 +56,7 @@ const statusText = computed(() => {
   top: .75rem;
   left: 50%;
   transform: translateX(-50%);
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
   pointer-events: none;
 }
 

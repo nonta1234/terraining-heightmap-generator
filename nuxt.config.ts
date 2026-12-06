@@ -40,6 +40,7 @@ export default defineNuxtConfig({
   css: [
     '@/assets/scss/reset.scss',
     '@/assets/scss/main.scss',
+    '@/assets/scss/m3-theme.css',
     '@fortawesome/fontawesome-svg-core/styles.css',
     'mapbox-gl/dist/mapbox-gl.css',
     'overlayscrollbars/styles/overlayscrollbars.css',

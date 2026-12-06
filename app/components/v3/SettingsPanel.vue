@@ -25,6 +25,6 @@ const sections = ['API keys', 'Preview', 'Oversampling', 'Display', 'OSM', 'Proj
 }
 
 .placeholder {
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
 }
 </style>

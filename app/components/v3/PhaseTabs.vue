@@ -45,21 +45,36 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
 
 <style lang="scss" scoped>
 .phase-tabs {
+  // M3 segmented button: one 1px outline around the group, dividers between the items. outline-variant, not the
+  // standard outline: the frame only groups the items and stays behind the labels
   display: flex;
-  gap: .25rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 9999px;
+  overflow: hidden;
 }
 
 .phase-tab {
   border: none;
   background: transparent;
-  color: $textAlt;
+  color: var(--md-sys-color-on-surface-variant);
   font: inherit;
-  padding: .25rem .75rem;
+  padding: .375rem 1.25rem;
   cursor: pointer;
 
+  & + & {
+    border-left: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  // The selected tab gets the M3 selected segment colors (no check mark: these are tabs)
   &.active {
-    color: $textColor;
-    background-color: $inputBgF;
+    color: var(--md-sys-color-on-secondary-container);
+    background-color: var(--md-sys-color-secondary-container);
+  }
+
+  // Drawn inside: the group clips anything outside the items
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-secondary);
+    outline-offset: -4px;
   }
 }
 </style>
