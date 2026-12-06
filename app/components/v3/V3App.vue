@@ -2,6 +2,11 @@
 // Ver3 UI shell. Colors are Material 3 roles (--md-sys-color-*, m3-theme.css): surfaces are told apart by tone,
 // not by borders or shadows. The side panel width follows the 2026-12-01 wireframe.
 const { phase, stage, setPhase } = useV3Phase()
+
+// Mark the page for the M3 look of the shared components (assets/scss/v3-components.scss): their menus are
+// teleported to <body> and the map style menu is a separate app, so a class on <html> reaches them all
+onMounted(() => document.documentElement.classList.add('ui-v3'))
+onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 </script>
 
 <template>
@@ -151,3 +156,5 @@ const { phase, stage, setPhase } = useV3Phase()
   }
 }
 </style>
+
+<style lang="scss" src="~/assets/scss/v3-components.scss"></style>
