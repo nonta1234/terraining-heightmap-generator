@@ -28,43 +28,27 @@ export const styleList: StyleList = {
   'Mapbox Satellite Streets': { label: 'Sat. Streets', value: 'mapbox/satellite-streets-v12', before: '', grid: 'white', alpha: '0.4' },
 }
 
+// Fractions of the area side; the Ver2 grids were 9 (CS1), 24 (CS2) and 8 (Unity / UE) cells a side
 const gridCs1: GridSpec = {
-  cell: 9,
-  center: [40, 40, 40, 40],
-  play: [20, 24, 60, 56],
-  rotate: [
-    [0, 0, 0, 0],
-    [8, 8, 8, 8],
-    [80, 80, 80, 80],
-    [72, 72, 72, 72],
-  ],
-  side: [0, 8, 80, 72],
+  // Center cell
+  center: 1 / 9,
+  // 5 × 5 cells: 9.6 km of 17.28 km
+  play: 5 / 9,
+  rotate: 1 / 9,
 }
 
 const gridCs2: GridSpec = {
-  cell: 24,
-  center: [275, 276, 300, 299],
-  play: [225, 230, 350, 345],
-  rotate: [
-    [0, 1, 25, 24],
-    [22, 23, 47, 46],
-    [550, 551, 575, 574],
-    [528, 529, 553, 552],
-  ],
-  side: [0, 23, 575, 552],
+  // 2 × 2 center cells
+  center: 2 / 24,
+  // 6 × 6 cells: 14.336 km of 57.344 km
+  play: 6 / 24,
+  rotate: 2 / 24,
 }
 
 const gridEngine: GridSpec = {
-  cell: 8,
-  center: [27, 28, 36, 35],
+  center: 2 / 8,
   play: undefined,
-  rotate: [
-    [0, 0, 0, 0],
-    [7, 7, 7, 7],
-    [63, 63, 63, 63],
-    [56, 56, 56, 56],
-  ],
-  side: [0, 7, 63, 56],
+  rotate: 1 / 8,
 }
 
 /**

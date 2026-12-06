@@ -1,11 +1,11 @@
 // Ver3 map: marks on the area frame (user decision 2026-12-06: type C). Rotate: a knob on a stem above the middle of
 // the top edge (it also shows which way is up in the heightmap); its symbol layer is the 'rotateArea' hit layer of
 // MapBox.vue. Resize: white squares on the other edge midpoints and white circles on the corners (the hit area is the
-// whole edge, sideLines). Move: the center cell (centerArea), no mark
+// whole edge, sideLines). Move: a centered square (centerArea, see moveArea), no mark
 import * as turf from '@turf/turf'
 import type { Feature, FeatureCollection, Point, Position } from 'geojson'
 import type { GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
-import type { Grid } from '~/types/types'
+import type { Grid, Settings } from '~/types/types'
 
 /** Frame color: a clear blue that reads on the light, dark and satellite styles */
 export const GRID_BLUE = '#2f6fed'
@@ -91,12 +91,33 @@ const addGridHandleImages = (map: MapboxMap) => {
   }
 }
 
+/** Move area of the Ver3 map (user decision 2026-12-07): 1/5 of the area side for every preset, and at least this
+ * many screen px a side so that it stays easy to grab when zoomed out; at most 0.6 of the side, leaving the edges
+ * for resizing */
+const MOVE_FRACTION = 1 / 5
+const MOVE_MIN_PX = 48
+const MOVE_MAX_FRACTION = 0.6
+
+const moveArea = (s: Settings, zoom: number) => {
+  const { side, point } = areaFrame(s.lng, s.lat, s.size, s.angle)
+  // Mapbox GL draws the world 512 px wide at zoom 0: z0 world px (256 a tile) × 2^(zoom + 1)
+  const screenSide = side * 2 ** (zoom + 1)
+  return centeredSquare(point, Math.min(Math.max(MOVE_FRACTION, MOVE_MIN_PX / screenSide), MOVE_MAX_FRACTION))
+}
+
+/** Ver3 move area for the current zoom: after every setGrid and zoom (replaces the Ver2 center cell of setGrid) */
+export const updateMoveArea = (map: MapboxMap | undefined, s: Settings) => {
+  if (!map?.getSource('handles')) return
+  (map.getSource('center') as GeoJSONSource | undefined)?.setData(moveArea(s, map.getZoom()))
+}
+
 /** Follow the frame after setGrid; only the Ver3 map has the handles source */
-export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, angle: number) => {
+export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, s: Settings) => {
   const source = map?.getSource('handles') as GeoJSONSource | undefined
   if (!source) return
-  source.setData(gridHandles(grid, angle));
+  source.setData(gridHandles(grid, s.angle));
   (map!.getSource('frame') as GeoJSONSource | undefined)?.setData(frameArea(grid))
+  updateMoveArea(map, s)
 }
 
 /** Playable area (CS1 / CS2) of the Ver3 map: a dashed line, no fill */
@@ -110,9 +131,11 @@ export const addPlayLineLayer = (map: MapboxMap) => {
 }
 
 /** Ver3 frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent) */
-export const addGridLayersV3 = (map: MapboxMap, grid: Grid, angle: number, hasPlay: boolean) => {
+export const addGridLayersV3 = (map: MapboxMap, grid: Grid, s: Settings, hasPlay: boolean) => {
+  const angle = s.angle
   addGridHandleImages(map)
   if (!map.getSource('handles')) map.addSource('handles', { type: 'geojson', data: gridHandles(grid, angle) })
+  updateMoveArea(map, s)
   if (!map.getSource('frame')) map.addSource('frame', { type: 'geojson', data: frameArea(grid) })
   // Light shade of the area (no cell lines, user decision 2026-12-06), then the frame
   map.addLayer({ id: 'gridArea', type: 'fill', source: 'frame', paint: { 'fill-color': GRID_BLUE, 'fill-opacity': 0.08 } })

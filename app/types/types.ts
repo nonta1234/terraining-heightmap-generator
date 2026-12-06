@@ -56,12 +56,17 @@ export type StyleList = {
   [index: string]: StyleType
 }
 
+/**
+ * Handle areas of the area frame, each a square as a fraction of the area side (no grid cells: the squares are made
+ * directly from the area, Ver3 2026-12-07; the fractions are the Ver2 cell blocks)
+ */
 export type GridSpec = {
-  cell: number
-  center: number[]
-  play: number[] | undefined
-  rotate: number[][]
-  side: number[]
+  /** Move area: centered square */
+  center: number
+  /** Playable area (CS1 / CS2): centered square; undefined without one */
+  play: number | undefined
+  /** Ver2 rotate areas: squares in the 4 corners */
+  rotate: number
 }
 
 export type MapSpec = {

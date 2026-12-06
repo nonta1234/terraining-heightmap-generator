@@ -1,7 +1,6 @@
 import mapboxgl, { Map, type GeoJSONSource } from 'mapbox-gl'
 import * as turf from '@turf/turf'
-import type { Feature, GeoJsonProperties, Position, Polygon } from 'geojson'
-import { extentGrid } from '~/utils/extentGrid'
+import type { Position } from 'geojson'
 import type { Mapbox, Grid, LngLat, GridPositions, GridSpec } from '~/types/types'
 
 export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
@@ -11,154 +10,85 @@ export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
   return (turf.rhumbBearing(point1, point2!) + 315) % 360 - 180
 }
 
-// -> Figure 1
+/**
+ * The area frame without grid cells (Ver3 2026-12-07). Same steps as the DEM sampling (core/proxy/grid.ts gridToWorld):
+ * buffer the center to get the N / S / E / W distances, take them in world pixels and make the pixel-exact square
+ * (Web Mercator stretches north-south, the DEM is a raster), then turn it with a rotation matrix about the center
+ * (clockwise-positive) and convert back to lng / lat. Every shape is a square given as fractions of that square
+ * (u from the west edge, v from the south edge, 0–1). Ring order bl, tl, tr, br as the Ver2 cells
+ */
+type Box = [u0: number, v0: number, u1: number, v1: number]
+const centered = (f: number): Box => [(1 - f) / 2, (1 - f) / 2, (1 + f) / 2, (1 + f) / 2]
 
-const getPlayArea = (grid: GridSpec, features: Feature<Polygon, GeoJsonProperties>[]) => {
-  const play = grid.play
-  const area = grid.play
-    ? turf.polygon([[
-        features[play![0]].geometry.coordinates[0][0],
-        features[play![1]].geometry.coordinates[0][1],
-        features[play![2]].geometry.coordinates[0][2],
-        features[play![3]].geometry.coordinates[0][3],
-        features[play![0]].geometry.coordinates[0][0],
-      ]])
-    : undefined
-  return area
-}
-
-const getCenterArea = (grid: GridSpec, features: Feature<Polygon, GeoJsonProperties>[]) => {
-  const center = grid.center
-  const area = turf.polygon([[
-    features[center[0]].geometry.coordinates[0][0],
-    features[center[1]].geometry.coordinates[0][1],
-    features[center[2]].geometry.coordinates[0][2],
-    features[center[3]].geometry.coordinates[0][3],
-    features[center[0]].geometry.coordinates[0][0],
-  ]])
-  return area
-}
-
-const getRotateArea = (grid: GridSpec, features: Feature<Polygon, GeoJsonProperties>[]) => {
-  const rotate = grid.rotate
-  const area = turf.multiPolygon([[
-    [
-      features[rotate[0][0]].geometry.coordinates[0][0],
-      features[rotate[0][1]].geometry.coordinates[0][1],
-      features[rotate[0][2]].geometry.coordinates[0][2],
-      features[rotate[0][3]].geometry.coordinates[0][3],
-      features[rotate[0][0]].geometry.coordinates[0][0],
-    ],
-    [
-      features[rotate[1][0]].geometry.coordinates[0][0],
-      features[rotate[1][1]].geometry.coordinates[0][1],
-      features[rotate[1][2]].geometry.coordinates[0][2],
-      features[rotate[1][3]].geometry.coordinates[0][3],
-      features[rotate[1][0]].geometry.coordinates[0][0],
-    ],
-    [
-      features[rotate[2][0]].geometry.coordinates[0][0],
-      features[rotate[2][1]].geometry.coordinates[0][1],
-      features[rotate[2][2]].geometry.coordinates[0][2],
-      features[rotate[2][3]].geometry.coordinates[0][3],
-      features[rotate[2][0]].geometry.coordinates[0][0],
-    ],
-    [
-      features[rotate[3][0]].geometry.coordinates[0][0],
-      features[rotate[3][1]].geometry.coordinates[0][1],
-      features[rotate[3][2]].geometry.coordinates[0][2],
-      features[rotate[3][3]].geometry.coordinates[0][3],
-      features[rotate[3][0]].geometry.coordinates[0][0],
-    ],
-  ]])
-  return area
-}
-
-const getPosition = (feature: Feature<Polygon, GeoJsonProperties>, position: 'topleft' | 'topright' | 'bottomright' | 'bottomleft'): Position => {
-  const corner = {
-    topleft: 1,
-    topright: 2,
-    bottomright: 3,
-    bottomleft: 0,
-  }
-  return [
-    feature.geometry.coordinates[0][corner[position]][0],
-    feature.geometry.coordinates[0][corner[position]][1],
-  ]
-}
+const ring = (point: (u: number, v: number) => Position, [u0, v0, u1, v1]: Box): Position[] =>
+  [point(u0, v0), point(u0, v1), point(u1, v1), point(u1, v0), point(u0, v0)]
 
 const fixLng = (position: Position) => {
   const _lng = ((position[0] + 540) % 360) - 180
   return { Longitude: _lng, Latitude: position[1] }
 }
 
+/** Corners of the area and of the playable area (debug output of the Ver2 preview) */
 export const getPoint = (grid: Grid) => {
-  const mapbox = useMapbox()
-  const gridIndex = mapSpec[mapbox.value.settings.gridInfo].grid
-  const bottomleft = grid.gridArea.features[gridIndex.side[0]].geometry.coordinates[0][0]
-  const topleft = grid.gridArea.features[gridIndex.side[1]].geometry.coordinates[0][1]
-  const topright = grid.gridArea.features[gridIndex.side[2]].geometry.coordinates[0][2]
-  const bottomright = grid.gridArea.features[gridIndex.side[3]].geometry.coordinates[0][3]
-  const sides = {
-    north: Math.max(bottomleft[1], topleft[1], topright[1], bottomright[1]),
-    south: Math.min(bottomleft[1], topleft[1], topright[1], bottomright[1]),
-    east: ((Math.max(bottomleft[0], topleft[0], topright[0], bottomright[0]) + 540) % 360) - 180,
-    west: ((Math.min(bottomleft[0], topleft[0], topright[0], bottomright[0]) + 540) % 360) - 180,
-  }
-  const gridCorner: GridPositions = { topleft: fixLng(topleft), topright: fixLng(topright), bottomleft: fixLng(bottomleft), bottomright: fixLng(bottomright), sides }
-
-  let playAreaCorner: GridPositions | undefined
-  if (gridIndex.play) {
-    const pBottomleft = grid.gridArea.features[gridIndex.play[0]].geometry.coordinates[0][0]
-    const pTopleft = grid.gridArea.features[gridIndex.play[1]].geometry.coordinates[0][1]
-    const pTopright = grid.gridArea.features[gridIndex.play[2]].geometry.coordinates[0][2]
-    const pBottomright = grid.gridArea.features[gridIndex.play[3]].geometry.coordinates[0][3]
-    const pSides = {
-      north: Math.max(pBottomleft[1], pTopleft[1], pTopright[1], pBottomright[1]),
-      south: Math.min(pBottomleft[1], pTopleft[1], pTopright[1], pBottomright[1]),
-      east: ((Math.max(pBottomleft[0], pTopleft[0], pTopright[0], pBottomright[0]) + 540) % 360) - 180,
-      west: ((Math.min(pBottomleft[0], pTopleft[0], pTopright[0], pBottomright[0]) + 540) % 360) - 180,
+  const toPositions = (r: Position[]): GridPositions => {
+    const [bottomleft, topleft, topright, bottomright] = r as [Position, Position, Position, Position]
+    const pts = [bottomleft, topleft, topright, bottomright]
+    const sides = {
+      north: Math.max(...pts.map(p => p[1]!)),
+      south: Math.min(...pts.map(p => p[1]!)),
+      east: ((Math.max(...pts.map(p => p[0]!)) + 540) % 360) - 180,
+      west: ((Math.min(...pts.map(p => p[0]!)) + 540) % 360) - 180,
     }
-    playAreaCorner = { topleft: fixLng(pTopleft), topright: fixLng(pTopright), bottomleft: fixLng(pBottomleft), bottomright: fixLng(pBottomright), sides: pSides }
+    return { topleft: fixLng(topleft), topright: fixLng(topright), bottomleft: fixLng(bottomleft), bottomright: fixLng(bottomright), sides }
   }
-
+  const gridCorner = toPositions(grid.gridArea.features[0]!.geometry.coordinates[0]!)
+  const playAreaCorner = grid.playArea ? toPositions(grid.playArea.geometry.coordinates[0]!) : undefined
   return { gridCorner, playAreaCorner }
 }
 
-export const getGrid = (grid: GridSpec, lng: number, lat: number, size: number, angle: number) => {
-  const { minX, minY, maxX, maxY } = getExtent(lng, lat, size)
-
-  const gridArea = extentGrid(
-    [minX, minY, maxX, maxY],
-    grid.cell,
-  )
-
-  if (angle !== 0) {
-    turf.transformRotate(gridArea, angle, { pivot: [lng, lat], mutate: true })
+/** The pixel-square area: its side in z0 world pixels (256 px a tile) and lng / lat of a point given as fractions */
+export const areaFrame = (lng: number, lat: number, size: number, angle: number) => {
+  const square = getExtentInWorldCoords(lng, lat, size)
+  const side = square.topright.x - square.topleft.x
+  const cos = Math.cos(angle * Math.PI / 180)
+  const sin = Math.sin(angle * Math.PI / 180)
+  const point = (u: number, v: number): Position => {
+    // Offset from the center in world pixels (y down), then the rotation
+    const dx = (u - 0.5) * side
+    const dy = (0.5 - v) * side
+    return [
+      pixel2lng(square.centerX + cos * dx - sin * dy, 0),
+      pixel2lat(square.centerY + sin * dx + cos * dy, 0),
+    ]
   }
+  return { side, point }
+}
 
-  const playArea = getPlayArea(grid, gridArea.features)
-  const centerArea = getCenterArea(grid, gridArea.features)
-  const rotateArea = getRotateArea(grid, gridArea.features)
+/** Centered square of side f (fraction of the area side) */
+export const centeredSquare = (point: (u: number, v: number) => Position, f: number) => turf.polygon([ring(point, centered(f))])
 
-  const sideLines = turf.multiLineString([
-    [getPosition(gridArea.features[grid.side[0]], 'bottomleft'), getPosition(gridArea.features[grid.side[1]], 'topleft')],
-    [getPosition(gridArea.features[grid.side[1]], 'topleft'), getPosition(gridArea.features[grid.side[2]], 'topright')],
-    [getPosition(gridArea.features[grid.side[2]], 'topright'), getPosition(gridArea.features[grid.side[3]], 'bottomright')],
-    [getPosition(gridArea.features[grid.side[3]], 'bottomright'), getPosition(gridArea.features[grid.side[0]], 'bottomleft')],
-  ])
+export const getGrid = (grid: GridSpec, lng: number, lat: number, size: number, angle: number) => {
+  const { point } = areaFrame(lng, lat, size, angle)
 
-  const midpoint = turf.midpoint(
-    getPosition(gridArea.features[grid.center[1]], 'topleft'),
-    getPosition(gridArea.features[grid.center[2]], 'topright'),
-  )
+  const area = turf.polygon([ring(point, [0, 0, 1, 1])])
+  const playArea = grid.play ? turf.polygon([ring(point, centered(grid.play))]) : undefined
+  const center = centered(grid.center)
+  const centerArea = turf.polygon([ring(point, center)])
+  // Ver2 rotate areas: one polygon whose holes are the other corners, as before (bl, tl, tr, br)
+  const r = grid.rotate
+  const rotateArea = turf.multiPolygon([[
+    ring(point, [0, 0, r, r]),
+    ring(point, [0, 1 - r, r, 1]),
+    ring(point, [1 - r, 1 - r, 1, 1]),
+    ring(point, [1 - r, 0, 1, r]),
+  ]])
+  const [bl, tl, tr, br] = [point(0, 0), point(0, 1), point(1, 1), point(1, 0)]
+  const sideLines = turf.multiLineString([[bl, tl], [tl, tr], [tr, br], [br, bl]])
+  // Ver2 direction mark: from the move area's bottom corners to the middle of its top edge
+  const top = point(0.5, center[3])
+  const direction = turf.multiLineString([[point(center[0], center[1]), top], [top, point(center[2], center[1])]])
 
-  const direction = turf.multiLineString([
-    [getPosition(gridArea.features[grid.center[0]], 'bottomleft'), midpoint.geometry.coordinates],
-    [midpoint.geometry.coordinates, getPosition(gridArea.features[grid.center[3]], 'bottomright')],
-  ])
-
-  const result: Grid = { gridArea, playArea, centerArea, rotateArea, sideLines, direction }
+  const result: Grid = { gridArea: turf.featureCollection([area]), playArea, centerArea, rotateArea, sideLines, direction }
   return result
 }
 
@@ -186,7 +116,7 @@ export const setGrid = (mapbox: Ref<Mapbox>, lnglat: LngLat, panTo: boolean) => 
   (mapbox.value.map?.getSource('rotate') as GeoJSONSource).setData(mapbox.value.grid.rotateArea);
   (mapbox.value.map?.getSource('side') as GeoJSONSource).setData(mapbox.value.grid.sideLines);
   (mapbox.value.map?.getSource('direction') as GeoJSONSource).setData(mapbox.value.grid.direction)
-  updateGridHandles(mapbox.value.map, mapbox.value.grid, mapbox.value.settings.angle)
+  updateGridHandles(mapbox.value.map, mapbox.value.grid, mapbox.value.settings)
 
   mapbox.value.settings.zoom = mapbox.value.map!.getZoom()
 
