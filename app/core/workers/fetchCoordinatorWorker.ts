@@ -26,7 +26,7 @@ import type { ChunkEffects } from '~/core/dl/stages'
 import { chunkTaskBuffers, type ChunkTask } from '~/core/dl/chunkTask'
 import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from '~/core/dl/cs2'
 import { dlPaddingMeters } from '~/core/dl/padding'
-import { chunkBytes, memoryBudget, parallelChunks } from '~/core/dl/budget'
+import { chunkBytes, deviceMemoryGb, memoryBudget, parallelChunks } from '~/core/dl/budget'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
 import type { ErosionParams } from '~/core/effects/erosion'
@@ -168,6 +168,8 @@ export interface DownloadJob {
   encode: EncodeSettings
   /** CS2: `grid` is the world map; the playable map (central quarter, 4 × finer) is made too and put into it */
   cs2: boolean
+  /** Phone or tablet (useMobileOrTablet on the page): the memory assumption when the browser does not tell */
+  mobile: boolean
   /** Development: the first attempt of chunk 0 fails as if its worker crashed (checks the retry) */
   simulateFailure?: boolean
 }
@@ -867,6 +869,81 @@ class FetchCoordinatorWorker {
     }
   }
 
+  /**
+   * Development (Safari check, ADR 0013 "確認すること"): what a DL needs from the browser, step by step — secure context,
+   * OPFS and its sync access handle here and in a nested chunk worker, Wasm in the nested worker and how far its
+   * memory grows, and writing / reading a large OPFS file (sizeMB, within the free quota)
+   */
+  public async envCheck(sizeMB: number, mobile: boolean) {
+    const steps: { name: string, result: string }[] = []
+    const step = async (name: string, fn: () => Promise<string> | string) => {
+      try {
+        steps.push({ name, result: await fn() })
+      } catch (e) {
+        steps.push({ name, result: `FAILED: ${(e as Error).message || String(e)}` })
+      }
+    }
+    const nav = navigator as Navigator & { deviceMemory?: number }
+    await step('browser', () => `secure context ${self.isSecureContext}, cores ${nav.hardwareConcurrency ?? '?'}, ${mobile ? 'phone / tablet' : 'desktop'}, deviceMemory ${nav.deviceMemory ?? `not given (assumed ${deviceMemoryGb(mobile)}`} GB${nav.deviceMemory ? '' : ')'}, DL budget ${Math.round(memoryBudget(mobile) / 1048576)} MB (16321 px chunk ${Math.round(chunkBytes(2173) / 1048576)} MB → parallel ${parallelChunks(2173, 64, 0, mobile)})`)
+    let free = Infinity
+    await step('storage', async () => {
+      const e = await navigator.storage.estimate()
+      free = (e.quota ?? 0) - (e.usage ?? 0)
+      return `quota ${Math.round((e.quota ?? 0) / 1048576)} MB, used ${Math.round((e.usage ?? 0) / 1048576)} MB`
+    })
+    await step('OPFS sync access (coordinator)', async () => {
+      const dir = await openDlDir()
+      const file = await dir.getFileHandle('env-check.bin', { create: true })
+      const handle = await file.createSyncAccessHandle()
+      try {
+        handle.write(new Uint8Array([1, 2, 3, 4]), { at: 0 })
+        const size: unknown = handle.getSize()
+        return typeof size === 'number' ? `ok (sync, ${size} bytes)` : `async API (getSize returned ${Object.prototype.toString.call(size)})`
+      } finally {
+        handle.close()
+        await dir.removeEntry('env-check.bin').catch(() => undefined)
+      }
+    })
+    await step('nested chunk worker', async () => {
+      const w = this.startChunkWorker()
+      try {
+        const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('no answer in 20 s')), 20_000))
+        const r = await Promise.race([w.remote.envCheck(), w.crashed, timeout])
+        return `started; Wasm ${r.wasm}; OPFS ${r.opfs}; Wasm memory grew to ${r.wasmMemoryMB} MB`
+      } finally {
+        w.remote[Comlink.releaseProxy]()
+        w.worker.terminate()
+      }
+    })
+    await step('large OPFS file', async () => {
+      const mb = Math.max(Math.min(sizeMB, Math.floor((free * 0.8) / 1048576)), 16)
+      const block = new Uint8Array(16 * 1048576)
+      for (let i = 0; i < block.length; i++) block[i] = i & 255
+      const dir = await openDlDir()
+      const out = await openAppender(dir, 'env-check-large.bin')
+      const tw = performance.now()
+      try {
+        for (let k = 0; k < mb / 16; k++) out.append(block)
+      } finally {
+        out.close()
+      }
+      const writeS = (performance.now() - tw) / 1000
+      const tr = performance.now()
+      let bad = 0
+      for (const at of [0, Math.floor(mb / 2) * 1048576, (mb - 16) * 1048576]) {
+        const f = await readFloats(dir, 'env-check-large.bin', at / 4, 1024)
+        const bytes = new Uint8Array(f.buffer)
+        for (let i = 0; i < bytes.length; i++) if (bytes[i] !== ((at + i) & 255)) bad++
+      }
+      const file = await (await dir.getFileHandle('env-check-large.bin')).getFile()
+      const size = file.size
+      await dir.removeEntry('env-check-large.bin')
+      return `${mb} MB written in ${writeS.toFixed(1)} s (${(mb / writeS).toFixed(0)} MB/s), size ${Math.round(size / 1048576)} MB, read back ${bad === 0 ? 'ok' : `${bad} wrong bytes`} (${((performance.now() - tr) / 1000).toFixed(2)} s)`
+    })
+    await clearDlDir()
+    return steps
+  }
+
   /** A DL chunk worker; `crashed` rejects when the worker fails outside a call (e.g. out of memory) */
   private startChunkWorker() {
     const worker = new DlChunkWorker()
@@ -897,7 +974,7 @@ class FetchCoordinatorWorker {
   ): Promise<{ stats: DownloadOutputStats, retries: number }> {
     const plan = planChunks(whole.n, job.maxChunk)
     const chunkSide = plan.core + 2 * whole.padding
-    const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel)
+    const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel, job.mobile)
     const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
     const steps = new Map<number, string>()
     const report = (phase: DownloadProgress['phase'], step?: string) => onProgress?.({
@@ -1086,7 +1163,7 @@ class FetchCoordinatorWorker {
         padding: whole.padding,
         zoom: { target: targetZoom, fetched: fetchedZoom },
         parallel,
-        memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget() },
+        memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget(job.mobile) },
         blend,
         ms: { fetch: fetchMs, stages: stagesMs, assemble: performance.now() - ta },
         rasterizeMs,

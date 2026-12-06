@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Temporary developer panel for the Ver3 fetch phase (ADR 0017 / 0018 / 0012).
 // Uses the Ver2 map settings for the range and rotation. Open the app with ?v3=true.
-import { buildBathymetry, buildProxy, buildWater, cancelProxy, download, sourceAlignment, zoomAlignment, type BathymetryResult, type DownloadProgress, type DownloadResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
+import { buildBathymetry, buildProxy, buildWater, cancelProxy, download, envCheck, sourceAlignment, zoomAlignment, type BathymetryResult, type DownloadProgress, type DownloadResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { NOISE_LIMITS } from '~/core/effects/noise'
@@ -109,6 +109,27 @@ const dlParallel = ref(0)
 const dlRunning = ref(false)
 /** Development: the first attempt of chunk 0 fails (checks the retry) */
 const dlSimulateFailure = ref(false)
+/** Phone or tablet: the DL memory assumption when the browser does not tell the memory (Safari) */
+const isMobileOrTablet = useMobileOrTablet()
+/** Development: browser check for the DL (Safari, ADR 0013) */
+const envSizeMB = ref(1024)
+const envRunning = ref(false)
+const envSteps = ref<{ name: string, result: string }[]>([])
+watch(envSizeMB, (v) => {
+  const r = Math.min(Math.max(Math.round(v || 16), 16), 8192)
+  if (r !== v) envSizeMB.value = r
+})
+const runEnvCheck = async () => {
+  envRunning.value = true
+  envSteps.value = []
+  try {
+    envSteps.value = await envCheck(envSizeMB.value, isMobileOrTablet())
+  } catch (error) {
+    envSteps.value = [{ name: 'check', result: `FAILED: ${(error as Error).message}` }]
+  } finally {
+    envRunning.value = false
+  }
+}
 const dlProgress = ref<DownloadProgress>()
 const dlResult = shallowRef<Omit<DownloadResult, 'files'> & { fileNames: string[] }>()
 const dlError = ref('')
@@ -155,6 +176,7 @@ const runDownload = async () => {
       encode: { type: s.type, baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
       // CS2 (world map grid in the settings): the playable map is made too (user decision 2026-12-06)
       cs2: s.gridInfo === 'cs2' || s.gridInfo === 'cs2play',
+      mobile: isMobileOrTablet(),
       simulateFailure: dlSimulateFailure.value,
     }, (p) => { dlProgress.value = p })
     const { files, ...info } = res
@@ -871,6 +893,8 @@ onBeforeUnmount(() => {
         <label>Max chunk <input v-model.number="dlMaxChunk" type="number" min="256" max="8192" step="256" class="num" @keydown="blockDecimal"> px</label>
         <label>Parallel <input v-model.number="dlParallel" type="number" min="0" max="8" step="1" class="num" @keydown="blockDecimal"> (0: auto)</label>
         <label><input v-model="dlSimulateFailure" type="checkbox"> Simulate a chunk failure</label>
+        <label>Check file <input v-model.number="envSizeMB" type="number" min="16" max="8192" step="16" class="num" @keydown="blockDecimal"> MB</label>
+        <button :disabled="envRunning || dlRunning" @click="runEnvCheck">Environment check</button>
         <button :disabled="dlRunning || running" @click="runDownload">Download</button>
         <button :disabled="!dlRunning" @click="cancelProxy">Cancel</button>
       </div>
@@ -879,6 +903,9 @@ onBeforeUnmount(() => {
           <span v-for="(st, i) in dlProgress.chunks" :key="i" :class="['dl-cell', st]" />
         </div>
         <span class="stats">{{ dlProgress.output }} {{ dlProgress.phase }}{{ dlProgress.step ? `: ${dlProgress.step}` : '' }}</span>
+      </div>
+      <div v-for="st in envSteps" :key="st.name" class="row stats">
+        {{ st.name }}: {{ st.result }}
       </div>
       <div v-if="dlError" class="row error">Download: {{ dlError }}</div>
       <div v-if="dlResult" class="row stats">
