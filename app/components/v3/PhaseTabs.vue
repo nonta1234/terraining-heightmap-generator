@@ -77,6 +77,26 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     padding: .375rem .625rem;
   }
 
+  // 4px more at both ends of the block (user decision 2026-12-07), inside the end tabs so that the selected color
+  // still reaches the rounded ends
+  &:first-child {
+    padding-left: calc(1.25rem + 4px);
+  }
+
+  &:last-child {
+    padding-right: calc(1.25rem + 4px);
+  }
+
+  @media (max-width: 479px) {
+    &:first-child {
+      padding-left: calc(.625rem + 4px);
+    }
+
+    &:last-child {
+      padding-right: calc(.625rem + 4px);
+    }
+  }
+
   // Drawn inside: the group clips anything outside the items
   &:focus-visible {
     outline: 2px solid var(--md-sys-color-primary);
