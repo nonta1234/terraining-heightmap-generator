@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Modify tab panel: one tab per pipeline stage, in the fixed order (ADR 0015). Skeleton: the tabs and the 2D switch
-// of Seabed & Depth; the on / off switches, the parameters and the reset come next
+// of Seabed & Depth; the on / off switches, the parameters and the reset come next. Water Area Slope has no on / off
+// switch: it always runs (user decision 2026-12-06); only its thin water channels and water lines can be turned off
 import type { ViewMode } from '~/core/preview/TerrainView'
 
 type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'

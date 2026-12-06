@@ -299,6 +299,8 @@ uniform float uWidthOcean;
 
 attribute float aType;
 varying float vType;
+/** Position on the area (0..1 inside); the mesh also covers the fetch padding, which is cut in the fragment shader */
+varying vec2 vArea;
 
 /** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
 float estuaryAt(vec2 g) {
@@ -321,6 +323,7 @@ void main() {
   }
   vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
   vType = aType;
+  vArea = vec2(u, v);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
@@ -329,8 +332,11 @@ export const waterFragmentShader = /* glsl */ `
 precision highp float;
 uniform float uOpacity;
 varying float vType;
+varying vec2 vArea;
 
 void main() {
+  // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
+  if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
   // Same color for ocean and fresh water (user decision 2026-12-04). Temporary color (final: ADR 0008, user decision)
   vec3 color = vec3(0.16, 0.38, 0.75);
   gl_FragColor = vec4(color, uOpacity);

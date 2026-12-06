@@ -81,6 +81,7 @@ export const mapSpec: MapSpecs = {
     defaultEs: 1023.984375,
     resolutions: [1081],
     correction: 1,
+    sampling: 'vertex',
     grid: gridCs1,
   },
   cs2: {
@@ -90,6 +91,7 @@ export const mapSpec: MapSpecs = {
     defaultEs: 4096,
     resolutions: [4096],
     correction: 0,
+    sampling: 'cell-center',
     grid: gridCs2,
   },
   cs2play: {
@@ -99,6 +101,7 @@ export const mapSpec: MapSpecs = {
     defaultEs: 4096,
     resolutions: [4096],
     correction: 0,
+    sampling: 'cell-center',
     grid: gridCs2,
   },
   unity: {
@@ -108,6 +111,7 @@ export const mapSpec: MapSpecs = {
     defaultEs: 512,
     resolutions: [33, 65, 129, 257, 513, 1025, 2049, 4097],
     correction: 1,
+    sampling: 'vertex',
     grid: gridEngine,
   },
   ue: {
@@ -117,6 +121,7 @@ export const mapSpec: MapSpecs = {
     defaultEs: 512,
     resolutions: [127, 253, 505, 1009, 2017, 4033, 8129],
     correction: 1,
+    sampling: 'vertex',
     grid: gridEngine,
   },
 }

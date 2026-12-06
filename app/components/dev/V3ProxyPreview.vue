@@ -162,16 +162,15 @@ const runDownload = async () => {
       oversampling: clone(oversampling),
       effects: clone(effects),
       erosion: erosionActive.value ? clone(erosion) : null,
-      water: stageEnabled.value
-        ? {
-            ...clone(stage),
-            useBathymetry: useBathymetry.value,
-            thinWater: thinWater.value,
-            waterLines: waterLines.value,
-            lineWidth: lineWidth.value,
-            depthPoints: correctionEnabled.value ? clone(depthPoints.value) : null,
-          }
-        : null,
+      // The water stages always run (no Water slope switch, user decision 2026-12-06)
+      water: {
+        ...clone(stage),
+        useBathymetry: useBathymetry.value,
+        thinWater: thinWater.value,
+        waterLines: waterLines.value,
+        lineWidth: lineWidth.value,
+        depthPoints: correctionEnabled.value ? clone(depthPoints.value) : null,
+      },
       format: dlFormat.value,
       encode: { type: s.type, baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
       // CS2 (world map grid in the settings): the playable map is made too (user decision 2026-12-06)
@@ -500,8 +499,9 @@ watch(useBathymetry, v => view?.setUseBathymetry(v))
 /** With bathymetry the ocean target depth comes from the seabed; the depth input is not used (ADR 0006 §4) */
 const oceanDepthUnused = computed(() => useBathymetry.value && !!bathymetry.value)
 
-// Water stages (test of ADR 0005 §22). Water side defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine
-const stageEnabled = ref(true)
+// Water stages (test of ADR 0005 §22). Water side defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine.
+// Always on (user decision 2026-12-06): the seabed (bathymetry or the corrected depth) always meets the land through
+// the water-side slope, so there is no switch; thin water channels and water lines keep theirs
 const stage = reactive<WaterStageParams>({
   depthOcean: 40,
   depthFresh: 40,
@@ -525,8 +525,8 @@ const roundStage = () => {
     }
   }
 }
-const pushStage = () => view?.setWaterStage(stageEnabled.value ? JSON.parse(JSON.stringify(stage)) as WaterStageParams : null)
-watch([stageEnabled, stage], () => {
+const pushStage = () => view?.setWaterStage(JSON.parse(JSON.stringify(stage)) as WaterStageParams)
+watch(stage, () => {
   roundStage()
   pushStage()
 }, { deep: true })
@@ -842,7 +842,6 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="erosionError" class="row error">Erosion: {{ erosionError }}</div>
       <div v-show="water" class="row">
-        <label><input v-model="stageEnabled" type="checkbox"> Water slope</label>
         <button :disabled="editing === 'ocean'" @click="editing = 'ocean'">Ocean</button>
         <button :disabled="editing === 'fresh'" @click="editing = 'fresh'">Fresh water</button>
         <label>Land offset (common)

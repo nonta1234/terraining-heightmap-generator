@@ -23,6 +23,8 @@ export interface PreviewSnapshot {
   sampling: 'vertex' | 'cell-center'
   previewResolution: number
   sourceId: AvailableSourceId
+  /** Fetch the seabed (MapTiler Ocean); off skips the request */
+  bathymetry: boolean
   oversampling: GbsParams
   lineClasses: WaterwayClass[]
 }
@@ -31,8 +33,7 @@ export type GridType = Exclude<MapType, 'cs2play'>
 
 export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
 
-// Fixed for now; these move to the Settings tab and the Map tab
-const SOURCE_ID: AvailableSourceId = 'maptiler'
+// Fixed for now; these move to the Settings tab
 const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']
 /** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
 const defaultWaterStage = (): WaterStageParams => ({
@@ -79,10 +80,12 @@ const takeSnapshot = (): PreviewSnapshot => {
     angle: s.angle,
     outputResolution: s.resolution,
     gridType,
-    sampling: mapSpec[gridType].correction === 1 ? 'vertex' : 'cell-center',
+    sampling: mapSpec[gridType].sampling,
     // ADR 0015 §5 default: phones and tablets 1024, desktop 2048 (a Settings tab item later)
     previewResolution: isMobileOrTablet!() ? 1024 : 2048,
-    sourceId: SOURCE_ID,
+    // Map tab inputs, kept in the Ver2 settings keys of the same meaning (useMapbox / actualSeafloor)
+    sourceId: s.useMapbox ? 'mapbox' : 'maptiler',
+    bathymetry: s.actualSeafloor,
     oversampling: { ...GBS_DEFAULTS },
     lineClasses: [...LINE_CLASSES],
   }
@@ -145,16 +148,30 @@ const start = async () => {
   seabed = undefined
   view?.clearWater()
   view?.setBathymetry(1, null)
+  view?.setUseBathymetry(false)
   errorMessage.value = ''
   progress.value = undefined
   proxyStatus.value = 'fetching'
   waterStatus.value = 'fetching'
-  seabedStatus.value = 'fetching'
+  seabedStatus.value = p.bathymetry ? 'fetching' : 'idle'
 
   const s = settings()
   const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
   const grid = gridInput(p)
 
+  // The proxy first: buildProxy cancels every request already in flight (a new area), so the water and the seabed
+  // must be asked after it, or they are cancelled
+  const proxyPromise = buildProxy(
+    { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling },
+    (pr) => {
+      if (id === run) progress.value = pr
+    },
+    (interim) => {
+      if (id !== run) return
+      proxyStatus.value = 'interim'
+      void showProxy(interim, id)
+    },
+  )
   // Water polygons come from MapTiler regardless of the terrain source (ADR 0005)
   buildWater({ grid, keys, lineClasses: p.lineClasses })
     .then((w) => {
@@ -166,30 +183,22 @@ const start = async () => {
     .catch((e: unknown) => {
       if (id === run) waterStatus.value = isCancelled(e) ? 'idle' : 'error'
     })
-  // Seabed from MapTiler Ocean (ADR 0006)
-  buildBathymetry({ grid, keys })
-    .then((b) => {
-      if (id !== run) return
-      seabed = b
-      seabedStatus.value = 'ready'
-      applySeabed()
-    })
-    .catch((e: unknown) => {
-      if (id === run) seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
-    })
+  // Seabed from MapTiler Ocean (ADR 0006), only when Bathymetry is on
+  if (p.bathymetry) {
+    buildBathymetry({ grid, keys })
+      .then((b) => {
+        if (id !== run) return
+        seabed = b
+        seabedStatus.value = 'ready'
+        applySeabed()
+      })
+      .catch((e: unknown) => {
+        if (id === run) seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
+      })
+  }
 
   try {
-    const r = await buildProxy(
-      { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling },
-      (pr) => {
-        if (id === run) progress.value = pr
-      },
-      (interim) => {
-        if (id !== run) return
-        proxyStatus.value = 'interim'
-        void showProxy(interim, id)
-      },
-    )
+    const r = await proxyPromise
     if (id !== run) return
     await showProxy(r, id)
     proxyStatus.value = 'ready'
@@ -215,16 +224,17 @@ const cancel = () => {
 const isEqualArea = (a: PreviewSnapshot, b: PreviewSnapshot) =>
   a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle
   && a.outputResolution === b.outputResolution && a.gridType === b.gridType
+  && a.sourceId === b.sourceId && a.bathymetry === b.bathymetry
 
 export const usePreviewSession = () => {
   mapbox ??= useMapbox()
   isMobileOrTablet ??= useMobileOrTablet()
   const busy = computed(() => proxyStatus.value === 'fetching' || proxyStatus.value === 'interim')
-  /** The area being edited differs from the last Preview: Modify and Download still show the last one */
+  /** The area being edited (or the source / Bathymetry) differs from the last Preview: Modify and Download still show the last one */
   const areaChanged = computed(() => {
     if (!snapshot.value) return false
     const s = settings()
-    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo) })
+    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor })
   })
 
   /** Called by the preview stage with its element; the viewer lives as long as the element */
