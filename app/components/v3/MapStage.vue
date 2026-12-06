@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Map tab stage. Skeleton: the Ver2 map (area frame and its move / rotate / resize handles) on the Ver2 settings
+// Map tab stage: the Ver2 map in its Ver3 look (blue frame and handle marks, gridHandles.ts) on the Ver2 settings
 const props = defineProps<{ visible: boolean }>()
 
 const mapbox = useMapbox()
@@ -14,7 +14,7 @@ watch(() => props.visible, async (v) => {
 
 <template>
   <div class="map-stage">
-    <MapBox />
+    <MapBox v3 />
   </div>
 </template>
 
