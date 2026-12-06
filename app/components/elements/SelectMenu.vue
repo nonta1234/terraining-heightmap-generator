@@ -37,6 +37,10 @@ const props = withDefaults(defineProps<Props>(), {
 
 const { isMobile } = useDevice()
 const slots = useSlots()
+/** Base of the listbox and option ids; menus without an id still get unique ones */
+const fallbackId = useId()
+const listboxId = computed(() => `${props.id || `select-menu-${fallbackId}`}-listbox`)
+const optionId = (index: number | undefined) => `${listboxId.value}-option-${index}`
 const isOpen = ref(false)
 const selectedIndex = ref(-1)
 const selectedLabel = ref('')
@@ -76,8 +80,17 @@ watch(model, (newValue) => {
   }
 })
 
+// The options can change while the value stays (e.g. the style list of another source): refresh the label
+// Compared by content: an inline options array is a new array on every render of the parent
+watch(() => JSON.stringify(dataList.value), () => {
+  if (!isMobile) update(model.value)
+})
+
 const setIndex = (index: number) => {
   const value = index > -1 ? dataList.value[index].value : ''
+  // Emit only a real change, so the work behind the menu does not run again. An action menu (alwaysReset)
+  // runs on every pick, also of the same item
+  if (value === model.value && !props.alwaysReset) return
   emit('update:modelValue', value)
   emit('change', value)
 }
@@ -99,6 +112,19 @@ const setActiveIndex = (index: number | undefined) => {
   }
 }
 
+const addListeners = () => {
+  // Capture: scrolling inside any container (the side panel) moves the button away from the menu
+  document.addEventListener('scroll', onScroll, true)
+  document.addEventListener('wheel', onWheelOutside, { passive: false })
+  window.addEventListener('resize', onResize)
+}
+
+const removeListeners = () => {
+  document.removeEventListener('scroll', onScroll, true)
+  document.removeEventListener('wheel', onWheelOutside)
+  window.removeEventListener('resize', onResize)
+}
+
 const toggleDropdown = (open?: boolean) => {
   const _open = open !== undefined ? open : !isOpen.value
   isOpen.value = _open
@@ -106,51 +132,85 @@ const toggleDropdown = (open?: boolean) => {
     setActiveIndex(selectedIndex.value)
     nextTick(() => {
       updateDropdownStyle()
-      document.addEventListener('scroll', onScroll)
-      document.addEventListener('wheel', onWheelOutside, { passive: false })
+      scrollActiveIntoView()
+      addListeners()
     })
   } else {
-    document.removeEventListener('scroll', onScroll)
-    document.removeEventListener('wheel', onWheelOutside)
+    removeListeners()
+  }
+}
+
+const scrollActiveIntoView = () => {
+  if (activeIndex.value < 0) return
+  document.getElementById(optionId(activeIndex.value))?.scrollIntoView({ block: 'nearest' })
+}
+
+/** Open: move the highlight only (Enter, Space or a click commits). Closed: change the value at once */
+const moveBy = (delta: 1 | -1) => {
+  const last = dataList.value.length - 1
+  if (isOpen.value) {
+    activeIndex.value = Math.min(Math.max(activeIndex.value + delta, 0), last)
+    nextTick(scrollActiveIntoView)
+  } else {
+    selectedIndex.value = Math.min(Math.max(selectedIndex.value + delta, 0), last)
+    setIndex(selectedIndex.value)
+  }
+}
+
+const commitOrToggle = () => {
+  if (isOpen.value) {
+    if (activeIndex.value > -1) setIndex(activeIndex.value)
+    toggleDropdown(false)
+  } else {
+    toggleDropdown(true)
   }
 }
 
 const onKeydown = (e: KeyboardEvent) => {
   if (e.key === 'ArrowDown') {
     e.preventDefault()
-    selectedIndex.value = Math.min(selectedIndex.value + 1, dataList.value.length - 1)
-    setIndex(selectedIndex.value)
+    moveBy(1)
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
-    selectedIndex.value = Math.max(selectedIndex.value - 1, 0)
-    setIndex(selectedIndex.value)
-  } else if (e.key === 'Enter') {
+    moveBy(-1)
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    // Handled here, not by the button's click (Space would click on keyup)
     e.preventDefault()
-    if (isOpen.value) {
-      setIndex(selectedIndex.value)
-      toggleDropdown()
-    } else {
-      toggleDropdown()
-    }
-  } else if (e.key === 'Escape') {
+    if (!e.repeat) commitOrToggle()
+  } else if (e.key === 'Escape' && isOpen.value) {
     e.preventDefault()
     toggleDropdown(false)
   }
 }
 
+const onKeyup = (e: KeyboardEvent) => {
+  // Keep the button from clicking on the Space keyup (the keydown already acted)
+  if (e.key === ' ') e.preventDefault()
+}
+
 const dropdownStyle = ref<DropdownStyle>({})
+/** Position of the button when the menu was placed */
+let openedAt: { left: number, top: number } | undefined
 
 const updateDropdownStyle = () => {
   if (selectMenuContainer.value && dropdownRef.value) {
     dropdownStyle.value = {}
     const containerRect = selectMenuContainer.value.getBoundingClientRect()
+    openedAt = { left: containerRect.left, top: containerRect.top }
     const dropdownRect = dropdownRef.value.getBoundingClientRect()
-    const spaceBelow = window.innerHeight - (props.menuPosition === 'normal' ? containerRect.bottom : containerRect.top) - props.gap - 10
-    if (spaceBelow < dropdownRect.height) {
-      dropdownStyle.value.bottom = `${props.menuPosition === 'normal' ? window.innerHeight - containerRect.top + props.gap : window.innerHeight - containerRect.bottom}px`
+    const normal = props.menuPosition === 'normal'
+    const margin = 10
+    const spaceBelow = window.innerHeight - (normal ? containerRect.bottom + props.gap : containerRect.top) - margin
+    const spaceAbove = (normal ? containerRect.top - props.gap : containerRect.bottom) - margin
+    // Below when it fits, else above when it fits, else the larger side with a scrolling list
+    const above = spaceBelow < dropdownRect.height && (spaceAbove >= dropdownRect.height || spaceAbove > spaceBelow)
+    if (above) {
+      dropdownStyle.value.bottom = `${normal ? window.innerHeight - containerRect.top + props.gap : window.innerHeight - containerRect.bottom}px`
     } else {
-      dropdownStyle.value.top = `${props.menuPosition === 'normal' ? containerRect.bottom + props.gap : containerRect.top}px`
+      dropdownStyle.value.top = `${normal ? containerRect.bottom + props.gap : containerRect.top}px`
     }
+    const space = above ? spaceAbove : spaceBelow
+    if (space < dropdownRect.height) dropdownStyle.value.maxHeight = `${Math.max(space, 0)}px`
     if (props.menuPosition === 'right') {
       dropdownStyle.value.left = `${containerRect.right + props.gap}px`
       if (props.menuWidth) dropdownStyle.value.width = `${props.menuWidth}px`
@@ -186,14 +246,28 @@ const onInputChange = (e: Event) => {
 }
 
 const onWheelOutside = (e: WheelEvent) => {
-  if (dropdownRef.value && !dropdownRef.value.contains(e.target as Node)) {
+  const menu = dropdownRef.value
+  if (menu && !menu.contains(e.target as Node)) {
     toggleDropdown(false)
-  } else {
-    e.preventDefault()
+    return
   }
+  // Over the menu: scroll a long list, but never pass the wheel on to the page behind it
+  const atTop = !menu || menu.scrollTop <= 0
+  const atBottom = !menu || menu.scrollTop + menu.clientHeight >= menu.scrollHeight - 1
+  if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom) || e.deltaY === 0) e.preventDefault()
 }
 
-const onScroll = () => {
+const onScroll = (e: Event) => {
+  // Scrolling the long list itself keeps it open
+  if (dropdownRef.value?.contains(e.target as Node)) return
+  // Close only when the button really moved: a scroll event also arrives late from focusing the button
+  // (first click), which must not close the menu that click opened
+  const rect = selectMenuContainer.value?.getBoundingClientRect()
+  if (rect && openedAt && Math.abs(rect.left - openedAt.left) < 1 && Math.abs(rect.top - openedAt.top) < 1) return
+  toggleDropdown(false)
+}
+
+const onResize = () => {
   toggleDropdown(false)
 }
 
@@ -219,8 +293,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  document.removeEventListener('scroll', onScroll)
-  document.removeEventListener('wheel', onWheelOutside)
+  removeListeners()
 })
 
 defineExpose({
@@ -262,29 +335,32 @@ defineExpose({
       <button
         :id="id"
         :class="['select-menu-box', { 'caret': !$slots.icon, 'has-icon': $slots.icon }]"
-        role="button"
+        type="button"
         :aria-expanded="isOpen"
-        :aria-controls="isOpen ? `${id}-listbox` : undefined"
+        :aria-controls="isOpen ? listboxId : undefined"
+        :aria-activedescendant="isOpen && activeIndex > -1 ? optionId(activeIndex) : undefined"
         aria-haspopup="listbox"
+        @click="toggleDropdown()"
         @keydown="onKeydown"
+        @keyup="onKeyup"
         @focusout="onFocusout"
       >
-        <span v-if="$slots.icon" ref='iconBoxRef' class="select-menu-icon" @click="toggleDropdown()">
+        <span v-if="$slots.icon" ref='iconBoxRef' class="select-menu-icon">
           <slot name="icon"></slot>
         </span>
-        <span v-else :class="{'selected-item': true, 'placeholder': showPlaceholder }" :aria-label="selectedLabel" @click="toggleDropdown()">
+        <span v-else :class="{'selected-item': true, 'placeholder': showPlaceholder }" :aria-label="selectedLabel">
           {{ selectedLabel }}
         </span>
       </button>
       <!-- dropdown -->
       <Teleport to="body">
         <transition name="fade">
-          <div v-if="isOpen" :id="`${id}-listbox`" ref="dropdownRef" class="dropdown-menu" role="listbox" :style="dropdownStyle" @contextmenu="e => e.preventDefault()">
+          <div v-if="isOpen" :id="listboxId" ref="dropdownRef" class="dropdown-menu" role="listbox" :style="dropdownStyle" @contextmenu="e => e.preventDefault()">
             <template v-for="(option, index) in displayedOptions" :key="index">
               <h6 v-if="option.type && option.type === 'header'" class="item-header">{{ option.label }}</h6>
               <hr v-else-if="option.type && option.type === 'divide'" class="divide">
               <div v-else
-                :id="`${id}-option-${option.value}`"
+                :id="optionId(option.index)"
                 role="option"
                 :aria-selected="option.index === selectedIndex"
                 tabindex="-1"
@@ -482,7 +558,7 @@ defineExpose({
 .fade-enter-active, .fade-leave-active {
   transition: opacity .1s;
 }
-.fade-enter, .fade-leave-to {
+.fade-enter-from, .fade-leave-to {
   opacity: 0;
 }
 </style>
