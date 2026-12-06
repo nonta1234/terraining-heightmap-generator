@@ -5,11 +5,10 @@
 import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import { GBS_DEFAULTS, type GbsParams } from '~/core/proxy/gbs'
-import { EFFECT_DEFAULTS } from '~/core/preview/effects'
-import { PROFILE_PRESETS } from '~/core/water/profile'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
-import type { TerrainView, ViewMode, WaterStageParams } from '~/core/preview/TerrainView'
+import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
+import { bindStages, stagesOnProxy, stagesOnView, stagesOnWater } from './usePipelineStages'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -35,14 +34,6 @@ export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
 
 // Fixed for now; these move to the Settings tab
 const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']
-/** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
-const defaultWaterStage = (): WaterStageParams => ({
-  depthOcean: 40,
-  depthFresh: 40,
-  ocean: { waterWidth: 160, landWidth: 50, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
-  fresh: { waterWidth: 10, landWidth: 20, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
-  landOffset: 0,
-})
 
 const snapshot = shallowRef<PreviewSnapshot>()
 const proxyStatus = ref<LoadStatus>('idle')
@@ -66,6 +57,16 @@ let run = 0
 // Nuxt composables taken in setup (usePreviewSession), not in click handlers
 let mapbox: ReturnType<typeof useMapbox> | undefined
 let isMobileOrTablet: (() => boolean) | undefined
+
+/** Water layers of the proxy's grid, or undefined */
+const waterOfProxy = () => (proxy && water && water.grid.side === proxy.grid.side ? water : undefined)
+
+// The Modify tab's stage settings reach the viewer through these
+bindStages({
+  view: () => view,
+  grid: () => proxy?.grid,
+  waterMask: () => waterOfProxy()?.mask ?? null,
+})
 
 const settings = () => mapbox!.value.settings
 const toGridType = (t: MapType): GridType => t === 'cs2play' ? 'cs2' : t
@@ -113,7 +114,7 @@ const ensureView = async () => {
   view = new mod.TerrainView(container)
   view.setMode(viewMode.value)
   view.setColorStops(mod.COLOR_PRESETS.grayscale)
-  view.setEffects(JSON.parse(JSON.stringify(EFFECT_DEFAULTS)) as typeof EFFECT_DEFAULTS)
+  stagesOnView()
   return view
 }
 
@@ -122,18 +123,18 @@ const showProxy = async (r: ProxyResult, id: number) => {
   if (!v || id !== run) return
   proxy = r
   v.setProxy(r.grid, r.data)
+  stagesOnProxy()
   applyWater()
   applySeabed()
 }
 
 /** Water layers need the proxy of the same grid */
 const applyWater = () => {
-  if (!view || !proxy || !water || water.grid.side !== proxy.grid.side) return
-  view.setWater(water.grid.side, water)
-  view.setThinWater(false)
-  view.setWaterLines(false, 10)
-  view.setWaterStage(defaultWaterStage())
+  const w = waterOfProxy()
+  if (!view || !w) return
+  view.setWater(w.grid.side, w)
   view.setWaterDisplay(true, false)
+  stagesOnWater()
 }
 
 const applySeabed = () => {
