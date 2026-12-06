@@ -1,16 +1,17 @@
 <script setup lang="ts">
 // Ver3 UI shell. Colors are Material 3 roles (--md-sys-color-*, m3-theme.css): surfaces are told apart by tone,
 // not by borders or shadows. The side panel width follows the 2026-12-01 wireframe.
-const { phase, stage } = useV3Phase()
+const { phase, stage, setPhase } = useV3Phase()
 </script>
 
 <template>
   <div class="v3-app">
     <header class="v3-header">
-      <span class="v3-brand">
+      <!-- The brand goes back to the Map tab, like a home link -->
+      <button type="button" class="v3-brand" title="Go to Map" @click="setPhase('map')">
         <BrandIcon class="v3-brand-icon" />
         Terraining
-      </span>
+      </button>
       <PhaseTabs />
     </header>
     <main class="v3-main">
@@ -58,7 +59,20 @@ const { phase, stage } = useV3Phase()
   display: flex;
   align-items: center;
   gap: .5rem;
+  border: none;
+  border-radius: .5rem;
+  padding: .25rem .375rem;
+  margin-left: -.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-weight: 700;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 0;
+  }
 }
 
 .v3-brand-icon {
