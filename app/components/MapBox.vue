@@ -8,6 +8,7 @@ import { effectRasterColorMix } from '~/utils/const'
 const props = defineProps<{ v3?: boolean }>()
 
 const mapbox = useMapbox()
+const mapClass = computed(() => props.v3 ? ['v3'] : [])
 const { debugMode } = useDebug()
 const { isMobile } = useDevice()
 
@@ -518,7 +519,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div id="map"></div>
+  <div id="map" :class="mapClass"></div>
   <slot />
 </template>
 
@@ -607,5 +608,127 @@ onMounted(() => {
 
 :deep(.mapboxgl-ctrl button.mapboxgl-ctrl-compass .mapboxgl-ctrl-icon) {
   background-image: url("../assets/svg/compass.svg");
+}
+
+// Ver3: the map controls as an M3 vertical toolbar (user decision 2026-12-07): one surface-container pill of standard
+// icon buttons (40px, icons on-surface-variant), dividers between the kinds (home | zoom and compass | grid direction
+// | style and effect area). The Ver2 icons carry a fill attribute and the zoom / compass icons are background images:
+// CSS fill beats the attribute, and the images become masks
+#map.v3 {
+  :deep(.mapboxgl-ctrl-bottom-right) {
+    margin: 0 .75rem .75rem 0;
+  }
+
+  // The pill: every control group on the same surface, rounded at both ends (the attribution below stays outside)
+  :deep(.mapboxgl-ctrl-group) {
+    margin: 0;
+    padding: 2px 4px;
+    border-radius: 0;
+    background: var(--md-sys-color-surface-container);
+  }
+
+  :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group:first-child) {
+    // 4px more at both ends of the pill (user decision 2026-12-07)
+    padding-top: 8px;
+    border-radius: 9999px 9999px 0 0;
+  }
+
+  :deep(.mapboxgl-ctrl-group:has(+ .mapboxgl-ctrl-attrib)) {
+    margin-bottom: .75rem;
+    padding-bottom: 8px;
+    border-radius: 0 0 9999px 9999px;
+    box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%);
+  }
+
+  // M3 divider (outline-variant) before each kind after the first
+  :deep(.mapboxgl-ctrl-group:has(.mapboxgl-ctrl-zoom-in)),
+  :deep(.mapboxgl-ctrl-group:has(button[aria-label="Reset grid direction"])),
+  :deep(.mapboxgl-ctrl-group:has(.select-menu)) {
+    &::before {
+      content: "";
+      display: block;
+      height: 1px;
+      margin: 2px 6px 4px;
+      background: var(--md-sys-color-outline-variant);
+    }
+  }
+
+  :deep(.mapboxgl-ctrl-group) {
+    button, .select-menu-box.has-icon {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      margin: 0;
+      padding: 0 !important;
+      border: none;
+      border-radius: 9999px;
+      color: var(--md-sys-color-on-surface-variant);
+      background: transparent;
+      background-color: transparent !important;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+
+      // M3 state layer: on-surface 8% on hover
+      &:hover {
+        border: none;
+        background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent) !important;
+        box-shadow: none;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--md-sys-color-primary);
+        outline-offset: -2px;
+      }
+
+      svg {
+        margin: 0;
+        width: 20px;
+        height: 20px;
+        fill: currentColor;
+      }
+
+      // Effect area switched off (the Ver2 control dims its icon with this fill): M3 disabled-like 38%
+      svg[fill="#86888A"] {
+        opacity: .38;
+      }
+    }
+
+    .select-menu {
+      width: 40px;
+      height: 40px;
+      margin: 0;
+    }
+
+    .select-menu-icon, .select-menu-icon:hover, .select-menu-icon:active, .select-menu-icon:focus {
+      display: grid;
+      place-items: center;
+      color: inherit !important;
+
+      svg {
+        margin: 0;
+      }
+    }
+
+    .mapboxgl-ctrl-icon {
+      width: 20px;
+      height: 20px;
+      background: currentColor;
+      mask: center / 29px 29px no-repeat;
+    }
+
+    .mapboxgl-ctrl-zoom-in .mapboxgl-ctrl-icon {
+      mask-image: url("../assets/svg/zoomin.svg");
+    }
+
+    .mapboxgl-ctrl-zoom-out .mapboxgl-ctrl-icon {
+      mask-image: url("../assets/svg/zoomout.svg");
+    }
+
+    .mapboxgl-ctrl-compass .mapboxgl-ctrl-icon {
+      mask-image: url("../assets/svg/compass.svg");
+    }
+  }
 }
 </style>
