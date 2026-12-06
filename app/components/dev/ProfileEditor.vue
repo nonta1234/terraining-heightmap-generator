@@ -7,21 +7,25 @@ import { MIN_GAP, PROFILE_PRESETS, profileCurve, type ProfilePoint, type Profile
 
 type Side = 'water' | 'land'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   water: ProfilePoint[]
   land: ProfilePoint[]
-}>()
+  /** Show the preset selects under the graph (the Ver3 panel puts its own in its rows) */
+  presets?: boolean
+}>(), { presets: true })
 const emit = defineEmits<{
   'update:water': [ProfilePoint[]]
   'update:land': [ProfilePoint[]]
 }>()
 
 const W = 480
-const H = 220
+const H = 232
 const PAD = 22
+/** Room under the plot for the −W / shoreline / +W labels */
+const PAD_BOTTOM = 32
 const REMOVE_MARGIN = 28
 const plotW = W - PAD * 2
-const plotH = H - PAD * 2
+const plotH = H - PAD - PAD_BOTTOM
 
 /** Water 3 : land 2 (user decision 2026-12-07; the water side has more points): the shoreline sits at 3/5 of the
  * width, the water surface at 3/5 of the height from the bottom */
@@ -140,7 +144,7 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
       <line :x1="corners.tl.x" :y1="origin.y" :x2="corners.br.x" :y2="origin.y" class="axis" />
       <line :x1="origin.x" :y1="corners.tl.y" :x2="origin.x" :y2="corners.br.y" class="axis" />
       <text :x="PAD + 5" :y="PAD + 17" class="label">Water</text>
-      <text :x="W - PAD - 5" :y="H - PAD - 7" class="label end">Land</text>
+      <text :x="W - PAD - 5" :y="PAD + plotH - 7" class="label end">Land</text>
       <text :x="PAD" :y="H - 6" class="label">−W</text>
       <text :x="origin.x" :y="H - 6" class="label middle">shoreline</text>
       <text :x="W - PAD" :y="H - 6" class="label end">+W</text>
@@ -167,7 +171,7 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
         />
       </template>
     </svg>
-    <div class="presets">
+    <div v-if="props.presets" class="presets">
       <label>Water preset
         <select @change="applyPreset('water', ($event.target as HTMLSelectElement).value as ProfilePreset)">
           <option value="" selected disabled>—</option>
@@ -189,7 +193,7 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
 .graph {
   display: block;
   width: 480px;
-  height: 220px;
+  height: 232px;
   touch-action: none;
   user-select: none;
 }

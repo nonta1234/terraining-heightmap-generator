@@ -9,7 +9,7 @@ import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/preview/effect
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'
-import { PROFILE_LIMITS } from '~/core/water/profile'
+import { PROFILE_LIMITS, PROFILE_PRESETS, type ProfilePoint, type ProfilePreset } from '~/core/water/profile'
 import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
 
 type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
@@ -83,9 +83,23 @@ const oceanDepthUnused = computed(() => !!session.snapshot.value?.bathymetry && 
 // Shore profile of one water kind at a time
 const editing = ref<'ocean' | 'fresh'>('ocean')
 const profileFields = computed(() => [
-  f(waterStage[editing.value], 'waterWidth', 'Water width', 0, PROFILE_LIMITS[editing.value].water, 'm'),
-  f(waterStage[editing.value], 'landWidth', 'Land width', 0, PROFILE_LIMITS[editing.value].land, 'm'),
+  f(waterStage[editing.value], 'waterWidth', 'Water', 0, PROFILE_LIMITS[editing.value].water, 'm'),
+  f(waterStage[editing.value], 'landWidth', 'Land', 0, PROFILE_LIMITS[editing.value].land, 'm'),
 ])
+
+// Shore profile presets: the select shows the preset the points match, or Custom after editing
+const presetOptions = (Object.keys(PROFILE_PRESETS) as ProfilePreset[])
+  .map(name => ({ value: name, label: name[0]!.toUpperCase() + name.slice(1) }))
+const samePoints = (a: ProfilePoint[], b: ProfilePoint[]) =>
+  a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i]!.x) < 1e-9 && Math.abs(p.y - b[i]!.y) < 1e-9)
+const presetModel = (side: 'water' | 'land') => computed({
+  get: () => (Object.keys(PROFILE_PRESETS) as ProfilePreset[]).find(name => samePoints(waterStage[editing.value][side], PROFILE_PRESETS[name])) ?? '',
+  set: (name: string) => {
+    if (name) waterStage[editing.value][side] = PROFILE_PRESETS[name as ProfilePreset].map(p => ({ ...p }))
+  },
+})
+const waterPreset = presetModel('water')
+const landPreset = presetModel('land')
 
 // Depth points are edited in 2D only: Seabed & Depth switches to 2D, and leaving it brings the previous mode back
 let modeBefore: ViewMode | undefined
@@ -295,14 +309,24 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
             <button type="button" :aria-pressed="editing === 'ocean'" :class="{ selected: editing === 'ocean' }" @click="editing = 'ocean'">Ocean</button>
             <button type="button" :aria-pressed="editing === 'fresh'" :class="{ selected: editing === 'fresh' }" @click="editing = 'fresh'">Fresh water</button>
           </div>
-          <div class="rows">
+          <!-- Widths of the slope bands under a small heading (user decision 2026-12-07) -->
+          <h4 id="v3-slope-width" class="sub-title">Slope width</h4>
+          <div class="rows" role="group" aria-labelledby="v3-slope-width">
             <div v-for="x in profileFields" :key="`${editing}-${x.key}`" class="row">
               <label class="label" :for="`v3-profile-${x.key}`">{{ x.label }}</label>
               <NumberInput v-model="x.target[x.key]" :input-id="`v3-profile-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
-          <ProfileEditor v-model:water="waterStage[editing].water" v-model:land="waterStage[editing].land" class="profile" />
+          <ProfileEditor v-model:water="waterStage[editing].water" v-model:land="waterStage[editing].land" :presets="false" class="profile" />
           <div class="rows">
+            <label class="row" for="v3-water-preset">
+              <span class="label">Water preset</span>
+              <SelectMenu id="v3-water-preset" v-model="waterPreset" class="control" :options="presetOptions" placeholder="Custom" />
+            </label>
+            <label class="row" for="v3-land-preset">
+              <span class="label">Land preset</span>
+              <SelectMenu id="v3-land-preset" v-model="landPreset" class="control" :options="presetOptions" placeholder="Custom" />
+            </label>
             <div class="row">
               <label class="label" for="v3-land-offset">Land offset</label>
               <NumberInput v-model="waterStage.landOffset" input-id="v3-land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" unit="m" />
@@ -454,6 +478,13 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
   font-weight: 700;
 }
 
+.sub-title {
+  margin: .25rem 0 0;
+  color: var(--md-sys-color-on-surface);
+  font-size: inherit;
+  font-weight: 600;
+}
+
 .hint {
   color: var(--md-sys-color-on-surface-variant);
   font-size: .875em;
@@ -539,10 +570,14 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
   }
 }
 
-// The developer profile editor at the panel width (its look is a later step)
-.profile :deep(.graph) {
-  width: 100%;
-  height: auto;
+// The developer profile editor at the panel width, with more room before the preset rows
+.profile {
+  margin-bottom: .5rem;
+
+  :deep(.graph) {
+    width: 100%;
+    height: auto;
+  }
 }
 
 .visually-hidden {
