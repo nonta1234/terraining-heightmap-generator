@@ -150,8 +150,21 @@ const onKeydown = (e: KeyboardEvent) => {
       e.preventDefault()
       inputValue.value -= props.step
       handleChange(inputValue.value)
+    } else if (e.key === 'Escape' && isDirty) {
+      // Discard the typed text: back to the committed value, nothing emitted, focus kept.
+      // An Escape on untouched text goes on to the page (a panel may use it)
+      e.preventDefault()
+      e.stopPropagation()
+      revert()
     }
   }
+}
+
+const revert = () => {
+  inputValue.value = committedValue()
+  isDirty = false
+  nInput.value!.value = props.textHidden ? '' : inputValue.value.toFixed(decimalDigits)
+  nInput.value?.removeAttribute('input')
 }
 </script>
 
