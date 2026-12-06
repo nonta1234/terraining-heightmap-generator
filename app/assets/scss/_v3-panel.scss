@@ -89,6 +89,16 @@
     align-items: center;
     gap: .25rem;
 
+    // M3 disabled: the frame at on-surface 12%, the text at 38%
+    &:has(:disabled) {
+      border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+
+      :deep(.input),
+      :deep(.unit) {
+        color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+      }
+    }
+
     // Left-aligned in the side panel (user decision 2026-12-06); the header fields stay right-aligned
     :deep(.input) {
       color: var(--md-sys-color-on-surface);
@@ -123,8 +133,14 @@
       height: 1.25rem;
     }
 
-    &:hover {
+    &:hover:not(:disabled) {
       background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+    }
+
+    // M3 disabled: on-surface 38%
+    &:disabled {
+      color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+      cursor: default;
     }
 
     &:focus-visible {

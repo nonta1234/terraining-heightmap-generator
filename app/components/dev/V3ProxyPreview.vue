@@ -604,7 +604,7 @@ const selectedDepth = computed({
     const p = depthPoints.value[selectedPoint.value]
     if (!p) return
     const r = Math.round(v || 0)
-    p.depth = Math.min(Math.max(r, -DEPTH_CORRECTION_LIMIT), DEPTH_CORRECTION_LIMIT)
+    p.depth = Math.min(Math.max(r, 0), DEPTH_CORRECTION_LIMIT)
   },
 })
 const editPoints = computed(() => viewMode.value === '2d' && correctionEnabled.value && !!water.value)
@@ -874,7 +874,7 @@ onBeforeUnmount(() => {
       <div v-show="water" class="row">
         <label><input v-model="correctionEnabled" type="checkbox"> Area depth correction</label>
         <label :class="{ unused: selectedPoint < 0 }">Point
-          <input v-model.number="selectedDepth" type="number" :min="-DEPTH_CORRECTION_LIMIT" :max="DEPTH_CORRECTION_LIMIT" step="1" class="num" :disabled="selectedPoint < 0" @keydown="blockDecimal"> m
+          <input v-model.number="selectedDepth" type="number" :min="0" :max="DEPTH_CORRECTION_LIMIT" step="1" class="num" :disabled="selectedPoint < 0" @keydown="blockDecimal"> m
         </label>
         <button :disabled="selectedPoint < CORNER_COUNT" @click="removePoint(selectedPoint)">Delete point</button>
         <button @click="resetPoints">Reset points</button>

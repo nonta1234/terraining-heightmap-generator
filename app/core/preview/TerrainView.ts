@@ -132,6 +132,7 @@ export class TerrainView {
   private useBathymetry = true
   private correctionTexture?: DataTexture
   private correctionMax = 0
+  private correctionShade = false
   private grid?: ProxyGrid
   /** Called after each render (camera or content changed); used by overlays */
   public onRender?: () => void
@@ -215,6 +216,8 @@ export class TerrainView {
       uWaterStage: { value: false },
       uEstuary: { value: this.emptySdf },
       uWidthOcean: { value: 0 },
+      uCorrection: { value: this.emptySdf },
+      uCorrectionShade: { value: false },
     })
     const waterParams = {
       vertexShader: waterVertexShader,
@@ -532,6 +535,12 @@ export class TerrainView {
     return { x: fromPlane(p.x), y: fromPlane(-p.y) }
   }
 
+  /** Shade the water surface by the correction: darker blue for deeper (the correction editing screen) */
+  public setCorrectionShade(on: boolean) {
+    this.correctionShade = on
+    this.applyWaterUniforms()
+  }
+
   /** Contour lines of the correction (check display) */
   public setShowCorrection(show: boolean) {
     for (const m of [this.material2d, this.material3d]) m.uniforms.uShowCorrection.value = show
@@ -632,6 +641,8 @@ export class TerrainView {
       u.uWaterStage.value = has && !!this.stage
       u.uEstuary.value = this.estuaryTexture ?? this.emptySdf
       u.uWidthOcean.value = this.stage?.ocean.waterWidth ?? 0
+      u.uCorrection.value = this.correctionTexture ?? this.emptySdf
+      u.uCorrectionShade.value = this.correctionShade && !!this.correctionTexture
     }
     if (this.water2d) this.water2d.visible = this.showWater
     if (this.water3d) this.water3d.visible = this.showWater

@@ -8,7 +8,7 @@ import { EFFECT_DEFAULTS, type EffectParams } from '~/core/preview/effects'
 import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
 import { cancelErosion, erode } from '~/core/erosionClient'
 import { PROFILE_PRESETS } from '~/core/water/profile'
-import { correctionOnGrid, defaultDepthPoints, type DepthPoint } from '~/core/water/depthCorrection'
+import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { TerrainView, WaterStageParams } from '~/core/preview/TerrainView'
 
@@ -40,8 +40,14 @@ const erosion = reactive<ErosionParams>({ ...EROSION_DEFAULTS })
 // Stages 6–7: Seabed & Depth and Water Area Slope (always run; thin water channels and water lines can be turned off)
 const waterStage = reactive<WaterStageParams>(defaultWaterStage())
 const water = reactive({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH })
-/** Area depth correction (ADR 0007); the points are edited on the 2D preview (next step) */
-const correction = reactive({ enabled: true, points: defaultDepthPoints() as DepthPoint[] })
+/** Area depth correction (ADR 0007); the points are edited on the 2D preview (DepthPoints.vue) */
+const correction = reactive({ enabled: true, points: defaultDepthPoints() as DepthPoint[], contours: true })
+/** Index of the selected point, −1 for none */
+const selectedPoint = ref(-1)
+
+export type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
+/** Stage open on the Modify tab (the preview edits the depth points only on Seabed & Depth) */
+const currentStage = ref<StageId>('blurSharpen')
 
 let ctx: StageContext | undefined
 export const bindStages = (c: StageContext) => {
@@ -54,6 +60,7 @@ const pushEffects = () => view()?.setEffects(clone(effects))
 const pushWater = () => {
   const v = view()
   if (!v) return
+  v.setShowCorrection(correction.contours)
   v.setThinWater(water.thinWater)
   v.setWaterLines(water.waterLines, water.lineWidth)
   v.setWaterStage(clone(waterStage))
@@ -73,7 +80,8 @@ const pushCorrection = () => {
 
 watch(effects, pushEffects, { deep: true })
 watch([waterStage, water], pushWater, { deep: true })
-watch(correction, pushCorrection, { deep: true })
+watch(() => [correction.enabled, correction.points], pushCorrection, { deep: true })
+watch(() => correction.contours, v => view()?.setShowCorrection(v))
 
 // ---------- Erosion (ADR 0015 §3): the toggles start it, Update recomputes a stale result ----------
 /** Bumped when the input of the erosion changes outside this module (a new proxy or water mask) */
@@ -183,6 +191,7 @@ const resetDepth = () => {
 }
 const resetCorrection = () => {
   correction.points = defaultDepthPoints()
+  selectedPoint.value = -1
 }
 /** Shore profiles of both water kinds and the land offset */
 const resetProfile = () => {
@@ -193,6 +202,63 @@ const resetProfile = () => {
 }
 const resetWaterLines = () => {
   water.lineWidth = DEFAULT_LINE_WIDTH
+}
+
+// ---------- Depth points (ADR 0007): edited in the 2D view only, corners stay at the corners ----------
+const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1)
+/** Depth of the selected point; a new point takes it too */
+const selectedDepth = computed({
+  get: () => correction.points[selectedPoint.value]?.depth ?? 0,
+  set: (v: number) => {
+    const p = correction.points[selectedPoint.value]
+    if (p) p.depth = Math.min(Math.max(Math.round(v || 0), 0), DEPTH_CORRECTION_LIMIT)
+  },
+})
+/** Add a point at normalized coordinates (x right, y down, 0..1) and select it */
+const addPoint = (x: number, y: number) => {
+  if (x < 0 || x > 1 || y < 0 || y > 1) return
+  correction.points.push({ x, y, depth: selectedDepth.value })
+  selectedPoint.value = correction.points.length - 1
+}
+const movePoint = (i: number, x: number, y: number) => {
+  const p = correction.points[i]
+  if (!p || i < CORNER_COUNT) return
+  p.x = clamp01(x)
+  p.y = clamp01(y)
+}
+/** Corners cannot be removed (no undo or confirmation, ADR 0015 §2) */
+const removePoint = (i: number) => {
+  if (i < CORNER_COUNT || i >= correction.points.length) return
+  correction.points.splice(i, 1)
+  selectedPoint.value = -1
+}
+
+// Points follow the range only when Preview is pressed (ADR 0007 §4)
+const lastRange = shallowRef<PointRange>()
+/** Called by Preview with its range: rotate the points with it, or reset them for another center or size */
+export const stagesOnPreviewStart = (range: PointRange) => {
+  if (lastRange.value) {
+    const u = updatePointsForRange(lastRange.value, range, correction.points)
+    if (u.kind !== 'same') {
+      correction.points = u.points
+      selectedPoint.value = -1
+    }
+  }
+  lastRange.value = range
+}
+/** What the next Preview will do to the points (shown on the Map tab before pressing it): a warning when points are lost */
+const pointsNotice = (range: PointRange): { text: string, warning: boolean } | undefined => {
+  if (!lastRange.value) return undefined
+  const u = updatePointsForRange(lastRange.value, range, correction.points)
+  if (u.kind === 'cleared') {
+    return u.lost > 0
+      ? { text: `The center or size changed: Preview will reset the depth correction points (${u.lost} lost).`, warning: true }
+      : undefined
+  }
+  if (u.kind === 'rotated' && u.dropped > 0) {
+    return { text: `The rotation changed: Preview will drop ${u.dropped} depth correction point(s) that fall outside the area.`, warning: true }
+  }
+  return undefined
 }
 
 export const usePipelineStages = () => ({
@@ -216,4 +282,11 @@ export const usePipelineStages = () => ({
   resetCorrection,
   resetProfile,
   resetWaterLines,
+  currentStage,
+  selectedPoint,
+  selectedDepth,
+  addPoint,
+  movePoint,
+  removePoint,
+  pointsNotice,
 })

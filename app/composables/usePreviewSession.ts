@@ -8,7 +8,7 @@ import { GBS_DEFAULTS, type GbsParams } from '~/core/proxy/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
-import { bindStages, stagesOnProxy, stagesOnView, stagesOnWater } from './usePipelineStages'
+import { bindStages, stagesOnPreviewStart, stagesOnProxy, stagesOnView, stagesOnWater } from './usePipelineStages'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -45,6 +45,10 @@ const errorMessage = ref('')
 const waterError = ref('')
 const seabedError = ref('')
 const viewMode = ref<ViewMode>('3d')
+/** Bumped on every frame the viewer draws: overlays in screen coordinates (depth points) follow the camera with it */
+const viewTick = ref(0)
+/** The correction editing screen is open: the water is shaded by the correction */
+let correctionShade = false
 
 // Large arrays stay out of Vue's reactivity
 let proxy: ProxyResult | undefined
@@ -113,6 +117,8 @@ const ensureView = async () => {
   if (view || !container) return view
   view = new mod.TerrainView(container)
   view.setMode(viewMode.value)
+  view.onRender = () => { viewTick.value++ }
+  view.setCorrectionShade(correctionShade)
   view.setColorStops(mod.COLOR_PRESETS.grayscale)
   stagesOnView()
   return view
@@ -147,6 +153,7 @@ const start = async () => {
   const id = ++run
   const p = takeSnapshot()
   snapshot.value = p
+  stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
   proxy = undefined
   water = undefined
   seabed = undefined
@@ -262,6 +269,13 @@ export const usePreviewSession = () => {
     view?.setMode(m)
   }
   const resetCamera = () => view?.resetCamera()
+  /** 2D view: normalized area coordinates (x right, y down, 0..1) <-> CSS pixels in the stage */
+  const setCorrectionShade = (on: boolean) => {
+    correctionShade = on
+    view?.setCorrectionShade(on)
+  }
+  const toScreen = (x: number, y: number) => view?.normalizedToScreen(x, y)
+  const toNormalized = (px: number, py: number) => view?.screenToNormalized(px, py)
 
   return {
     snapshot: readonly(snapshot),
@@ -273,6 +287,7 @@ export const usePreviewSession = () => {
     waterError: readonly(waterError),
     seabedError: readonly(seabedError),
     viewMode: readonly(viewMode),
+    viewTick: readonly(viewTick),
     busy,
     areaChanged,
     start,
@@ -281,5 +296,8 @@ export const usePreviewSession = () => {
     detach,
     setViewMode,
     resetCamera,
+    toScreen,
+    toNormalized,
+    setCorrectionShade,
   }
 }

@@ -238,7 +238,10 @@ int maskAt(vec2 g) {
 
 /** Anti-aliased line where v crosses a multiple of step */
 float lineAt(float v, float step, float widthPx) {
-  float w = fwidth(v) * widthPx;
+  float fw = fwidth(v);
+  // A flat area exactly on a line value (the correction clamped at 100 m or 0 m) is not a line: no fill
+  if (fw < 1e-5) return 0.0;
+  float w = fw * widthPx;
   float d = abs(v - step * floor(v / step + 0.5));
   return 1.0 - smoothstep(0.0, max(w, 1e-6), d);
 }
@@ -301,6 +304,8 @@ attribute float aType;
 varying float vType;
 /** Position on the area (0..1 inside); the mesh also covers the fetch padding, which is cut in the fragment shader */
 varying vec2 vArea;
+/** Grid coordinates (samples), for the correction shade */
+varying vec2 vGrid;
 
 /** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
 float estuaryAt(vec2 g) {
@@ -324,6 +329,7 @@ void main() {
   vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
   vType = aType;
   vArea = vec2(u, v);
+  vGrid = g;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
@@ -331,14 +337,30 @@ void main() {
 export const waterFragmentShader = /* glsl */ `
 precision highp float;
 uniform float uOpacity;
+uniform float uSide;
+/** Area depth correction (m) on the grid, and whether to shade the water by it (the correction editing screen) */
+uniform sampler2D uCorrection;
+uniform bool uCorrectionShade;
 varying float vType;
 varying vec2 vArea;
+varying vec2 vGrid;
+
+/** Correction for a full shade (m): DEPTH_CORRECTION_LIMIT */
+const float SHADE_FULL_M = 100.0;
 
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
   // Same color for ocean and fresh water (user decision 2026-12-04). Temporary color (final: ADR 0008, user decision)
   vec3 color = vec3(0.16, 0.38, 0.75);
-  gl_FragColor = vec4(color, uOpacity);
+  float alpha = uOpacity;
+  // Correction editing: the blue gets darker and more opaque with the correction (user decision 2026-12-07)
+  if (uCorrectionShade) {
+    ivec2 i = ivec2(clamp(floor(vGrid + 0.5), vec2(0.0), vec2(uSide - 1.0)));
+    float k = clamp(texelFetch(uCorrection, i, 0).r / SHADE_FULL_M, 0.0, 1.0);
+    color = mix(color, vec3(0.02, 0.05, 0.16), k);
+    alpha = mix(uOpacity, 0.85, k);
+  }
+  gl_FragColor = vec4(color, alpha);
 }
 `

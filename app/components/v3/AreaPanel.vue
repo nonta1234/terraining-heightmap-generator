@@ -5,6 +5,11 @@ import { CUSTOM_RESOLUTION } from '~/utils/const'
 // The center, rotation and zoom are in the header
 const mapbox = useMapbox()
 const session = usePreviewSession()
+const stages = usePipelineStages()
+/** What Preview will do to the depth correction points (warning only when points are lost, ADR 0007 §4) */
+const pointsNotice = computed(() => session.snapshot.value
+  ? stages.pointsNotice({ lng: s.value.lng, lat: s.value.lat, sizeKm: s.value.size, angle: s.value.angle })
+  : undefined)
 const { setPhase } = useV3Phase()
 const download = useDownloadSession()
 const area = useAreaEdit()
@@ -137,6 +142,7 @@ const onPreview = () => {
     <p v-if="session.areaChanged.value" class="notice" role="status">
       Changed since the last preview. Modify and Download keep the last preview until you press Preview.
     </p>
+    <p v-if="pointsNotice" class="notice warning" role="status">{{ pointsNotice.text }}</p>
     <button
       type="button"
       class="preview-button"
@@ -167,6 +173,10 @@ const onPreview = () => {
 }
 
 @include panel.controls;
+
+.notice.warning {
+  color: var(--md-custom-color-edit);
+}
 
 .notice {
   color: var(--md-sys-color-on-surface-variant);

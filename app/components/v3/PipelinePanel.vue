@@ -11,8 +11,7 @@ import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'
 import { PROFILE_LIMITS, PROFILE_PRESETS, type ProfilePoint, type ProfilePreset } from '~/core/water/profile'
 import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
-
-type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
+import { CORNER_COUNT, DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 
 const session = usePreviewSession()
 const st = usePipelineStages()
@@ -26,7 +25,8 @@ const stages = computed(() => [
   { id: 'seabedDepth' as const, label: 'Seabed & Depth' },
   { id: 'waterSlope' as const, label: 'Water Area Slope' },
 ])
-const current = ref<StageId>('blurSharpen')
+// Shared with the preview stage, which edits the depth points only on Seabed & Depth
+const current = st.currentStage
 
 /** One number field: the value is target[key] */
 interface Field {
@@ -113,6 +113,14 @@ watch(current, (id, prev) => {
   }
 })
 
+// Back on the Modify tab with Seabed & Depth still open: 2D again
+onMounted(() => {
+  if (current.value === 'seabedDepth') {
+    modeBefore = session.viewMode.value
+    session.setViewMode('2d')
+  }
+})
+
 onBeforeUnmount(() => {
   // Leaving the Modify tab on Seabed & Depth keeps 2D only while that tab is open
   if (current.value === 'seabedDepth' && modeBefore) session.setViewMode(modeBefore)
@@ -127,6 +135,10 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   current.value = next.id
   document.getElementById(`v3-stage-tab-${next.id}`)?.focus()
 }
+
+/** The points can be edited: a Preview with its water layers (the 2D switch is automatic on this stage) */
+const canEditPoints = computed(() => session.waterStatus.value === 'ready')
+const hasSelection = computed(() => st.selectedPoint.value >= 0)
 
 const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 </script>
@@ -292,7 +304,41 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
-          <p class="hint">Editing the points on the 2D preview comes next.</p>
+          <div class="rows">
+            <div class="row">
+              <label class="label" for="v3-point-depth">Point</label>
+              <div class="control with-action">
+                <NumberInput
+                  v-model="st.selectedDepth.value"
+                  input-id="v3-point-depth"
+                  class="field"
+                  :min="0"
+                  :max="DEPTH_CORRECTION_LIMIT"
+                  unit="m"
+                  :disabled="!hasSelection || !correction.enabled"
+                />
+                <button
+                  type="button"
+                  class="icon-button"
+                  title="Delete the selected point"
+                  aria-label="Delete point"
+                  :disabled="st.selectedPoint.value < CORNER_COUNT || !correction.enabled"
+                  @click="st.removePoint(st.selectedPoint.value)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                </button>
+              </div>
+            </div>
+            <div class="row">
+              <label class="label" for="v3-contours">Contours</label>
+              <ToggleSwitch v-model="correction.contours" name="v3-contours" label="Contours (10 m)" class="control switch" />
+            </div>
+          </div>
+          <p class="hint">
+            {{ !canEditPoints ? 'Press Preview on the Map tab to edit the points.'
+              : !correction.enabled ? 'Turn the correction on to edit the points.'
+                : 'On the preview: double-click to add a point, drag to move it, right-click to delete it. Corners stay at the corners. Contours every 10 m.' }}
+          </p>
         </div>
       </template>
 
