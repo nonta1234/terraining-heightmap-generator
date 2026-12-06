@@ -27,6 +27,8 @@ const waterError = ref('')
 const bathymetry = shallowRef<BathymetryResult>()
 const bathymetryError = ref('')
 const useBathymetry = ref(true)
+/** Development: build the water fields with the TS reference too and compare with Wasm */
+const compareWaterTs = ref(false)
 
 const run = async () => {
   const s = mapbox.value.settings
@@ -48,7 +50,7 @@ const run = async () => {
       (r) => { show(r) },
     )
     // Water polygons come from MapTiler regardless of the terrain source (ADR 0005, user decision 2026-12-04)
-    buildWater({ grid, keys, lineClasses: [...lineClasses.value] })
+    buildWater({ grid, keys, lineClasses: [...lineClasses.value], compareTs: compareWaterTs.value })
       .then((w) => {
         water.value = w
         applyWater()
@@ -757,7 +759,10 @@ onBeforeUnmount(() => {
         water z{{ water.stats.zoom }}, tiles {{ water.stats.tiles }} (cache {{ water.stats.fromCache }}, missing {{ water.stats.missingTiles }}),
         rasterize {{ water.stats.ms.rasterize.toFixed(0) }} ms, distance {{ water.stats.ms.distance.toFixed(0) }} ms,
         thin water {{ water.stats.thinPoints }} points, lines {{ water.stats.lineSegments }} segments, {{ water.stats.ms.thin.toFixed(0) }} ms,
-        total {{ water.stats.ms.total.toFixed(0) }} ms
+        total {{ water.stats.ms.total.toFixed(0) }} ms{{ water.stats.compare
+          ? `; TS reference ${water.stats.compare.tsMs.toFixed(0)} ms (${water.stats.compare.segments} segments), differing ${water.stats.compare.differing}`
+          : '' }}
+        <label><input v-model="compareWaterTs" type="checkbox"> Compare with TS (next Preview)</label>
       </div>
       <div v-if="bathymetryError" class="row error">Bathymetry: {{ bathymetryError }}</div>
       <div v-if="bathymetry" class="row stats">
