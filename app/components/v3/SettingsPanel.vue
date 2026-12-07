@@ -65,7 +65,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- API keys -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">API keys<HelpTip label="API keys">MapTiler is needed for the terrain, the water and the place search. With a Mapbox token, Mapbox can be chosen as the terrain source on the Map tab. The keys stay in this browser and are never written to exported files.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="key" />API keys<HelpTip label="API keys">MapTiler is needed for the terrain, the water and the place search. With a Mapbox token, Mapbox can be chosen as the terrain source on the Map tab. The keys stay in this browser and are never written to exported files.</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
@@ -110,7 +110,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Preview -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Preview<HelpTip label="Preview resolution">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). Applies on the next Preview.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="preview" />Preview<HelpTip label="Preview resolution">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). Applies on the next Preview.</HelpTip></h2>
       </div>
       <div class="rows">
         <label class="row" for="v3-preview-resolution">
@@ -123,7 +123,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Oversampling (ADR 0011): preview and download -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Oversampling<HelpTip label="Oversampling">Pseudo super-resolution: the terrain is fetched at a lower zoom, never above the one the output needs, and each step subdivides it with generated detail (x2 doubles the resolution). The detail is plausible, not measured. Used in the preview and the download (the download goes further than the preview). Applies on the next Preview.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="highRes" />Oversampling<HelpTip label="Oversampling">Pseudo super-resolution: the terrain is fetched at a lower zoom, never above the one the output needs, and each step subdivides it with generated detail (x2 doubles the resolution). The detail is plausible, not measured. Used in the preview and the download (the download goes further than the preview). Applies on the next Preview.</HelpTip></h2>
         <button type="button" class="icon-button" title="Reset margin, enhance and damping" aria-label="Reset oversampling" @click="app.resetOversampling()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
@@ -151,7 +151,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Land colors (ADR 0008): the color mode of the view controls; grayscale stays fixed -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Land colors<HelpTip label="Land colors">The colors of the color mode (the swatch button on the preview). Stops are placed in % of the color range, from the lowest to the highest height of the area. Display only: nothing here changes the output.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="palette" />Land colors<HelpTip label="Land colors">The colors of the color mode (the swatch button on the preview). Stops are placed in % of the color range, from the lowest to the highest height of the area. Display only: nothing here changes the output.</HelpTip></h2>
         <button type="button" class="icon-button" title="Back to Hypsometric" aria-label="Reset land colors" @click="app.resetLandColors()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
@@ -162,7 +162,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Water (ADR 0008): the same color for ocean and fresh water -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Water<HelpTip label="Water">The color and opacity of the water on the preview, the same for the ocean and fresh water. Display only: nothing here changes the output.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="water" />Water<HelpTip label="Water">The color and opacity of the water on the preview, the same for the ocean and fresh water. Display only: nothing here changes the output.</HelpTip></h2>
         <button type="button" class="icon-button" title="Reset the water color and opacity" aria-label="Reset water" @click="app.resetWater()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
@@ -185,7 +185,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- OSM data (ADR 0016) -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">OSM data<HelpTip label="OSM data">Where the Download tab's OSM data comes from: the interpreter URL of an Overpass API instance. Empty uses the public overpass-api.de, and overpass.private.coffee when it keeps failing. With a URL, only that instance is used (a paid or your own one; put its key in the URL if it needs one).</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="addRoad" />OSM data<HelpTip label="OSM data">Where the Download tab's OSM data comes from: the interpreter URL of an Overpass API instance. Empty uses the public overpass-api.de, and overpass.private.coffee when it keeps failing. With a URL, only that instance is used (a paid or your own one; put its key in the URL if it needs one).</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
@@ -210,7 +210,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Project (ADR 0014): the area and the pipeline settings -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Project<HelpTip label="Project">Export saves the area and every Modify setting to a .terraining.json file, without the API keys or any fetched data. Import also reads Ver2 settings files (the area, the depth points and the water values); it replaces the current area and settings, and nothing is fetched until Preview. Reset puts every Modify stage back to its defaults and keeps the area. The last project is kept in this browser.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="folderOpen" />Project<HelpTip label="Project">Export saves the area and every Modify setting to a .terraining.json file, without the API keys or any fetched data. Import also reads Ver2 settings files (the area, the depth points and the water values); it replaces the current area and settings, and nothing is fetched until Preview. Reset puts every Modify stage back to its defaults and keeps the area. The last project is kept in this browser.</HelpTip></h2>
       </div>
       <div class="file-buttons">
         <button type="button" class="tonal-button" @click="project.exportProject()">

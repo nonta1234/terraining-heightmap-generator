@@ -260,6 +260,12 @@
     font-weight: 700;
   }
 
+  // With an icon: a long title wraps beside it, not under it
+  .section-title:has(> .section-icon) {
+    display: flex;
+    align-items: center;
+  }
+
   .sub-title {
     margin: .25rem 0 0;
     color: var(--md-sys-color-on-surface);

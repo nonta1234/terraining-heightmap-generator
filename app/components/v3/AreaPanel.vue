@@ -67,7 +67,7 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title">Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth. Nothing is fetched until Preview.</HelpTip></h2>
+    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
       <label class="row" for="v3-preset">
         <span class="label">Preset</span>
@@ -169,7 +169,13 @@ const onPreview = () => {
   gap: 1rem;
 }
 
+// Same as the other panels' section heads: 2.25rem high, centered, the icon beside the text; the rows still start
+// .5rem under it, where the other panels' rows do (the panel's gap is 1rem)
 .title {
+  display: flex;
+  align-items: center;
+  min-height: 2.25rem;
+  margin: 0 0 -.5rem;
   font-size: 1rem;
   font-weight: 700;
 }
