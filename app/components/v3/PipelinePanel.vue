@@ -178,7 +178,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <template v-if="current === 'blurSharpen'">
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-blur">Blur</label>
+            <label class="section-title" for="v3-blur"><SectionIcon name="lensBlur" />Blur</label>
             <HelpTip label="Blur">Smooths the terrain below the threshold height: full strength from threshold − fade and lower, none at the threshold and higher. Amount in %, radius in m (how far the smoothing reaches). Use it to soften noisy lowlands.</HelpTip>
             <ToggleSwitch v-model="effects.blur.enabled" name="v3-blur" label="Blur" />
             <button type="button" class="icon-button" title="Reset the blur parameters" aria-label="Reset blur" @click="st.resetBlur()">
@@ -194,7 +194,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-sharpen">Sharpen</label>
+            <label class="section-title" for="v3-sharpen"><SectionIcon name="deblur" />Sharpen</label>
             <HelpTip label="Sharpen">Brings out detail above the threshold height: none at the threshold and lower, full strength from threshold + fade and higher. Amount up to 200%, radius in m. Use it to give mountains crisper ridges.</HelpTip>
             <ToggleSwitch v-model="effects.sharpen.enabled" name="v3-sharpen" label="Sharpen" />
             <button type="button" class="icon-button" title="Reset the sharpen parameters" aria-label="Reset sharpen" @click="st.resetSharpen()">
@@ -213,7 +213,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <!-- Stage 3: Noise -->
       <div v-else-if="current === 'noise'" class="section">
         <div class="section-head">
-          <label class="section-title" for="v3-noise">Noise</label>
+          <label class="section-title" for="v3-noise"><SectionIcon name="grain" />Noise</label>
             <HelpTip label="Noise">Adds fractal noise. Amplitude: the largest height added. Scale: the size of the largest bumps; each octave adds finer ones. Threshold / fade and slope / slope fade limit it to high or steep ground, shore fade keeps it away from the water. Another seed gives another pattern.</HelpTip>
           <ToggleSwitch v-model="effects.noise.enabled" name="v3-noise" label="Noise" />
           <button type="button" class="icon-button" title="Reset the noise parameters" aria-label="Reset noise" @click="st.resetNoise()">
@@ -232,7 +232,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <template v-else-if="current === 'erosion'">
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-hydraulic">Hydraulic</label>
+            <label class="section-title" for="v3-hydraulic"><SectionIcon name="waterDrop" />Hydraulic</label>
             <HelpTip label="Hydraulic erosion">Simulated raindrops carve valleys and carry sediment downhill. Rain: drops per area. Max travel: how far a drop runs. Brush: the width it erodes. Strength and carry: how fast it erodes and how much it can carry. Computed in the background; after changing an earlier stage, press Update.</HelpTip>
             <ToggleSwitch v-model="erosion.hydraulic" name="v3-hydraulic" label="Hydraulic erosion" />
             <button type="button" class="icon-button" title="Reset the hydraulic erosion parameters" aria-label="Reset hydraulic erosion" @click="st.resetHydraulic()">
@@ -248,7 +248,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-thermal">Thermal</label>
+            <label class="section-title" for="v3-thermal"><SectionIcon name="landslide" />Thermal</label>
             <HelpTip label="Thermal erosion">Slopes steeper than the talus angle crumble until they settle. Only steepness that is not in the source DEM collapses, so real cliffs stay.</HelpTip>
             <ToggleSwitch v-model="erosion.thermal" name="v3-thermal" label="Thermal erosion" />
             <button type="button" class="icon-button" title="Reset the thermal erosion parameters" aria-label="Reset thermal erosion" @click="st.resetThermal()">
@@ -283,7 +283,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <template v-else-if="current === 'seabedDepth'">
         <div class="section">
           <div class="section-head">
-            <h3 class="section-title">Depth</h3>
+            <h3 class="section-title"><SectionIcon name="verticalAlignBottom" />Depth</h3>
             <HelpTip label="Depth">How deep the water is below its surface, for the ocean and for lakes and rivers. With Bathymetry on (Map tab), the ocean takes the measured seafloor instead.</HelpTip>
             <button type="button" class="icon-button" title="Reset the depths" aria-label="Reset depths" @click="st.resetDepth()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -303,7 +303,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-correction">Area depth correction</label>
+            <label class="section-title" for="v3-correction"><SectionIcon name="tune" />Area depth correction</label>
             <HelpTip label="Area depth correction">Makes parts of the water deeper with points on the 2D preview: each point adds 0–100 m, spread smoothly between the points. The 4 corners always stay. Contours show the correction every 10 m.</HelpTip>
             <ToggleSwitch v-model="correction.enabled" name="v3-correction" label="Area depth correction" />
             <button type="button" class="icon-button" title="Reset the correction points" aria-label="Reset correction points" @click="st.resetCorrection()">
@@ -352,7 +352,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <template v-else>
         <div class="section">
           <div class="section-head">
-            <h3 class="section-title">Shore profile</h3>
+            <h3 class="section-title"><SectionIcon name="waves" />Shore profile</h3>
             <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. Drag the curve's points or pick a preset. Land offset raises the land along the water.</HelpTip>
             <button type="button" class="icon-button" title="Reset the shore profiles and the land offset" aria-label="Reset shore profiles" @click="st.resetProfile()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -388,14 +388,14 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-thin-water">Thin water channels</label>
+            <label class="section-title" for="v3-thin-water"><SectionIcon name="stream" />Thin water channels</label>
             <HelpTip label="Thin water channels">Rivers narrower than about two samples break up or vanish at this resolution. This carves a channel at least about 1.5 samples wide along them, as deep as the fresh water profile would make it.</HelpTip>
             <ToggleSwitch v-model="water.thinWater" name="v3-thin-water" label="Thin water channels" />
           </div>
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-water-lines">Water lines</label>
+            <label class="section-title" for="v3-water-lines"><SectionIcon name="polyline" />Water lines</label>
             <HelpTip label="Water lines">Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the line width.</HelpTip>
             <ToggleSwitch v-model="water.waterLines" name="v3-water-lines" label="Water lines" />
             <button type="button" class="icon-button" title="Reset the line width" aria-label="Reset water lines" @click="st.resetWaterLines()">

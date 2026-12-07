@@ -143,7 +143,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     <!-- What the DL makes: the last Preview -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Output<HelpTip label="Output">What the downloads are made from: the area of the last Preview, at the output resolution. Change the area on the Map tab and press Preview to download another one.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="cropSquare" />Output<HelpTip label="Output">What the downloads are made from: the area of the last Preview, at the output resolution. Change the area on the Map tab and press Preview to download another one.</HelpTip></h2>
       </div>
       <div v-if="snap" class="rows">
         <div class="row">
@@ -170,7 +170,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     <!-- Height conversion (ADR 0015 §7) -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Height conversion<HelpTip label="Height conversion">How heights become the 16-bit values of the file. Elevation scale: the height of the full 0–65535 range in the game (fixed for CS1). Base level: the height written as 0, or Adjust to min to use the lowest point. Scale mode: Trim multiplies the heights by the height scale and cuts off what goes over the top; Normalize fits the heights from the base level to the highest point into the elevation scale, shrinking or stretching them (the height scale is not used).</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="height" />Height conversion<HelpTip label="Height conversion">How heights become the 16-bit values of the file. Elevation scale: the height of the full 0–65535 range in the game (fixed for CS1). Base level: the height written as 0, or Adjust to min to use the lowest point. Scale mode: Trim multiplies the heights by the height scale and cuts off what goes over the top; Normalize fits the heights from the base level to the highest point into the elevation scale, shrinking or stretching them (the height scale is not used).</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
@@ -203,7 +203,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     <!-- Heightmap: format, Download, progress and result -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Heightmap<HelpTip label="Heightmap">The heightmap of the last Preview, with every Modify stage that is on. CS2 makes two files: the playable map and the world map around it. The download is made in chunks, fetched and processed in the background; the preview stays usable meanwhile, but changes made now do not affect the running download. Keep the tab open until it ends. Each file is then saved with Save, under a name from the center and the rotation (you can change it). The files stay until the next download.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="landscape" />Heightmap<HelpTip label="Heightmap">The heightmap of the last Preview, with every Modify stage that is on. CS2 makes two files: the playable map and the world map around it. The download is made in chunks, fetched and processed in the background; the preview stays usable meanwhile, but changes made now do not affect the running download. Keep the tab open until it ends. Each file is then saved with Save, under a name from the center and the rotation (you can change it). The files stay until the next download.</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
@@ -271,7 +271,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     <!-- Map image (ADR 0016) -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Map image<HelpTip label="Map image">A map image of the last Preview's area, made from tiles of the static map APIs. Both work with any rotation: Mapbox turns the map and keeps the labels level; MapTiler's map is turned here, labels included. MapTiler uses static maps with a paid plan (each image counts as 15 requests) and map tiles with the free plan (one request per tile); the key is checked once when you choose MapTiler. Auto picks the zoom and the size that fit one tile; set Zoom or Image size to Custom for more detail (more tiles, more requests). MapTiler counts each tile as 15 requests. For CS2, Full area takes the world map instead of the playable area.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="map" />Map image<HelpTip label="Map image">A map image of the last Preview's area, made from tiles of the static map APIs. Both work with any rotation: Mapbox turns the map and keeps the labels level; MapTiler's map is turned here, labels included. MapTiler uses static maps with a paid plan (each image counts as 15 requests) and map tiles with the free plan (one request per tile); the key is checked once when you choose MapTiler. Auto picks the zoom and the size that fit one tile; set Zoom or Image size to Custom for more detail (more tiles, more requests). MapTiler counts each tile as 15 requests. For CS2, Full area takes the world map instead of the playable area.</HelpTip></h2>
       </div>
       <template v-if="mi.snap.value">
         <p v-if="mi.blocked.value" class="hint">{{ mi.blocked.value }}</p>
@@ -387,7 +387,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     <!-- OSM data (ADR 0016) -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">OSM data<HelpTip label="OSM data">Roads and railways of the last Preview's area from OpenStreetMap (Overpass API), for the road and rail plugins. The coordinates are moved so that the roads land on the heightmap's pixels when the file is read within its bounds; the parts outside the area are cut off. CS2: the playable area. Exclude paths leaves out footways, paths, cycleways, steps and the like.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="addRoad" />OSM data<HelpTip label="OSM data">Roads and railways of the last Preview's area from OpenStreetMap (Overpass API), for the road and rail plugins. The coordinates are moved so that the roads land on the heightmap's pixels when the file is read within its bounds; the parts outside the area are cut off. CS2: the playable area. Exclude paths leaves out footways, paths, cycleways, steps and the like.</HelpTip></h2>
       </div>
       <template v-if="osm.snap.value">
         <div class="rows">
