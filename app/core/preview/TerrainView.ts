@@ -38,17 +38,12 @@ import { applyBlurSharpen } from '~/core/effects/blurSharpen'
 import { applyNoise } from '~/core/effects/noise'
 import { applyWaterStage } from '~/core/water/stage'
 import { EFFECT_DEFAULTS, EffectPipeline, vertexShader as passVertexShader, type EffectParams } from './effects'
+import { COLOR_PRESETS, WATER_DEFAULT, type ColorStops } from './colors'
 import { stageReadbackFragmentShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
 
 export type ViewMode = '2d' | '3d'
 
-/** Color stops: position 0..1 of the height range, sRGB hex */
-export type ColorStops = readonly (readonly [number, string])[]
-
-export const COLOR_PRESETS = {
-  grayscale: [[0, '#000000'], [1, '#ffffff']],
-  hypsometric: [[0, '#3f7f4f'], [0.25, '#a8c27a'], [0.5, '#e8d58c'], [0.75, '#a07a52'], [1, '#f4f1ec']],
-} as const satisfies Record<string, ColorStops>
+export { COLOR_PRESETS, WATER_DEFAULT, type ColorStops }
 
 /** Water stage parameters for the test (ADR 0005 §22). Lengths in m */
 export interface WaterStageParams {
@@ -219,7 +214,8 @@ export class TerrainView {
       uUnitsPerMeter: { value: UNITS_PER_METER },
       uDisplace: { value: displace },
       uSize: { value: 1 },
-      uOpacity: { value: 0.3 },
+      uOpacity: { value: WATER_DEFAULT.opacity },
+      uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
       uWaterStage: { value: false },
       uEstuary: { value: this.emptySdf },
       uWidthOcean: { value: 0 },
@@ -582,6 +578,15 @@ export class TerrainView {
   }
 
   /** Shade the water surface by the correction: darker blue for deeper (the correction editing screen) */
+  /** Water color (#rrggbb) and opacity (0..1), the same for ocean and fresh water */
+  public setWaterColor(color: string, opacity: number) {
+    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) {
+      ;(m.uniforms.uWaterColor.value as Vector3).set(...hexToUnit(color))
+      m.uniforms.uOpacity.value = opacity
+    }
+    this.requestRender()
+  }
+
   public setCorrectionShade(on: boolean) {
     this.correctionShade = on
     this.applyWaterUniforms()
@@ -938,3 +943,4 @@ const hexToRgb = (hex: string) => {
   const v = Number.parseInt(hex.slice(1), 16)
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
 }
+const hexToUnit = (hex: string) => hexToRgb(hex).map(c => c / 255) as [number, number, number]

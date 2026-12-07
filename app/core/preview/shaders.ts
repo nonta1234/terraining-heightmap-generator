@@ -343,6 +343,8 @@ uniform sampler2D uCorrection;
 uniform bool uCorrectionShade;
 /** 1 in 3D, 0 in 2D */
 uniform float uDisplace;
+/** Water color (0..1, as written: no color space conversion, like the ramp) */
+uniform vec3 uWaterColor;
 varying float vType;
 varying vec2 vArea;
 varying vec2 vGrid;
@@ -353,8 +355,8 @@ const float SHADE_FULL_M = 100.0;
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
-  // Same color for ocean and fresh water (user decision 2026-12-04). Temporary color (final: ADR 0008, user decision)
-  vec3 color = vec3(0.16, 0.38, 0.75);
+  // Same color for ocean and fresh water (user decision 2026-12-04), set on the Settings tab (Display)
+  vec3 color = uWaterColor;
   float alpha = uOpacity;
   // Correction editing: the blue gets darker with the correction (user decision 2026-12-07). More opaque too in 2D
   // only: in 3D the water stays see-through so that the carved bottom shows (user decision 2026-12-07)

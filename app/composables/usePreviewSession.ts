@@ -132,6 +132,15 @@ const gridInput = (p: PreviewSnapshot) => ({
   paddingMeters: proxyPaddingMeters(),
 })
 
+/** Land colors of the color mode (grayscale fixed, the color mode from Settings > Display) and the water color */
+const applyColors = () => {
+  if (!view || !colorPresets || !appSettings) return
+  const d = appSettings.display
+  view.setColorStops(colorMode.value === 'grayscale' ? colorPresets.grayscale : d.landStops.map(s => [s.at / 100, s.color] as const))
+  view.setWaterColor(d.waterColor, d.waterOpacity / 100)
+}
+let colorsWatched = false
+
 /** The viewer is created on the first result (Three.js is loaded only then, ADR 0008) */
 const ensureView = async () => {
   if (view || !container) return view
@@ -143,7 +152,7 @@ const ensureView = async () => {
   view.onHeightsChange = scheduleHeightRange
   view.setCorrectionShade(correctionShade)
   colorPresets = mod.COLOR_PRESETS
-  view.setColorStops(mod.COLOR_PRESETS[colorMode.value])
+  applyColors()
   view.setExaggeration(exaggeration.value)
   stagesOnView()
   return view
@@ -273,6 +282,11 @@ const isEqualArea = (a: PreviewSnapshot, b: PreviewSnapshot) =>
 export const usePreviewSession = () => {
   mapbox ??= useMapbox()
   appSettings ??= useAppSettings()
+  if (!colorsWatched) {
+    colorsWatched = true
+    // Detached: lives with the module, not with the first component that called this
+    effectScope(true).run(() => watch(() => appSettings!.display, applyColors, { deep: true }))
+  }
   const busy = computed(() => proxyStatus.value === 'fetching' || proxyStatus.value === 'interim')
   /** The area being edited (or the source / Bathymetry) differs from the last Preview: Modify and Download still show the last one */
   const areaChanged = computed(() => {
@@ -300,7 +314,7 @@ export const usePreviewSession = () => {
   /** 2D view: normalized area coordinates (x right, y down, 0..1) <-> CSS pixels in the stage */
   const setColorMode = (m: ColorMode) => {
     colorMode.value = m
-    if (colorPresets) view?.setColorStops(colorPresets[m])
+    applyColors()
   }
   const setExaggeration = (v: number) => {
     const x = Math.min(Math.max(Math.round(v / EXAGGERATION.step) * EXAGGERATION.step, EXAGGERATION.min), EXAGGERATION.max)

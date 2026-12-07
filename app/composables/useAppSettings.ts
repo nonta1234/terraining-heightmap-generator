@@ -2,10 +2,12 @@
 // localStorage under their own key, checked with zod and merged over the defaults, so a missing or unknown key never
 // breaks the start. The API keys are not here: they stay in the Ver2 settings (accessTokenMT / accessToken), which both
 // UIs share.
-// Display preferences (colors) and the OSM source come with the Display / OSM sections
+// Display: the land colors of the color mode (the toolbar's grayscale stays fixed) and the water color (ADR 0008).
+// The OSM source comes with the OSM section
 
 import { z } from 'zod'
 import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/proxy/gbs'
+import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 
 const STORAGE_KEY = 'terraining-v3-app'
 
@@ -14,6 +16,21 @@ export const PREVIEW_RESOLUTIONS = [512, 1024, 2048] as const
 export type PreviewResolution = typeof PREVIEW_RESOLUTIONS[number]
 
 const pct = z.number().int().min(0).max(100)
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
+
+/** A color stop: position in % of the color range (lowest to highest), user decision 2026-12-07 */
+export interface ColorStop {
+  at: number
+  color: string
+}
+/** At least 2 stops (the ramp needs both ends) */
+export const MIN_STOPS = 2
+export const MAX_STOPS = 16
+const stopsSchema = z.array(z.object({ at: pct, color: hex })).min(MIN_STOPS).max(MAX_STOPS)
+
+/** Land colors of the color mode: Hypsometric (the only preset, user decision 2026-12-07) */
+export const defaultLandStops = (): ColorStop[] => COLOR_PRESETS.hypsometric.map(([p, color]) => ({ at: Math.round(p * 100), color }))
+export const defaultWater = () => ({ color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100) })
 const schema = z.object({
   /** undefined: the device default (phones and tablets 1024, desktop 2048) */
   previewResolution: z.union([z.literal(512), z.literal(1024), z.literal(2048)]).optional(),
@@ -23,10 +40,20 @@ const schema = z.object({
     enhance: pct,
     damping: pct,
   }),
+  display: z.object({
+    landStops: stopsSchema,
+    waterColor: hex,
+    /** % */
+    waterOpacity: pct,
+  }),
 })
 type AppSettings = z.infer<typeof schema>
 
-const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS } })
+const defaultDisplay = (): AppSettings['display'] => {
+  const w = defaultWater()
+  return { landStops: defaultLandStops(), waterColor: w.color, waterOpacity: w.opacity }
+}
+const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay() })
 
 /** Saved values over the defaults; each top-level key is kept only if it is valid */
 const load = (): AppSettings => {
@@ -65,5 +92,14 @@ export const useAppSettings = () => {
     const { margin, enhance, damping } = GBS_DEFAULTS
     Object.assign(state.oversampling, { margin, enhance, damping })
   }
-  return { previewResolution, oversampling, resetOversampling }
+  const display = state.display
+  const resetLandColors = () => {
+    display.landStops = defaultLandStops()
+  }
+  const resetWater = () => {
+    const w = defaultWater()
+    display.waterColor = w.color
+    display.waterOpacity = w.opacity
+  }
+  return { previewResolution, oversampling, resetOversampling, display, resetLandColors, resetWater }
 }
