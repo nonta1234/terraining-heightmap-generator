@@ -7,6 +7,9 @@
 // button per file instead of opening it when the DL ends
 
 import { cancelProxy, download, type DownloadProgress, type DownloadResult } from '~/core/fetchClient'
+import { removeOutFile } from '~/core/dl/opfs'
+import type { EncodeSettings } from '~/core/dl/encode'
+import type { Settings } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
 
 export type HeightmapFormat = 'raw' | 'png'
@@ -16,6 +19,8 @@ export interface SavedFile {
   output: string
   /** Suggested file name */
   name: string
+  /** Name of the file in OPFS (until the next DL) */
+  stored: string
   file: File
 }
 
@@ -31,6 +36,18 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 /** `139.76710_35.68120_15.00`: the center (5 decimals, about 1 m) and the rotation of the Preview */
 export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>
   `${p.lng.toFixed(5)}_${p.lat.toFixed(5)}_${p.angle.toFixed(2)}`
+
+/**
+ * Height conversion of the project for the DL (and for the panel's fit warning). Ver3 offers Trim (manual) and
+ * Normalize (maximize); Ver2's Limit runs as Trim, as the panel shows it
+ */
+export const encodeSettingsOf = (s: Settings): EncodeSettings => ({
+  type: s.type === 'maximize' ? 'maximize' : 'manual',
+  baseLevel: s.baseLevel,
+  adjToMin: s.adjToMin,
+  vertScale: s.vertScale,
+  elevationScale: s.elevationScale,
+})
 
 const suffixOf = (output: string, cs2: boolean) =>
   output === 'worldmap' ? '_world' : cs2 ? '_playable' : ''
@@ -107,8 +124,7 @@ export const useDownloadSession = () => {
           depthPoints: st.correction.enabled ? clone(st.correction.points) : null,
         },
         format: format.value,
-        // Ver3 offers Trim (manual) and Normalize (maximize); Ver2's Limit runs as Trim, as the panel shows it
-        encode: { type: s.type === 'maximize' ? 'maximize' : 'manual', baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
+        encode: encodeSettingsOf(s),
         cs2,
         mobile: isMobileOrTablet(),
       }, (pr) => {
@@ -120,7 +136,7 @@ export const useDownloadSession = () => {
         ...info,
         files: files.map((f) => {
           const output = f.name.split('-')[0]!
-          return { output, name: `${base}${suffixOf(output, cs2)}.${format.value}`, file: f.file }
+          return { output, name: `${base}${suffixOf(output, cs2)}.${format.value}`, stored: f.name, file: f.file }
         }),
       }
     } catch (e) {
@@ -140,6 +156,15 @@ export const useDownloadSession = () => {
     ? { description: 'PNG heightmap', accept: { 'image/png': ['.png'] } }
     : { description: 'RAW heightmap', accept: { 'application/octet-stream': ['.raw'] } })
 
+  /** Discard a file not saved yet: out of OPFS and the list (the result goes when no file is left) */
+  const discard = async (f: SavedFile) => {
+    const r = result.value
+    if (!r) return
+    await removeOutFile(f.stored)
+    const files = r.files.filter(x => x !== f)
+    result.value = files.length ? { ...r, files } : undefined
+  }
+
   return {
     /** A download is in progress: the Map tab's Preview button is disabled meanwhile (a new preview would cancel it) */
     running: readonly(running),
@@ -151,5 +176,6 @@ export const useDownloadSession = () => {
     start,
     cancel,
     save,
+    discard,
   }
 }

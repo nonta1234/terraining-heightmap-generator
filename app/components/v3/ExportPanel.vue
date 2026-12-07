@@ -3,6 +3,8 @@
 // conversion (Ver2's, ADR 0015 §7), the format, Download / Cancel, the progress per chunk and the files to save.
 // Map image and OSM data come next
 import type { HeightCalcType } from '~/types/types'
+import { encodeFit } from '~/core/dl/encode'
+import { encodeSettingsOf } from '~/composables/useDownloadSession'
 
 const session = usePreviewSession()
 const dl = useDownloadSession()
@@ -35,6 +37,23 @@ const elevationFixed = computed(() => s.value.gridInfo === 'cs1')
 const scaleDisabled = computed(() => s.value.type === 'maximize')
 const save = () => saveSettings(s.value)
 
+// Heights that do not fit the 16-bit range (user decision 2026-12-07): before the DL from the preview's final heights
+// (padding excluded, the header's Max / Min), after it from the DL's exact range
+const m = (v: number) => `${v.toFixed(1)} m`
+const fitWarnings = (range: { min: number, max: number } | undefined) => {
+  if (!range) return []
+  const fit = encodeFit(encodeSettingsOf(s.value), range.min, range.max)
+  const out: string[] = []
+  if (fit.over) out.push(`Heights above ${m(fit.over.top)} are cut off (highest point ${m(range.max)}). Lower the height scale, raise the elevation scale or use Normalize.`)
+  if (fit.under) out.push(`Heights below the base level (${m(fit.under.base)}) are written as 0 (lowest point ${m(range.min)}). Lower the base level or turn on Adjust to min.`)
+  return out
+}
+const previewWarnings = computed(() => fitWarnings(session.heightRange.value ?? undefined))
+const resultWarnings = computed(() => {
+  const r = dl.result.value
+  return r ? fitWarnings({ min: r.min, max: r.max }) : []
+})
+
 // Progress: chunk states as squares
 const CHUNK_LABEL: Record<string, string> = {
   waiting: 'Waiting',
@@ -48,7 +67,10 @@ const PHASE_LABEL: Record<string, string> = { chunks: 'Processing chunks', assem
 const doneCount = computed(() => dl.progress.value?.chunks.filter(c => c === 'done' || c === 'retried').length ?? 0)
 
 const formatRange = (v: number) => v.toFixed(1)
-const formatTime = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round(ms % 60_000 / 1000)} s`
+/** Time as number / unit pairs, so the units get the dimmed unit style */
+const timeParts = (ms: number): { value: string, unit: string }[] => ms < 60_000
+  ? [{ value: (ms / 1000).toFixed(1), unit: 's' }]
+  : [{ value: String(Math.floor(ms / 60_000)), unit: 'min' }, { value: String(Math.round(ms % 60_000 / 1000)), unit: 's' }]
 const formatSize = (bytes: number) => bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`
 const saveError = ref('')
 const onSave = async (f: Parameters<typeof dl.save>[0]) => {
@@ -60,6 +82,13 @@ const onSave = async (f: Parameters<typeof dl.save>[0]) => {
   }
 }
 
+/** No undo: the DL would have to run again (as the project's import and reset, it asks first) */
+const onDiscard = async (f: Parameters<typeof dl.discard>[0]) => {
+  if (!confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) return
+  await dl.discard(f)
+}
+
+const TRASH = 'M5 7h14M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3'
 const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 </script>
 
@@ -119,6 +148,10 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           <NumberInput v-model="mapbox.settings.vertScale" input-id="v3-vert-scale" class="control field" :min="0" :max="100" :step="0.001" unit="×" :disabled="scaleDisabled" @change="save" />
         </div>
       </div>
+      <div v-if="previewWarnings.length" class="warnings" role="status">
+        <p v-for="w in previewWarnings" :key="w" class="warning">{{ w }}</p>
+        <p class="hint">Estimated from the preview; the download may differ slightly.</p>
+      </div>
     </div>
 
     <!-- Format, Download, progress and result -->
@@ -166,6 +199,9 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="SAVE_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
               Save
             </button>
+            <button type="button" class="icon-button" :title="`Discard ${f.name}`" :aria-label="`Discard ${f.name}`" @click="onDiscard(f)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="TRASH" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
           </li>
         </ul>
         <div class="rows">
@@ -175,8 +211,11 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           </div>
           <div class="row">
             <span class="label">Time</span>
-            <span class="control readout num">{{ formatTime(dl.result.value.ms.total) }}<template v-if="dl.result.value.retries">, {{ dl.result.value.retries }} retried</template></span>
+            <span class="control readout num"><template v-for="(t, i) in timeParts(dl.result.value.ms.total)" :key="t.unit"><template v-if="i"> </template>{{ t.value }}<span class="unit">{{ t.unit }}</span></template><template v-if="dl.result.value.retries">, {{ dl.result.value.retries }} retried</template></span>
           </div>
+        </div>
+        <div v-if="resultWarnings.length" class="warnings" role="status">
+          <p v-for="w in resultWarnings" :key="w" class="warning">{{ w }}</p>
         </div>
         <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
       </div>
@@ -225,6 +264,13 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 .segmented button:disabled {
   color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
   cursor: default;
+}
+
+// The progress and the result sit 1.5rem under the Download button (1rem over the section gap), as Reset under
+// Export / Import in Settings (user decision 2026-12-07)
+.progress,
+.result {
+  margin-top: 1rem;
 }
 
 .progress {
@@ -294,7 +340,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 .file {
   display: flex;
   align-items: center;
-  gap: .75rem;
+  gap: .5rem;
 }
 
 .file-name {
@@ -320,6 +366,18 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     width: 1.125rem;
     height: 1.125rem;
   }
+}
+
+// Heights cut off by the 16-bit range: the edit color, as the Map tab's warnings
+.warnings {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+}
+
+.warning {
+  margin: 0;
+  color: var(--md-custom-color-edit);
 }
 
 .error {
