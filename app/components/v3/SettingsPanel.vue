@@ -3,9 +3,10 @@
 // the Modify panel. API keys live in the Ver2 settings (shared with the Ver2 UI, never exported); the preview
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
-// Land colors and Water: display only (app settings, ADR 0008). OSM comes next
+// Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
 import { GBS_LIMITS } from '~/core/proxy/gbs'
 import { PREVIEW_RESOLUTIONS } from '~/composables/useAppSettings'
+import { isOverpassUrl } from '~/core/osm/overpass'
 
 const mapbox = useMapbox()
 const app = useAppSettings()
@@ -27,6 +28,20 @@ const oversamplingOff = computed(() => app.oversampling.steps === 0)
 const setWaterColor = (e: Event) => {
   const v = (e.target as HTMLInputElement).value.trim().toLowerCase()
   if (/^#[0-9a-f]{6}$/.test(v)) app.display.waterColor = v
+}
+
+// OSM data: saved when the field is left, if empty or an http(s) URL
+const overpassDraft = ref(app.osm.overpassUrl)
+const overpassError = ref('')
+const saveOverpass = () => {
+  const v = overpassDraft.value.trim()
+  overpassDraft.value = v
+  if (v && !isOverpassUrl(v)) {
+    overpassError.value = 'Not a URL. Enter the interpreter URL, like https://example.com/api/interpreter, or leave it empty.'
+    return
+  }
+  overpassError.value = ''
+  app.osm.overpassUrl = v
 }
 
 // Project
@@ -167,6 +182,31 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       </div>
     </div>
 
+    <!-- OSM data (ADR 0016) -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">OSM data<HelpTip label="OSM data">Where the Download tab's OSM data comes from: the interpreter URL of an Overpass API instance. Empty uses the public overpass-api.de, and overpass.private.coffee when it keeps failing. With a URL, only that instance is used (a paid or your own one; put its key in the URL if it needs one).</HelpTip></h2>
+      </div>
+      <div class="rows">
+        <div class="row">
+          <label class="label" for="v3-overpass-url">Overpass</label>
+          <div class="control field key url">
+            <input
+              id="v3-overpass-url"
+              v-model="overpassDraft"
+              class="input"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Public instances"
+              @change="saveOverpass"
+            >
+          </div>
+        </div>
+      </div>
+      <p v-if="overpassError" class="field-error" role="alert">{{ overpassError }}</p>
+    </div>
+
     <!-- Project (ADR 0014): the area and the pipeline settings -->
     <div class="section">
       <div class="section-head">
@@ -299,6 +339,11 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
   color: var(--md-sys-color-error);
 }
 
+.field-error {
+  margin: .5rem 0 0;
+  color: var(--md-sys-color-error);
+}
+
 // Key field: the text input and the eye button inside the pill
 .key {
   padding-right: .25rem;
@@ -351,5 +396,10 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
   &:focus-visible {
     outline: 2px solid var(--md-sys-color-primary);
   }
+}
+
+// A key field without the eye button
+.key.url {
+  padding-right: .75rem;
 }
 </style>

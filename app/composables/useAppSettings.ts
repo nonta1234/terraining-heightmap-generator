@@ -3,7 +3,7 @@
 // breaks the start. The API keys are not here: they stay in the Ver2 settings (accessTokenMT / accessToken), which both
 // UIs share.
 // Display: the land colors of the color mode (the toolbar's grayscale stays fixed) and the water color (ADR 0008).
-// The OSM source comes with the OSM section
+// OSM: the Overpass endpoint (empty: the public instances, ADR 0016)
 
 import { z } from 'zod'
 import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/proxy/gbs'
@@ -46,6 +46,10 @@ const schema = z.object({
     /** % */
     waterOpacity: pct,
   }),
+  osm: z.object({
+    /** Overpass interpreter URL; empty: overpass-api.de, then overpass.private.coffee */
+    overpassUrl: z.string().max(2000),
+  }),
 })
 type AppSettings = z.infer<typeof schema>
 
@@ -53,7 +57,7 @@ const defaultDisplay = (): AppSettings['display'] => {
   const w = defaultWater()
   return { landStops: defaultLandStops(), waterColor: w.color, waterOpacity: w.opacity }
 }
-const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay() })
+const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' } })
 
 /** Saved values over the defaults; each top-level key is kept only if it is valid */
 const load = (): AppSettings => {
@@ -101,5 +105,5 @@ export const useAppSettings = () => {
     display.waterColor = w.color
     display.waterOpacity = w.opacity
   }
-  return { previewResolution, oversampling, resetOversampling, display, resetLandColors, resetWater }
+  return { previewResolution, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm }
 }

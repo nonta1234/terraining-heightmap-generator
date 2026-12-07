@@ -1,9 +1,30 @@
 // Roads and railways from the Overpass API (ADR 0016, user decision 2026-12-01: what the CS road / rail plugin uses).
 // The public instances are overloaded (2026): one request at a time, wait on 429 as /api/status says, retry sparingly,
-// and change to the second instance when the first keeps failing. JSON for reading; the .osm is written by write.ts.
+// and change to the second instance when the first keeps failing. Settings can name another instance (a paid or
+// self-hosted one): then only that one is used. JSON for reading; the .osm is written by write.ts.
 // Tags and shape only (out body, user decision 2026-12-07)
 
-export const OVERPASS_HOSTS = ['https://overpass-api.de', 'https://overpass.private.coffee'] as const
+/** Interpreter endpoints used when Settings names none, in order */
+export const OVERPASS_DEFAULT_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'] as const
+
+/** An http(s) URL (the interpreter endpoint, e.g. https://example.com/api/interpreter) */
+export const isOverpassUrl = (s: string) => {
+  try {
+    const u = new URL(s)
+    return u.protocol === 'https:' || u.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+/** Endpoints to try: the one of Settings, else the public ones */
+export const overpassEndpoints = (custom: string): string[] => {
+  const c = custom.trim()
+  return c && isOverpassUrl(c) ? [c] : [...OVERPASS_DEFAULT_ENDPOINTS]
+}
+
+/** Status page of the same instance (…/api/interpreter → …/api/status) */
+const statusUrlOf = (endpoint: string) => endpoint.replace(/\/interpreter\/?(\?.*)?$/, '/status$1')
 
 /** Footways and the like, left out with "Exclude paths" */
 export const PATH_HIGHWAYS = ['footway', 'path', 'cycleway', 'steps', 'pedestrian', 'bridleway', 'corridor'] as const
@@ -87,9 +108,12 @@ const WAIT_DEFAULT_S = 15
 const WAIT_MAX_S = 120
 
 /** Seconds until a slot is free, from /api/status ("… in 12 seconds."); the default when it does not say */
-const slotWait = async (host: string, signal: AbortSignal) => {
+const slotWait = async (endpoint: string, signal: AbortSignal) => {
+  // An endpoint not ending in /interpreter has no known status page
+  const status = statusUrlOf(endpoint)
+  if (status === endpoint) return WAIT_DEFAULT_S
   try {
-    const text = await (await fetch(`${host}/api/status`, { signal })).text()
+    const text = await (await fetch(status, { signal })).text()
     const waits = [...text.matchAll(/in (-?\d+) seconds/g)].map(m => Number(m[1]))
     if (/slots? available now/i.test(text)) return 1
     if (waits.length) return Math.min(WAIT_MAX_S, Math.max(1, Math.min(...waits) + 1))
@@ -103,12 +127,17 @@ const slotWait = async (host: string, signal: AbortSignal) => {
  * One query, with waiting and retries on one instance, then the next instance. onWait tells the seconds being waited
  * (the panel shows it)
  */
-export const runQuery = async (query: string, signal: AbortSignal, onWait?: (host: string, seconds: number) => void): Promise<OsmJsonElement[]> => {
+export const runQuery = async (
+  query: string,
+  signal: AbortSignal,
+  endpoints: readonly string[] = OVERPASS_DEFAULT_ENDPOINTS,
+  onWait?: (endpoint: string, seconds: number) => void,
+): Promise<OsmJsonElement[]> => {
   let last: Error | undefined
-  for (const host of OVERPASS_HOSTS) {
+  for (const endpoint of endpoints) {
     for (let attempt = 0; attempt <= RETRY_LIMIT; attempt++) {
       try {
-        const res = await fetch(`${host}/api/interpreter`, {
+        const res = await fetch(endpoint, {
           method: 'POST',
           body: new URLSearchParams({ data: query }),
           signal,
@@ -125,8 +154,8 @@ export const runQuery = async (query: string, signal: AbortSignal, onWait?: (hos
         // A bad request does not get better elsewhere
         if (e instanceof OverpassError && e.status === 400) throw e
         if (attempt === RETRY_LIMIT) break
-        const wait = e instanceof OverpassError && e.status === 429 ? await slotWait(host, signal) : WAIT_DEFAULT_S * (attempt + 1)
-        onWait?.(host, wait)
+        const wait = e instanceof OverpassError && e.status === 429 ? await slotWait(endpoint, signal) : WAIT_DEFAULT_S * (attempt + 1)
+        onWait?.(endpoint, wait)
         await sleep(wait * 1000, signal)
       }
     }

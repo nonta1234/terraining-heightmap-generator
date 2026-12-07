@@ -4,6 +4,7 @@
 
 import { cancelOsm, makeOsm, type OsmProgress } from '~/core/osmClient'
 import type { OsmFrame } from '~/core/osm/frame'
+import { overpassEndpoints } from '~/core/osm/overpass'
 import { CS2_PLAYABLE_OFFSET } from '~/core/mapImage/plan'
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { baseFileName } from '~/composables/useDownloadSession'
@@ -21,8 +22,9 @@ const progress = ref<OsmProgress>()
 const result = shallowRef<OsmFile>()
 const error = ref('')
 
-const describe = (e: Error) => {
+const describe = (e: Error, custom: boolean) => {
   const m = e.message
+  if (custom && !/\b(429|504)\b|timed out|timeout/i.test(m)) return `OSM data failed: ${m}. Check the Overpass URL in Settings.`
   if (/\b429\b/.test(m)) return `${m}: the Overpass servers are busy. Try again later.`
   if (/timed out|timeout|\b504\b/i.test(m)) return `${m}. The area may be too dense: try Exclude paths, or try again later.`
   return `OSM data failed: ${m}`
@@ -32,6 +34,7 @@ export const useOsmSession = () => {
   const session = usePreviewSession()
   /** Leave out footways, paths, cycleways, steps…; kept with the project */
   const excludePaths = toRef(useExportSettings().osm, 'excludePaths')
+  const app = useAppSettings()
   const snap = computed(() => session.snapshot.value)
   const cs2 = computed(() => snap.value?.gridType === 'cs2')
 
@@ -54,13 +57,13 @@ export const useOsmSession = () => {
     result.value = undefined
     progress.value = undefined
     try {
-      const r = await makeOsm({ frame: { ...f }, excludePaths: excludePaths.value }, (pr) => {
+      const r = await makeOsm({ frame: { ...f }, excludePaths: excludePaths.value, endpoints: overpassEndpoints(app.osm.overpassUrl) }, (pr) => {
         progress.value = pr
       })
       result.value = { name: `${baseFileName(p)}${cs2.value ? '_playable' : ''}.osm`, ...r }
     } catch (e) {
       const err = e as Error
-      if (err.name !== 'CancelledError') error.value = describe(err)
+      if (err.name !== 'CancelledError') error.value = describe(err, !!app.osm.overpassUrl.trim())
     } finally {
       running.value = false
     }
