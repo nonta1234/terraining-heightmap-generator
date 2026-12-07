@@ -1,40 +1,24 @@
-import type { LittoralArray, Settings, StyleList, GridSpec, MapSpecs } from '~/types/types'
+import type { Settings, StyleList, GridSpec, MapSpecs } from '~/types/types'
 import type { SamplingMode } from '~/core/proxy/grid'
 
-export const NEED_TOKEN = 'You will need your own Mapbox access token\nto download the heightmap data for'
-export const ATTR = '\u00A9 Mapbox \u00A9 OpenStreetMap'
-export const ATTR_RAS = '\u00A9 Maxar \u00A9 Mapbox \u00A9 OpenStreetMap'
-
-export const BUILD_NUMBER = 1
-
-export const PIXELS_PER_TILE = 512
-export const PIXELS_PER_VECTOR_TILE = 4096
-
-export const mapStyle = {
-  streets: 'mapbox://styles/mapbox/streets-v12?optimize=true',
-  outdoors: 'mapbox://styles/mapbox/outdoors-v12?optimize=true',
-  light: 'mapbox://styles/mapbox/light-v11?optimize=true',
-  dark: 'mapbox://styles/mapbox/dark-v11?optimize=true',
-  satellite: 'mapbox://styles/mapbox/satellite-v9?optimize=true',
-  satStreets: 'mapbox://styles/mapbox/satellite-streets-v12?optimize=true',
-}
+/** First map style; the style control changes it on the map only (not saved) */
+export const INITIAL_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12?optimize=true'
 
 export const styleList: StyleList = {
-  'Mapbox Streets': { label: 'Streets', value: 'mapbox/streets-v12', before: 'pitch-outline', grid: 'black', alpha: '0.2' },
-  'Mapbox Outdoors': { label: 'Outdoors', value: 'mapbox/outdoors-v12', before: 'pitch-outline', grid: 'black', alpha: '0.2' },
-  'Mapbox Light': { label: 'Light', value: 'mapbox/light-v11', before: 'waterway', grid: 'black', alpha: '0.2' },
-  'Mapbox Dark': { label: 'Dark', value: 'mapbox/dark-v11', before: 'waterway', grid: 'gray', alpha: '0.2' },
-  'Mapbox Satellite': { label: 'Satellite', value: 'mapbox/satellite-v9', before: '', grid: 'white', alpha: '0.4' },
-  'Mapbox Satellite Streets': { label: 'Sat. Streets', value: 'mapbox/satellite-streets-v12', before: '', grid: 'white', alpha: '0.4' },
+  'Mapbox Streets': { label: 'Streets', value: 'mapbox/streets-v12', before: 'pitch-outline' },
+  'Mapbox Outdoors': { label: 'Outdoors', value: 'mapbox/outdoors-v12', before: 'pitch-outline' },
+  'Mapbox Light': { label: 'Light', value: 'mapbox/light-v11', before: 'waterway' },
+  'Mapbox Dark': { label: 'Dark', value: 'mapbox/dark-v11', before: 'waterway' },
+  'Mapbox Satellite': { label: 'Satellite', value: 'mapbox/satellite-v9', before: '' },
+  'Mapbox Satellite Streets': { label: 'Sat. Streets', value: 'mapbox/satellite-streets-v12', before: '' },
 }
 
-// Fractions of the area side; the Ver2 grids were 9 (CS1), 24 (CS2) and 8 (Unity / UE) cells a side
+// Fractions of the area side (the cell blocks of the 9 (CS1), 24 (CS2) and 8 (Unity / UE) cell grids)
 const gridCs1: GridSpec = {
   // Center cell
   center: 1 / 9,
   // 5 × 5 cells: 9.6 km of 17.28 km
   play: 5 / 9,
-  rotate: 1 / 9,
 }
 
 const gridCs2: GridSpec = {
@@ -42,13 +26,11 @@ const gridCs2: GridSpec = {
   center: 2 / 24,
   // 6 × 6 cells: 14.336 km of 57.344 km
   play: 6 / 24,
-  rotate: 2 / 24,
 }
 
 const gridEngine: GridSpec = {
   center: 2 / 8,
   play: undefined,
-  rotate: 1 / 8,
 }
 
 /**
@@ -109,8 +91,7 @@ export const mapSpec: MapSpecs = {
     sampling: 'vertex',
     grid: gridEngine,
   },
-  // Ver3: any resolution and pixel placement (settings resolution / customSampling, see samplingOf); the Ver2 UI
-  // does not offer it
+  // Any resolution and pixel placement (settings resolution / customSampling, see samplingOf)
   custom: {
     name: 'Custom',
     defaultSize: undefined,
@@ -130,24 +111,7 @@ export const CUSTOM_RESOLUTION = { min: 16, max: 8193 } as const
 export const samplingOf = (s: Pick<Settings, 'gridInfo' | 'customSampling'>): SamplingMode =>
   s.gridInfo === 'custom' ? s.customSampling : mapSpec[s.gridInfo]!.sampling
 
-export const littoralArray: LittoralArray = {
-  linear: [0.084, 0.188, 0.292, 0.396, 0.500, 0.604, 0.708, 0.812, 0.916],
-  sine: [0.024, 0.095, 0.206, 0.345, 0.500, 0.655, 0.794, 0.905, 0.976],
-  cubic: [0.004, 0.032, 0.108, 0.256, 0.500, 0.744, 0.892, 0.968, 0.996],
-  quint: [0.001, 0.005, 0.039, 0.164, 0.500, 0.836, 0.961, 0.995, 0.999],
-}
-
-export const effectRasterColorRange: [number, number] = [-500, 9740]
-
-export const effectRasterColorMix: [number, number, number, number] = [
-  256 * 256 * 256 * 0.1,
-  256 * 256 * 0.1,
-  256 * 0.1,
-  -10030,
-]
-
 export const initialValue: Settings = {
-  build: 0,
   lng: -73.96530,
   lat: 40.78280,
   zoom: 10,
@@ -161,49 +125,12 @@ export const initialValue: Settings = {
   vertScale: 1.00,
   fixedRatio: true,
   type: 'manual',
-  depth: 40,
-  waterside: 1,
-  streamDepth: 0,
-  streamWidth: 10,
-  littoral: 160,
-  riparian: 10,
-  littArray: littoralArray.sine,
   actualSeafloor: false,
   customSampling: 'vertex',
-  smoothing: 0,
-  smoothRadius: 1,
-  smthThres: -10000,
-  smthFade: 0,
-  sharpen: 0,
-  sharpenRadius: 1,
-  shrpThres: 10000,
-  shrpFade: 0,
-  style: mapStyle.outdoors,
-  userStyleURL: '',
   gridInfo: 'cs1',
   elevationScale: 1023.984375,
-  interpolation: 'bicubic',
-  noise: 0,
-  noiseThres: 0,
   displayEffectArea: false,
-  applyEffectAmount: false,
-  normalizePreview: false,
-  originalPreview: false,
   useMapbox: false,
   accessToken: '',
   accessTokenMT: '',
-  depthPoints: [
-    { x: 0, y: 0, depth: 0 },
-    { x: 1, y: 0, depth: 0 },
-    { x: 0, y: 1, depth: 0 },
-    { x: 1, y: 1, depth: 0 },
-  ],
-  subdivisionPreview: false,
-  subdivisionDownload: false,
-  subdivisionCount: 1,
-  kernelNumber: 16,
-}
-
-export const needToken = (type: string) => {
-  return `${NEED_TOKEN} ${mapSpec[type].name}.`
 }

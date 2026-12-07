@@ -229,14 +229,24 @@ const mergePipeline = (base: ProjectPipeline, p: PipelineInput): ProjectPipeline
 const fromLittArray = (ys: number[]): ProfilePoint[] | undefined =>
   ys.length === 9 && ys.every(Number.isFinite) ? ys.map((y, i) => ({ x: (i + 1) / 10, y: Math.min(Math.max(y, 0), 1) })) : undefined
 
-const VER2_PIPELINE_KEYS = ['depth', 'littoral', 'riparian', 'littArray', 'streamWidth', 'depthPoints'] as const satisfies readonly (keyof Settings)[]
+/** Ver2 settings of the water and the depth points (no Ver3 settings key: read only from Ver2 files and localStorage) */
+const ver2PipelineSchema = z.object({
+  depth: z.number(),
+  littoral: z.number(),
+  riparian: z.number(),
+  littArray: z.array(z.number()),
+  streamWidth: z.number(),
+  depthPoints: z.array(z.object({ x: z.number(), y: z.number(), depth: z.number() })),
+})
+type Ver2Pipeline = z.infer<typeof ver2PipelineSchema>
+const VER2_PIPELINE_KEYS = Object.keys(ver2PipelineSchema.shape) as (keyof Ver2Pipeline)[]
 
 /** Each key checked on its own, so one key of an old or broken type does not drop the others */
-const pickValid = <K extends keyof Settings>(raw: Record<string, unknown>, keys: readonly K[]): Partial<Pick<Settings, K>> => {
-  const out: Partial<Pick<Settings, K>> = {}
+const pickValid = <T extends z.ZodRawShape, K extends keyof T & string>(shape: T, raw: Record<string, unknown>, keys: readonly K[]) => {
+  const out: Partial<{ [P in K]: z.infer<T[P]> }> = {}
   for (const k of keys) {
-    const r = settingsSchema.shape[k].safeParse(raw[k])
-    if (r.success && r.data !== undefined) out[k] = r.data as Settings[K]
+    const r = shape[k]!.safeParse(raw[k])
+    if (r.success && r.data !== undefined) out[k] = r.data
   }
   return out
 }
@@ -247,8 +257,8 @@ const pickValid = <K extends keyof Settings>(raw: Record<string, unknown>, keys:
  * Noise have other formulas in Ver3 and are dropped
  */
 const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, pipeline: PipelineInput } => {
-  const area = pickValid(raw, AREA_KEYS)
-  const s = pickValid(raw, VER2_PIPELINE_KEYS)
+  const area = pickValid(settingsSchema.shape, raw, AREA_KEYS)
+  const s = pickValid(ver2PipelineSchema.shape, raw, VER2_PIPELINE_KEYS)
   const shape = s.littArray ? fromLittArray(s.littArray) : undefined
   const candidate = {
     waterStage: {
