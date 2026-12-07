@@ -20,7 +20,8 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
       <!-- Everything right of the brand wraps inside this box, so nothing goes under the brand -->
       <div class="v3-header-main">
         <HeaderCoords />
-        <PlaceSearch />
+        <!-- The preview tabs show the fetched area: no search there (user decision 2026-12-07) -->
+        <PlaceSearch v-if="stage === 'map'" />
         <PhaseTabs class="v3-tabs" />
       </div>
     </header>

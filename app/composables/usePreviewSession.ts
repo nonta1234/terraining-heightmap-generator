@@ -4,7 +4,7 @@
 
 import { buildBathymetry, buildProxy, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
-import { GBS_DEFAULTS, type GbsParams } from '~/core/proxy/gbs'
+import type { GbsParams } from '~/core/proxy/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
@@ -53,6 +53,21 @@ const colorMode = ref<ColorMode>('grayscale')
 const exaggeration = ref(1)
 /** Range of the height exaggeration slider */
 export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
+const HEIGHT_RANGE_DELAY_MS = 300
+/** Lowest / highest final height inside the area of the last Preview (header of the preview tabs) */
+const heightRange = shallowRef<{ min: number, max: number }>()
+let rangeTimer: ReturnType<typeof setTimeout> | undefined
+/** Read the range back a moment after the last change (a full-grid GPU read-back) */
+const scheduleHeightRange = () => {
+  clearTimeout(rangeTimer)
+  rangeTimer = setTimeout(() => {
+    try {
+      heightRange.value = view?.finalHeightRange() ?? undefined
+    } catch {
+      heightRange.value = undefined
+    }
+  }, HEIGHT_RANGE_DELAY_MS)
+}
 let colorPresets: typeof import('~/core/preview/TerrainView').COLOR_PRESETS | undefined
 /** The correction editing screen is open: the water is shaded by the correction */
 let correctionShade = false
@@ -67,7 +82,7 @@ let container: HTMLElement | undefined
 let run = 0
 // Nuxt composables taken in setup (usePreviewSession), not in click handlers
 let mapbox: ReturnType<typeof useMapbox> | undefined
-let isMobileOrTablet: (() => boolean) | undefined
+let appSettings: ReturnType<typeof useAppSettings> | undefined
 
 /** Water layers of the proxy's grid, or undefined */
 const waterOfProxy = () => (proxy && water && water.grid.side === proxy.grid.side ? water : undefined)
@@ -96,12 +111,12 @@ const takeSnapshot = (): PreviewSnapshot => {
     outputResolution: s.resolution,
     gridType,
     sampling: samplingOf(s),
-    // ADR 0015 §5 default: phones and tablets 1024, desktop 2048 (a Settings tab item later)
-    previewResolution: isMobileOrTablet!() ? 1024 : 2048,
+    // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
+    previewResolution: appSettings!.previewResolution.value,
     // Map tab inputs, kept in the Ver2 settings keys of the same meaning (useMapbox / actualSeafloor)
     sourceId: s.useMapbox ? 'mapbox' : 'maptiler',
     bathymetry: s.actualSeafloor,
-    oversampling: { ...GBS_DEFAULTS },
+    oversampling: { ...appSettings!.oversampling },
     lineClasses: [...LINE_CLASSES],
   }
 }
@@ -125,6 +140,7 @@ const ensureView = async () => {
   view = new mod.TerrainView(container)
   view.setMode(viewMode.value)
   view.onRender = () => { viewTick.value++ }
+  view.onHeightsChange = scheduleHeightRange
   view.setCorrectionShade(correctionShade)
   colorPresets = mod.COLOR_PRESETS
   view.setColorStops(mod.COLOR_PRESETS[colorMode.value])
@@ -163,6 +179,7 @@ const start = async () => {
   const p = takeSnapshot()
   snapshot.value = p
   stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
+  heightRange.value = undefined
   proxy = undefined
   water = undefined
   seabed = undefined
@@ -251,16 +268,17 @@ const isEqualArea = (a: PreviewSnapshot, b: PreviewSnapshot) =>
   a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle
   && a.outputResolution === b.outputResolution && a.gridType === b.gridType
   && a.sampling === b.sampling && a.sourceId === b.sourceId && a.bathymetry === b.bathymetry
+  && a.previewResolution === b.previewResolution && JSON.stringify(a.oversampling) === JSON.stringify(b.oversampling)
 
 export const usePreviewSession = () => {
   mapbox ??= useMapbox()
-  isMobileOrTablet ??= useMobileOrTablet()
+  appSettings ??= useAppSettings()
   const busy = computed(() => proxyStatus.value === 'fetching' || proxyStatus.value === 'interim')
   /** The area being edited (or the source / Bathymetry) differs from the last Preview: Modify and Download still show the last one */
   const areaChanged = computed(() => {
     if (!snapshot.value) return false
     const s = settings()
-    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sampling: samplingOf(s), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor })
+    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sampling: samplingOf(s), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
   })
 
   /** Called by the preview stage with its element; the viewer lives as long as the element */
@@ -309,6 +327,7 @@ export const usePreviewSession = () => {
     viewTick: readonly(viewTick),
     colorMode: readonly(colorMode),
     exaggeration: readonly(exaggeration),
+    heightRange: readonly(heightRange),
     busy,
     areaChanged,
     start,

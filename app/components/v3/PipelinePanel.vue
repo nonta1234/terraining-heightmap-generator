@@ -409,6 +409,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 @use "@/assets/scss/v3-panel" as panel;
 
 @include panel.controls;
+@include panel.sections;
 
 // One label width for every section, so the fields line up from section to section
 .rows {
@@ -493,47 +494,6 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
   display: flex;
   flex-direction: column;
   gap: 2rem;
-}
-
-// Sections are parted by 2rem, a 1px line and 2rem (user decision 2026-12-07)
-.section + .section,
-.section + .update-row {
-  padding-top: 2rem;
-  border-top: 1px solid var(--md-sys-color-outline-variant);
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: .5rem;
-}
-
-// Title, then the switch and the reset at the right end
-.section-head {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  min-height: 2.25rem;
-}
-
-.section-title {
-  flex: 1 1 auto;
-  margin: 0;
-  color: var(--md-sys-color-on-surface);
-  font-size: 1rem;
-  font-weight: 700;
-}
-
-.sub-title {
-  margin: .25rem 0 0;
-  color: var(--md-sys-color-on-surface);
-  font-size: inherit;
-  font-weight: 600;
-}
-
-.hint {
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: .875em;
 }
 
 .error {

@@ -1,13 +1,15 @@
 <script setup lang="ts">
-// Area center, grid rotation and map zoom in the header, next to the brand. Typed values apply on Enter / blur
-// (NumberInput), the same way as the Ver2 info panel: the center and the rotation redraw the grid (the center also pans
-// the map there), the zoom zooms the map. Dragging or zooming the map updates the fields. Longitude first, as in Ver2.
-// Two roots, one per pair (center / view), so the header can wrap them separately on narrow windows.
-// Editable only while the stage shows the map: Modify and Download work on the last Preview, so the area is read-only
-// there (shown, not editable)
+// Header fields next to the brand. Two roots, one per pair, so the header can wrap them separately on narrow windows.
+// Map tab: the area center, the grid rotation and the map zoom, editable. Typed values apply on Enter / blur
+// (NumberInput), as in the Ver2 info panel: the center and the rotation redraw the grid (the center also pans the map
+// there), the zoom zooms the map. Dragging or zooming the map updates the fields. Longitude first, as in Ver2.
+// Modify and Download (the preview stage): the center and rotation the last Preview fetched, read-only, and in place
+// of the zoom the highest and lowest final height of the area (padding excluded), with the water depths, the area
+// correction and the land offset applied (user decision 2026-12-07)
 const mapbox = useMapbox()
 const { stage } = useV3Phase()
-const locked = computed(() => stage.value !== 'map')
+const session = usePreviewSession()
+const onMap = computed(() => stage.value === 'map')
 
 const onLngLatChange = () => {
   setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], true)
@@ -20,11 +22,24 @@ const onAngleChange = () => {
 const onZoomChange = () => {
   mapbox.value.map?.zoomTo(mapbox.value.settings.zoom)
 }
+
+const NONE = '—'
+const snap = computed(() => session.snapshot.value)
+const fetched = computed(() => ({
+  lng: snap.value ? snap.value.lng.toFixed(5) : NONE,
+  lat: snap.value ? snap.value.lat.toFixed(5) : NONE,
+  angle: snap.value ? snap.value.angle.toFixed(2) : NONE,
+}))
+const range = computed(() => {
+  const r = session.heightRange.value
+  return r ? { max: r.max.toFixed(1), min: r.min.toFixed(1) } : { max: NONE, min: NONE }
+})
 </script>
 
 <template>
+  <template v-if="onMap">
   <div class="header-coords" role="group" aria-label="Area center">
-    <label class="field" :class="{ locked }">
+    <label class="field">
       <span class="label">Lng</span>
       <NumberInput
         v-model="mapbox.settings.lng"
@@ -32,12 +47,11 @@ const onZoomChange = () => {
         :max="180"
         :min="-180"
         :step="0.00001"
-        :disabled="locked"
         aria-label="Longitude"
         @change="onLngLatChange"
       />
     </label>
-    <label class="field" :class="{ locked }">
+    <label class="field">
       <span class="label">Lat</span>
       <NumberInput
         v-model="mapbox.settings.lat"
@@ -45,14 +59,13 @@ const onZoomChange = () => {
         :max="85"
         :min="-85"
         :step="0.00001"
-        :disabled="locked"
         aria-label="Latitude"
         @change="onLngLatChange"
       />
     </label>
   </div>
   <div class="header-coords" role="group" aria-label="Rotation and zoom">
-    <label class="field" :class="{ locked }">
+    <label class="field">
       <span class="label">Rotation</span>
       <NumberInput
         v-model="mapbox.settings.angle"
@@ -61,12 +74,11 @@ const onZoomChange = () => {
         :min="-180"
         :step="0.01"
         unit="°"
-        :disabled="locked"
         aria-label="Rotation"
         @change="onAngleChange"
       />
     </label>
-    <label class="field" :class="{ locked }">
+    <label class="field">
       <span class="label">Zoom</span>
       <NumberInput
         v-model="mapbox.settings.zoom"
@@ -74,12 +86,40 @@ const onZoomChange = () => {
         :max="22"
         :min="0"
         :step="0.01"
-        :disabled="locked"
         aria-label="Zoom"
         @change="onZoomChange"
       />
     </label>
   </div>
+  </template>
+
+  <!-- Preview tabs: what the last Preview fetched, read-only -->
+  <template v-else>
+    <div class="header-coords" role="group" aria-label="Fetched area center">
+      <div class="field readonly">
+        <span class="label">Lng</span>
+        <span class="value coord" aria-label="Longitude">{{ fetched.lng }}</span>
+      </div>
+      <div class="field readonly">
+        <span class="label">Lat</span>
+        <span class="value coord" aria-label="Latitude">{{ fetched.lat }}</span>
+      </div>
+    </div>
+    <div class="header-coords" role="group" aria-label="Fetched rotation and height range">
+      <div class="field readonly">
+        <span class="label">Rotation</span>
+        <span class="value angle" aria-label="Rotation">{{ fetched.angle }}<span v-if="snap" class="unit">°</span></span>
+      </div>
+      <div class="field readonly" title="Highest final height in the area (water depths, correction and land offset included)">
+        <span class="label">Max</span>
+        <span class="value height" aria-label="Highest height">{{ range.max }}<span v-if="session.heightRange.value" class="unit">m</span></span>
+      </div>
+      <div class="field readonly" title="Lowest final height in the area (water depths, correction and land offset included)">
+        <span class="label">Min</span>
+        <span class="value height" aria-label="Lowest height">{{ range.min }}<span v-if="session.heightRange.value" class="unit">m</span></span>
+      </div>
+    </div>
+  </template>
 </template>
 
 <style lang="scss" scoped>
@@ -104,16 +144,9 @@ const onZoomChange = () => {
     border-color: var(--md-sys-color-primary);
   }
 
-  // M3 disabled: outline on-surface 12%, content on-surface 38%
-  &.locked {
-    border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+  // Read-only values of the last Preview: same frame, no edit cursor
+  &.readonly {
     cursor: default;
-
-    .label,
-    .value :deep(.input),
-    .value :deep(.unit) {
-      color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
-    }
   }
 }
 
@@ -136,8 +169,19 @@ const onZoomChange = () => {
     }
   }
 
+  // A quarter space between the number and the unit, in the inputs and the read-only values alike
   :deep(.unit) {
+    margin-left: .25em;
     color: var(--md-sys-color-on-surface-variant);
+  }
+
+  // Read-only values (spans): the same look as the inputs, the unit a quarter space after the number
+  &:is(span) {
+    display: inline-block;
+    color: var(--md-sys-color-on-surface);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
   }
 
   // Widths fit the longest value of each field, in em so they follow the font size
@@ -146,11 +190,15 @@ const onZoomChange = () => {
   }
 
   &.angle {
-    width: 5em; // -180.00°
+    width: 5.25em; // -180.00 °
   }
 
   &.zoom {
     width: 3.25em; // 22.00
+  }
+
+  &.height {
+    width: 5.5em; // -10000.0 m
   }
 }
 </style>

@@ -151,6 +151,13 @@ html.ui-v3 {
     font-weight: 500;
   }
 
+  // Units after the values (px), dimmed like the units in the number fields
+  .select-menu .unit,
+  .dropdown-item .unit {
+    margin-left: .25em;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
   .divide {
     margin: 4px 0;
     background-color: var(--md-sys-color-outline-variant);

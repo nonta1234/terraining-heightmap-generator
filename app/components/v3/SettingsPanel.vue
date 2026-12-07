@@ -1,30 +1,193 @@
 <script setup lang="ts">
-// Settings tab panel (the stage keeps the view of the tab it was opened from). Skeleton: the sections only
-const sections = ['API keys', 'Preview', 'Oversampling', 'Display', 'OSM', 'Project']
+// Settings tab panel (the stage keeps the view of the tab it was opened from; structure.md §2.6). Same sections as
+// the Modify panel. API keys live in the Ver2 settings (shared with the Ver2 UI, never exported); the preview
+// resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
+// Display (colors), OSM and Project (save / load / reset) come next
+import { GBS_LIMITS } from '~/core/proxy/gbs'
+import { PREVIEW_RESOLUTIONS } from '~/composables/useAppSettings'
+
+const mapbox = useMapbox()
+const app = useAppSettings()
+
+// API keys: hidden by default, shown with the eye button. Saved with the Ver2 settings when the field is left
+const showMaptiler = ref(false)
+const showMapbox = ref(false)
+const saveKeys = () => saveSettings(mapbox.value.settings)
+
+const resolutionOptions = PREVIEW_RESOLUTIONS.map(r => ({ value: r, label: `${r}` }))
+const stepOptions = [
+  { value: 0, label: 'Off' },
+  { value: 1, label: 'x2' },
+  { value: 2, label: 'x4' },
+  { value: 3, label: 'x8' },
+]
+const oversamplingOff = computed(() => app.oversampling.steps === 0)
+
+const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
+const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
 </script>
 
 <template>
   <div class="settings-panel">
-    <section v-for="name in sections" :key="name" class="block">
-      <h2 class="title">{{ name }}</h2>
-      <p class="placeholder">Coming next.</p>
-    </section>
+    <!-- API keys -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">API keys</h2>
+      </div>
+      <div class="rows">
+        <div class="row">
+          <label class="label" for="v3-key-maptiler">MapTiler</label>
+          <div class="control field key">
+            <input
+              id="v3-key-maptiler"
+              v-model.trim="mapbox.settings.accessTokenMT"
+              class="input"
+              :type="showMaptiler ? 'text' : 'password'"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Required"
+              @change="saveKeys"
+            >
+            <button type="button" class="eye" :aria-pressed="showMaptiler" :aria-label="showMaptiler ? 'Hide the MapTiler key' : 'Show the MapTiler key'" @click="showMaptiler = !showMaptiler">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="EYE" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" /><path v-if="!showMaptiler" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="row">
+          <label class="label" for="v3-key-mapbox">Mapbox</label>
+          <div class="control field key">
+            <input
+              id="v3-key-mapbox"
+              v-model.trim="mapbox.settings.accessToken"
+              class="input"
+              :type="showMapbox ? 'text' : 'password'"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Optional"
+              @change="saveKeys"
+            >
+            <button type="button" class="eye" :aria-pressed="showMapbox" :aria-label="showMapbox ? 'Hide the Mapbox token' : 'Show the Mapbox token'" @click="showMapbox = !showMapbox">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="EYE" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" /><path v-if="!showMapbox" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <p class="hint">MapTiler is needed for the terrain, the water and the place search. With a Mapbox token, Mapbox can be chosen as the terrain source on the Map tab. The keys stay in this browser and are never written to exported files.</p>
+    </div>
+
+    <!-- Preview -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">Preview</h2>
+      </div>
+      <div class="rows">
+        <label class="row" for="v3-preview-resolution">
+          <span class="label">Resolution</span>
+          <SelectMenu id="v3-preview-resolution" v-model="app.previewResolution.value" class="control num" :options="resolutionOptions" unit="px" />
+        </label>
+      </div>
+      <p class="hint">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). Applies on the next Preview.</p>
+    </div>
+
+    <!-- Oversampling (ADR 0011): preview and download -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">Oversampling</h2>
+        <button type="button" class="icon-button" title="Reset margin, enhance and damping" aria-label="Reset oversampling" @click="app.resetOversampling()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+      </div>
+      <div class="rows">
+        <label class="row" for="v3-oversampling">
+          <span class="label">Steps</span>
+          <SelectMenu id="v3-oversampling" v-model="app.oversampling.steps" class="control" :options="stepOptions" />
+        </label>
+        <div class="row">
+          <label class="label" for="v3-gbs-margin">Margin</label>
+          <NumberInput v-model="app.oversampling.margin" input-id="v3-gbs-margin" class="control field" :min="0" :max="GBS_LIMITS.margin" unit="%" :disabled="oversamplingOff" />
+        </div>
+        <div class="row">
+          <label class="label" for="v3-gbs-enhance">Enhance</label>
+          <NumberInput v-model="app.oversampling.enhance" input-id="v3-gbs-enhance" class="control field" :min="0" :max="GBS_LIMITS.enhance" unit="%" :disabled="oversamplingOff" />
+        </div>
+        <div class="row">
+          <label class="label" for="v3-gbs-damping">Damping</label>
+          <NumberInput v-model="app.oversampling.damping" input-id="v3-gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" :disabled="oversamplingOff" />
+        </div>
+      </div>
+      <p class="hint">Pseudo super-resolution: the terrain is fetched at a lower zoom, never above the one the output needs, and each step subdivides it with generated detail (x2 doubles the resolution). The detail is plausible, not measured. Used in the preview and the download (the download goes further than the preview). Applies on the next Preview.</p>
+    </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
+@use "@/assets/scss/v3-panel" as panel;
+
+@include panel.controls;
+@include panel.sections;
+
 .settings-panel {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 2rem;
 }
 
-.title {
-  font-size: 1rem;
-  font-weight: 700;
+// Same label width as the Modify panel
+.rows {
+  grid-template-columns: 6.5rem minmax(0, 1fr);
 }
 
-.placeholder {
+// Key field: the text input and the eye button inside the pill
+.key {
+  padding-right: .25rem;
+
+  .input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .875em;
+
+    // The key in a fixed-width font; the placeholder in the panel's font
+    &:placeholder-shown {
+      font-family: inherit;
+      font-size: inherit;
+    }
+
+    &::placeholder {
+      color: var(--md-sys-color-on-surface-variant);
+    }
+  }
+}
+
+.eye {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
   color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+
+  svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+  }
 }
 </style>
