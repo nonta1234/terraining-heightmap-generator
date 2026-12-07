@@ -197,13 +197,21 @@
   }
 
   // Title, then the switch and the reset at the right end
-  // Positioned: a HelpTip card opens under it, across the head
   .section-head {
-    position: relative;
     display: flex;
     align-items: center;
     gap: .5rem;
     min-height: 2.25rem;
+  }
+
+  // A HelpTip beside the title (Modify: the title is the switch's label, so the "?" is not inside it) takes the free
+  // space, the title only its text
+  .section-head:has(> .help-tip) > .section-title {
+    flex: 0 1 auto;
+  }
+
+  .section-head > .help-tip {
+    margin-right: auto;
   }
 
   .section-title {
