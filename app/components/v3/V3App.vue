@@ -137,7 +137,8 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 .v3-side {
   grid-area: side;
   overflow-y: auto;
-  padding: 1rem;
+  // 3rem at the bottom, so the last item does not sit on the edge when scrolled down (user decision 2026-12-07)
+  padding: 1rem 1rem 3rem;
   background: var(--md-sys-color-surface-container);
 }
 

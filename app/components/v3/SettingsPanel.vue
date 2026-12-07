@@ -3,7 +3,7 @@
 // the Modify panel. API keys live in the Ver2 settings (shared with the Ver2 UI, never exported); the preview
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
-// Display (colors) and OSM come next
+// Land colors and Water: display only (app settings, ADR 0008). OSM comes next
 import { GBS_LIMITS } from '~/core/proxy/gbs'
 import { PREVIEW_RESOLUTIONS } from '~/composables/useAppSettings'
 
@@ -23,6 +23,11 @@ const stepOptions = [
   { value: 3, label: 'x8' },
 ]
 const oversamplingOff = computed(() => app.oversampling.steps === 0)
+
+const setWaterColor = (e: Event) => {
+  const v = (e.target as HTMLInputElement).value.trim().toLowerCase()
+  if (/^#[0-9a-f]{6}$/.test(v)) app.display.waterColor = v
+}
 
 // Project
 const project = useProject()
@@ -128,6 +133,40 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       </div>
     </div>
 
+    <!-- Land colors (ADR 0008): the color mode of the view controls; grayscale stays fixed -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">Land colors<HelpTip label="Land colors">The colors of the color mode (the swatch button on the preview). Stops are placed in % of the color range, from the lowest to the highest height of the area. Display only: nothing here changes the output.</HelpTip></h2>
+        <button type="button" class="icon-button" title="Back to Hypsometric" aria-label="Reset land colors" @click="app.resetLandColors()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+      </div>
+      <ColorRampEditor v-model="app.display.landStops" />
+    </div>
+
+    <!-- Water (ADR 0008): the same color for ocean and fresh water -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">Water<HelpTip label="Water">The color and opacity of the water on the preview, the same for the ocean and fresh water. Display only: nothing here changes the output.</HelpTip></h2>
+        <button type="button" class="icon-button" title="Reset the water color and opacity" aria-label="Reset water" @click="app.resetWater()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+      </div>
+      <div class="rows">
+        <div class="row">
+          <label class="label" for="v3-water-color">Color</label>
+          <div class="control field color-field">
+            <input class="swatch" type="color" :value="app.display.waterColor" aria-label="Pick the water color" @input="setWaterColor">
+            <input id="v3-water-color" class="input hex" :value="app.display.waterColor" spellcheck="false" maxlength="7" @change="setWaterColor">
+          </div>
+        </div>
+        <div class="row">
+          <label class="label" for="v3-water-opacity">Opacity</label>
+          <NumberInput v-model="app.display.waterOpacity" input-id="v3-water-opacity" class="control field" :min="0" :max="100" unit="%" />
+        </div>
+      </div>
+    </div>
+
     <!-- Project (ADR 0014): the area and the pipeline settings -->
     <div class="section">
       <div class="section-head">
@@ -171,6 +210,47 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
   grid-template-columns: 6.5rem minmax(0, 1fr);
 }
 
+// Color: a round native color picker and the hex code
+.color-field {
+  gap: .5rem;
+  padding-left: .375rem;
+}
+
+.swatch {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+
+  &::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  &::-webkit-color-swatch {
+    border: 1px solid rgb(255 255 255 / 20%);
+    border-radius: 50%;
+  }
+
+  &::-moz-color-swatch {
+    border: 1px solid rgb(255 255 255 / 20%);
+    border-radius: 50%;
+  }
+}
+
+.hex {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+}
+
 // Project: Export and Import side by side
 .file-buttons {
   display: grid;
@@ -193,9 +273,11 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
   }
 }
 
-// M3 outlined button
+// M3 outlined button. 1rem more than the section gap above it, 1.5rem in all: Reset is apart from Export / Import
+// (user decision 2026-12-07)
 .outlined-button {
   height: 2.5rem;
+  margin-top: 1rem;
   border: 1px solid var(--md-sys-color-outline);
   border-radius: 9999px;
   background: transparent;
