@@ -24,6 +24,9 @@ logs
 .env.*
 !.env.example
 
+# Rust build outputs
+target/
+
 # Other
 deploy.sh
 stats.html
