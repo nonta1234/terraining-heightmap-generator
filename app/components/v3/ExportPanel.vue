@@ -1,13 +1,16 @@
 <script setup lang="ts">
 // Download tab panel, heightmap (ADR 0013, structure.md §2.5): what the DL makes (from the last Preview), the height
 // conversion (Ver2's, ADR 0015 §7), the format, Download / Cancel, the progress per chunk and the files to save.
-// Map image and OSM data come next
+// Then the map image (ADR 0016); OSM data comes later
 import type { HeightCalcType } from '~/types/types'
 import { encodeFit } from '~/core/dl/encode'
 import { encodeSettingsOf } from '~/composables/useDownloadSession'
+import { MANY_REQUESTS, MAX_IMAGE, MAX_IMAGES, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
+import { MAP_IMAGE_STYLES, SOURCE_LABEL } from '~/core/mapImage/styles'
 
 const session = usePreviewSession()
 const dl = useDownloadSession()
+const mi = useMapImageSession()
 const mapbox = useMapbox()
 const s = computed(() => mapbox.value.settings)
 
@@ -88,6 +91,31 @@ const onDiscard = async (f: Parameters<typeof dl.discard>[0]) => {
   await dl.discard(f)
 }
 
+// Map image (ADR 0016)
+const sourceOptions = computed(() => mi.sources.value.map(id => ({ value: id, label: SOURCE_LABEL[id] })))
+const styleOptions = computed(() => MAP_IMAGE_STYLES[mi.source.value].map(x => ({ value: x.id, label: x.label })))
+const sizingModes: { value: SizingMode, label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'custom', label: 'Custom' },
+]
+const miDoneCount = computed(() => mi.progress.value?.tiles.filter(c => c === 'done' || c === 'retried').length ?? 0)
+const miTotal = computed(() => mi.progress.value?.tiles.filter(c => c !== 'skipped').length ?? 0)
+const onMiSave = async () => {
+  const f = mi.result.value
+  if (!f) return
+  saveError.value = ''
+  try {
+    await mi.save(f)
+  } catch (e) {
+    saveError.value = `Save failed: ${(e as Error).message}`
+  }
+}
+const onMiDiscard = () => {
+  const f = mi.result.value
+  if (f && confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) mi.discard()
+}
+
+const RECHECK_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 const TRASH = 'M5 7h14M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3'
 const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 </script>
@@ -221,6 +249,122 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
       </div>
       <p v-if="dl.error.value" class="error" role="alert">{{ dl.error.value }}</p>
     </div>
+
+    <!-- Map image (ADR 0016) -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">Map image<HelpTip label="Map image">A map image of the last Preview's area, made from tiles of the static map APIs. Both work with any rotation: Mapbox turns the map and keeps the labels level; MapTiler's map is turned here, labels included. MapTiler uses static maps with a paid plan (each image counts as 15 requests) and map tiles with the free plan (one request per tile); the key is checked once when you choose MapTiler. Auto picks the zoom and the size that fit one tile; set Zoom or Image size to Custom for more detail (more tiles, more requests). MapTiler counts each tile as 15 requests. For CS2, Full area takes the world map instead of the playable area.</HelpTip></h2>
+      </div>
+      <template v-if="mi.snap.value">
+        <p v-if="mi.blocked.value" class="hint">{{ mi.blocked.value }}</p>
+        <template v-else>
+          <div class="rows">
+            <label class="row" for="v3-mi-source">
+              <span class="label">Source</span>
+              <SelectMenu v-if="sourceOptions.length > 1" id="v3-mi-source" v-model="mi.source.value" class="control" :options="sourceOptions" />
+              <span v-else class="control readout">{{ SOURCE_LABEL[mi.source.value] }}</span>
+            </label>
+            <div v-if="mi.source.value === 'maptiler'" class="row">
+              <span class="label">Method</span>
+              <div class="control with-action">
+                <span class="readout method">
+                  <template v-if="mi.mtAccess.value === 'static'">Static maps<span class="unit">paid plan</span></template>
+                  <template v-else-if="mi.mtAccess.value === 'tiles'">Map tiles<span class="unit">free plan</span></template>
+                  <template v-else-if="mi.mtAccess.value === 'error'">Not checked</template>
+                  <template v-else>Checking…</template>
+                </span>
+                <button type="button" class="icon-button" title="Check the key again (after a change of plan)" aria-label="Check the MapTiler key again" :disabled="mi.running.value || mi.mtAccess.value === 'checking'" @click="mi.recheckAccess()">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RECHECK_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                </button>
+              </div>
+            </div>
+            <label class="row" for="v3-mi-style">
+              <span class="label">Style</span>
+              <SelectMenu id="v3-mi-style" v-model="mi.style.value" class="control" :options="styleOptions" />
+            </label>
+            <div class="row">
+              <span class="label">Zoom</span>
+              <div class="control segmented" role="group" aria-label="Zoom mode">
+                <button v-for="o in sizingModes" :key="o.value" type="button" :aria-pressed="mi.zoomMode.value === o.value" :class="{ selected: mi.zoomMode.value === o.value }" :disabled="mi.running.value" @click="mi.zoomMode.value = o.value">{{ o.label }}</button>
+              </div>
+            </div>
+            <div class="row">
+              <label class="label" for="v3-mi-zoom">Zoom level</label>
+              <NumberInput v-model="mi.zoom.value" input-id="v3-mi-zoom" class="control field" :min="ZOOM_RANGE.min" :max="ZOOM_RANGE.max" :step="0.01" :disabled="mi.zoomMode.value === 'auto' || mi.running.value" />
+            </div>
+            <div class="row">
+              <span class="label">Image size</span>
+              <div class="control segmented" role="group" aria-label="Image size mode">
+                <button v-for="o in sizingModes" :key="o.value" type="button" :aria-pressed="mi.sizeMode.value === o.value" :class="{ selected: mi.sizeMode.value === o.value }" :disabled="mi.running.value" @click="mi.sizeMode.value = o.value">{{ o.label }}</button>
+              </div>
+            </div>
+            <div class="row">
+              <label class="label" for="v3-mi-size">Size</label>
+              <NumberInput v-model="mi.size.value" input-id="v3-mi-size" class="control field" :min="1" :max="MAX_IMAGE" :step="1" unit="px" :disabled="mi.sizeMode.value === 'auto' || mi.running.value" />
+            </div>
+            <div v-if="mi.cs2.value" class="row">
+              <label class="label" for="v3-mi-full">Full area</label>
+              <ToggleSwitch v-model="mi.fullArea.value" name="v3-mi-full" class="control switch" />
+            </div>
+            <div v-if="mi.plan.value" class="row">
+              <span class="label">Requests</span>
+              <span class="control readout num">{{ mi.requests.value.toLocaleString('en-US') }}<span v-if="mi.perImage.value > 1" class="unit">({{ mi.plan.value.images }} {{ mi.plan.value.images === 1 ? 'image' : 'images' }} × {{ mi.perImage.value }})</span><span v-else-if="mi.method.value === 'xyz'" class="unit">({{ mi.plan.value.images === 1 ? 'tile' : 'tiles' }})</span></span>
+            </div>
+          </div>
+          <p v-if="mi.mtAccess.value === 'error' && mi.source.value === 'maptiler'" class="error">Couldn't check the MapTiler key. Check the connection and retry.</p>
+          <p v-if="mi.method.value === 'xyz'" class="hint">This key's plan has no static maps, so the image is made from map tiles (one request each), with MapTiler's logo.</p>
+          <p v-if="mi.localRotation.value" class="hint">MapTiler has no rotation: the map is turned here, so its labels turn with it. Use Mapbox for level labels.</p>
+          <p v-if="mi.tooMany.value" class="warning">Too many tiles ({{ mi.plan.value!.images.toLocaleString('en-US') }}; at most {{ MAX_IMAGES.toLocaleString('en-US') }}). Lower the zoom.</p>
+          <p v-else-if="mi.requests.value > MANY_REQUESTS" class="warning">This image takes many requests; they count toward the plan of your key. Lower the zoom or the image size to use fewer.</p>
+          <button
+            type="button"
+            class="main-button"
+            :disabled="!mi.running.value && !mi.canStart.value"
+            @click="mi.running.value ? mi.cancel() : mi.start()"
+          >
+            {{ mi.running.value ? 'Cancel' : 'Download' }}
+          </button>
+
+          <div v-if="mi.running.value && mi.progress.value" class="progress" role="status">
+            <p class="progress-text">
+              {{ mi.progress.value.phase === 'fetching' ? 'Fetching tiles' : 'Encoding' }}
+              <span class="count num">{{ miDoneCount }} / {{ miTotal }}</span>
+            </p>
+            <div class="chunks" :style="{ gridTemplateColumns: `repeat(${mi.progress.value.cols}, 1fr)` }" aria-hidden="true">
+              <span v-for="(c, i) in mi.progress.value.tiles" :key="i" class="chunk" :class="c" :title="CHUNK_LABEL[c]"></span>
+            </div>
+          </div>
+          <p v-else-if="mi.running.value" class="hint" role="status">Starting…</p>
+
+          <div v-if="mi.result.value && !mi.running.value" class="result">
+            <ul class="files">
+              <li class="file">
+                <span class="file-name">{{ mi.result.value.name }}<span class="file-size">{{ formatSize(mi.result.value.blob.size) }}</span></span>
+                <button type="button" class="tonal-button" @click="onMiSave">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="SAVE_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  Save
+                </button>
+                <button type="button" class="icon-button" :title="`Discard ${mi.result.value.name}`" :aria-label="`Discard ${mi.result.value.name}`" @click="onMiDiscard">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="TRASH" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                </button>
+              </li>
+            </ul>
+            <div class="rows">
+              <div class="row">
+                <span class="label">Image</span>
+                <span class="control readout num">{{ mi.result.value.size }} × {{ mi.result.value.size }}<span class="unit">px</span></span>
+              </div>
+              <div class="row">
+                <span class="label">Time</span>
+                <span class="control readout num"><template v-for="(t, i) in timeParts(mi.result.value.ms)" :key="t.unit"><template v-if="i"> </template>{{ t.value }}<span class="unit">{{ t.unit }}</span></template><template v-if="mi.result.value.retries">, {{ mi.result.value.retries }} retried</template></span>
+              </div>
+            </div>
+          </div>
+          <p v-if="mi.error.value" class="error" role="alert">{{ mi.error.value }}</p>
+        </template>
+      </template>
+      <p v-else class="hint">Press Preview on the Map tab first.</p>
+    </div>
   </div>
 </template>
 
@@ -239,6 +383,13 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 // Same label width as the other panels
 .rows {
   grid-template-columns: 6.5rem minmax(0, 1fr);
+}
+
+// MapTiler method on one line, the check button at the end
+.method {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 // The main action, as Preview on the Map tab
@@ -319,6 +470,11 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 
   &.retried {
     background: color-mix(in srgb, var(--md-custom-color-edit) 60%, var(--md-sys-color-secondary));
+  }
+
+  // Map image: a corner outside the rotated area, not fetched
+  &.skipped {
+    background: transparent;
   }
 }
 

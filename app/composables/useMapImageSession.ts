@@ -1,0 +1,215 @@
+// Ver3 UI: the map image of the Download tab (ADR 0016). Same area as the heightmap: the last Preview (rotation and
+// preset included). Source: Mapbox (turned by the bearing: labels stay level) or MapTiler (no bearing in its API: the
+// tiles are turned here, labels turn with the map, user decision 2026-12-07); the style list follows the source. Zoom and image size are Auto or Custom as in Ver2; CS2 has Full area (the world
+// map) or the playable area. The file is kept in memory until the next map image, Save or Discard, and is named
+// `lng_lat_angle_style.png` (user decision 2026-12-07)
+
+import { cancelMapImage, makeMapImage, type MapImageProgress } from '~/core/mapImageClient'
+import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, planMapImage, type MapImageArea, type MapImageMethod, type SizingMode } from '~/core/mapImage/plan'
+import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/core/mapImage/maptilerPlan'
+import { attributionOf, MAP_IMAGE_STYLES, styleById, type MapImageSource } from '~/core/mapImage/styles'
+import { baseFileName } from '~/composables/useDownloadSession'
+
+export interface MapImageFile {
+  name: string
+  blob: Blob
+  size: number
+  ms: number
+  retries: number
+}
+
+// Choices of the session; not saved yet (as the heightmap format)
+const source = ref<MapImageSource>('mapbox')
+const style = ref<string>(MAP_IMAGE_STYLES.mapbox[4]!.id)
+const zoomMode = ref<SizingMode>('auto')
+const zoom = ref(13)
+const sizeMode = ref<SizingMode>('auto')
+const size = ref(4096)
+const fullArea = ref(false)
+
+/** MapTiler key: static maps (paid plans) or tiles only (free plan), checked when MapTiler is chosen */
+const mtAccess = ref<MapTilerAccess | 'checking' | 'error'>()
+let mtCheck = 0
+
+const running = ref(false)
+const progress = ref<MapImageProgress>()
+const result = shallowRef<MapImageFile>()
+const error = ref('')
+
+/** User-facing text for a failed map image */
+const describe = (e: Error) => {
+  const m = e.message
+  if (/\b(401|403)\b/.test(m)) return `${m}: the key was refused. Check the keys in Settings, and that the plan of the key includes static maps.`
+  if (/\b429\b/.test(m)) return `${m}: too many requests. Wait a while and try again.`
+  if (/memory|allocation/i.test(m)) return 'Not enough memory for this image. Try a smaller image size.'
+  return `Map image failed: ${m}`
+}
+
+export const useMapImageSession = () => {
+  const session = usePreviewSession()
+  const mapbox = useMapbox()
+  const s = computed(() => mapbox.value.settings)
+
+  const snap = computed(() => session.snapshot.value)
+  const hasKey = computed<Record<MapImageSource, boolean>>(() => ({
+    mapbox: !!s.value.accessToken,
+    maptiler: !!s.value.accessTokenMT,
+  }))
+  const rotated = computed(() => !!snap.value && snap.value.angle !== 0)
+  /** Sources with a key */
+  const sources = computed(() => (['mapbox', 'maptiler'] as const).filter(id => hasKey.value[id]))
+  /** Why nothing can be made */
+  const blocked = computed(() => snap.value && !sources.value.length
+    ? 'Add a Mapbox access token or a MapTiler key in Settings to export a map image.'
+    : '')
+  /** MapTiler on a rotated area: turned here (static images north up, or tiles) */
+  const localRotation = computed(() => rotated.value && source.value === 'maptiler')
+
+  const checkAccess = async () => {
+    const key = s.value.accessTokenMT
+    if (!key) return
+    const id = ++mtCheck
+    mtAccess.value = 'checking'
+    try {
+      const a = await maptilerAccess(key)
+      if (id === mtCheck) mtAccess.value = a
+    } catch {
+      if (id === mtCheck) mtAccess.value = 'error'
+    }
+  }
+  /** After a change of plan: forget the answer for the key and check again */
+  const recheckAccess = async () => {
+    if (!s.value.accessTokenMT) return
+    await forgetMaptilerAccess(s.value.accessTokenMT)
+    await checkAccess()
+  }
+  watch(() => [source.value === 'maptiler' && !!snap.value, s.value.accessTokenMT] as const, ([use], prev) => {
+    const keyChanged = prev && prev[1] !== s.value.accessTokenMT
+    if (keyChanged) mtAccess.value = undefined
+    if (use && (mtAccess.value === undefined || keyChanged)) void checkAccess()
+  }, { immediate: true })
+
+  /** How the images are fetched; undefined while the MapTiler key is checked */
+  const method = computed<MapImageMethod | undefined>(() => {
+    if (source.value === 'mapbox') return 'bearing'
+    if (mtAccess.value === 'static') return 'local'
+    if (mtAccess.value === 'tiles') return 'xyz'
+    return undefined
+  })
+  /** Requests per image / tile: MapTiler counts a static image as 15 (docs: sessions vs requests), a 256 px tile as 1 */
+  const perImage = computed(() => source.value === 'maptiler' && method.value === 'local' ? 15 : 1)
+
+  // Keep the choice on a source that fits, and the style in the source's list (ADR 0016: else its default)
+  watch(sources, (list) => {
+    if (list.length && !list.includes(source.value)) source.value = list[0]!
+  }, { immediate: true })
+  // Same kind on the other source when it has one (Satellite stays Satellite)
+  watch(source, (src) => {
+    if (styleById(src, style.value)) return
+    const slug = Object.values(MAP_IMAGE_STYLES).flat().find(x => x.id === style.value)?.slug
+    style.value = (MAP_IMAGE_STYLES[src].find(x => x.slug === slug) ?? MAP_IMAGE_STYLES[src][0]!).id
+  }, { immediate: true })
+
+  const cs2 = computed(() => snap.value?.gridType === 'cs2')
+  const area = computed<MapImageArea | undefined>(() => snap.value && {
+    lng: snap.value.lng,
+    lat: snap.value.lat,
+    sizeKm: snap.value.sizeKm,
+    angle: snap.value.angle,
+    offset: cs2.value && !fullArea.value ? CS2_PLAYABLE_OFFSET : 0,
+  })
+  const plan = computed(() => area.value && planMapImage(area.value, {
+    zoomMode: zoomMode.value,
+    zoom: zoom.value,
+    sizeMode: sizeMode.value,
+    size: size.value,
+  }, method.value ?? 'xyz'))
+  const requests = computed(() => plan.value ? plan.value.images * perImage.value : 0)
+
+  // Auto values show in the disabled fields; switching to Custom starts from them
+  watch(plan, (p) => {
+    if (!p) return
+    if (zoomMode.value === 'auto') zoom.value = p.zoom
+    if (sizeMode.value === 'auto') size.value = p.size
+  }, { immediate: true })
+
+  const tooMany = computed(() => !!plan.value && plan.value.images > MAX_IMAGES)
+  const canStart = computed(() => !!plan.value && !!method.value && !tooMany.value && !running.value && sources.value.includes(source.value))
+
+  const start = async () => {
+    const p = snap.value
+    const a = area.value
+    const pl = plan.value
+    const st = styleById(source.value, style.value)
+    if (!p || !a || !pl || !st || !canStart.value) return
+    const src = source.value
+    running.value = true
+    error.value = ''
+    result.value = undefined
+    progress.value = undefined
+    try {
+      const r = await makeMapImage({
+        source: src,
+        style: st.id,
+        key: src === 'mapbox' ? s.value.accessToken! : s.value.accessTokenMT!,
+        area: { ...a },
+        plan: { ...pl },
+        attribution: attributionOf(src, st),
+        imagery: st.imagery,
+        // MapTiler's free plan asks for its logo
+        logo: src === 'mapbox' ? 'mapbox' : pl.method === 'xyz' ? 'maptiler' : undefined,
+      }, (pr) => {
+        progress.value = pr
+      })
+      result.value = { name: `${baseFileName(p)}_${st.slug}.png`, ...r }
+    } catch (e) {
+      const err = e as Error
+      if (err.name !== 'CancelledError') error.value = describe(err)
+    } finally {
+      running.value = false
+    }
+  }
+
+  const cancel = () => {
+    if (running.value) void cancelMapImage()
+  }
+
+  const save = (f: MapImageFile) => saveFile(f.name, f.blob, { description: 'PNG image', accept: { 'image/png': ['.png'] } })
+
+  const discard = () => {
+    result.value = undefined
+  }
+
+  return {
+    source,
+    style,
+    zoomMode,
+    zoom,
+    sizeMode,
+    size,
+    fullArea,
+    snap,
+    sources,
+    blocked,
+    rotated,
+    localRotation,
+    mtAccess: readonly(mtAccess),
+    recheckAccess,
+    method,
+    perImage,
+    hasKey,
+    cs2,
+    plan,
+    requests,
+    tooMany,
+    running: readonly(running),
+    progress: readonly(progress),
+    result,
+    error: readonly(error),
+    canStart,
+    start,
+    cancel,
+    save,
+    discard,
+  }
+}
