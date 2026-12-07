@@ -28,8 +28,6 @@ const running = ref(false)
 const progress = ref<DownloadProgress>()
 const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
 const error = ref('')
-/** Output format; not saved yet (the project file comes later for it) */
-const format = ref<HeightmapFormat>('raw')
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -79,6 +77,8 @@ export const useDownloadSession = () => {
   const st = usePipelineStages()
   const mapbox = useMapbox()
   const isMobileOrTablet = useMobileOrTablet()
+  /** Output format, kept with the project */
+  const format = toRef(useExportSettings().heightmap, 'format') as Ref<HeightmapFormat>
 
   /** Download can start: a Preview was made and nothing else runs */
   const canStart = computed(() => !!session.snapshot.value && !running.value && !session.busy.value)
