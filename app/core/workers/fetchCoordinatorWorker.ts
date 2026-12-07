@@ -165,6 +165,8 @@ export interface DownloadJob {
   /** null: water stages off */
   water: DownloadWater | null
   format: 'raw' | 'png'
+  /** PNG only: zlib level (lossless either way; Fast is several times quicker, Best gives smaller files) */
+  pngCompression: 'fast' | 'best'
   encode: EncodeSettings
   /** CS2: `grid` is the world map; the playable map (central quarter, 4 × finer) is made too and put into it */
   cs2: boolean
@@ -816,7 +818,7 @@ class FetchCoordinatorWorker {
         const fileName = `${im.name}-v3-${im.n}.${job.format}`
         const rows = Math.max(1, Math.floor(BAND_SAMPLES / im.n))
         const out = await openAppender(outDir, fileName)
-        const png = job.format === 'png' ? new PngStream(im.n, im.n, 'Best') : null
+        const png = job.format === 'png' ? new PngStream(im.n, im.n, job.pngCompression === 'fast' ? 'Fast' : 'Best') : null
         try {
           for (let y0 = 0; y0 < im.n; y0 += rows) {
             check()

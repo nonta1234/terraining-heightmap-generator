@@ -77,6 +77,7 @@ export const useDownloadSession = () => {
   const st = usePipelineStages()
   const mapbox = useMapbox()
   const isMobileOrTablet = useMobileOrTablet()
+  const app = useAppSettings()
   /** Output format, kept with the project */
   const format = toRef(useExportSettings().heightmap, 'format') as Ref<HeightmapFormat>
 
@@ -124,6 +125,7 @@ export const useDownloadSession = () => {
           depthPoints: st.correction.enabled ? clone(st.correction.points) : null,
         },
         format: format.value,
+        pngCompression: app.download.pngCompression,
         encode: encodeSettingsOf(s),
         cs2,
         mobile: isMobileOrTablet(),

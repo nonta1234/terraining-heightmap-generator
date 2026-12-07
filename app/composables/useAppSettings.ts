@@ -4,12 +4,16 @@
 // UIs share.
 // Display: the land colors of the color mode (the toolbar's grayscale stays fixed) and the water color (ADR 0008).
 // OSM: the Overpass endpoint (empty: the public instances, ADR 0016)
+// Download: the PNG compression (lossless either way: Fast is several times quicker, Best makes smaller files)
 
 import { z } from 'zod'
 import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/proxy/gbs'
 import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 
 const STORAGE_KEY = 'terraining-v3-app'
+
+/** PNG compression of the heightmap download (the pixels are the same, only the file size and the time differ) */
+export const PNG_COMPRESSIONS = ['fast', 'best'] as const
 
 /** Preview resolutions (px, ADR 0015 §5; 4096 is not offered, user decision 2026-12-07) */
 export const PREVIEW_RESOLUTIONS = [512, 1024, 2048] as const
@@ -50,6 +54,9 @@ const schema = z.object({
     /** Overpass interpreter URL; empty: overpass-api.de, then overpass.private.coffee */
     overpassUrl: z.string().max(2000),
   }),
+  download: z.object({
+    pngCompression: z.enum(PNG_COMPRESSIONS),
+  }),
 })
 type AppSettings = z.infer<typeof schema>
 
@@ -57,7 +64,7 @@ const defaultDisplay = (): AppSettings['display'] => {
   const w = defaultWater()
   return { landStops: defaultLandStops(), waterColor: w.color, waterOpacity: w.opacity }
 }
-const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' } })
+const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' }, download: { pngCompression: 'best' } })
 
 /** Saved values over the defaults; each top-level key is kept only if it is valid */
 const load = (): AppSettings => {
@@ -105,5 +112,5 @@ export const useAppSettings = () => {
     display.waterColor = w.color
     display.waterOpacity = w.opacity
   }
-  return { previewResolution, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm }
+  return { previewResolution, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm, download: state.download }
 }
