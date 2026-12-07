@@ -125,7 +125,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
     <!-- What the DL makes: the last Preview -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Heightmap<HelpTip label="Heightmap">The heightmap of the last Preview, at the output resolution, with every Modify stage that is on. Change the area on the Map tab and press Preview to download another one. CS2 makes two files: the playable map and the world map around it.</HelpTip></h2>
+        <h2 class="section-title">Output<HelpTip label="Output">What the downloads are made from: the area of the last Preview, at the output resolution. Change the area on the Map tab and press Preview to download another one.</HelpTip></h2>
       </div>
       <div v-if="snap" class="rows">
         <div class="row">
@@ -182,10 +182,10 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
       </div>
     </div>
 
-    <!-- Format, Download, progress and result -->
+    <!-- Heightmap: format, Download, progress and result -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Download<HelpTip label="Download">The download is made in chunks, fetched and processed in the background; the preview stays usable meanwhile, but changes made now do not affect the running download. Keep the tab open until it ends. Each file is then saved with Save, under a name from the center and the rotation (you can change it). The files stay until the next download.</HelpTip></h2>
+        <h2 class="section-title">Heightmap<HelpTip label="Heightmap">The heightmap of the last Preview, with every Modify stage that is on. CS2 makes two files: the playable map and the world map around it. The download is made in chunks, fetched and processed in the background; the preview stays usable meanwhile, but changes made now do not affect the running download. Keep the tab open until it ends. Each file is then saved with Save, under a name from the center and the rotation (you can change it). The files stay until the next download.</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
