@@ -67,7 +67,7 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title">Area</h2>
+    <h2 class="title">Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
       <label class="row" for="v3-preset">
         <span class="label">Preset</span>
