@@ -47,6 +47,13 @@ const seabedError = ref('')
 const viewMode = ref<ViewMode>('3d')
 /** Bumped on every frame the viewer draws: overlays in screen coordinates (depth points) follow the camera with it */
 const viewTick = ref(0)
+export type ColorMode = 'grayscale' | 'hypsometric'
+/** Display only (the output is not changed): colors of the heights and the vertical exaggeration of 3D */
+const colorMode = ref<ColorMode>('grayscale')
+const exaggeration = ref(1)
+/** Range of the height exaggeration slider */
+export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
+let colorPresets: typeof import('~/core/preview/TerrainView').COLOR_PRESETS | undefined
 /** The correction editing screen is open: the water is shaded by the correction */
 let correctionShade = false
 
@@ -119,7 +126,9 @@ const ensureView = async () => {
   view.setMode(viewMode.value)
   view.onRender = () => { viewTick.value++ }
   view.setCorrectionShade(correctionShade)
-  view.setColorStops(mod.COLOR_PRESETS.grayscale)
+  colorPresets = mod.COLOR_PRESETS
+  view.setColorStops(mod.COLOR_PRESETS[colorMode.value])
+  view.setExaggeration(exaggeration.value)
   stagesOnView()
   return view
 }
@@ -268,8 +277,18 @@ export const usePreviewSession = () => {
     viewMode.value = m
     view?.setMode(m)
   }
-  const resetCamera = () => view?.resetCamera()
+  /** The reset button: the camera eases back */
+  const resetCamera = () => view?.resetCamera(true)
   /** 2D view: normalized area coordinates (x right, y down, 0..1) <-> CSS pixels in the stage */
+  const setColorMode = (m: ColorMode) => {
+    colorMode.value = m
+    if (colorPresets) view?.setColorStops(colorPresets[m])
+  }
+  const setExaggeration = (v: number) => {
+    const x = Math.min(Math.max(Math.round(v / EXAGGERATION.step) * EXAGGERATION.step, EXAGGERATION.min), EXAGGERATION.max)
+    exaggeration.value = x
+    view?.setExaggeration(x)
+  }
   const setCorrectionShade = (on: boolean) => {
     correctionShade = on
     view?.setCorrectionShade(on)
@@ -288,6 +307,8 @@ export const usePreviewSession = () => {
     seabedError: readonly(seabedError),
     viewMode: readonly(viewMode),
     viewTick: readonly(viewTick),
+    colorMode: readonly(colorMode),
+    exaggeration: readonly(exaggeration),
     busy,
     areaChanged,
     start,
@@ -299,5 +320,7 @@ export const usePreviewSession = () => {
     toScreen,
     toNormalized,
     setCorrectionShade,
+    setColorMode,
+    setExaggeration,
   }
 }

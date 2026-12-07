@@ -23,6 +23,7 @@ import {
   RGBAFormat,
   Scene,
   ShaderMaterial,
+  Spherical,
   UnsignedByteType,
   Vector3,
   WebGLRenderer,
@@ -90,6 +91,8 @@ const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
 const MAX_SEGMENTS = 511
 /** The scene is in km */
 const UNITS_PER_METER = 1 / 1000
+/** Duration of the eased camera reset (ms) */
+const CAMERA_EASE_MS = 600
 
 export class TerrainView {
   private renderer: WebGLRenderer
@@ -150,6 +153,8 @@ export class TerrainView {
   private sizeKm = 1
   private resizeObserver: ResizeObserver
   private frame = 0
+  /** Frame of the eased camera reset, 0 when none */
+  private cameraFrame = 0
 
   constructor(container: HTMLElement) {
     this.container = container
@@ -242,11 +247,13 @@ export class TerrainView {
     this.controls2d.zoomToCursor = true
     this.controls2d.enabled = false
     this.controls2d.addEventListener('change', this.requestRender)
+    this.controls2d.addEventListener('start', this.stopCameraAnimation)
 
     this.controls3d = new MapControls(this.camera3d, canvas)
     this.controls3d.zoomToCursor = true
     this.controls3d.maxPolarAngle = Math.PI / 2 - 0.05
     this.controls3d.addEventListener('change', this.requestRender)
+    this.controls3d.addEventListener('start', this.stopCameraAnimation)
 
     canvas.addEventListener('webglcontextlost', this.onContextLost)
     canvas.addEventListener('webglcontextrestored', this.onContextRestored)
@@ -671,26 +678,94 @@ export class TerrainView {
   }
 
   /** Fit the whole range: 2D top-down, 3D from the south at 50 deg tilt */
-  public resetCamera() {
+  /**
+   * Back to the default camera. animate: the camera of the current mode eases there (the reset button, user decision
+   * 2026-12-07); the other mode's camera jumps. Any drag or wheel during the move stops it where it is
+   */
+  public resetCamera(animate = false) {
+    this.stopCameraAnimation()
     const s = this.sizeKm
-    this.camera2d.position.set(0, 0, 10)
-    this.camera2d.zoom = 1
-    this.controls2d.target.set(0, 0, 0)
     this.camera3d.near = s / 1000
     this.camera3d.far = s * 20
-    const tilt = 50 * Math.PI / 180
-    const dist = s * 1.3
-    this.camera3d.position.set(0, dist * Math.cos(tilt), dist * Math.sin(tilt))
-    this.controls3d.target.set(0, 0, 0)
     this.controls3d.minDistance = s / 200
     this.controls3d.maxDistance = s * 5
-    this.resize()
-    this.controls2d.update()
-    this.controls3d.update()
+    const tilt = 50 * Math.PI / 180
+    const dist = s * 1.3
+    const home3d = new Vector3(0, dist * Math.cos(tilt), dist * Math.sin(tilt))
+    if (!animate) {
+      this.camera2d.position.set(0, 0, 10)
+      this.camera2d.zoom = 1
+      this.controls2d.target.set(0, 0, 0)
+      this.camera3d.position.copy(home3d)
+      this.controls3d.target.set(0, 0, 0)
+      this.resize()
+      this.controls2d.update()
+      this.controls3d.update()
+      return
+    }
+    if (this.mode === '2d') {
+      this.camera3d.position.copy(home3d)
+      this.controls3d.target.set(0, 0, 0)
+      this.controls3d.update()
+      const from = { x: this.camera2d.position.x, y: this.camera2d.position.y, zoom: this.camera2d.zoom }
+      this.animateCamera((t) => {
+        const x = from.x * (1 - t)
+        const y = from.y * (1 - t)
+        this.camera2d.position.set(x, y, 10)
+        this.controls2d.target.set(x, y, 0)
+        // Zoom eased in log space, so zooming out from far in does not rush at the start
+        this.camera2d.zoom = Math.exp(Math.log(from.zoom) * (1 - t))
+        this.camera2d.updateProjectionMatrix()
+        this.controls2d.update()
+      })
+    } else {
+      this.camera2d.position.set(0, 0, 10)
+      this.camera2d.zoom = 1
+      this.controls2d.target.set(0, 0, 0)
+      this.camera2d.updateProjectionMatrix()
+      this.controls2d.update()
+      // Orbit around the moving target: the target slides home, the camera's angles and distance ease to the default
+      const fromTarget = this.controls3d.target.clone()
+      const fromOrbit = new Spherical().setFromVector3(this.camera3d.position.clone().sub(fromTarget))
+      const toOrbit = new Spherical().setFromVector3(home3d)
+      // The shorter way round
+      let dTheta = toOrbit.theta - fromOrbit.theta
+      dTheta -= Math.round(dTheta / (2 * Math.PI)) * 2 * Math.PI
+      const orbit = new Spherical()
+      this.animateCamera((t) => {
+        this.controls3d.target.copy(fromTarget).multiplyScalar(1 - t)
+        orbit.set(
+          Math.exp(Math.log(fromOrbit.radius) * (1 - t) + Math.log(toOrbit.radius) * t),
+          fromOrbit.phi + (toOrbit.phi - fromOrbit.phi) * t,
+          fromOrbit.theta + dTheta * t,
+        )
+        this.camera3d.position.setFromSpherical(orbit).add(this.controls3d.target)
+        this.controls3d.update()
+      })
+    }
+  }
+
+  /** Camera move of the reset: ease-in-out over CAMERA_EASE_MS, step(t) with t eased 0..1 */
+  private animateCamera(step: (t: number) => void) {
+    const start = performance.now()
+    const tick = (now: number) => {
+      const u = Math.min((now - start) / CAMERA_EASE_MS, 1)
+      // Ease in-out cubic
+      step(u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2)
+      this.requestRender()
+      this.cameraFrame = u < 1 ? requestAnimationFrame(tick) : 0
+    }
+    this.cameraFrame = requestAnimationFrame(tick)
+  }
+
+  private stopCameraAnimation = () => {
+    if (this.cameraFrame) cancelAnimationFrame(this.cameraFrame)
+    this.cameraFrame = 0
   }
 
   public dispose() {
     cancelAnimationFrame(this.frame)
+    this.stopCameraAnimation()
     this.resizeObserver.disconnect()
     this.controls2d.dispose()
     this.controls3d.dispose()
