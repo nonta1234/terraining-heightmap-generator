@@ -244,10 +244,15 @@ onMounted(() => {
     }
   }
 
+  // Ver2 phones: top right, in reverse order. Ver3: always the bottom-right toolbar, whose rounded ends and dividers
+  // follow that place and order (mobile layout, 2026-12-08)
+  const mobileCtrl = isMobile && !props.v3
+  const ctrlPosition = mobileCtrl ? 'top-right' : 'bottom-right'
+
   const addResetGridDirection = () => {
     mapbox.value.map?.addControl(
       new ResetGridDirection(),
-      isMobile ? 'top-right' : 'bottom-right',
+      ctrlPosition,
     )
   }
 
@@ -256,33 +261,33 @@ onMounted(() => {
       new NavigationControl({
         visualizePitch: true,
       }),
-      isMobile ? 'top-right' : 'bottom-right',
+      ctrlPosition,
     )
   }
 
   const addHomeButton = () => {
     mapbox.value.map?.addControl(
       new HomeButton(),
-      isMobile ? 'top-right' : 'bottom-right',
+      ctrlPosition,
     )
   }
 
   const addStyleButton = () => {
     mapbox.value.map?.addControl(
       new StyleButton(),
-      isMobile ? 'top-right' : 'bottom-right',
+      ctrlPosition,
     )
   }
 
   const addEffectArea = () => {
     mapbox.value.map?.addControl(
       new EffectedArea(mapbox.value.settings.displayEffectArea),
-      isMobile ? 'top-right' : 'bottom-right',
+      ctrlPosition,
     )
   }
 
   function addController() {
-    if (isMobile) {
+    if (mobileCtrl) {
       addHomeButton()
       addNavigationControl()
       addResetGridDirection()
@@ -641,6 +646,15 @@ onMounted(() => {
     box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%);
   }
 
+  // Phones (COMPACT_QUERY of useV3Layout): no zoom buttons, the map zooms by pinching (user decision 2026-12-08); the
+  // toolbar then fits the shorter stage
+  @media (max-width: 599px), (max-height: 499px) {
+    :deep(.mapboxgl-ctrl-zoom-in),
+    :deep(.mapboxgl-ctrl-zoom-out) {
+      display: none !important;
+    }
+  }
+
   // M3 divider (outline-variant) before each kind after the first
   :deep(.mapboxgl-ctrl-group:has(.mapboxgl-ctrl-zoom-in)),
   :deep(.mapboxgl-ctrl-group:has(button[aria-label="Reset grid direction"])),
@@ -655,7 +669,8 @@ onMounted(() => {
   }
 
   :deep(.mapboxgl-ctrl-group) {
-    button, .select-menu-box.has-icon {
+    // .native-icon: the icon over the phone's native style select (SelectMenu), circled by the Ver2 rule above
+    button, .select-menu-box.has-icon, .native-icon {
       display: grid;
       place-items: center;
       width: 40px;
@@ -729,6 +744,47 @@ onMounted(() => {
 
     .mapboxgl-ctrl-compass .mapboxgl-ctrl-icon {
       mask-image: url("../assets/svg/compass.svg");
+    }
+  }
+
+  // Short landscape phones: the stage is lower than the vertical toolbar, so it becomes a horizontal one along the bottom
+  // (M3 horizontal toolbar), the attribution after it; the rounded ends and dividers turn with it
+  @media (max-height: 499px) and (orientation: landscape) {
+    :deep(.mapboxgl-ctrl-bottom-right) {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+    }
+
+    :deep(.mapboxgl-ctrl-group) {
+      display: flex;
+      align-items: center;
+      padding: 4px 2px;
+    }
+
+    :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group:first-child) {
+      padding: 4px 2px 4px 8px;
+      border-radius: 9999px 0 0 9999px;
+    }
+
+    :deep(.mapboxgl-ctrl-group:has(+ .mapboxgl-ctrl-attrib)) {
+      margin-bottom: 0;
+      padding: 4px 8px 4px 2px;
+      border-radius: 0 9999px 9999px 0;
+    }
+
+    :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group + .mapboxgl-ctrl-group) {
+      margin-left: -.5rem;
+    }
+
+    :deep(.mapboxgl-ctrl-group:has(.mapboxgl-ctrl-zoom-in)),
+    :deep(.mapboxgl-ctrl-group:has(button[aria-label="Reset grid direction"])),
+    :deep(.mapboxgl-ctrl-group:has(.select-menu)) {
+      &::before {
+        width: 1px;
+        height: 24px;
+        margin: 0 4px 0 2px;
+      }
     }
   }
 }

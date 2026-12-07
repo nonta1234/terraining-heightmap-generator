@@ -28,6 +28,16 @@ const stages = computed(() => [
 // Shared with the preview stage, which edits the depth points only on Seabed & Depth
 const current = st.currentStage
 
+// Phones: the stage tabs are one row that scrolls sideways (mobile layout, user decision 2026-12-08); the selected one
+// is brought into view
+const { compact, stacked } = useV3Layout()
+const rowTabs = computed(() => compact.value || stacked.value)
+watch([current, rowTabs], async () => {
+  if (!rowTabs.value) return
+  await nextTick()
+  document.getElementById(`v3-stage-tab-${current.value}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}, { immediate: true })
+
 /** One number field: the value is target[key] */
 interface Field {
   key: string
@@ -145,7 +155,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 
 <template>
   <div class="pipeline-panel">
-    <div class="stage-tabs" role="tablist" aria-label="Pipeline stages" aria-orientation="vertical">
+    <div class="stage-tabs" :class="{ row: rowTabs }" role="tablist" aria-label="Pipeline stages" :aria-orientation="rowTabs ? 'horizontal' : 'vertical'">
       <button
         v-for="(stage, i) in stages"
         :id="`v3-stage-tab-${stage.id}`"
@@ -472,6 +482,21 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 
 .stage-label {
   flex: 1 1 auto;
+}
+
+// Phones: one row scrolling sideways, no scrollbar (the cut-off tab shows there is more)
+.stage-tabs.row {
+  flex-direction: row;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: .375rem;
+  border-radius: 9999px;
+
+  .stage-tab {
+    flex: none;
+    white-space: nowrap;
+    gap: .5rem;
+  }
 }
 
 // On: filled primary; off: outline; always-run stages: empty space of the same width

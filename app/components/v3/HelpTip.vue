@@ -23,7 +23,7 @@ const GAP_PX = 12
 const TAIL_TOP_PX = 32
 /** Space kept to the viewport edges */
 const EDGE_PX = 8
-const pos = ref({ left: 0, top: 0, tail: 0 })
+const pos = ref({ left: 0, top: 0, tail: 0, beside: true })
 const place = () => {
   const b = button.value
   const c = card.value
@@ -32,12 +32,25 @@ const place = () => {
   const br = b.getBoundingClientRect()
   const centerY = br.top + br.height / 2
   const h = c.offsetHeight
+  const w = c.offsetWidth
+  // No room left of the panel (phones: the panel is full width): under the button, else above it, without the tail
+  if (side.left - GAP_PX - w < EDGE_PX) {
+    const below = br.bottom + 4
+    pos.value = {
+      left: Math.min(Math.max(br.left + br.width / 2 - w / 2, EDGE_PX), window.innerWidth - w - EDGE_PX),
+      top: below + h <= window.innerHeight - EDGE_PX ? below : Math.max(EDGE_PX, br.top - 4 - h),
+      tail: 0,
+      beside: false,
+    }
+    return
+  }
   // The tail TAIL_TOP_PX below the bubble's top, at the button's height; the bubble kept in the viewport
   const top = Math.min(Math.max(centerY - TAIL_TOP_PX, EDGE_PX), window.innerHeight - h - EDGE_PX)
   pos.value = {
-    left: side.left - GAP_PX - c.offsetWidth,
+    left: side.left - GAP_PX - w,
     top,
     tail: Math.min(Math.max(centerY - top, 20), h - 20),
+    beside: true,
   }
 }
 watch(open, async (v) => {
@@ -92,6 +105,7 @@ onBeforeUnmount(() => {
         :id="id"
         ref="card"
         class="help-card"
+        :class="{ beside: pos.beside }"
         role="note"
         :style="{ left: `${pos.left}px`, top: `${pos.top}px`, '--tail': `${pos.tail}px` }"
       >
@@ -146,6 +160,7 @@ onBeforeUnmount(() => {
   z-index: 100;
   display: block;
   width: 20rem;
+  max-width: calc(100vw - 16px);
   padding: .75rem 1rem;
   border-radius: .75rem;
   background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface-container-high));
@@ -155,8 +170,8 @@ onBeforeUnmount(() => {
   line-height: 1.5;
   box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 2px 6px 2px rgb(0 0 0 / 15%);
 
-  // Tail: a 20px square turned 45°, its center 2px inside the right edge: 12px out, the tip on the panel's edge
-  &::after {
+  // Tail (beside the panel only): a 20px square turned 45°, its center 2px inside the right edge: 12px out, the tip on the panel's edge
+  &.beside::after {
     content: "";
     position: absolute;
     top: var(--tail);
