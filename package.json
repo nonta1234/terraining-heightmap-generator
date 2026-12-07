@@ -19,7 +19,7 @@
     "@nuxt/fonts": "^1.2.2",
     "@nuxtjs/device": "^4.0.0",
     "@stylistic/eslint-plugin": "^6.0.1",
-    "@turf/turf": "7.1.0",
+    "@turf/turf": "^7.5.1",
     "@types/node": "^24.0.0",
     "@types/three": "^0.187.0",
     "@xmldom/xmldom": "0.8.15",
@@ -27,7 +27,7 @@
     "comlink": "^4.4.1",
     "eslint": "^10.16.0",
     "mapbox-gl": "^3.9.2",
-    "mapbox-vector-tile": "^0.3.0",
+    "mapbox-vector-tile": "^1.2.0",
     "nuxt": "^4.7.1",
     "rollup-plugin-visualizer": "^7.3.0",
     "sass": "^1.108.2",
@@ -37,7 +37,7 @@
     "vite-plugin-wasm-pack": "^0.1.12",
     "vue-gtag-next": "^1.14.0",
     "vue-tsc": "^3.3.14",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "dependencies": {
     "earcut": "3.2.4",
