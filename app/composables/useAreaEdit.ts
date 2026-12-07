@@ -1,6 +1,4 @@
-// Ver3 Map tab: edits of the area (preset, world size, resolution, UE World Partition). Same rules as the Ver2 general
-// controls (GeneralCtrls.vue), so both UIs leave the shared settings in the same state; without the Ver2-only parts
-// (panel height event, alert on a missing key)
+// Map tab: edits of the area (preset, world size, resolution, UE World Partition)
 import { mapSpec } from '~/utils/const'
 
 export const useAreaEdit = () => {
@@ -14,12 +12,10 @@ export const useAreaEdit = () => {
 
   const redraw = (panTo: boolean) => setGrid(mapbox, [s().lng, s().lat], panTo)
 
-  // Ver3 has no height ratio (user decision 2026-12-07): a size change leaves the height scale as set, unlike Ver2's
-  // pinned ratio (fixedRatio)
+  // No height ratio (user decision 2026-12-07): a size change leaves the height scale as set
   const changeSize = (size: number) => {
     s().size = size
     redraw(true)
-    useEvent('map:changeMapSize', size)
   }
 
   const resetSize = () => {

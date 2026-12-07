@@ -20,7 +20,8 @@ export default defineNuxtConfig({
     strict: true,
     typeCheck: true,
     shim: false,
-    // Nuxt 4 enables this by default; keep the Nuxt 3 behavior for the Ver2 code
+    // Nuxt 4 enables noUncheckedIndexedAccess by default; kept off (on, it reports ~520 errors, mostly typed-array
+    // indexing in app/core)
     tsConfig: {
       compilerOptions: {
         noUncheckedIndexedAccess: false,
@@ -104,8 +105,7 @@ export default defineNuxtConfig({
       preprocessorOptions: {
         scss: {
           additionalData:
-            `@use "@/assets/scss/_variables.scss" as *;
-             @use "@/assets/scss/_elements.scss" as *;`,
+            '@use "@/assets/scss/_variables.scss" as *;',
         },
       },
     },

@@ -14,7 +14,7 @@ watch(() => props.visible, async (v) => {
 
 <template>
   <div class="map-stage">
-    <MapBox v3 />
+    <MapBox />
   </div>
 </template>
 

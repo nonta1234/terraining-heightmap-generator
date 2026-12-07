@@ -2,14 +2,9 @@
 import * as turf from '@turf/turf'
 import type { Feature, LineString, Position, GeoJsonProperties } from 'geojson'
 import { NavigationControl } from 'mapbox-gl'
-import { effectRasterColorMix } from '~/utils/const'
 
-// v3: the Ver3 look of the area frame (blue frame, handle marks, dashed playable area); the hit areas stay the same
-const props = defineProps<{ v3?: boolean }>()
-
+// The area frame (blue frame, handle marks, dashed playable area: gridHandles.ts) over transparent hit areas
 const mapbox = useMapbox()
-const mapClass = computed(() => props.v3 ? ['v3'] : [])
-const { debugMode } = useDebug()
 const { isMobile } = useDevice()
 
 const mapCanvas = ref<HTMLElement>()
@@ -34,11 +29,8 @@ onMounted(() => {
   mapbox.value.map?.on('style.load', (e) => {
     addSource()
     addTerrain()
-    addEffectLayer(e.target.style.stylesheet.name!)
-    addGridLayer(e.target.style.stylesheet.name!)
-    if (debugMode.value) {
-      mapbox.value.map!.showTileBoundaries = true
-    }
+    addHillshadeLayer(e.target.style.stylesheet.name!)
+    addGridLayer()
   })
 
   mapbox.value.map?.on('idle', () => {
@@ -51,15 +43,11 @@ onMounted(() => {
 
   mapbox.value.map?.on('zoom', () => {
     mapbox.value.settings.zoom = mapbox.value.map!.getZoom()
-    // Ver3: the move area keeps a minimum size on screen
-    if (props.v3) updateMoveArea(mapbox.value.map, mapbox.value.settings)
+    // The move area keeps a minimum size on screen
+    updateMoveArea(mapbox.value.map, mapbox.value.settings)
   })
 
   function addSource() {
-    mapbox.value.map?.addSource('grid', {
-      type: 'geojson',
-      data: mapbox.value.grid?.gridArea,
-    })
     if (mapbox.value.grid?.playArea) {
       mapbox.value.map?.addSource('play', {
         type: 'geojson',
@@ -70,29 +58,15 @@ onMounted(() => {
       type: 'geojson',
       data: mapbox.value.grid!.centerArea,
     })
-    mapbox.value.map?.addSource('rotate', {
-      type: 'geojson',
-      data: mapbox.value.grid!.rotateArea,
-    })
     mapbox.value.map?.addSource('side', {
       type: 'geojson',
       data: mapbox.value.grid!.sideLines,
-    })
-    mapbox.value.map?.addSource('direction', {
-      type: 'geojson',
-      data: mapbox.value.grid!.direction,
     })
     mapbox.value.map?.addSource('terrain-dem', {
       type: 'raster-dem',
       url: 'mapbox://mapbox.mapbox-terrain-dem-v1',
       tileSize: 512,
       maxzoom: 14,
-    })
-    mapbox.value.map?.addSource('raster-dem', {
-      type: 'raster',
-      tiles: ['https://api.mapbox.com/v4/mapbox.terrain-rgb/{z}/{x}/{y}.pngraw'],
-      tileSize: 256,
-      maxzoom: 15,
     })
     mapbox.value.map?.addSource('hillshade-dem', {
       type: 'raster-dem',
@@ -107,81 +81,12 @@ onMounted(() => {
     mapbox.value.map?.setTerrain({ source: 'terrain-dem', exaggeration: mapbox.value.settings.vertScale / hScale })
   }
 
-  function addGridLayer(styleName: string) {
-    if (props.v3) {
-      addHitLayers()
-      addGridLayersV3(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings, !!mapbox.value.grid?.playArea)
-      return
-    }
-    const gridColor = styleList[styleName!].grid
-    const alpha = styleList[styleName!].alpha
-
-    mapbox.value.map?.addLayer({
-      id: 'gridArea',
-      type: 'fill',
-      source: 'grid',
-      paint: {
-        'fill-color': `rgba(0, 0, 0, ${alpha})`,
-        'fill-outline-color': gridColor,
-        'fill-opacity': 0.5,
-      },
-    })
-    if (mapbox.value.grid?.playArea) {
-      mapbox.value.map?.addLayer({
-        id: 'playArea',
-        type: 'fill',
-        source: 'play',
-        paint: {
-          'fill-color': 'green',
-          'fill-opacity': 0.23,
-        },
-      })
-    }
-    mapbox.value.map?.addLayer({
-      id: 'centerArea',
-      type: 'fill',
-      source: 'center',
-      paint: {
-        'fill-color': 'blue',
-        'fill-opacity': 0.2,
-      },
-    })
-    mapbox.value.map?.addLayer({
-      id: 'sideLines',
-      type: 'line',
-      source: 'side',
-      layout: {
-        'line-join': 'miter',
-      },
-      paint: {
-        'line-width': isMobile ? 20 : 10,
-        'line-color': '#1E90FF',
-        'line-blur': 1,
-        'line-opacity': 0,
-      },
-    })
-    mapbox.value.map?.addLayer({
-      id: 'rotateArea',
-      type: 'fill',
-      source: 'rotate',
-      paint: {
-        'fill-color': 'rgba(0, 0, 0, 0)',
-        'fill-outline-color': 'blue',
-      },
-    })
-    mapbox.value.map?.addLayer({
-      id: 'directionMarker',
-      type: 'line',
-      source: 'direction',
-      paint: {
-        'line-width': 0.5,
-        'line-color': gridColor,
-        'line-opacity': 0.7,
-      },
-    })
+  function addGridLayer() {
+    addHitLayers()
+    addGridLayersV3(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings, !!mapbox.value.grid?.playArea)
   }
 
-  /** Ver3: the move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle) */
+  /** The move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle) */
   function addHitLayers() {
     const map = mapbox.value.map!
     map.addLayer({ id: 'centerArea', type: 'fill', source: 'center', paint: { 'fill-color': 'rgba(0, 0, 0, 0)' } })
@@ -193,61 +98,24 @@ onMounted(() => {
     })
   }
 
-  function addEffectLayer(styleName: string) {
-    const layerPosition = styleList[styleName!].before
-
-    mapbox.value.map?.addLayer(
-      {
-        id: 'smoothLayer',
-        type: 'raster',
-        source: 'raster-dem',
-        paint: {
-          'raster-color-range': effectRasterColorRange,
-          'raster-color-mix': effectRasterColorMix,
-          'raster-color': getSmoothLayerColor(),
-          'raster-opacity': getRasterOpacity(mapbox.value.settings.smoothing),
-          'raster-resampling': 'nearest',
-        },
-      },
-      layerPosition,
-    )
-
-    mapbox.value.map?.addLayer(
-      {
-        id: 'sharpenLayer',
-        type: 'raster',
-        source: 'raster-dem',
-        paint: {
-          'raster-color-range': effectRasterColorRange,
-          'raster-color-mix': effectRasterColorMix,
-          'raster-color': getSharpenLayerColor(),
-          'raster-opacity': getRasterOpacity(mapbox.value.settings.sharpen),
-          'raster-resampling': 'nearest',
-        },
-      },
-      layerPosition,
-    )
-
+  // Hillshade under the labels, switched by the Hillshade control (settings displayEffectArea)
+  function addHillshadeLayer(styleName: string) {
     mapbox.value.map?.addLayer(
       {
         id: 'hillshading',
         source: 'hillshade-dem',
         type: 'hillshade',
       },
-      layerPosition,
+      styleList[styleName]!.before,
     )
 
     if (!mapbox.value.settings.displayEffectArea) {
       mapbox.value.map?.setLayoutProperty('hillshading', 'visibility', 'none')
-      mapbox.value.map?.setLayoutProperty('smoothLayer', 'visibility', 'none')
-      mapbox.value.map?.setLayoutProperty('sharpenLayer', 'visibility', 'none')
     }
   }
 
-  // Ver2 phones: top right, in reverse order. Ver3: always the bottom-right toolbar, whose rounded ends and dividers
-  // follow that place and order (mobile layout, 2026-12-08)
-  const mobileCtrl = isMobile && !props.v3
-  const ctrlPosition = mobileCtrl ? 'top-right' : 'bottom-right'
+  // Always the bottom-right toolbar, whose rounded ends and dividers follow that place and order (mobile layout, 2026-12-08)
+  const ctrlPosition = 'bottom-right'
 
   const addResetGridDirection = () => {
     mapbox.value.map?.addControl(
@@ -279,27 +147,19 @@ onMounted(() => {
     )
   }
 
-  const addEffectArea = () => {
+  const addHillshadeButton = () => {
     mapbox.value.map?.addControl(
-      new EffectedArea(mapbox.value.settings.displayEffectArea),
+      new HillshadeButton(mapbox.value.settings.displayEffectArea),
       ctrlPosition,
     )
   }
 
   function addController() {
-    if (mobileCtrl) {
-      addHomeButton()
-      addNavigationControl()
-      addResetGridDirection()
-      addStyleButton()
-      addEffectArea()
-    } else {
-      addEffectArea()
-      addStyleButton()
-      addResetGridDirection()
-      addNavigationControl()
-      addHomeButton()
-    }
+    addHillshadeButton()
+    addStyleButton()
+    addResetGridDirection()
+    addNavigationControl()
+    addHomeButton()
   }
 
   function onMove(e: any) {
@@ -396,14 +256,9 @@ onMounted(() => {
       let distance = turf.pointToLineDistance([e.lngLat.lng, e.lngLat.lat], lineString, { units: 'kilometers' })
       if (distance < minSize.value) { distance = minSize.value }
       if (distance > maxSize.value) { distance = maxSize.value }
-      const tmpRatio = mapbox.value.settings.vertScale / (mapSpec[mapbox.value.settings.gridInfo].defaultSize || mapbox.value.settings.size) * mapbox.value.settings.size
+      // No height ratio (user decision 2026-12-07): the height scale stays as set
       mapbox.value.settings.size = distance
-      // Ver3 has no height ratio (user decision 2026-12-07): the height scale stays as set
-      if (mapbox.value.settings.fixedRatio && !props.v3) {
-        mapbox.value.settings.vertScale = tmpRatio * (mapSpec[mapbox.value.settings.gridInfo].defaultSize || mapbox.value.settings.size) / mapbox.value.settings.size
-      }
       setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
-      useEvent('map:changeMapSize', mapbox.value.settings.size)
     }
     animationFrameId = requestAnimationFrame(() => {
       resize()
@@ -416,25 +271,22 @@ onMounted(() => {
     mapCanvas.value!.style.cursor = ''
     mapbox.value.map?.off('mousemove', onResize)
     mapbox.value.map?.off('touchmove', onResize)
-    useEvent('map:changeMapSize', mapbox.value.settings.size)
     mapbox.value.map?.scrollZoom.enable()
     gridState = 'none'
   }
 
-  /** Ver3: the foot of the rotate handle's stem lies on the top edge; there the handle wins over resizing */
+  /** The foot of the rotate handle's stem lies on the top edge; there the handle wins over resizing */
   function onRotateHandle(point: { x: number, y: number }) {
-    return !!props.v3 && !!mapbox.value.map?.queryRenderedFeatures([point.x, point.y], { layers: ['rotateArea'] }).length
+    return !!mapbox.value.map?.queryRenderedFeatures([point.x, point.y], { layers: ['rotateArea'] }).length
   }
 
   function setMouse() {
     // centerArea - move
     mapbox.value.map?.on('mouseenter', 'centerArea', () => {
-      if (!props.v3) mapbox.value.map!.setPaintProperty('centerArea', 'fill-opacity', 0.3)
       mapCanvas.value!.style.cursor = 'move'
     })
 
     mapbox.value.map?.on('mouseleave', 'centerArea', () => {
-      if (!props.v3) mapbox.value.map!.setPaintProperty('centerArea', 'fill-opacity', 0.2)
       mapCanvas.value!.style.cursor = ''
     })
 
@@ -459,14 +311,12 @@ onMounted(() => {
 
     // rotateArea - rotate
     mapbox.value.map?.on('mouseenter', 'rotateArea', () => {
-      if (!props.v3) mapbox.value.map!.setPaintProperty('rotateArea', 'fill-color', 'rgba(0, 0, 0, 0)')
-      mapCanvas.value!.style.cursor = props.v3 ? ROTATE_CURSOR : 'move'
+      mapCanvas.value!.style.cursor = ROTATE_CURSOR
     })
 
     mapbox.value.map?.on('mouseleave', 'rotateArea', () => {
-      if (!props.v3) mapbox.value.map!.setPaintProperty('rotateArea', 'fill-color', 'rgba(0, 0, 0, 0)')
-      // Ver3: the pointer leaves the small handle while dragging; keep the rotate cursor until the drag ends
-      if (props.v3 && gridState === 'isRotate') return
+      // The pointer leaves the small handle while dragging; keep the rotate cursor until the drag ends
+      if (gridState === 'isRotate') return
       mapCanvas.value!.style.cursor = ''
     })
 
@@ -525,7 +375,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div id="map" :class="mapClass"></div>
+  <div id="map"></div>
   <slot />
 </template>
 
@@ -535,92 +385,16 @@ onMounted(() => {
   top: 0;
   bottom: 0;
   width: 100%;
-}
 
-:deep(.mapboxgl-ctrl-group) {
-  background: transparent;
-  box-shadow: none;
-  border-radius: 0;
-
-  .select-menu {
-    width: 41px;
-    height: 41px;
-    margin-bottom: 10px;
+  :deep(.mapboxgl-ctrl) {
+    margin-top: 0;
+    margin-bottom: 0;
   }
 
-  button, .native-icon {
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    appearance: none;
-    outline: none;
-    overflow: hidden;
-    display: block;
-    width: 41px;
-    height: 41px;
-    color: $textColor;
-    background: transparent;
-    text-align: center;
-    border-radius: 100%;
-    margin-bottom: 10px;
-    border: solid 1px $textColor;
-    @include grass-button;
-
-    &:hover {
-      border: solid 1px aquamarine;
-      @include shadow-4
-    }
-
-    svg {
-      margin: auto;
-    }
-  }
-
-  .select-menu-box:focus-within {
-    .native-icon {
-      border: solid 1px aquamarine;
-      @include shadow-4
-    }
-  }
-
-  .select-menu-icon {
-    color: $textColor !important;
-
-    &:hover, &:active, &:focus {
-      color: $textColor !important;
-    }
-
-    svg {
-      margin: 10px auto auto;
-    }
-  }
-}
-
-:deep(.mapboxgl-ctrl-top-right) {
-  margin-top: 10px;
-}
-
-:deep(.mapboxgl-ctrl) {
-  margin-top: 0;
-  margin-bottom: 0;
-}
-
-:deep(.mapboxgl-ctrl button.mapboxgl-ctrl-zoom-in .mapboxgl-ctrl-icon) {
-  background-image: url("../assets/svg/zoomin.svg");
-}
-
-:deep(.mapboxgl-ctrl button.mapboxgl-ctrl-zoom-out .mapboxgl-ctrl-icon) {
-  background-image: url("../assets/svg/zoomout.svg");
-}
-
-:deep(.mapboxgl-ctrl button.mapboxgl-ctrl-compass .mapboxgl-ctrl-icon) {
-  background-image: url("../assets/svg/compass.svg");
-}
-
-// Ver3: the map controls as an M3 vertical toolbar (user decision 2026-12-07): one surface-container pill of standard
-// icon buttons (40px, icons on-surface-variant), dividers between the kinds (home | zoom and compass | grid direction
-// | style and effect area). The Ver2 icons carry a fill attribute and the zoom / compass icons are background images:
-// CSS fill beats the attribute, and the images become masks
-#map.v3 {
+  // The map controls as an M3 vertical toolbar (user decision 2026-12-07): one surface-container pill of standard
+  // icon buttons (40px, icons on-surface-variant), dividers between the kinds (home | zoom and compass | grid direction
+  // | style and hillshade). The control icons carry a fill attribute and the zoom / compass icons are background images:
+  // CSS fill beats the attribute, and the images become masks
   :deep(.mapboxgl-ctrl-bottom-right) {
     margin: 0 .75rem .75rem 0;
   }
@@ -631,6 +405,7 @@ onMounted(() => {
     padding: 2px 4px;
     border-radius: 0;
     background: var(--md-sys-color-surface-container);
+    box-shadow: none;
   }
 
   :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group:first-child) {
@@ -669,8 +444,14 @@ onMounted(() => {
   }
 
   :deep(.mapboxgl-ctrl-group) {
-    // .native-icon: the icon over the phone's native style select (SelectMenu), circled by the Ver2 rule above
+    // .native-icon: the icon over the phone's native style select (SelectMenu)
     button, .select-menu-box.has-icon, .native-icon {
+      -webkit-appearance: none;
+      -moz-appearance: none;
+      appearance: none;
+      outline: none;
+      overflow: hidden;
+      text-align: center;
       display: grid;
       place-items: center;
       width: 40px;
@@ -705,7 +486,7 @@ onMounted(() => {
         fill: currentColor;
       }
 
-      // Effect area switched off (the Ver2 control dims its icon with this fill): M3 disabled-like 38%
+      // Hillshade switched off (HillshadeButton dims its icon with this fill): M3 disabled-like 38%
       svg[fill="#86888A"] {
         opacity: .38;
       }
