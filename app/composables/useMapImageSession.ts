@@ -1,11 +1,12 @@
 // Ver3 UI: the map image of the Download tab (ADR 0016). Same area as the heightmap: the last Preview (rotation and
 // preset included). Source: Mapbox (turned by the bearing: labels stay level) or MapTiler (no bearing in its API: the
-// tiles are turned here, labels turn with the map, user decision 2026-12-07); the style list follows the source. Zoom and image size are Auto or Custom as in Ver2; CS2 has Full area (the world
-// map) or the playable area. The file is kept in memory until the next map image, Save or Discard, and is named
-// `lng_lat_angle_style.png` (user decision 2026-12-07)
+// tiles are turned here, labels turn with the map, user decision 2026-12-07); the style list follows the source.
+// Zoom and image size are Auto or Custom as in Ver2; CS2 has Full area (the world map) or the playable area. The
+// choices are kept with the project. The file is kept in memory until the next map image, Save or Discard, and is
+// named `lng_lat_angle_style.png` (user decision 2026-12-07)
 
 import { cancelMapImage, makeMapImage, type MapImageProgress } from '~/core/mapImageClient'
-import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, planMapImage, type MapImageArea, type MapImageMethod, type SizingMode } from '~/core/mapImage/plan'
+import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, planMapImage, type MapImageArea, type MapImageMethod } from '~/core/mapImage/plan'
 import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/core/mapImage/maptilerPlan'
 import { attributionOf, MAP_IMAGE_STYLES, styleById, type MapImageSource } from '~/core/mapImage/styles'
 import { baseFileName } from '~/composables/useDownloadSession'
@@ -17,15 +18,6 @@ export interface MapImageFile {
   ms: number
   retries: number
 }
-
-// Choices of the session; not saved yet (as the heightmap format)
-const source = ref<MapImageSource>('mapbox')
-const style = ref<string>(MAP_IMAGE_STYLES.mapbox[4]!.id)
-const zoomMode = ref<SizingMode>('auto')
-const zoom = ref(13)
-const sizeMode = ref<SizingMode>('auto')
-const size = ref(4096)
-const fullArea = ref(false)
 
 /** MapTiler key: static maps (paid plans) or tiles only (free plan), checked when MapTiler is chosen */
 const mtAccess = ref<MapTilerAccess | 'checking' | 'error'>()
@@ -49,6 +41,8 @@ export const useMapImageSession = () => {
   const session = usePreviewSession()
   const mapbox = useMapbox()
   const s = computed(() => mapbox.value.settings)
+  // Choices, kept with the project
+  const { source, style, zoomMode, zoom, sizeMode, size, fullArea } = toRefs(useExportSettings().mapImage)
 
   const snap = computed(() => session.snapshot.value)
   const hasKey = computed<Record<MapImageSource, boolean>>(() => ({

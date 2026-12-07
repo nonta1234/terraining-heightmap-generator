@@ -1,5 +1,5 @@
 // Project of the Settings tab (ADR 0014): export to `*.terraining.json`, import (Ver3 and Ver2 files) and reset.
-// Import replaces the area and the pipeline settings and fetches nothing (ADR 0014 §3): Preview fetches. Import and
+// Import replaces the area, the pipeline settings and the Download tab choices and fetches nothing (ADR 0014 §3): Preview fetches. Import and
 // reset ask first, as there is no undo (user decision 2026-12-07). Reset puts the pipeline back to the defaults and
 // keeps the area (user decision 2026-12-07)
 
@@ -15,10 +15,11 @@ export const useProject = () => {
   const mapbox = useMapbox()
   const st = usePipelineStages()
   const area = useAreaEdit()
+  const ex = useExportSettings()
 
   const exportProject = async () => {
     message.value = undefined
-    const json = serializeProject(pickArea(mapbox.value.settings), st.pipelineState())
+    const json = serializeProject(pickArea(mapbox.value.settings), st.pipelineState(), ex.exportsState())
     try {
       if (await saveFile(`terraining${PROJECT_FILE_SUFFIX}`, new Blob([json], { type: 'application/json' }), PROJECT_TYPE)) {
         message.value = { text: 'Project exported.', error: false }
@@ -38,16 +39,17 @@ export const useProject = () => {
       return
     }
     // Missing keys keep the current area and the default pipeline
-    const r = parseProject(raw, { area: pickArea(mapbox.value.settings), pipeline: defaultPipeline() })
+    const r = parseProject(raw, { area: pickArea(mapbox.value.settings), pipeline: defaultPipeline(), exports: ex.exportsState() })
     if (!r.ok) {
       message.value = { text: r.error, error: true }
       return
     }
-    if (!confirm('Load this project? The current area and Modify settings are replaced.')) return
+    if (!confirm('Load this project? The current area, Modify settings and download choices are replaced.')) return
     Object.assign(mapbox.value.settings, r.area)
     // The points belong to the loaded area unless the file says otherwise
     const pointsRange = r.pipeline.pointsRange ?? { lng: r.area.lng, lat: r.area.lat, sizeKm: r.area.size, angle: r.area.angle }
     st.applyPipeline({ ...r.pipeline, pointsRange })
+    ex.applyExports(r.exports)
     area.applyArea()
     message.value = {
       text: r.from === 'ver2'

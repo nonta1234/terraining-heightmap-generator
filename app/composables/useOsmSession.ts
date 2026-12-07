@@ -16,8 +16,6 @@ export interface OsmFile {
   ms: number
 }
 
-/** Leave out footways, paths, cycleways, steps…; not saved yet */
-const excludePaths = ref(false)
 const running = ref(false)
 const progress = ref<OsmProgress>()
 const result = shallowRef<OsmFile>()
@@ -32,6 +30,8 @@ const describe = (e: Error) => {
 
 export const useOsmSession = () => {
   const session = usePreviewSession()
+  /** Leave out footways, paths, cycleways, steps…; kept with the project */
+  const excludePaths = toRef(useExportSettings().osm, 'excludePaths')
   const snap = computed(() => session.snapshot.value)
   const cs2 = computed(() => snap.value?.gridType === 'cs2')
 
