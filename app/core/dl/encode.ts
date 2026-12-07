@@ -34,3 +34,24 @@ export const encodeRow = (heights: Float32Array, out: Uint8Array, offset: number
     out[o + 1] = h & 255
   }
 }
+
+/** What the encoding cuts off for a height range: heights above `top` (16-bit overflow), below `base` (written as 0) */
+export interface EncodeFit {
+  /** Highest height that fits (m), when the highest point is above it */
+  over?: { top: number }
+  /** Base level (m), when the lowest point is below it */
+  under?: { base: number }
+}
+
+/** Half a 16-bit step of tolerance, so that rounding alone is not reported */
+const FIT_TOLERANCE = 0.5
+
+/** Does a height range fit the 16-bit range with these settings (the same transform as encodeRow) */
+export const encodeFit = (s: EncodeSettings, min: number, max: number): EncodeFit => {
+  const t = encodeTransform(s, min, max)
+  const fit: EncodeFit = {}
+  if (!Number.isFinite(t.factor) || t.factor <= 0) return fit
+  if ((max - t.base) * t.factor > 65535 + FIT_TOLERANCE) fit.over = { top: t.base + 65535 / t.factor }
+  if ((min - t.base) * t.factor < -FIT_TOLERANCE) fit.under = { base: t.base }
+  return fit
+}

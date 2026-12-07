@@ -80,6 +80,13 @@ export const openAppender = async (dir: FileSystemDirectoryHandle, name: string)
  */
 const OUT_DIR = 'terraining-dl-out'
 
+/** Discard one output file before it is saved (main thread too: removeEntry needs no sync handle) */
+export const removeOutFile = async (name: string) => {
+  const root = await navigator.storage.getDirectory()
+  const dir = await root.getDirectoryHandle(OUT_DIR).catch(() => undefined)
+  await dir?.removeEntry(name).catch(() => undefined)
+}
+
 export const openOutDir = async () => {
   const root = await navigator.storage.getDirectory()
   await root.removeEntry(OUT_DIR, { recursive: true }).catch(() => undefined)
