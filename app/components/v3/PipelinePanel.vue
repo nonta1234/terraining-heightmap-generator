@@ -511,33 +511,6 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
   font-variant-numeric: tabular-nums;
 }
 
-// M3 filled tonal button
-.tonal-button {
-  height: 2.5rem;
-  padding: 0 1.5rem;
-  border: none;
-  border-radius: 9999px;
-  background-color: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    background-color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--md-sys-color-primary);
-  }
-
-  &:disabled {
-    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
-    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
-    cursor: default;
-  }
-}
-
 // M3 segmented button: Ocean | Fresh water
 .segmented {
   display: flex;

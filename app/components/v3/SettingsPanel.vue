@@ -2,7 +2,8 @@
 // Settings tab panel (the stage keeps the view of the tab it was opened from; structure.md §2.6). Same sections as
 // the Modify panel. API keys live in the Ver2 settings (shared with the Ver2 UI, never exported); the preview
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
-// Display (colors), OSM and Project (save / load / reset) come next
+// Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
+// Display (colors) and OSM come next
 import { GBS_LIMITS } from '~/core/proxy/gbs'
 import { PREVIEW_RESOLUTIONS } from '~/composables/useAppSettings'
 
@@ -23,7 +24,19 @@ const stepOptions = [
 ]
 const oversamplingOff = computed(() => app.oversampling.steps === 0)
 
+// Project
+const project = useProject()
+const fileInput = ref<HTMLInputElement>()
+const onFile = async (e: Event) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) await project.importProject(file)
+}
+
 const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
+const DOWNLOAD_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
+const UPLOAD_ICON = 'M12 15V4M7 9l5-5 5 5M5 20h14'
 const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
 </script>
 
@@ -114,6 +127,30 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         </div>
       </div>
     </div>
+
+    <!-- Project (ADR 0014): the area and the pipeline settings -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">Project<HelpTip label="Project">Export saves the area and every Modify setting to a .terraining.json file, without the API keys or any fetched data. Import also reads Ver2 settings files (the area, the depth points and the water values); it replaces the current area and settings, and nothing is fetched until Preview. Reset puts every Modify stage back to its defaults and keeps the area. The last project is kept in this browser.</HelpTip></h2>
+      </div>
+      <div class="file-buttons">
+        <button type="button" class="tonal-button" @click="project.exportProject()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="DOWNLOAD_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          Export
+        </button>
+        <button type="button" class="tonal-button" @click="fileInput?.click()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="UPLOAD_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          Import
+        </button>
+        <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="onFile">
+      </div>
+      <!-- Labeled, not an icon in the head: it resets more than the stage resets (user decision 2026-12-07: B) -->
+      <button type="button" class="outlined-button" @click="project.resetProject()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        Reset Modify settings
+      </button>
+      <p v-if="project.message.value" class="hint message" :class="{ error: project.message.value.error }" role="status">{{ project.message.value.text }}</p>
+    </div>
   </div>
 </template>
 
@@ -132,6 +169,52 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
 // Same label width as the Modify panel
 .rows {
   grid-template-columns: 6.5rem minmax(0, 1fr);
+}
+
+// Project: Export and Import side by side
+.file-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .5rem;
+  margin-top: .25rem;
+}
+
+.tonal-button,
+.outlined-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  padding: 0 1rem;
+
+  svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+}
+
+// M3 outlined button
+.outlined-button {
+  height: 2.5rem;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+  }
+}
+
+.message.error {
+  color: var(--md-sys-color-error);
 }
 
 // Key field: the text input and the eye button inside the pill
