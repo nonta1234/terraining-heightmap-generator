@@ -393,7 +393,8 @@ onMounted(() => {
       if (distance > maxSize.value) { distance = maxSize.value }
       const tmpRatio = mapbox.value.settings.vertScale / (mapSpec[mapbox.value.settings.gridInfo].defaultSize || mapbox.value.settings.size) * mapbox.value.settings.size
       mapbox.value.settings.size = distance
-      if (mapbox.value.settings.fixedRatio) {
+      // Ver3 has no height ratio (user decision 2026-12-07): the height scale stays as set
+      if (mapbox.value.settings.fixedRatio && !props.v3) {
         mapbox.value.settings.vertScale = tmpRatio * (mapSpec[mapbox.value.settings.gridInfo].defaultSize || mapbox.value.settings.size) / mapbox.value.settings.size
       }
       setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)

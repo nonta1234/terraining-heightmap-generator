@@ -179,6 +179,44 @@
       cursor: default;
     }
   }
+
+  // M3 segmented button (Ocean | Fresh water, RAW | PNG)
+  .segmented {
+    display: flex;
+
+    button {
+      flex: 1 1 0;
+      height: 2.25rem;
+      border: 1px solid var(--md-sys-color-outline);
+      background: transparent;
+      color: var(--md-sys-color-on-surface);
+      font: inherit;
+      cursor: pointer;
+
+      &:first-child {
+        border-radius: 9999px 0 0 9999px;
+      }
+
+      &:last-child {
+        margin-left: -1px;
+        border-radius: 0 9999px 9999px 0;
+      }
+
+      &:hover:not(.selected) {
+        background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--md-sys-color-primary);
+        outline-offset: -2px;
+      }
+
+      &.selected {
+        background-color: var(--md-sys-color-secondary-container);
+        color: var(--md-sys-color-on-secondary-container);
+      }
+    }
+  }
 }
 
 // Sections of a side panel (Modify stages, Settings): a head with the title and its switch / reset, rows, hints

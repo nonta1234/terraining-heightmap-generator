@@ -520,44 +520,6 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
   font-variant-numeric: tabular-nums;
 }
 
-// M3 segmented button: Ocean | Fresh water
-.segmented {
-  display: flex;
-
-  button {
-    flex: 1 1 0;
-    height: 2.25rem;
-    border: 1px solid var(--md-sys-color-outline);
-    background: transparent;
-    color: var(--md-sys-color-on-surface);
-    font: inherit;
-    cursor: pointer;
-
-    &:first-child {
-      border-radius: 9999px 0 0 9999px;
-    }
-
-    &:last-child {
-      margin-left: -1px;
-      border-radius: 0 9999px 9999px 0;
-    }
-
-    &:hover:not(.selected) {
-      background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--md-sys-color-primary);
-      outline-offset: -2px;
-    }
-
-    &.selected {
-      background-color: var(--md-sys-color-secondary-container);
-      color: var(--md-sys-color-on-secondary-container);
-    }
-  }
-}
-
 // The developer profile editor at the panel width, with more room before the preset rows
 .profile {
   margin-bottom: .5rem;
