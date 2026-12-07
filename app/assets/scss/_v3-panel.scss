@@ -1,5 +1,5 @@
 // Ver3 side panels: rows of a label and a control, the fields and the icon buttons (Area and Modify panels)
-// Use in a scoped style: @use "@/assets/scss/v3-panel" as panel; then @include panel.controls;
+// Use in a scoped style: @use "@/assets/scss/v3-panel" as panel; then @include panel.controls; (and panel.sections)
 
 @mixin controls {
   // Label on the left, control on the right (layout A, user decision 2026-12-06)
@@ -33,8 +33,9 @@
     padding: 0 .75rem;
     color: var(--md-sys-color-on-surface);
 
-    // Same unit color as in the fields
+    // Same unit color as in the fields, a quarter space after the value (user decision 2026-12-07)
     .unit {
+      margin-left: .25em;
       color: var(--md-sys-color-on-surface-variant);
     }
   }
@@ -150,5 +151,49 @@
 
   .num {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+// Sections of a side panel (Modify stages, Settings): a head with the title and its switch / reset, rows, hints
+@mixin sections {
+  // Sections are parted by 2rem, a 1px line and 2rem (user decision 2026-12-07)
+  .section + .section,
+  .section + .update-row {
+    padding-top: 2rem;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+  }
+
+  // Title, then the switch and the reset at the right end
+  .section-head {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.25rem;
+  }
+
+  .section-title {
+    flex: 1 1 auto;
+    margin: 0;
+    color: var(--md-sys-color-on-surface);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .sub-title {
+    margin: .25rem 0 0;
+    color: var(--md-sys-color-on-surface);
+    font-size: inherit;
+    font-weight: 600;
+  }
+
+  .hint {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: .875em;
   }
 }

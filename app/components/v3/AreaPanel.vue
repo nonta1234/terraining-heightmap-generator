@@ -13,6 +13,8 @@ const pointsNotice = computed(() => session.snapshot.value
 const { setPhase } = useV3Phase()
 const download = useDownloadSession()
 const area = useAreaEdit()
+/** Resolutions of the preset (the unit is drawn by SelectMenu, dimmed) */
+const resolutionOptions = computed(() => area.resolutions.value.map(r => ({ value: r, label: `${r}` })))
 
 const s = computed(() => mapbox.value.settings)
 // Pixel spacing (sampling): vertex presets put the first and last pixels on the edges, so the size spans
@@ -123,12 +125,12 @@ const onPreview = () => {
         <label v-if="!resolutionFixed" class="label" for="v3-resolution">Resolution</label>
         <span v-else class="label">Resolution</span>
         <!-- Fixed by the game for CS1 / CS2, and by the cells with UE World Partition: shown, not editable -->
-        <span v-if="resolutionFixed" class="control readout num">{{ s.resolution }} <span class="unit">px</span></span>
-        <SelectMenu v-else id="v3-resolution" v-model="mapbox.settings.resolution" class="control num" :options="area.resolutions.value" />
+        <span v-if="resolutionFixed" class="control readout num">{{ s.resolution }}<span class="unit">px</span></span>
+        <SelectMenu v-else id="v3-resolution" v-model="mapbox.settings.resolution" class="control num" :options="resolutionOptions" unit="px" />
       </div>
       <div class="row">
         <span class="label">Distance per pixel</span>
-        <span class="control readout num">{{ metersPerPixel.toFixed(2) }} <span class="unit">m/px</span></span>
+        <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<span class="unit">m/px</span></span>
       </div>
       <div class="row">
         <label class="label" for="v3-source">Terrain source</label>

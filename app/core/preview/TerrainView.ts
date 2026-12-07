@@ -139,6 +139,8 @@ export class TerrainView {
   private grid?: ProxyGrid
   /** Called after each render (camera or content changed); used by overlays */
   public onRender?: () => void
+  /** Called when the shown heights may have changed (a new proxy, a stage parameter, the erosion, the water layers) */
+  public onHeightsChange?: () => void
   private stage: WaterStageParams | null = null
   private heightRange = { min: 0, max: 1 }
   private profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
@@ -320,6 +322,7 @@ export class TerrainView {
     this.addWaterMeshes()
 
     this.effectsDirty = true
+    this.onHeightsChange?.()
     if (sizeChanged) this.resetCamera()
     this.requestRender()
   }
@@ -328,6 +331,7 @@ export class TerrainView {
   public setEffects(params: EffectParams | null) {
     this.effectParams = params
     this.effectsDirty = true
+    this.onHeightsChange?.()
     this.requestRender()
   }
 
@@ -336,6 +340,7 @@ export class TerrainView {
     this.erosionTexture?.dispose()
     this.erosionTexture = data && this.grid && side === this.grid.side ? createDataTexture(data, side, FloatType) : undefined
     this.effectsDirty = true
+    this.onHeightsChange?.()
     this.requestRender()
   }
 
@@ -410,6 +415,40 @@ export class TerrainView {
       }
     }
     return { effects, water }
+  }
+
+  /**
+   * Lowest and highest final height (m) inside the area, padding excluded: the heights as shown, after the effects,
+   * the erosion and the water stages (depths, area correction, land offset). Reads the whole grid back from the GPU,
+   * so call it debounced. null before a proxy is shown or where float read-back is not supported
+   */
+  public finalHeightRange(): { min: number, max: number } | null {
+    const g = this.grid
+    if (!this.heightTexture || !g || !this.effects.supported) return null
+    if (this.effectsDirty) this.updateEffects()
+    const material = new ShaderMaterial({
+      vertexShader: passVertexShader,
+      fragmentShader: stageReadbackFragmentShader,
+      uniforms: this.material2d.uniforms,
+      depthTest: false,
+      depthWrite: false,
+    })
+    try {
+      const out = this.effects.renderAndRead(material, g.side)
+      let min = Infinity
+      let max = -Infinity
+      for (let j = g.padding; j < g.padding + g.n; j++) {
+        const row = j * g.side
+        for (let i = g.padding; i < g.padding + g.n; i++) {
+          const v = out[row + i]!
+          if (v < min) min = v
+          if (v > max) max = v
+        }
+      }
+      return Number.isFinite(min) ? { min, max } : null
+    } finally {
+      material.dispose()
+    }
   }
 
   /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a proxy is shown */
@@ -606,6 +645,7 @@ export class TerrainView {
   }
 
   private applyWaterUniforms() {
+    this.onHeightsChange?.()
     const has = !!this.maskTexture
     for (const m of [this.material2d, this.material3d]) {
       const u = m.uniforms

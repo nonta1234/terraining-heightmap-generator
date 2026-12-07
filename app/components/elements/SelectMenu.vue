@@ -19,6 +19,8 @@ interface Props {
   placeholder?: string
   alwaysReset?: boolean
   options?: Array<T>
+  /** Unit after every value label (px): drawn as a separate span so that it can be dimmed like the field units */
+  unit?: string
 }
 
 const model = defineModel<string | number>()
@@ -32,6 +34,7 @@ const props = withDefaults(defineProps<Props>(), {
   placeholder: '',
   alwaysReset: false,
   options: () => [] as Array<T>,
+  unit: '',
 
 })
 
@@ -331,7 +334,7 @@ defineExpose({
           <template v-for="(option, index) in displayedOptions" :key="index">
             <option v-if="option.type && option.type === 'header'" class="native-item-header" disabled>{{ option.label }}</option>
             <hr v-else-if="option.type && option.type === 'divide'">
-            <option v-else :value="displayedOptions[index].value">{{ displayedOptions[index].label }}</option>
+            <option v-else :value="displayedOptions[index].value">{{ displayedOptions[index].label }}{{ unit ? ` ${unit}` : '' }}</option>
           </template>
         </select>
         <div v-if="isPlaceholder" class="placeholder placeholder-box">{{ placeholder }}</div>
@@ -356,8 +359,8 @@ defineExpose({
         <span v-if="$slots.icon" ref='iconBoxRef' class="select-menu-icon">
           <slot name="icon"></slot>
         </span>
-        <span v-else :class="{'selected-item': true, 'placeholder': showPlaceholder }" :aria-label="selectedLabel">
-          {{ selectedLabel }}
+        <span v-else :class="{'selected-item': true, 'placeholder': showPlaceholder }" :aria-label="unit && !showPlaceholder ? `${selectedLabel} ${unit}` : selectedLabel">
+          {{ selectedLabel }}<span v-if="unit && !showPlaceholder" class="unit">{{ unit }}</span>
         </span>
       </button>
       <!-- dropdown -->
@@ -376,7 +379,8 @@ defineExpose({
                 @click="onItemClick(option.index)"
                 @mouseenter="setActiveIndex(option.index)"
               >
-                {{ option.label }}
+                <span v-if="unit">{{ option.label }}<span class="unit">{{ unit }}</span></span>
+                <template v-else>{{ option.label }}</template>
               </div>
             </template>
           </div>
