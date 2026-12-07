@@ -32,7 +32,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- API keys -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">API keys</h2>
+        <h2 class="section-title">API keys<HelpTip label="API keys">MapTiler is needed for the terrain, the water and the place search. With a Mapbox token, Mapbox can be chosen as the terrain source on the Map tab. The keys stay in this browser and are never written to exported files.</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
@@ -72,13 +72,12 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           </div>
         </div>
       </div>
-      <p class="hint">MapTiler is needed for the terrain, the water and the place search. With a Mapbox token, Mapbox can be chosen as the terrain source on the Map tab. The keys stay in this browser and are never written to exported files.</p>
     </div>
 
     <!-- Preview -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Preview</h2>
+        <h2 class="section-title">Preview<HelpTip label="Preview resolution">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). Applies on the next Preview.</HelpTip></h2>
       </div>
       <div class="rows">
         <label class="row" for="v3-preview-resolution">
@@ -86,13 +85,12 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           <SelectMenu id="v3-preview-resolution" v-model="app.previewResolution.value" class="control num" :options="resolutionOptions" unit="px" />
         </label>
       </div>
-      <p class="hint">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). Applies on the next Preview.</p>
     </div>
 
     <!-- Oversampling (ADR 0011): preview and download -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title">Oversampling</h2>
+        <h2 class="section-title">Oversampling<HelpTip label="Oversampling">Pseudo super-resolution: the terrain is fetched at a lower zoom, never above the one the output needs, and each step subdivides it with generated detail (x2 doubles the resolution). The detail is plausible, not measured. Used in the preview and the download (the download goes further than the preview). Applies on the next Preview.</HelpTip></h2>
         <button type="button" class="icon-button" title="Reset margin, enhance and damping" aria-label="Reset oversampling" @click="app.resetOversampling()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
@@ -115,7 +113,6 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           <NumberInput v-model="app.oversampling.damping" input-id="v3-gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" :disabled="oversamplingOff" />
         </div>
       </div>
-      <p class="hint">Pseudo super-resolution: the terrain is fetched at a lower zoom, never above the one the output needs, and each step subdivides it with generated detail (x2 doubles the resolution). The detail is plausible, not measured. Used in the preview and the download (the download goes further than the preview). Applies on the next Preview.</p>
     </div>
   </div>
 </template>

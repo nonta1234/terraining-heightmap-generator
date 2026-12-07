@@ -170,7 +170,9 @@
   }
 
   // Title, then the switch and the reset at the right end
+  // Positioned: a HelpTip card opens under it, across the head
   .section-head {
+    position: relative;
     display: flex;
     align-items: center;
     gap: .5rem;
