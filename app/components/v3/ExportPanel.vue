@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Download tab panel, heightmap (ADR 0013, structure.md §2.5): what the DL makes (from the last Preview), the height
 // conversion (Ver2's, ADR 0015 §7), the format, Download / Cancel, the progress per chunk and the files to save.
-// Then the map image (ADR 0016); OSM data comes later
+// Then the map image and the OSM data (ADR 0016)
 import type { HeightCalcType } from '~/types/types'
 import { encodeFit } from '~/core/dl/encode'
 import { encodeSettingsOf } from '~/composables/useDownloadSession'
@@ -11,6 +11,7 @@ import { MAP_IMAGE_STYLES, SOURCE_LABEL } from '~/core/mapImage/styles'
 const session = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
+const osm = useOsmSession()
 const mapbox = useMapbox()
 const s = computed(() => mapbox.value.settings)
 
@@ -113,6 +114,23 @@ const onMiSave = async () => {
 const onMiDiscard = () => {
   const f = mi.result.value
   if (f && confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) mi.discard()
+}
+
+// OSM data (ADR 0016)
+const OSM_PHASE: Record<string, string> = { querying: 'Querying Overpass', waiting: 'Overpass is busy, waiting', writing: 'Fitting to the heightmap' }
+const onOsmSave = async () => {
+  const f = osm.result.value
+  if (!f) return
+  saveError.value = ''
+  try {
+    await osm.save(f)
+  } catch (e) {
+    saveError.value = `Save failed: ${(e as Error).message}`
+  }
+}
+const onOsmDiscard = () => {
+  const f = osm.result.value
+  if (f && confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) osm.discard()
 }
 
 const RECHECK_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
@@ -362,6 +380,76 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           </div>
           <p v-if="mi.error.value" class="error" role="alert">{{ mi.error.value }}</p>
         </template>
+      </template>
+      <p v-else class="hint">Press Preview on the Map tab first.</p>
+    </div>
+
+    <!-- OSM data (ADR 0016) -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title">OSM data<HelpTip label="OSM data">Roads and railways of the last Preview's area from OpenStreetMap (Overpass API), for the road and rail plugins. The coordinates are moved so that the roads land on the heightmap's pixels when the file is read within its bounds; the parts outside the area are cut off. CS2: the playable area. Exclude paths leaves out footways, paths, cycleways, steps and the like.</HelpTip></h2>
+      </div>
+      <template v-if="osm.snap.value">
+        <div class="rows">
+          <div class="row">
+            <span class="label">Area</span>
+            <span class="control readout">{{ osm.cs2.value ? 'Playable area' : 'Whole area' }}</span>
+          </div>
+          <div class="row">
+            <label class="label" for="v3-osm-paths">Exclude paths</label>
+            <ToggleSwitch v-model="osm.excludePaths.value" name="v3-osm-paths" class="control switch" />
+          </div>
+        </div>
+        <button
+          type="button"
+          class="main-button"
+          :disabled="!osm.running.value && !osm.canStart.value"
+          @click="osm.running.value ? osm.cancel() : osm.start()"
+        >
+          {{ osm.running.value ? 'Cancel' : 'Download' }}
+        </button>
+
+        <div v-if="osm.running.value" class="progress" role="status">
+          <p class="progress-text">
+            <template v-if="osm.progress.value">
+              {{ OSM_PHASE[osm.progress.value.phase] }}<template v-if="osm.progress.value.phase === 'waiting' && osm.progress.value.wait"> {{ osm.progress.value.wait }}<span class="unit">s</span></template>
+              <span v-if="osm.progress.value.total > 1" class="count num">{{ osm.progress.value.done }} / {{ osm.progress.value.total }}</span>
+            </template>
+            <template v-else>Starting…</template>
+          </p>
+        </div>
+
+        <div v-if="osm.result.value && !osm.running.value" class="result">
+          <ul class="files">
+            <li class="file">
+              <span class="file-name">{{ osm.result.value.name }}<span class="file-size">{{ formatSize(osm.result.value.blob.size) }}</span></span>
+              <button type="button" class="tonal-button" @click="onOsmSave">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="SAVE_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                Save
+              </button>
+              <button type="button" class="icon-button" :title="`Discard ${osm.result.value.name}`" :aria-label="`Discard ${osm.result.value.name}`" @click="onOsmDiscard">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="TRASH" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+            </li>
+          </ul>
+          <div class="rows">
+            <div class="row">
+              <span class="label">Ways</span>
+              <span class="control readout num">{{ osm.result.value.ways.toLocaleString('en-US') }}</span>
+            </div>
+            <div class="row">
+              <span class="label">Nodes</span>
+              <span class="control readout num">{{ osm.result.value.nodes.toLocaleString('en-US') }}</span>
+            </div>
+            <div class="row">
+              <span class="label">Time</span>
+              <span class="control readout num"><template v-for="(t, i) in timeParts(osm.result.value.ms)" :key="t.unit"><template v-if="i"> </template>{{ t.value }}<span class="unit">{{ t.unit }}</span></template></span>
+            </div>
+          </div>
+          <p v-if="osm.result.value.ways === 0" class="hint">No roads or railways in this area.</p>
+        </div>
+        <p v-if="osm.error.value" class="error" role="alert">{{ osm.error.value }}</p>
+        <p class="hint">Data © OpenStreetMap contributors, ODbL.</p>
       </template>
       <p v-else class="hint">Press Preview on the Map tab first.</p>
     </div>
