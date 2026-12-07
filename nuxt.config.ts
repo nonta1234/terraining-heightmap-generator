@@ -41,9 +41,7 @@ export default defineNuxtConfig({
     '@/assets/scss/reset.scss',
     '@/assets/scss/main.scss',
     '@/assets/scss/m3-theme.css',
-    '@fortawesome/fontawesome-svg-core/styles.css',
     'mapbox-gl/dist/mapbox-gl.css',
-    'overlayscrollbars/styles/overlayscrollbars.css',
   ],
 
   hooks: {
@@ -113,7 +111,7 @@ export default defineNuxtConfig({
     },
     plugins: [
       wasm(),
-      wasmpack(['./wasm/png_lib', './wasm/effects_lib', './wasm/tiles_lib', './wasm/pipeline_lib']),
+      wasmpack(['./wasm/png_lib', './wasm/pipeline_lib']),
     ],
     worker: {
       format: 'es',
@@ -141,9 +139,6 @@ export default defineNuxtConfig({
 
   build: {
     transpile: [
-      '@fortawesome/fontawesome-svg-core',
-      '@fortawesome/free-solid-svg-icons',
-      '@fortawesome/vue-fontawesome',
       '@jsquash/webp',
     ],
   },

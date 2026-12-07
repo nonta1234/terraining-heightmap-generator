@@ -1,10 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "effects_lib",
     "png_lib",
     "pipeline_lib",
-    "tiles_lib",
 ]
 
 [profile.release]
