@@ -70,5 +70,14 @@ export const useAreaEdit = () => {
   /** Custom preset: resolution or sampling picked */
   const saveArea = () => saveSettings(s())
 
-  return { minSize, maxSize, resolutions, changeSize, resetSize, changePreset, changeWorldPartition, changeCells, saveArea }
+  /** A whole area replaced (a loaded project): saved, and the map follows it (grid, playable area, center, zoom) */
+  const applyArea = () => {
+    // The camera first: setGrid reads the zoom back from the map
+    mapbox.value.map?.jumpTo({ center: [s().lng, s().lat], zoom: s().zoom })
+    updatePlayLayer()
+    if (mapbox.value.map) redraw(false)
+    saveSettings(s())
+  }
+
+  return { minSize, maxSize, resolutions, changeSize, resetSize, changePreset, changeWorldPartition, changeCells, saveArea, applyArea }
 }

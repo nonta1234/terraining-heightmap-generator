@@ -1,0 +1,266 @@
+// Project file (ADR 0014): the area and the pipeline settings, without any fetched data or API key. Written as
+// `*.terraining.json` and kept in localStorage as the last project. Reads the Ver3 file (schemaVersion) and the Ver2
+// `terraining-settings.json` (no schemaVersion).
+// Numbers are clamped into the input ranges of the panels instead of rejecting the file, and a missing key takes the
+// default, so a file from an older or newer build still loads.
+
+import { z } from 'zod'
+import { settingsSchema, type Settings } from '~/types/types'
+import type { EffectParams } from '~/core/preview/effects'
+import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/preview/effects'
+import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
+import { NOISE_LIMITS } from '~/core/effects/noise'
+import { EROSION_LIMITS, type ErosionParams } from '~/core/effects/erosion'
+import { PROFILE_LIMITS, type ProfilePoint, type WaterProfile } from '~/core/water/profile'
+import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
+import { CORNER_COUNT, DEPTH_CORRECTION_LIMIT, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
+import type { WaterStageParams } from '~/core/preview/TerrainView'
+
+export const PROJECT_SCHEMA_VERSION = 1
+export const PROJECT_FILE_SUFFIX = '.terraining.json'
+
+/** Area keys of the project, under their Ver2 settings names (the Map tab edits the Ver2 settings) */
+export const AREA_KEYS = [
+  'gridInfo',
+  'lng',
+  'lat',
+  'zoom',
+  'size',
+  'angle',
+  'resolution',
+  'customSampling',
+  'worldPartition',
+  'wpCells',
+  'useMapbox',
+  'actualSeafloor',
+  // Height conversion (the Download tab)
+  'elevationScale',
+  'baseLevel',
+  'adjToMin',
+  'vertScale',
+  'fixedRatio',
+  'type',
+] as const satisfies readonly (keyof Settings)[]
+export type ProjectArea = Pick<Settings, typeof AREA_KEYS[number]>
+
+export interface ProjectPipeline {
+  effects: EffectParams
+  erosion: ErosionParams
+  waterStage: WaterStageParams
+  water: { thinWater: boolean, waterLines: boolean, lineWidth: number }
+  correction: { enabled: boolean, points: DepthPoint[], contours: boolean }
+  /** Range the depth points belong to (the last Preview's), so the next Preview can carry them over (ADR 0007 §4) */
+  pointsRange?: PointRange
+}
+
+export interface ProjectFile {
+  app: 'terraining'
+  schemaVersion: number
+  area: ProjectArea
+  pipeline: ProjectPipeline
+}
+
+// ---------- Schemas: clamped numbers, every key optional (merged over the defaults) ----------
+const clamped = (min: number, max: number, int = false) =>
+  z.number().refine(Number.isFinite).transform(v => Math.min(Math.max(int ? Math.round(v) : v, min), max))
+const unit = clamped(0, 1)
+
+const blurSharpen = (maxAmount: number) => z.object({
+  enabled: z.boolean(),
+  amount: clamped(0, maxAmount),
+  radius: clamped(1, EFFECT_MAX_RADIUS_M),
+  threshold: clamped(-EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT),
+  fade: clamped(0, EFFECT_FADE_LIMIT),
+}).partial()
+const N = NOISE_LIMITS
+const noise = z.object({
+  enabled: z.boolean(),
+  amplitude: clamped(0, N.amplitude),
+  scale: clamped(N.scaleMin, N.scaleMax),
+  octaves: clamped(1, N.octaves, true),
+  seed: clamped(0, N.seed, true),
+  threshold: clamped(-N.threshold, N.threshold),
+  fade: clamped(0, N.fade),
+  slope: clamped(0, N.slope),
+  slopeFade: clamped(0, N.slopeFade),
+  shoreFade: clamped(0, N.shoreFade),
+}).partial()
+const E = EROSION_LIMITS
+const erosion = z.object({
+  hydraulic: z.boolean(),
+  rain: clamped(1, E.rain),
+  maxTravel: clamped(1, E.maxTravel),
+  brushRadius: clamped(0, E.brushRadius),
+  strength: clamped(1, E.strength),
+  carry: clamped(1, E.carry),
+  seed: clamped(0, E.seed, true),
+  thermal: z.boolean(),
+  talusAngle: clamped(E.talusAngleMin, E.talusAngleMax),
+}).partial()
+const profilePoints = z.array(z.object({ x: unit, y: unit }))
+const profile = (limits: { water: number, land: number }) => z.object({
+  waterWidth: clamped(0, limits.water),
+  landWidth: clamped(0, limits.land),
+  water: profilePoints,
+  land: profilePoints,
+}).partial()
+const depthPoints = z.array(z.object({ x: unit, y: unit, depth: clamped(0, DEPTH_CORRECTION_LIMIT, true) }))
+  // The 4 corners come first and always exist
+  .refine(p => p.length >= CORNER_COUNT)
+const pointRange = z.object({ lng: z.number(), lat: z.number(), sizeKm: z.number(), angle: z.number() })
+
+const pipelineSchema = z.object({
+  effects: z.object({ blur: blurSharpen(100), sharpen: blurSharpen(200), noise }).partial(),
+  erosion,
+  waterStage: z.object({
+    depthOcean: clamped(0, 9999),
+    depthFresh: clamped(0, 9999),
+    ocean: profile(PROFILE_LIMITS.ocean),
+    fresh: profile(PROFILE_LIMITS.fresh),
+    landOffset: clamped(0, PROFILE_LIMITS.landOffset),
+  }).partial(),
+  water: z.object({ thinWater: z.boolean(), waterLines: z.boolean(), lineWidth: clamped(1, MAX_LINE_WIDTH_M) }).partial(),
+  correction: z.object({ enabled: z.boolean(), points: depthPoints, contours: z.boolean() }).partial(),
+  pointsRange: pointRange,
+}).partial()
+type PipelineInput = z.infer<typeof pipelineSchema>
+
+const areaShape = Object.fromEntries(AREA_KEYS.map(k => [k, settingsSchema.shape[k]])) as {
+  [K in typeof AREA_KEYS[number]]: typeof settingsSchema.shape[K]
+}
+const areaSchema = z.object(areaShape).partial()
+
+const fileSchema = z.object({
+  schemaVersion: z.number().int().min(1),
+  area: areaSchema,
+  pipeline: pipelineSchema,
+})
+
+// ---------- Merge over the defaults ----------
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+const defined = <T extends object>(o: T): Partial<T> =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>
+
+const mergeProfile = (base: WaterProfile, p?: Partial<WaterProfile>): WaterProfile => ({ ...base, ...defined(p ?? {}) })
+
+const mergePipeline = (base: ProjectPipeline, p: PipelineInput): ProjectPipeline => {
+  const out = clone(base)
+  if (p.effects) {
+    Object.assign(out.effects.blur, defined(p.effects.blur ?? {}))
+    Object.assign(out.effects.sharpen, defined(p.effects.sharpen ?? {}))
+    Object.assign(out.effects.noise, defined(p.effects.noise ?? {}))
+  }
+  if (p.erosion) Object.assign(out.erosion, defined(p.erosion))
+  if (p.waterStage) {
+    const { ocean, fresh, ...rest } = p.waterStage
+    Object.assign(out.waterStage, defined(rest))
+    out.waterStage.ocean = mergeProfile(out.waterStage.ocean, ocean)
+    out.waterStage.fresh = mergeProfile(out.waterStage.fresh, fresh)
+  }
+  if (p.water) Object.assign(out.water, defined(p.water))
+  if (p.correction) Object.assign(out.correction, defined(p.correction))
+  out.pointsRange = p.pointsRange
+  return out
+}
+
+// ---------- Ver2 ----------
+/** Ver2 littArray (9 values at x = 0.1 .. 0.9) as profile points (ADR 0005 §14) */
+const fromLittArray = (ys: number[]): ProfilePoint[] | undefined =>
+  ys.length === 9 && ys.every(Number.isFinite) ? ys.map((y, i) => ({ x: (i + 1) / 10, y: Math.min(Math.max(y, 0), 1) })) : undefined
+
+const VER2_PIPELINE_KEYS = ['depth', 'littoral', 'riparian', 'littArray', 'streamWidth', 'depthPoints'] as const satisfies readonly (keyof Settings)[]
+
+/** Each key checked on its own, so one key of an old or broken type does not drop the others */
+const pickValid = <K extends keyof Settings>(raw: Record<string, unknown>, keys: readonly K[]): Partial<Pick<Settings, K>> => {
+  const out: Partial<Pick<Settings, K>> = {}
+  for (const k of keys) {
+    const r = settingsSchema.shape[k].safeParse(raw[k])
+    if (r.success && r.data !== undefined) out[k] = r.data as Settings[K]
+  }
+  return out
+}
+
+/**
+ * Ver2 settings to the Ver3 project: the area, the depth points and the water values of the same meaning
+ * (user decision 2026-12-07). Ver2 depth is for every water body, its littArray for both shore kinds; Blur / Sharpen /
+ * Noise have other formulas in Ver3 and are dropped
+ */
+const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, pipeline: PipelineInput } => {
+  const area = pickValid(raw, AREA_KEYS)
+  const s = pickValid(raw, VER2_PIPELINE_KEYS)
+  const shape = s.littArray ? fromLittArray(s.littArray) : undefined
+  const candidate = {
+    waterStage: {
+      depthOcean: s.depth,
+      depthFresh: s.depth,
+      ocean: { waterWidth: s.littoral, water: shape },
+      fresh: { waterWidth: s.riparian, water: shape },
+    },
+    water: { lineWidth: s.streamWidth },
+    correction: { points: s.depthPoints },
+  }
+  // Same clamping as a Ver3 file; a broken part is left out
+  const pipeline: PipelineInput = {}
+  for (const key of ['waterStage', 'water', 'correction'] as const) {
+    const p = pipelineSchema.shape[key].safeParse(JSON.parse(JSON.stringify(candidate[key])))
+    if (p.success) Object.assign(pipeline, { [key]: p.data })
+  }
+  // The depth points belong to the Ver2 area
+  const { lng, lat, size, angle } = area
+  if (pipeline.correction?.points && lng !== undefined && lat !== undefined && size !== undefined && angle !== undefined) {
+    pipeline.pointsRange = { lng, lat, sizeKm: size, angle }
+  }
+  return { area, pipeline }
+}
+
+/**
+ * First start of the Ver3 UI (no Ver3 pipeline saved yet): the pipeline from the Ver2 settings in localStorage, by the
+ * same conversion as a Ver2 file (user decision 2026-12-07)
+ */
+export const pipelineFromVer2 = (raw: unknown, defaults: ProjectPipeline): ProjectPipeline =>
+  raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? mergePipeline(defaults, fromVer2(raw as Record<string, unknown>).pipeline)
+    : clone(defaults)
+
+// ---------- Public ----------
+export type ParseResult =
+  | { ok: true, from: 'ver3' | 'ver2', area: ProjectArea, pipeline: ProjectPipeline }
+  | { ok: false, error: string }
+
+/**
+ * A project from parsed JSON, merged over the given defaults (the area defaults are the current area for a file and the
+ * Ver2 initial values for the last project). Ver3 files have schemaVersion; files without it are read as Ver2
+ */
+export const parseProject = (raw: unknown, defaults: { area: ProjectArea, pipeline: ProjectPipeline }): ParseResult => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Not a Terraining settings file.' }
+  const obj = raw as Record<string, unknown>
+  if (obj.schemaVersion === undefined) {
+    const v2 = fromVer2(obj)
+    if (!('gridInfo' in obj || 'lng' in obj)) return { ok: false, error: 'Not a Terraining settings file.' }
+    return { ok: true, from: 'ver2', area: { ...defaults.area, ...v2.area }, pipeline: mergePipeline(defaults.pipeline, { ...v2.pipeline }) }
+  }
+  if (typeof obj.schemaVersion === 'number' && obj.schemaVersion > PROJECT_SCHEMA_VERSION) {
+    return { ok: false, error: 'This file was written by a newer version of Terraining.' }
+  }
+  // Migrations from older schema versions go here, in order
+  const r = fileSchema.safeParse(obj)
+  if (!r.success) return { ok: false, error: 'The project file is broken or not a Terraining project.' }
+  return {
+    ok: true,
+    from: 'ver3',
+    area: { ...defaults.area, ...defined(r.data.area) as Partial<ProjectArea> },
+    pipeline: mergePipeline(defaults.pipeline, r.data.pipeline),
+  }
+}
+
+/** The pipeline part alone (the last project in localStorage; its area is in the Ver2 settings), or the defaults */
+export const parsePipeline = (raw: unknown, defaults: ProjectPipeline): ProjectPipeline => {
+  const r = pipelineSchema.safeParse(raw)
+  return r.success ? mergePipeline(defaults, r.data) : clone(defaults)
+}
+
+export const pickArea = (s: Settings): ProjectArea =>
+  Object.fromEntries(AREA_KEYS.map(k => [k, s[k]])) as ProjectArea
+
+export const serializeProject = (area: ProjectArea, pipeline: ProjectPipeline): string =>
+  JSON.stringify({ app: 'terraining', schemaVersion: PROJECT_SCHEMA_VERSION, area, pipeline } satisfies ProjectFile, null, 2)

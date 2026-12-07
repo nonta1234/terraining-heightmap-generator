@@ -2,7 +2,8 @@
 // of any component, so it survives tab switches; usePreviewSession hands over the viewer and the data of the last
 // Preview (bindStages) and calls the hooks below when they change. One direction only: this module never imports the
 // session.
-// Not saved yet (settings save / load, ADR 0014, comes with the Settings tab)
+// Saved as the pipeline part of the last project (ADR 0014; the area is in the Ver2 settings), and exported / imported
+// with the project file (useProject)
 
 import { EFFECT_DEFAULTS, type EffectParams } from '~/core/preview/effects'
 import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
@@ -11,6 +12,7 @@ import { PROFILE_PRESETS } from '~/core/water/profile'
 import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { TerrainView, WaterStageParams } from '~/core/preview/TerrainView'
+import { parsePipeline, pipelineFromVer2, type ProjectPipeline } from '~/core/project/projectFile'
 
 /** What the session gives this module: the viewer and the last Preview's grid and water mask, when there */
 export interface StageContext {
@@ -261,6 +263,66 @@ const pointsNotice = (range: PointRange): { text: string, warning: boolean } | u
   return undefined
 }
 
+// ---------- Project (ADR 0014): the whole pipeline as one value ----------
+const PIPELINE_STORAGE_KEY = 'terraining-v3-project'
+const SAVE_DELAY_MS = 300
+
+export const defaultPipeline = (): ProjectPipeline => ({
+  effects: clone(EFFECT_DEFAULTS),
+  erosion: { ...EROSION_DEFAULTS },
+  waterStage: defaultWaterStage(),
+  water: { thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH },
+  correction: { enabled: true, points: defaultDepthPoints(), contours: true },
+})
+/** The current settings of every stage and the range the depth points belong to */
+const pipelineState = (): ProjectPipeline => clone({
+  effects,
+  erosion,
+  waterStage,
+  water,
+  correction,
+  pointsRange: lastRange.value,
+})
+/** Replace every stage's settings (a loaded project) */
+const applyPipeline = (p: ProjectPipeline) => {
+  const v = clone(p)
+  Object.assign(effects.blur, v.effects.blur)
+  Object.assign(effects.sharpen, v.effects.sharpen)
+  Object.assign(effects.noise, v.effects.noise)
+  Object.assign(erosion, v.erosion)
+  Object.assign(waterStage, v.waterStage)
+  Object.assign(water, v.water)
+  Object.assign(correction, v.correction)
+  lastRange.value = v.pointsRange
+  selectedPoint.value = -1
+}
+/** Project reset (user decision 2026-12-07): every stage back to the defaults, switches included; the area stays */
+const resetPipeline = () => applyPipeline({ ...defaultPipeline(), pointsRange: lastRange.value })
+
+// The last project: loaded at the start, saved shortly after each change
+if (import.meta.client) {
+  try {
+    const raw = localStorage.getItem(PIPELINE_STORAGE_KEY)
+    if (raw) {
+      applyPipeline(parsePipeline(JSON.parse(raw), defaultPipeline()))
+    } else {
+      // First start of the Ver3 UI: carry over the Ver2 water values and depth points, saved at once so it happens once
+      const ver2 = localStorage.getItem('map-settings')
+      if (ver2) {
+        applyPipeline(pipelineFromVer2(JSON.parse(ver2), defaultPipeline()))
+        localStorage.setItem(PIPELINE_STORAGE_KEY, JSON.stringify(pipelineState()))
+      }
+    }
+  } catch {
+    // Broken JSON: keep the defaults
+  }
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  watch([effects, erosion, waterStage, water, correction, lastRange], () => {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => localStorage.setItem(PIPELINE_STORAGE_KEY, JSON.stringify(pipelineState())), SAVE_DELAY_MS)
+  }, { deep: true })
+}
+
 export const usePipelineStages = () => ({
   effects,
   erosion,
@@ -289,4 +351,7 @@ export const usePipelineStages = () => ({
   movePoint,
   removePoint,
   pointsNotice,
+  pipelineState,
+  applyPipeline,
+  resetPipeline,
 })
