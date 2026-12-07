@@ -9,6 +9,8 @@ import { writeOsm } from '~/core/osm/write'
 export interface OsmJob {
   frame: OsmFrame
   excludePaths: boolean
+  /** Overpass interpreter endpoints, tried in order */
+  endpoints: string[]
 }
 
 export interface OsmProgress {
@@ -40,7 +42,7 @@ const api = {
       const elements: OsmJsonElement[] = []
       for (let i = 0; i < boxes.length; i++) {
         onProgress?.({ phase: 'querying', done: i, total: boxes.length })
-        const part = await runQuery(buildQuery(boxes[i]!, job.excludePaths), ctl.signal, (_host, wait) => {
+        const part = await runQuery(buildQuery(boxes[i]!, job.excludePaths), ctl.signal, job.endpoints, (_endpoint, wait) => {
           onProgress?.({ phase: 'waiting', done: i, total: boxes.length, wait })
         })
         for (const e of part) elements.push(e)
