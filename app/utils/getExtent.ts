@@ -22,10 +22,10 @@ export const getExtentInWorldCoords = (lng: number, lat: number, size: number, o
     { units: 'kilometers' },
   )
 
-  const _north = buffer!.geometry.coordinates[0][8][1] as number
-  const _south = buffer!.geometry.coordinates[0][24][1] as number
-  const _east = buffer!.geometry.coordinates[0][0][0] as number
-  const _west = buffer!.geometry.coordinates[0][16][0] as number
+  const _north = buffer!.geometry.coordinates[0]![8]![1] as number
+  const _south = buffer!.geometry.coordinates[0]![24]![1] as number
+  const _east = buffer!.geometry.coordinates[0]![0]![0] as number
+  const _west = buffer!.geometry.coordinates[0]![16]![0] as number
 
   const width = lng2pixel(_east, 0, pixelsPerTile) + (_east > _west ? 0 : pixelsPerTile) - lng2pixel(_west, 0, pixelsPerTile)
   const height = lat2pixel(_south, 0, pixelsPerTile) - lat2pixel(_north, 0, pixelsPerTile)

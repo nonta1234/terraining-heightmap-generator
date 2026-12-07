@@ -105,13 +105,13 @@ export class WaterRasterizer {
         const xs = spans.rows[j - spans.rowMin]
         const c = clip.rows[j - clip.rowMin]
         if (!xs || !c || c.length < 2) continue
-        const ca = c[0]
-        const cb = c[1]
+        const ca = c[0]!
+        const cb = c[1]!
         const row = j * this.side
         for (let s = 0; s + 1 < xs.length; s += 2) {
-          const a = Math.max(xs[s], ca, 0)
-          const b = Math.min(xs[s + 1], cb, this.side)
-          for (let i = a; i < b; i++) this.mask[row + i] |= bit
+          const a = Math.max(xs[s]!, ca, 0)
+          const b = Math.min(xs[s + 1]!, cb, this.side)
+          for (let i = a; i < b; i++) this.mask[row + i]! |= bit
         }
       }
     }
@@ -124,7 +124,7 @@ export class WaterRasterizer {
       const c = spans.rows[j - spans.rowMin]
       if (!c || c.length < 2) continue
       const row = j * this.side
-      for (let i = Math.max(c[0], 0); i < Math.min(c[1], this.side); i++) this.mask[row + i] |= WATER_UNKNOWN
+      for (let i = Math.max(c[0]!, 0); i < Math.min(c[1]!, this.side); i++) this.mask[row + i]! |= WATER_UNKNOWN
     }
   }
 
@@ -136,8 +136,8 @@ export class WaterRasterizer {
     const oy = tileY * WORLD_TILE_SIZE
     for (const line of lines) {
       for (let e = 0; e + 1 < line.length; e++) {
-        const p = line[e]
-        const q = line[e + 1]
+        const p = line[e]!
+        const q = line[e + 1]!
         if (p.x === q.x && p.y === q.y) continue
         const c = clipSegment(p.x, p.y, q.x, q.y, extent)
         if (!c) continue
@@ -151,7 +151,7 @@ export class WaterRasterizer {
   public finish(): { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array } {
     const m = this.mask
     for (let i = 0; i < m.length; i++) {
-      if (m[i] & WATER_OCEAN) m[i] &= ~WATER_FRESH
+      if (m[i]! & WATER_OCEAN) m[i]! &= ~WATER_FRESH
     }
     return { mask: m, segments: new Float32Array(this.segments), freshShore: new Float32Array(this.freshShore), lines: new Float32Array(this.lines) }
   }
@@ -164,10 +164,10 @@ export class WaterRasterizer {
   private collectFreshShore(rings: Pt[][], extent: number, ox: number, oy: number, k: number) {
     if (rings.length === 0) return
     let area = 0
-    const r0 = rings[0]
+    const r0 = rings[0]!
     for (let e = 0; e < r0.length; e++) {
-      const p = r0[e]
-      const q = r0[(e + 1) % r0.length]
+      const p = r0[e]!
+      const q = r0[(e + 1) % r0.length]!
       area += p.x * q.y - q.x * p.y
     }
     if (area === 0) return
@@ -175,8 +175,8 @@ export class WaterRasterizer {
     for (const r of rings) {
       const n = r.length
       for (let e = 0; e < n; e++) {
-        const p = r[e]
-        const q = r[(e + 1) % n]
+        const p = r[e]!
+        const q = r[(e + 1) % n]!
         if (p.x === q.x && p.y === q.y) continue
         const c = clipSegment(p.x, p.y, q.x, q.y, extent)
         if (!c) continue
@@ -197,8 +197,8 @@ export class WaterRasterizer {
     for (const r of rings) {
       const n = r.length
       for (let e = 0; e < n; e++) {
-        const p = r[e]
-        const q = r[(e + 1) % n]
+        const p = r[e]!
+        const q = r[(e + 1) % n]!
         if (p.x === q.x && p.y === q.y) continue
         const c = clipSegment(p.x, p.y, q.x, q.y, extent)
         if (!c) continue
@@ -228,10 +228,10 @@ const clipSegment = (x0: number, y0: number, x1: number, y1: number, size: numbe
   const q = [x0, size - x0, y0, size - y0]
   for (let i = 0; i < 4; i++) {
     if (p[i] === 0) {
-      if (q[i] < 0) return null
+      if (q[i]! < 0) return null
     } else {
-      const t = q[i] / p[i]
-      if (p[i] < 0) {
+      const t = q[i]! / p[i]!
+      if (p[i]! < 0) {
         if (t > t1) return null
         if (t > t0) t0 = t
       } else {
@@ -266,23 +266,23 @@ const rowSpans = (rings: Pt[][], side: number, limitMin = 0, limitMax = side - 1
   for (const r of rings) {
     const n = r.length
     for (let e = 0; e < n; e++) {
-      const p = r[e]
-      const q = r[(e + 1) % n]
+      const p = r[e]!
+      const q = r[(e + 1) % n]!
       if (p.y === q.y) continue
       const lo = p.y < q.y ? p : q
       const hi = p.y < q.y ? q : p
       const j0 = Math.max(Math.ceil(lo.y), rowMin)
       const j1 = Math.min(Math.ceil(hi.y) - 1, rowMax)
       const slope = (hi.x - lo.x) / (hi.y - lo.y)
-      for (let j = j0; j <= j1; j++) crossings[j - rowMin].push(lo.x + (j - lo.y) * slope)
+      for (let j = j0; j <= j1; j++) crossings[j - rowMin]!.push(lo.x + (j - lo.y) * slope)
     }
   }
   for (let k = 0; k < crossings.length; k++) {
-    const xs = crossings[k].sort((a, b) => a - b)
+    const xs = crossings[k]!.sort((a, b) => a - b)
     const cols: number[] = []
     for (let s = 0; s + 1 < xs.length; s += 2) {
-      const a = Math.ceil(xs[s])
-      const b = Math.ceil(xs[s + 1])
+      const a = Math.ceil(xs[s]!)
+      const b = Math.ceil(xs[s + 1]!)
       if (b > a) cols.push(a, b)
     }
     rows.push(cols)

@@ -36,17 +36,17 @@ export class WaterMeshBuilder {
     const flat: number[] = []
     const holes: number[] = []
     for (let r = 0; r < polygon.length; r++) {
-      const ring = polygon[r]
+      const ring = polygon[r]!
       if (ring.length < 3) continue
       if (r > 0) holes.push(flat.length / 2)
       for (const p of ring) flat.push(p.x, p.y)
     }
     const tri = earcut(flat, holes.length > 0 ? holes : undefined, 2)
-    const at = (i: number): Pt => ({ x: flat[i * 2], y: flat[i * 2 + 1] })
+    const at = (i: number): Pt => ({ x: flat[i * 2]!, y: flat[i * 2 + 1]! })
     for (let t = 0; t < tri.length; t += 3) {
-      const a = at(tri[t])
-      const b = at(tri[t + 1])
-      const c = at(tri[t + 2])
+      const a = at(tri[t]!)
+      const b = at(tri[t + 1]!)
+      const c = at(tri[t + 2]!)
       const inside = (p: Pt) => p.x >= 0 && p.x <= extent && p.y >= 0 && p.y <= extent
       const poly = inside(a) && inside(b) && inside(c) ? [a, b, c] : clipRing([a, b, c], extent)
       if (poly.length < 3) continue
@@ -83,8 +83,8 @@ const clipRing = (ring: Pt[], size: number): Pt[] => {
     if (out.length === 0) break
     const next: Pt[] = []
     for (let i = 0; i < out.length; i++) {
-      const a = out[i]
-      const b = out[(i + 1) % out.length]
+      const a = out[i]!
+      const b = out[(i + 1) % out.length]!
       const ia = inside(a)
       const ib = inside(b)
       if (ia) next.push(a)

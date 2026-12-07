@@ -7,7 +7,7 @@ export const decodeElevation = (arr: Uint8ClampedArray) => {
   const elevs = new Float32Array(arrLength)
   let arrIndex = 0
   for (let i = 0; i < arrLength; i++) {
-    elevs[i] = terrainRGB2Height(arr[arrIndex], arr[arrIndex + 1], arr[arrIndex + 2])
+    elevs[i] = terrainRGB2Height(arr[arrIndex]!, arr[arrIndex + 1]!, arr[arrIndex + 2]!)
     arrIndex += 4
   }
   return elevs

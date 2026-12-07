@@ -1,4 +1,4 @@
-import type { Settings, StyleList, GridSpec, MapSpecs } from '~/types/types'
+import type { Settings, StyleList, GridSpec, MapSpec, MapType } from '~/types/types'
 import type { SamplingMode } from '~/core/proxy/grid'
 
 /** First map style; the style control changes it on the map only (not saved) */
@@ -40,7 +40,7 @@ const gridEngine: GridSpec = {
  * For that purpose, we use correction values.
  * This variable can be extended once the map specification is known.
  */
-export const mapSpec: MapSpecs = {
+export const mapSpec: Record<MapType, MapSpec> = {
   cs1: {
     name: 'CS1',
     defaultSize: 17.280,
@@ -109,7 +109,7 @@ export const CUSTOM_RESOLUTION = { min: 16, max: 8193 } as const
 
 /** Pixel placement of the area: the Custom preset takes it from the settings, the others from mapSpec */
 export const samplingOf = (s: Pick<Settings, 'gridInfo' | 'customSampling'>): SamplingMode =>
-  s.gridInfo === 'custom' ? s.customSampling : mapSpec[s.gridInfo]!.sampling
+  s.gridInfo === 'custom' ? s.customSampling : mapSpec[s.gridInfo].sampling
 
 export const initialValue: Settings = {
   lng: -73.96530,

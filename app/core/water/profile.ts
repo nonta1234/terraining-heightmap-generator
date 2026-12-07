@@ -52,12 +52,12 @@ export const MIN_GAP = 0.001
 const fullPoints = (interior: ProfilePoint[]): ProfilePoint[] => {
   const pts = [{ x: 0, y: 0 }, ...interior.map(p => ({ x: p.x, y: Math.min(Math.max(p.y, 0), 1) })), { x: 1, y: 1 }]
     .sort((a, b) => a.x - b.x)
-  const out: ProfilePoint[] = [pts[0]]
+  const out: ProfilePoint[] = [pts[0]!]
   for (let i = 1; i < pts.length; i++) {
-    if (pts[i].x - out[out.length - 1].x >= MIN_GAP) out.push(pts[i])
+    if (pts[i]!.x - out[out.length - 1]!.x >= MIN_GAP) out.push(pts[i]!)
   }
   // Keep the fixed end (1, 1)
-  if (out[out.length - 1].x !== 1) out[out.length - 1] = { x: 1, y: 1 }
+  if (out[out.length - 1]!.x !== 1) out[out.length - 1] = { x: 1, y: 1 }
   return out
 }
 
@@ -67,21 +67,21 @@ const pchipSlopes = (pts: ProfilePoint[]) => {
   const h: number[] = []
   const delta: number[] = []
   for (let i = 0; i < n - 1; i++) {
-    h.push(pts[i + 1].x - pts[i].x)
-    delta.push((pts[i + 1].y - pts[i].y) / h[i])
+    h.push(pts[i + 1]!.x - pts[i]!.x)
+    delta.push((pts[i + 1]!.y - pts[i]!.y) / h[i]!)
   }
   const m = new Array<number>(n).fill(0)
   if (n === 2) {
-    m[0] = m[1] = delta[0]
+    m[0] = m[1] = delta[0]!
     return { h, m }
   }
   for (let i = 1; i < n - 1; i++) {
-    if (delta[i - 1] * delta[i] <= 0) {
+    if (delta[i - 1]! * delta[i]! <= 0) {
       m[i] = 0
     } else {
-      const w1 = 2 * h[i] + h[i - 1]
-      const w2 = h[i] + 2 * h[i - 1]
-      m[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i])
+      const w1 = 2 * h[i]! + h[i - 1]!
+      const w2 = h[i]! + 2 * h[i - 1]!
+      m[i] = (w1 + w2) / (w1 / delta[i - 1]! + w2 / delta[i]!)
     }
   }
   // One-sided three-point ends, limited to keep the shape
@@ -91,8 +91,8 @@ const pchipSlopes = (pts: ProfilePoint[]) => {
     else if (Math.sign(d0) !== Math.sign(d1) && Math.abs(s) > Math.abs(3 * d0)) s = 3 * d0
     return s
   }
-  m[0] = end(h[0], h[1], delta[0], delta[1])
-  m[n - 1] = end(h[n - 2], h[n - 3], delta[n - 2], delta[n - 3])
+  m[0] = end(h[0]!, h[1]!, delta[0]!, delta[1]!)
+  m[n - 1] = end(h[n - 2]!, h[n - 3]!, delta[n - 2]!, delta[n - 3]!)
   return { h, m }
 }
 
@@ -109,12 +109,12 @@ export const profileCurve = (interior: ProfilePoint[]) => {
   return (t: number) => {
     const x = Math.min(Math.max(t, 0), 1)
     let k = 0
-    while (k < pts.length - 2 && x > pts[k + 1].x) k++
-    const s = (x - pts[k].x) / h[k]
+    while (k < pts.length - 2 && x > pts[k + 1]!.x) k++
+    const s = (x - pts[k]!.x) / h[k]!
     const s2 = s * s
     const s3 = s2 * s
-    return (2 * s3 - 3 * s2 + 1) * pts[k].y + (s3 - 2 * s2 + s) * h[k] * m[k]
-      + (-2 * s3 + 3 * s2) * pts[k + 1].y + (s3 - s2) * h[k] * m[k + 1]
+    return (2 * s3 - 3 * s2 + 1) * pts[k]!.y + (s3 - 2 * s2 + s) * h[k]! * m[k]!
+      + (-2 * s3 + 3 * s2) * pts[k + 1]!.y + (s3 - s2) * h[k]! * m[k + 1]!
   }
 }
 

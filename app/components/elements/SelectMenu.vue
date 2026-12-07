@@ -90,7 +90,7 @@ watch(() => JSON.stringify(dataList.value), () => {
 })
 
 const setIndex = (index: number) => {
-  const value = index > -1 ? dataList.value[index].value : ''
+  const value = index > -1 ? dataList.value[index]!.value : ''
   // Emit only a real change, so the work behind the menu does not run again. An action menu (alwaysReset)
   // runs on every pick, also of the same item
   if (value === model.value && !props.alwaysReset) return
@@ -101,12 +101,12 @@ const setIndex = (index: number) => {
 const update = (value: string | number | undefined) => {
   let index = dataList.value.length - 1
   for (let i = dataList.value.length - 1; i > -1; i--) {
-    if (dataList.value[i].value === value) break
+    if (dataList.value[i]!.value === value) break
     else index--
   }
   selectedIndex.value = index
   activeIndex.value = index
-  selectedLabel.value = index > -1 ? (dataList.value[index].label ?? '') : props.placeholder
+  selectedLabel.value = index > -1 ? (dataList.value[index]!.label ?? '') : props.placeholder
 }
 
 const setActiveIndex = (index: number | undefined) => {
@@ -334,7 +334,7 @@ defineExpose({
           <template v-for="(option, index) in displayedOptions" :key="index">
             <option v-if="option.type && option.type === 'header'" class="native-item-header" disabled>{{ option.label }}</option>
             <hr v-else-if="option.type && option.type === 'divide'">
-            <option v-else :value="displayedOptions[index].value">{{ displayedOptions[index].label }}{{ unit ? ` ${unit}` : '' }}</option>
+            <option v-else :value="option.value">{{ option.label }}{{ unit ? ` ${unit}` : '' }}</option>
           </template>
         </select>
         <div v-if="isPlaceholder" class="placeholder placeholder-box">{{ placeholder }}</div>

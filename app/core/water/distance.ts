@@ -59,7 +59,7 @@ export const buildWaterFields = (mask: Uint8Array, side: number, spacing: number
 
   const sdf = new Float32Array(mask.length)
   for (let i = 0; i < sdf.length; i++) {
-    sdf[i] = mask[i] & WATER ? -toLandBin[i] : Math.min(toOceanBin[i], toFreshBin[i])
+    sdf[i] = mask[i]! & WATER ? -toLandBin[i]! : Math.min(toOceanBin[i]!, toFreshBin[i]!)
   }
   const toOcean = toOceanBin
   const toFresh = toFreshBin
@@ -72,15 +72,15 @@ export const buildWaterFields = (mask: Uint8Array, side: number, spacing: number
   // Union shoreline: signed exact distance
   const limitSdf = EXACT_LIMIT_SDF_M / spacing
   const limitLand = EXACT_LIMIT_LAND_M / spacing
-  exactDistance(mask, side, segs, index, SEG_OCEAN | SEG_FRESH, m => (m & WATER) !== 0, i => Math.abs(sdf[i]) / spacing <= limitSdf, (i, dPx) => {
-    sdf[i] = (mask[i] & WATER ? -dPx : dPx) * spacing
+  exactDistance(mask, side, segs, index, SEG_OCEAN | SEG_FRESH, m => (m & WATER) !== 0, i => Math.abs(sdf[i]!) / spacing <= limitSdf, (i, dPx) => {
+    sdf[i] = (mask[i]! & WATER ? -dPx : dPx) * spacing
   })
   // Land side of each water type
-  exactDistance(mask, side, segs, index, SEG_OCEAN, m => (m & WATER_OCEAN) !== 0, i => toOcean[i] / spacing <= limitLand && isLand(mask[i]), (i, dPx) => {
-    if (isLand(mask[i])) toOcean[i] = dPx * spacing
+  exactDistance(mask, side, segs, index, SEG_OCEAN, m => (m & WATER_OCEAN) !== 0, i => toOcean[i]! / spacing <= limitLand && isLand(mask[i]!), (i, dPx) => {
+    if (isLand(mask[i]!)) toOcean[i] = dPx * spacing
   })
-  exactDistance(mask, side, segs, index, SEG_FRESH, m => (m & WATER_FRESH) !== 0, i => toFresh[i] / spacing <= limitLand && isLand(mask[i]), (i, dPx) => {
-    if (isLand(mask[i])) toFresh[i] = dPx * spacing
+  exactDistance(mask, side, segs, index, SEG_FRESH, m => (m & WATER_FRESH) !== 0, i => toFresh[i]! / spacing <= limitLand && isLand(mask[i]!), (i, dPx) => {
+    if (isLand(mask[i]!)) toFresh[i] = dPx * spacing
   })
   return { sdf, toOcean, toFresh, estuary }
 }
@@ -100,11 +100,11 @@ export const estuaryDistance = (mask: Uint8Array, side: number, spacing: number,
   for (let y = 0; y < side; y++) {
     for (let x = 0; x < side; x++) {
       const i = y * side + x
-      const t = type(mask[i])
+      const t = type(mask[i]!)
       if (t === 0) continue
       const other = 3 - t
-      if ((x > 0 && type(mask[i - 1]) === other) || (x < side - 1 && type(mask[i + 1]) === other)
-        || (y > 0 && type(mask[i - side]) === other) || (y < side - 1 && type(mask[i + side]) === other)) {
+      if ((x > 0 && type(mask[i - 1]!) === other) || (x < side - 1 && type(mask[i + 1]!) === other)
+        || (y > 0 && type(mask[i - side]!) === other) || (y < side - 1 && type(mask[i + side]!) === other)) {
         dist[i] = 0.5
         heap.push(0.5, i)
       }
@@ -114,29 +114,29 @@ export const estuaryDistance = (mask: Uint8Array, side: number, spacing: number,
   while (heap.size > 0) {
     const d = heap.topKey()
     const i = heap.pop()
-    if (d > dist[i] || d > limit) continue
+    if (d > dist[i]! || d > limit) continue
     const x = i % side
     const y = (i - x) / side
     for (let k = 0; k < STEPS.length; k += 3) {
-      const dx = STEPS[k]
-      const dy = STEPS[k + 1]
+      const dx = STEPS[k]!
+      const dy = STEPS[k + 1]!
       const nx = x + dx
       const ny = y + dy
       if (nx < 0 || nx >= side || ny < 0 || ny >= side) continue
       const j = ny * side + nx
-      if (type(mask[j]) === 0) continue
+      if (type(mask[j]!) === 0) continue
       // Knight moves pass between two samples: both must be water
-      if (Math.abs(dx) === 2 && (type(mask[y * side + x + dx / 2]) === 0 || type(mask[ny * side + x + dx / 2]) === 0)) continue
-      if (Math.abs(dy) === 2 && (type(mask[(y + dy / 2) * side + x]) === 0 || type(mask[(y + dy / 2) * side + nx]) === 0)) continue
-      const nd = d + STEPS[k + 2]
-      if (nd < dist[j]) {
+      if (Math.abs(dx) === 2 && (type(mask[y * side + x + dx / 2]!) === 0 || type(mask[ny * side + x + dx / 2]!) === 0)) continue
+      if (Math.abs(dy) === 2 && (type(mask[(y + dy / 2) * side + x]!) === 0 || type(mask[(y + dy / 2) * side + nx]!) === 0)) continue
+      const nd = d + STEPS[k + 2]!
+      if (nd < dist[j]!) {
         dist[j] = nd
         heap.push(nd, j)
       }
     }
   }
   const out = new Float32Array(n)
-  for (let i = 0; i < n; i++) out[i] = dist[i] <= limit ? dist[i] * spacing : NO_SHORE_M
+  for (let i = 0; i < n; i++) out[i] = dist[i]! <= limit ? dist[i]! * spacing : NO_SHORE_M
   return out
 }
 
@@ -167,31 +167,33 @@ class MinHeap {
     let c = this.size++
     while (c > 0) {
       const p = (c - 1) >> 1
-      if (this.keys[p] <= key) break
-      this.keys[c] = this.keys[p]
-      this.vals[c] = this.vals[p]
+      if (this.keys[p]! <= key) break
+      this.keys[c] = this.keys[p]!
+      this.vals[c] = this.vals[p]!
       c = p
     }
     this.keys[c] = key
     this.vals[c] = val
   }
 
+  /** Key of the top entry; only while size > 0 */
   topKey() {
-    return this.keys[0]
+    return this.keys[0]!
   }
 
+  /** Index of the top entry, removed; only while size > 0 */
   pop(): number {
-    const top = this.vals[0]
-    const key = this.keys[--this.size]
-    const val = this.vals[this.size]
+    const top = this.vals[0]!
+    const key = this.keys[--this.size]!
+    const val = this.vals[this.size]!
     let c = 0
     while (true) {
       let k = 2 * c + 1
       if (k >= this.size) break
-      if (k + 1 < this.size && this.keys[k + 1] < this.keys[k]) k++
-      if (this.keys[k] >= key) break
-      this.keys[c] = this.keys[k]
-      this.vals[c] = this.vals[k]
+      if (k + 1 < this.size && this.keys[k + 1]! < this.keys[k]!) k++
+      if (this.keys[k]! >= key) break
+      this.keys[c] = this.keys[k]!
+      this.vals[c] = this.vals[k]!
       c = k
     }
     this.keys[c] = key
@@ -219,13 +221,13 @@ const classifySegments = (mask: Uint8Array, side: number, xy: Float32Array): Seg
     const i = Math.round(x)
     const j = Math.round(y)
     if (i < 0 || j < 0 || i >= side || j >= side) return -1
-    return mask[j * side + i]
+    return mask[j * side + i]!
   }
   for (let s = 0; s < count; s++) {
-    const x0 = xy[s * 4]
-    const y0 = xy[s * 4 + 1]
-    const x1 = xy[s * 4 + 2]
-    const y1 = xy[s * 4 + 3]
+    const x0 = xy[s * 4]!
+    const y0 = xy[s * 4 + 1]!
+    const x1 = xy[s * 4 + 2]!
+    const y1 = xy[s * 4 + 3]!
     const len = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
     if (len === 0) continue
     const nx = -(y1 - y0) / len * 0.75
@@ -256,18 +258,18 @@ class SegmentIndex {
     const counts = new Int32Array(cols * cols + 1)
     const forEachCell = (s: number, fn: (c: number) => void) => {
       const { xy } = segs
-      const cx0 = clampCell(Math.floor(Math.min(xy[s * 4], xy[s * 4 + 2]) / cell), cols)
-      const cx1 = clampCell(Math.floor(Math.max(xy[s * 4], xy[s * 4 + 2]) / cell), cols)
-      const cy0 = clampCell(Math.floor(Math.min(xy[s * 4 + 1], xy[s * 4 + 3]) / cell), cols)
-      const cy1 = clampCell(Math.floor(Math.max(xy[s * 4 + 1], xy[s * 4 + 3]) / cell), cols)
+      const cx0 = clampCell(Math.floor(Math.min(xy[s * 4]!, xy[s * 4 + 2]!) / cell), cols)
+      const cx1 = clampCell(Math.floor(Math.max(xy[s * 4]!, xy[s * 4 + 2]!) / cell), cols)
+      const cy0 = clampCell(Math.floor(Math.min(xy[s * 4 + 1]!, xy[s * 4 + 3]!) / cell), cols)
+      const cy1 = clampCell(Math.floor(Math.max(xy[s * 4 + 1]!, xy[s * 4 + 3]!) / cell), cols)
       for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) fn(cy * cols + cx)
     }
-    for (let s = 0; s < segs.count; s++) if (segs.type[s]) forEachCell(s, (c) => { counts[c + 1]++ })
-    for (let c = 0; c < cols * cols; c++) counts[c + 1] += counts[c]
+    for (let s = 0; s < segs.count; s++) if (segs.type[s]) forEachCell(s, (c) => { counts[c + 1]!++ })
+    for (let c = 0; c < cols * cols; c++) counts[c + 1]! += counts[c]!
     this.start = counts
     const fill = counts.slice(0, cols * cols)
-    this.items = new Int32Array(counts[cols * cols])
-    for (let s = 0; s < segs.count; s++) if (segs.type[s]) forEachCell(s, (c) => { this.items[fill[c]++] = s })
+    this.items = new Int32Array(counts[cols * cols]!)
+    for (let s = 0; s < segs.count; s++) if (segs.type[s]) forEachCell(s, (c) => { this.items[fill[c]!++] = s })
   }
 
   /** Nearest segment of the given types within one cell around (x, y); -1 if none */
@@ -282,9 +284,9 @@ class SegmentIndex {
       for (let i = cx - 1; i <= cx + 1; i++) {
         if (i < 0 || i >= this.cols) continue
         const c = j * this.cols + i
-        for (let k = this.start[c]; k < this.start[c + 1]; k++) {
-          const s = this.items[k]
-          if (!(segs.type[s] & types)) continue
+        for (let k = this.start[c]!; k < this.start[c + 1]!; k++) {
+          const s = this.items[k]!
+          if (!(segs.type[s]! & types)) continue
           const d = pointSegment2(segs.xy, s, x, y)
           if (d < bestD) {
             bestD = d
@@ -301,10 +303,10 @@ const clampCell = (c: number, cols: number) => (c < 0 ? 0 : c >= cols ? cols - 1
 
 /** Squared distance from (x, y) to segment s */
 const pointSegment2 = (xy: Float32Array, s: number, x: number, y: number) => {
-  const x0 = xy[s * 4]
-  const y0 = xy[s * 4 + 1]
-  const dx = xy[s * 4 + 2] - x0
-  const dy = xy[s * 4 + 3] - y0
+  const x0 = xy[s * 4]!
+  const y0 = xy[s * 4 + 1]!
+  const dx = xy[s * 4 + 2]! - x0
+  const dy = xy[s * 4 + 3]! - y0
   const l2 = dx * dx + dy * dy
   let t = l2 > 0 ? ((x - x0) * dx + (y - y0) * dy) / l2 : 0
   t = t < 0 ? 0 : t > 1 ? 1 : t
@@ -334,7 +336,7 @@ const exactDistance = (
   // Seeds: A samples next to land and land samples next to A (4-neighborhood), with their nearest segment.
   // cls: 1 = A, 2 = land, 0 = neither
   const cls = new Uint8Array(n * n)
-  for (let i = 0; i < n * n; i++) cls[i] = isA(mask[i]) ? 1 : isLand(mask[i]) ? 2 : 0
+  for (let i = 0; i < n * n; i++) cls[i] = isA(mask[i]!) ? 1 : isLand(mask[i]!) ? 2 : 0
   const segOf = new Int32Array(n * n).fill(-1)
   const seed = new Uint8Array(n * n)
   for (let y = 0; y < n; y++) {
@@ -356,8 +358,8 @@ const exactDistance = (
   const nearestSeed = edtNearest(seed, n)
   const assigned = new Int32Array(n * n).fill(-1)
   for (let i = 0; i < n * n; i++) {
-    const k = nearestSeed[i]
-    if (k >= 0) assigned[i] = segOf[k]
+    const k = nearestSeed[i]!
+    if (k >= 0) assigned[i] = segOf[k]!
   }
   // Refinement (ADR 0005 §18): the nearest seed does not always carry the nearest segment (e.g. inside a curved
   // shore). Each sample tries the segments of its 8 neighbors, then walks along the polyline (segments are stored in
@@ -365,7 +367,7 @@ const exactDistance = (
   // updating in place, so better segments spread in both directions.
   const refine = (x: number, y: number) => {
     const i = y * n + x
-    let best = assigned[i]
+    let best = assigned[i]!
     if (best < 0 || !active[i]) return
     let bestD = pointSegment2(segs.xy, best, x, y)
     for (let dy = -1; dy <= 1; dy++) {
@@ -374,7 +376,7 @@ const exactDistance = (
       for (let dx = -1; dx <= 1; dx++) {
         const xx = x + dx
         if ((dx === 0 && dy === 0) || xx < 0 || xx >= n) continue
-        const s = assigned[yy * n + xx]
+        const s = assigned[yy * n + xx]!
         if (s < 0 || s === best) continue
         const d = pointSegment2(segs.xy, s, x, y)
         if (d < bestD) {
@@ -386,7 +388,7 @@ const exactDistance = (
     for (const step of [-1, 1]) {
       for (let k = 0; k < 256; k++) {
         const s = best + step
-        if (s < 0 || s >= segs.count || !(segs.type[s] & types)) break
+        if (s < 0 || s >= segs.count || !(segs.type[s]! & types)) break
         const d = pointSegment2(segs.xy, s, x, y)
         if (d >= bestD) break
         bestD = d
@@ -398,7 +400,7 @@ const exactDistance = (
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) refine(x, y)
   for (let y = n - 1; y >= 0; y--) for (let x = n - 1; x >= 0; x--) refine(x, y)
   for (let i = 0; i < n * n; i++) {
-    const s = assigned[i]
+    const s = assigned[i]!
     if (s >= 0 && active[i]) write(i, Math.sqrt(pointSegment2(segs.xy, s, i % n, Math.floor(i / n))))
   }
 }
@@ -410,7 +412,7 @@ const exactDistance = (
 const toMeters = (edtPx: Float32Array, spacing: number) => {
   const out = new Float32Array(edtPx.length)
   for (let i = 0; i < out.length; i++) {
-    const d = edtPx[i]
+    const d = edtPx[i]!
     out[i] = d === Infinity ? NO_SHORE_M : d > 0 ? (d - 0.5) * spacing : 0
   }
   return out
@@ -424,10 +426,10 @@ const INF = 1e20
  */
 export const edt = (mask: Uint8Array, side: number, isSeed: (m: number) => boolean): Float32Array => {
   const seeds = new Uint8Array(side * side)
-  for (let i = 0; i < seeds.length; i++) seeds[i] = isSeed(mask[i]) ? 1 : 0
+  for (let i = 0; i < seeds.length; i++) seeds[i] = isSeed(mask[i]!) ? 1 : 0
   const { dist2 } = transform(seeds, side)
   const out = new Float32Array(side * side)
-  for (let i = 0; i < out.length; i++) out[i] = dist2[i] >= INF ? Infinity : Math.sqrt(dist2[i])
+  for (let i = 0; i < out.length; i++) out[i] = dist2[i]! >= INF ? Infinity : Math.sqrt(dist2[i]!)
   return out
 }
 
@@ -448,8 +450,8 @@ const transform = (seeds: Uint8Array, n: number) => {
     for (let y = 0; y < n; y++) f[y] = seeds[y * n + x] ? 0 : INF
     edt1d(f, d, arg, v, z, n)
     for (let y = 0; y < n; y++) {
-      colDist[y * n + x] = d[y]
-      colRow[y * n + x] = arg[y]
+      colDist[y * n + x] = d[y]!
+      colRow[y * n + x] = arg[y]!
     }
   }
   // Rows: nearest column, combined with that column's nearest seed row
@@ -457,12 +459,12 @@ const transform = (seeds: Uint8Array, n: number) => {
   const nearest = new Int32Array(n * n)
   for (let y = 0; y < n; y++) {
     const row = y * n
-    for (let x = 0; x < n; x++) f[x] = colDist[row + x]
+    for (let x = 0; x < n; x++) f[x] = colDist[row + x]!
     edt1d(f, d, arg, v, z, n)
     for (let x = 0; x < n; x++) {
-      dist2[row + x] = d[x]
-      const c = arg[x]
-      nearest[row + x] = d[x] >= INF || c < 0 ? -1 : colRow[row + c] * n + c
+      dist2[row + x] = d[x]!
+      const c = arg[x]!
+      nearest[row + x] = d[x]! >= INF || c < 0 ? -1 : colRow[row + c]! * n + c
     }
   }
   return { dist2, nearest }
@@ -472,7 +474,7 @@ const transform = (seeds: Uint8Array, n: number) => {
 const edt1d = (f: Float64Array, d: Float64Array, arg: Int32Array, v: Int32Array, z: Float64Array, n: number) => {
   // Skip samples without a seed so that INF parabolas do not produce NaN
   let start = 0
-  while (start < n && f[start] >= INF) start++
+  while (start < n && f[start]! >= INF) start++
   if (start === n) {
     d.fill(INF, 0, n)
     arg.fill(-1, 0, n)
@@ -483,11 +485,11 @@ const edt1d = (f: Float64Array, d: Float64Array, arg: Int32Array, v: Int32Array,
   z[0] = -Infinity
   z[1] = Infinity
   for (let q = start + 1; q < n; q++) {
-    if (f[q] >= INF) continue
-    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
-    while (s <= z[k]) {
+    if (f[q]! >= INF) continue
+    let s = ((f[q]! + q * q) - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!)
+    while (s <= z[k]!) {
       k--
-      s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
+      s = ((f[q]! + q * q) - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!)
     }
     k++
     v[k] = q
@@ -496,9 +498,9 @@ const edt1d = (f: Float64Array, d: Float64Array, arg: Int32Array, v: Int32Array,
   }
   k = 0
   for (let q = 0; q < n; q++) {
-    while (z[k + 1] < q) k++
-    const dq = q - v[k]
-    d[q] = dq * dq + f[v[k]]
-    arg[q] = v[k]
+    while (z[k + 1]! < q) k++
+    const dq = q - v[k]!
+    d[q] = dq * dq + f[v[k]!]!
+    arg[q] = v[k]!
   }
 }

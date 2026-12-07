@@ -123,17 +123,17 @@ const resampleWidened = (mosaic: Mosaic, grid: ProxyGrid, scale: number, cubic: 
         let row = ya * width + xa
         for (let b = 0; b < ny; b++, row += width) {
           let v = 0
-          for (let a = 0; a < nx; a++) v += wx[a] * data[row + a]
-          sum += wy[b] * v
+          for (let a = 0; a < nx; a++) v += wx[a]! * data[row + a]!
+          sum += wy[b]! * v
         }
       } else {
         for (let a = 0; a < nx; a++) ix[a] = clamp(xa + a, maxX)
         for (let b = 0; b < ny; b++) iy[b] = clamp(ya + b, maxY) * width
         for (let b = 0; b < ny; b++) {
-          const row = iy[b]
+          const row = iy[b]!
           let v = 0
-          for (let a = 0; a < nx; a++) v += wx[a] * data[row + ix[a]]
-          sum += wy[b] * v
+          for (let a = 0; a < nx; a++) v += wx[a]! * data[row + ix[a]!]!
+          sum += wy[b]! * v
         }
       }
       out[j * side + i] = sum / (sumWx * sumWy)
@@ -172,7 +172,7 @@ const resampleBicubic = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKernel): F
         // Interior: no clamping
         let row = (fy - 1) * width + fx - 1
         for (let k = 0; k < 4; k++, row += width) {
-          const v = wx0 * data[row] + wx1 * data[row + 1] + wx2 * data[row + 2] + wx3 * data[row + 3]
+          const v = wx0 * data[row]! + wx1 * data[row + 1]! + wx2 * data[row + 2]! + wx3 * data[row + 3]!
           sum += cubic(k - 1 - ty) * v
         }
       } else {
@@ -182,7 +182,7 @@ const resampleBicubic = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKernel): F
         const xd = clamp(fx + 2, maxX)
         for (let k = 0; k < 4; k++) {
           const row = clamp(fy - 1 + k, maxY) * width
-          const v = wx0 * data[row + xa] + wx1 * data[row + xb] + wx2 * data[row + xc] + wx3 * data[row + xd]
+          const v = wx0 * data[row + xa]! + wx1 * data[row + xb]! + wx2 * data[row + xc]! + wx3 * data[row + xd]!
           sum += cubic(k - 1 - ty) * v
         }
       }
@@ -210,7 +210,7 @@ export const fillMissing = (data: Float32Array, width: number, height: number): 
   // Push: build coarser levels of (sum, count)
   const levels: { v: Float32Array, w: number, h: number }[] = [{ v: data, w: width, h: height }]
   while (true) {
-    const prev = levels[levels.length - 1]
+    const prev = levels[levels.length - 1]!
     if (prev.w === 1 && prev.h === 1) break
     const w = Math.ceil(prev.w / 2)
     const h = Math.ceil(prev.h / 2)
@@ -226,7 +226,7 @@ export const fillMissing = (data: Float32Array, width: number, height: number): 
           for (let dx = 0; dx < 2; dx++) {
             const px = x * 2 + dx
             if (px >= prev.w) continue
-            const val = prev.v[py * prev.w + px]
+            const val = prev.v[py * prev.w + px]!
             if (!Number.isNaN(val)) {
               sum += val
               count++
@@ -247,13 +247,13 @@ export const fillMissing = (data: Float32Array, width: number, height: number): 
 
   // Pull: fill holes of each level from the next coarser level
   for (let l = levels.length - 2; l >= 0; l--) {
-    const fine = levels[l]
-    const coarse = levels[l + 1]
+    const fine = levels[l]!
+    const coarse = levels[l + 1]!
     for (let y = 0; y < fine.h; y++) {
       for (let x = 0; x < fine.w; x++) {
         const idx = y * fine.w + x
         if (Number.isNaN(fine.v[idx])) {
-          fine.v[idx] = coarse.v[(y >> 1) * coarse.w + (x >> 1)]
+          fine.v[idx] = coarse.v[(y >> 1) * coarse.w + (x >> 1)]!
         }
       }
     }
@@ -292,8 +292,8 @@ export const writeFromParent = (
       const fx = px - x0
       const xa = clamp(x0, last)
       const xb = clamp(x0 + 1, last)
-      const top = parent[ya + xa] * (1 - fx) + parent[ya + xb] * fx
-      const bottom = parent[yb + xa] * (1 - fx) + parent[yb + xb] * fx
+      const top = parent[ya + xa]! * (1 - fx) + parent[ya + xb]! * fx
+      const bottom = parent[yb + xa]! * (1 - fx) + parent[yb + xb]! * fx
       mosaic.data[dst + x] = top * (1 - fy) + bottom * fy
     }
   }

@@ -15,26 +15,26 @@ watch(stops, (v) => {
   if (!selected.value || !v.includes(selected.value)) selected.value = v[0]
 })
 
-const hexToRgb = (hex: string) => {
+const hexToRgb = (hex: string): [number, number, number] => {
   const v = Number.parseInt(hex.slice(1), 16)
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
 }
 const toHex = (rgb: number[]) => `#${rgb.map(c => Math.round(c).toString(16).padStart(2, '0')).join('')}`
-/** Color of the ramp at a position, for a new stop */
+/** Color of the ramp at a position, for a new stop (there are always MIN_STOPS or more) */
 const colorAt = (at: number) => {
   const s = sorted.value
-  if (at <= s[0].at) return s[0].color
+  if (at <= s[0]!.at) return s[0]!.color
   for (let i = 0; i < s.length - 1; i++) {
-    const a = s[i]
-    const b = s[i + 1]
+    const a = s[i]!
+    const b = s[i + 1]!
     if (at <= b.at) {
       const f = b.at > a.at ? (at - a.at) / (b.at - a.at) : 0
       const ca = hexToRgb(a.color)
       const cb = hexToRgb(b.color)
-      return toHex(ca.map((c, k) => c + (cb[k] - c) * f))
+      return toHex(ca.map((c, k) => c + (cb[k]! - c) * f))
     }
   }
-  return s[s.length - 1].color
+  return s[s.length - 1]!.color
 }
 
 const canAdd = computed(() => stops.value.length < MAX_STOPS)

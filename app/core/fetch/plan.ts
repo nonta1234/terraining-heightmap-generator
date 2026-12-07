@@ -92,8 +92,8 @@ const quadIntersectsBox = (quad: Point[], box: { x0: number, y0: number, x1: num
   ]
   const axes: Point[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }]
   for (let i = 0; i < quad.length; i++) {
-    const a = quad[i]
-    const b = quad[(i + 1) % quad.length]
+    const a = quad[i]!
+    const b = quad[(i + 1) % quad.length]!
     axes.push({ x: -(b.y - a.y), y: b.x - a.x })
   }
   for (const axis of axes) {
