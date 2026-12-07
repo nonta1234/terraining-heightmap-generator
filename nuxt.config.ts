@@ -20,11 +20,8 @@ export default defineNuxtConfig({
     strict: true,
     typeCheck: true,
     shim: false,
-    // Nuxt 4 enables noUncheckedIndexedAccess by default; kept off (on, it reports ~520 errors, mostly typed-array
-    // indexing in app/core)
     tsConfig: {
       compilerOptions: {
-        noUncheckedIndexedAccess: false,
         allowJs: true,
         resolvePackageJsonExports: false,
       },

@@ -89,6 +89,80 @@ const UNITS_PER_METER = 1 / 1000
 /** Duration of the eased camera reset (ms) */
 const CAMERA_EASE_MS = 600
 
+/** Textures the uniforms start with */
+interface UniformTextures {
+  ramp: DataTexture
+  emptyMask: DataTexture
+  emptySdf: DataTexture
+  profile: DataTexture
+}
+
+/** Uniforms of the terrain shaders (shaders.ts) */
+const terrainUniforms = (t: UniformTextures) => ({
+  uHeight: { value: null as Texture | null },
+  uRamp: { value: t.ramp },
+  uSide: { value: 1 },
+  uPadding: { value: 0 },
+  uInner: { value: 1 },
+  uSpacing: { value: 1 },
+  uMinHeight: { value: 0 },
+  uMaxHeight: { value: 1 },
+  uExaggeration: { value: 1 },
+  uUnitsPerMeter: { value: UNITS_PER_METER },
+  uDisplace: { value: 0 },
+  uWaterMask: { value: t.emptyMask },
+  uSdf: { value: t.emptySdf },
+  uToOcean: { value: t.emptySdf },
+  uToFresh: { value: t.emptySdf },
+  uWaterStage: { value: false },
+  uBathymetry: { value: t.emptySdf },
+  uUseBathymetry: { value: false },
+  uCorrection: { value: t.emptySdf },
+  uUseCorrection: { value: false },
+  uEstuary: { value: t.emptySdf },
+  uThinDist: { value: t.emptySdf },
+  uThinHalf: { value: t.emptySdf },
+  uThinWater: { value: false },
+  uLineDist: { value: t.emptySdf },
+  uWaterLines: { value: false },
+  uLineWidth: { value: 10 },
+  uDepthOcean: { value: 0 },
+  uDepthFresh: { value: 0 },
+  uWidthOcean: { value: 0 },
+  uWidthFresh: { value: 0 },
+  uLandWidthOcean: { value: 0 },
+  uLandWidthFresh: { value: 0 },
+  uLandOffset: { value: 0 },
+  uProfile: { value: t.profile },
+  uShowWater: { value: false },
+  uShowDistance: { value: false },
+  uDistanceStep: { value: 100 },
+  uShowCorrection: { value: false },
+})
+
+/** Uniforms of the water surface shaders (shaders.ts) */
+const waterUniforms = (t: UniformTextures, displace: number) => ({
+  uHeight: { value: null as Texture | null },
+  uSide: { value: 1 },
+  uPadding: { value: 0 },
+  uInner: { value: 1 },
+  uExaggeration: { value: 1 },
+  uUnitsPerMeter: { value: UNITS_PER_METER },
+  uDisplace: { value: displace },
+  uSize: { value: 1 },
+  uOpacity: { value: WATER_DEFAULT.opacity as number },
+  uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
+  uWaterStage: { value: false },
+  uEstuary: { value: t.emptySdf },
+  uWidthOcean: { value: 0 },
+  uCorrection: { value: t.emptySdf },
+  uCorrectionShade: { value: false },
+})
+
+/** Materials with their uniforms typed by name (ShaderMaterial types them as a string index) */
+type TerrainMaterial = ShaderMaterial & { uniforms: ReturnType<typeof terrainUniforms> }
+type WaterMaterial = ShaderMaterial & { uniforms: ReturnType<typeof waterUniforms> }
+
 export class TerrainView {
   private renderer: WebGLRenderer
   private container: HTMLElement
@@ -99,8 +173,8 @@ export class TerrainView {
   private camera3d = new PerspectiveCamera(45, 1, 0.01, 1000)
   private controls2d: MapControls
   private controls3d: MapControls
-  private material2d: ShaderMaterial
-  private material3d: ShaderMaterial
+  private material2d: TerrainMaterial
+  private material3d: TerrainMaterial
   private mesh2d?: Mesh
   private mesh3d?: Mesh
   private heightTexture?: DataTexture
@@ -142,8 +216,8 @@ export class TerrainView {
   private profileTexture = createProfileTexture(this.profileData)
   private showWater = true
   private waterGeometry?: BufferGeometry
-  private waterMaterial2d: ShaderMaterial
-  private waterMaterial3d: ShaderMaterial
+  private waterMaterial2d: WaterMaterial
+  private waterMaterial3d: WaterMaterial
   private water2d?: Mesh
   private water3d?: Mesh
   private showDistance = false
@@ -160,68 +234,11 @@ export class TerrainView {
     container.appendChild(this.renderer.domElement)
 
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
-    const uniforms = () => ({
-      uHeight: { value: null as Texture | null },
-      uRamp: { value: this.rampTexture },
-      uSide: { value: 1 },
-      uPadding: { value: 0 },
-      uInner: { value: 1 },
-      uSpacing: { value: 1 },
-      uMinHeight: { value: 0 },
-      uMaxHeight: { value: 1 },
-      uExaggeration: { value: 1 },
-      uUnitsPerMeter: { value: UNITS_PER_METER },
-      uDisplace: { value: 0 },
-      uWaterMask: { value: this.emptyMask },
-      uSdf: { value: this.emptySdf },
-      uToOcean: { value: this.emptySdf },
-      uToFresh: { value: this.emptySdf },
-      uWaterStage: { value: false },
-      uBathymetry: { value: this.emptySdf },
-      uUseBathymetry: { value: false },
-      uCorrection: { value: this.emptySdf },
-      uUseCorrection: { value: false },
-      uEstuary: { value: this.emptySdf },
-      uThinDist: { value: this.emptySdf },
-      uThinHalf: { value: this.emptySdf },
-      uThinWater: { value: false },
-      uLineDist: { value: this.emptySdf },
-      uWaterLines: { value: false },
-      uLineWidth: { value: 10 },
-      uDepthOcean: { value: 0 },
-      uDepthFresh: { value: 0 },
-      uWidthOcean: { value: 0 },
-      uWidthFresh: { value: 0 },
-      uLandWidthOcean: { value: 0 },
-      uLandWidthFresh: { value: 0 },
-      uLandOffset: { value: 0 },
-      uProfile: { value: this.profileTexture },
-      uShowWater: { value: false },
-      uShowDistance: { value: false },
-      uDistanceStep: { value: 100 },
-      uShowCorrection: { value: false },
-    })
+    const textures: UniformTextures = { ramp: this.rampTexture, emptyMask: this.emptyMask, emptySdf: this.emptySdf, profile: this.profileTexture }
     const materialParams = { vertexShader: terrainVertexShader, fragmentShader: terrainFragmentShader }
-    this.material2d = new ShaderMaterial({ ...materialParams, uniforms: uniforms() })
-    this.material3d = new ShaderMaterial({ ...materialParams, uniforms: { ...uniforms(), uDisplace: { value: 1 } } })
+    this.material2d = new ShaderMaterial({ ...materialParams, uniforms: terrainUniforms(textures) }) as TerrainMaterial
+    this.material3d = new ShaderMaterial({ ...materialParams, uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 } } }) as TerrainMaterial
 
-    const waterUniforms = (displace: number) => ({
-      uHeight: { value: null as Texture | null },
-      uSide: { value: 1 },
-      uPadding: { value: 0 },
-      uInner: { value: 1 },
-      uExaggeration: { value: 1 },
-      uUnitsPerMeter: { value: UNITS_PER_METER },
-      uDisplace: { value: displace },
-      uSize: { value: 1 },
-      uOpacity: { value: WATER_DEFAULT.opacity },
-      uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
-      uWaterStage: { value: false },
-      uEstuary: { value: this.emptySdf },
-      uWidthOcean: { value: 0 },
-      uCorrection: { value: this.emptySdf },
-      uCorrectionShade: { value: false },
-    })
     const waterParams = {
       vertexShader: waterVertexShader,
       fragmentShader: waterFragmentShader,
@@ -233,8 +250,8 @@ export class TerrainView {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     }
-    this.waterMaterial2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(0) })
-    this.waterMaterial3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(1) })
+    this.waterMaterial2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(textures, 0) }) as WaterMaterial
+    this.waterMaterial3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(textures, 1) }) as WaterMaterial
 
     this.effects = new EffectPipeline(this.renderer)
 
@@ -503,8 +520,8 @@ export class TerrainView {
     const count = mesh.positions.length / 2
     const positions = new Float32Array(count * 3)
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = mesh.positions[i * 2]
-      positions[i * 3 + 1] = mesh.positions[i * 2 + 1]
+      positions[i * 3] = mesh.positions[i * 2]!
+      positions[i * 3 + 1] = mesh.positions[i * 2 + 1]!
     }
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(positions, 3))
@@ -542,7 +559,7 @@ export class TerrainView {
     this.bathymetryTexture?.dispose()
     this.bathymetryTexture = data ? createDataTexture(data, side, FloatType) : undefined
     let min = 0
-    if (data) for (let i = 0; i < data.length; i++) if (data[i] < min) min = data[i]
+    if (data) for (let i = 0; i < data.length; i++) if (data[i]! < min) min = data[i]!
     this.bathymetryMin = min
     this.applyWaterUniforms()
   }
@@ -552,7 +569,7 @@ export class TerrainView {
     this.correctionTexture?.dispose()
     this.correctionTexture = data ? createDataTexture(data, side, FloatType) : undefined
     let max = 0
-    if (data) for (let i = 0; i < data.length; i++) if (data[i] > max) max = data[i]
+    if (data) for (let i = 0; i < data.length; i++) if (data[i]! > max) max = data[i]!
     this.correctionMax = max
     this.applyWaterUniforms()
   }
@@ -908,7 +925,7 @@ const innerRange = (grid: ProxyGrid, data: Float32Array) => {
   for (let y = grid.padding; y < grid.padding + grid.n; y++) {
     const row = y * grid.side
     for (let x = grid.padding; x < grid.padding + grid.n; x++) {
-      const v = data[row + x]
+      const v = data[row + x]!
       if (v < min) min = v
       if (v > max) max = v
     }
@@ -916,7 +933,7 @@ const innerRange = (grid: ProxyGrid, data: Float32Array) => {
   return { min, max }
 }
 
-/** 256 x 1 color ramp (RGBA8, linear filtering is fine for 8-bit textures) */
+/** 256 x 1 color ramp (RGBA8, linear filtering is fine for 8-bit textures); at least 2 stops (MIN_STOPS) */
 const createRampTexture = (stops: ColorStops) => {
   const width = 256
   const pixels = new Uint8Array(width * 4)
@@ -924,11 +941,11 @@ const createRampTexture = (stops: ColorStops) => {
   for (let i = 0; i < width; i++) {
     const t = i / (width - 1)
     let k = 0
-    while (k < parsed.length - 2 && t > parsed[k + 1].p) k++
-    const a = parsed[k]
-    const b = parsed[Math.min(k + 1, parsed.length - 1)]
+    while (k < parsed.length - 2 && t > parsed[k + 1]!.p) k++
+    const a = parsed[k]!
+    const b = parsed[Math.min(k + 1, parsed.length - 1)]!
     const f = b.p > a.p ? Math.min(Math.max((t - a.p) / (b.p - a.p), 0), 1) : 0
-    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = Math.round(a.rgb[c] + (b.rgb[c] - a.rgb[c]) * f)
+    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = Math.round(a.rgb[c]! + (b.rgb[c]! - a.rgb[c]!) * f)
     pixels[i * 4 + 3] = 255
   }
   const texture = new DataTexture(pixels, width, 1, RGBAFormat, UnsignedByteType)
@@ -939,7 +956,7 @@ const createRampTexture = (stops: ColorStops) => {
   return texture
 }
 
-const hexToRgb = (hex: string) => {
+const hexToRgb = (hex: string): [number, number, number] => {
   const v = Number.parseInt(hex.slice(1), 16)
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
 }

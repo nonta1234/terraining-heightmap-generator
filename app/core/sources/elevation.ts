@@ -7,7 +7,7 @@ export const decodeTerrarium = (arr: Uint8ClampedArray): Float32Array => {
   const elevs = new Float32Array(length)
   let i4 = 0
   for (let i = 0; i < length; i++) {
-    elevs[i] = arr[i4] * 256 + arr[i4 + 1] + arr[i4 + 2] / 256 - 32768
+    elevs[i] = arr[i4]! * 256 + arr[i4 + 1]! + arr[i4 + 2]! / 256 - 32768
     i4 += 4
   }
   return elevs

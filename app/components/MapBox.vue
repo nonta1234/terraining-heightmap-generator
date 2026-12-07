@@ -106,7 +106,8 @@ onMounted(() => {
         source: 'hillshade-dem',
         type: 'hillshade',
       },
-      styleList[styleName]!.before,
+      // Under the labels; on top for a style outside the list
+      styleList[styleName]?.before,
     )
 
     if (!mapbox.value.settings.displayEffectArea) {
@@ -223,8 +224,8 @@ onMounted(() => {
     let farthestLineString: Feature<LineString, GeoJsonProperties> | undefined
     let maxDistance = 0
 
-    for (let i = 0; i < coordinates.length; i++) {
-      const line = turf.lineString(coordinates[i])
+    for (const c of coordinates) {
+      const line = turf.lineString(c)
       const distance = turf.pointToLineDistance(point, line)
       if (distance > maxDistance) {
         maxDistance = distance
@@ -241,7 +242,7 @@ onMounted(() => {
       layers: ['sideLines'],
     })
     if (features!.length > 0) {
-      const lineStringGeometry = features![0].geometry
+      const lineStringGeometry = features![0]!.geometry
       if (lineStringGeometry.type === 'MultiLineString') {
         lineString = getFarthestLineString(lineStringGeometry.coordinates, [e.lngLat.lng, e.lngLat.lat])
       }

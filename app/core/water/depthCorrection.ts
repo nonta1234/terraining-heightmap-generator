@@ -44,7 +44,7 @@ export const thinPlateSpline = (input: DepthPoint[]): ((x: number, y: number) =>
     if (!pts.some(q => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < 1e-18)) pts.push(p)
   }
   if (pts.length === 0) return () => 0
-  const first = pts[0].depth
+  const first = pts[0]!.depth
   if (pts.every(p => p.depth === first)) return () => first
 
   const n = pts.length
@@ -53,12 +53,12 @@ export const thinPlateSpline = (input: DepthPoint[]): ((x: number, y: number) =>
   const A = Array.from({ length: m }, () => new Float64Array(m + 1))
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
-      A[i][j] = tps((pts[i].x - pts[j].x) ** 2 + (pts[i].y - pts[j].y) ** 2)
+      A[i]![j] = tps((pts[i]!.x - pts[j]!.x) ** 2 + (pts[i]!.y - pts[j]!.y) ** 2)
     }
-    A[i][n] = A[n][i] = 1
-    A[i][n + 1] = A[n + 1][i] = pts[i].x
-    A[i][n + 2] = A[n + 2][i] = pts[i].y
-    A[i][m] = pts[i].depth
+    A[i]![n] = A[n]![i] = 1
+    A[i]![n + 1] = A[n + 1]![i] = pts[i]!.x
+    A[i]![n + 2] = A[n + 2]![i] = pts[i]!.y
+    A[i]![m] = pts[i]!.depth
   }
   const sol = solve(A, m)
   if (!sol) {
@@ -67,10 +67,10 @@ export const thinPlateSpline = (input: DepthPoint[]): ((x: number, y: number) =>
     return () => mean
   }
   const w = sol.subarray(0, n)
-  const [a0, ax, ay] = [sol[n], sol[n + 1], sol[n + 2]]
+  const [a0, ax, ay] = [sol[n]!, sol[n + 1]!, sol[n + 2]!]
   return (x: number, y: number) => {
     let v = a0 + ax * x + ay * y
-    for (let i = 0; i < n; i++) v += w[i] * tps((x - pts[i].x) ** 2 + (y - pts[i].y) ** 2)
+    for (let i = 0; i < n; i++) v += w[i]! * tps((x - pts[i]!.x) ** 2 + (y - pts[i]!.y) ** 2)
     return v
   }
 }
@@ -79,20 +79,20 @@ export const thinPlateSpline = (input: DepthPoint[]): ((x: number, y: number) =>
 const solve = (A: Float64Array[], m: number): Float64Array | null => {
   for (let c = 0; c < m; c++) {
     let p = c
-    for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r
-    if (Math.abs(A[p][c]) < 1e-12) return null
-    ;[A[c], A[p]] = [A[p], A[c]]
+    for (let r = c + 1; r < m; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[p]![c]!)) p = r
+    if (Math.abs(A[p]![c]!) < 1e-12) return null
+    ;[A[c], A[p]] = [A[p]!, A[c]!]
     for (let r = c + 1; r < m; r++) {
-      const f = A[r][c] / A[c][c]
+      const f = A[r]![c]! / A[c]![c]!
       if (f === 0) continue
-      for (let k = c; k <= m; k++) A[r][k] -= f * A[c][k]
+      for (let k = c; k <= m; k++) A[r]![k]! -= f * A[c]![k]!
     }
   }
   const x = new Float64Array(m)
   for (let r = m - 1; r >= 0; r--) {
-    let s = A[r][m]
-    for (let k = r + 1; k < m; k++) s -= A[r][k] * x[k]
-    x[r] = s / A[r][r]
+    let s = A[r]![m]!
+    for (let k = r + 1; k < m; k++) s -= A[r]![k]! * x[k]!
+    x[r] = s / A[r]![r]!
   }
   return x
 }
@@ -244,7 +244,7 @@ export const updatePointsForRange = (prev: PointRange, next: PointRange, points:
   const out: DepthPoint[] = points.slice(0, CORNER_COUNT).map(p => ({ ...p }))
   let dropped = 0
   for (let k = CORNER_COUNT; k < points.length; k++) {
-    const p = points[k]
+    const p = points[k]!
     const dx = p.x - 0.5
     const dy = p.y - 0.5
     const x = 0.5 + cos * dx + sin * dy

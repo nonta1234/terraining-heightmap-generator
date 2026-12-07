@@ -53,10 +53,10 @@ export const buildThinWater = (shore: Float32Array, side: number, spacing: numbe
   const index = new BucketIndex(segs, side, 2)
   let points = 0
   for (let s = 0; s < count; s++) {
-    const x0 = segs[s * 4]
-    const y0 = segs[s * 4 + 1]
-    const x1 = segs[s * 4 + 2]
-    const y1 = segs[s * 4 + 3]
+    const x0 = segs[s * 4]!
+    const y0 = segs[s * 4 + 1]!
+    const x1 = segs[s * 4 + 2]!
+    const y1 = segs[s * 4 + 3]!
     const len = Math.hypot(x1 - x0, y1 - y0)
     if (len === 0) continue
     // Inward (water side) normal: left of the direction
@@ -98,7 +98,7 @@ const splat = (
       const k = thinWeight(r, half)
       if (k <= 0) continue
       const idx = j * side + i
-      if (k > weight[idx] || (k === weight[idx] && half * spacing > thinHalf[idx])) {
+      if (k > weight[idx]! || (k === weight[idx] && half * spacing > thinHalf[idx]!)) {
         weight[idx] = k
         thinDist[idx] = r * spacing
         thinHalf[idx] = half * spacing
@@ -113,16 +113,16 @@ const dropShared = (shore: Float32Array): Float32Array => {
   const key = (x: number, y: number) => `${Math.round(x * 1e4)},${Math.round(y * 1e4)}`
   const seen = new Map<string, number>()
   for (let s = 0; s < count; s++) {
-    const a = key(shore[s * 4], shore[s * 4 + 1])
-    const b = key(shore[s * 4 + 2], shore[s * 4 + 3])
+    const a = key(shore[s * 4]!, shore[s * 4 + 1]!)
+    const b = key(shore[s * 4 + 2]!, shore[s * 4 + 3]!)
     seen.set(`${a}|${b}`, s)
   }
   const out: number[] = []
   for (let s = 0; s < count; s++) {
-    const a = key(shore[s * 4], shore[s * 4 + 1])
-    const b = key(shore[s * 4 + 2], shore[s * 4 + 3])
+    const a = key(shore[s * 4]!, shore[s * 4 + 1]!)
+    const b = key(shore[s * 4 + 2]!, shore[s * 4 + 3]!)
     if (seen.has(`${b}|${a}`)) continue
-    out.push(shore[s * 4], shore[s * 4 + 1], shore[s * 4 + 2], shore[s * 4 + 3])
+    out.push(shore[s * 4]!, shore[s * 4 + 1]!, shore[s * 4 + 2]!, shore[s * 4 + 3]!)
   }
   return new Float32Array(out)
 }
@@ -140,16 +140,16 @@ class BucketIndex {
     const counts = new Int32Array(n + 1)
     const count = segs.length / 4
     const forEachCell = (s: number, f: (c: number) => void) => {
-      const [a0, a1] = this.range(Math.min(segs[s * 4], segs[s * 4 + 2]), Math.max(segs[s * 4], segs[s * 4 + 2]))
-      const [b0, b1] = this.range(Math.min(segs[s * 4 + 1], segs[s * 4 + 3]), Math.max(segs[s * 4 + 1], segs[s * 4 + 3]))
+      const [a0, a1] = this.range(Math.min(segs[s * 4]!, segs[s * 4 + 2]!), Math.max(segs[s * 4]!, segs[s * 4 + 2]!))
+      const [b0, b1] = this.range(Math.min(segs[s * 4 + 1]!, segs[s * 4 + 3]!), Math.max(segs[s * 4 + 1]!, segs[s * 4 + 3]!))
       for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) f(b * this.cells + a)
     }
-    for (let s = 0; s < count; s++) forEachCell(s, (c) => { counts[c + 1]++ })
-    for (let c = 0; c < n; c++) counts[c + 1] += counts[c]
+    for (let s = 0; s < count; s++) forEachCell(s, (c) => { counts[c + 1]!++ })
+    for (let c = 0; c < n; c++) counts[c + 1]! += counts[c]!
     this.starts = counts.slice()
-    this.items = new Int32Array(counts[n])
+    this.items = new Int32Array(counts[n]!)
     const fill = counts.slice(0, n)
-    for (let s = 0; s < count; s++) forEachCell(s, (c) => { this.items[fill[c]++] = s })
+    for (let s = 0; s < count; s++) forEachCell(s, (c) => { this.items[fill[c]!++] = s })
   }
 
   /** Cell index range of [lo, hi] in grid px, clamped */
@@ -174,13 +174,13 @@ class BucketIndex {
     for (let b = b0; b <= b1; b++) {
       for (let a = a0; a <= a1; a++) {
         const c = b * this.cells + a
-        for (let k = this.starts[c]; k < this.starts[c + 1]; k++) {
-          const s = this.items[k]
+        for (let k = this.starts[c]!; k < this.starts[c + 1]!; k++) {
+          const s = this.items[k]!
           if (s === self) continue
-          const x0 = segs[s * 4]
-          const y0 = segs[s * 4 + 1]
-          const dx = segs[s * 4 + 2] - x0
-          const dy = segs[s * 4 + 3] - y0
+          const x0 = segs[s * 4]!
+          const y0 = segs[s * 4 + 1]!
+          const dx = segs[s * 4 + 2]! - x0
+          const dy = segs[s * 4 + 3]! - y0
           // Opposite bank: its inward normal (−dy, dx) points against the ray
           if (-dy * nx + dx * ny >= 0) continue
           const den = nx * dy - ny * dx
@@ -209,10 +209,10 @@ export const buildLineDistance = (lines: Float32Array, side: number, spacing: nu
   const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX
   const count = lines.length / 4
   for (let s = 0; s < count; s++) {
-    const x0 = lines[s * 4]
-    const y0 = lines[s * 4 + 1]
-    const dx = lines[s * 4 + 2] - x0
-    const dy = lines[s * 4 + 3] - y0
+    const x0 = lines[s * 4]!
+    const y0 = lines[s * 4 + 1]!
+    const dx = lines[s * 4 + 2]! - x0
+    const dy = lines[s * 4 + 3]! - y0
     const len2 = dx * dx + dy * dy
     // Pieces of at most 4 px so that the scanned boxes stay small for long diagonal segments
     const pieces = Math.max(1, Math.ceil(Math.sqrt(len2) / 4))
@@ -233,7 +233,7 @@ export const buildLineDistance = (lines: Float32Array, side: number, spacing: nu
           if (r > reach) continue
           const m = r * spacing
           const idx = j * side + i
-          if (m < out[idx]) out[idx] = m
+          if (m < out[idx]!) out[idx] = m
         }
       }
     }

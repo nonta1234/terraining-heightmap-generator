@@ -6,7 +6,7 @@ import type { Mapbox, Grid, LngLat, GridSpec } from '~/types/types'
 export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
   const _mapbox = mapbox || useMapbox()
   const point1 = [_mapbox.value.settings.lng, _mapbox.value.settings.lat]
-  const point2 = _mapbox.value.grid?.gridArea.features[0].geometry.coordinates[0][0] // default: -135
+  const point2 = _mapbox.value.grid?.gridArea.features[0]!.geometry.coordinates[0]![0] // default: -135
   return (turf.rhumbBearing(point1, point2!) + 315) % 360 - 180
 }
 

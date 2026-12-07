@@ -34,18 +34,20 @@ export class HomeButton implements IControl {
 
 export class ResetGridDirection implements IControl {
   private div: HTMLDivElement | undefined
-  private pressPosition: Array<number>
+  /** Where the long press started (iOS); undefined when none is pending */
+  private pressPosition: [number, number] | undefined
   private pressTimer: string | number | NodeJS.Timeout | undefined
   private _isIos: boolean
 
   private clearTimer(force: boolean, e?: TouchEvent) {
     if (force) {
       clearTimeout(this.pressTimer)
-    } else if (this.pressPosition && e && e.touches) {
-      const pixel = [e.touches[0].clientX, e.touches[0].clientY]
-      if (this.pressPosition[0] > pixel[0] + 20 || this.pressPosition[0] < pixel[0] - 20
-        || this.pressPosition[1] > pixel[1] + 20 || this.pressPosition[1] < pixel[1] - 20) {
-        this.pressPosition = []
+    } else if (this.pressPosition && e?.touches[0]) {
+      const [x, y] = this.pressPosition
+      const { clientX, clientY } = e.touches[0]
+      // Moved more than 20 px: not a long press
+      if (x > clientX + 20 || x < clientX - 20 || y > clientY + 20 || y < clientY - 20) {
+        this.pressPosition = undefined
         clearTimeout(this.pressTimer)
       }
     }
@@ -62,7 +64,7 @@ export class ResetGridDirection implements IControl {
   }
 
   constructor() {
-    this.pressPosition = []
+    this.pressPosition = undefined
     this.pressTimer = undefined
     const { isIos } = useDevice()
     this._isIos = isIos
@@ -82,9 +84,11 @@ export class ResetGridDirection implements IControl {
     if (this._isIos) {
       this.div.addEventListener('touchstart', (e) => {
         this.clearTimer(true)
-        this.pressPosition = [e.touches[0].clientX, e.touches[0].clientY]
+        const touch = e.touches[0]
+        if (!touch) return
+        this.pressPosition = [touch.clientX, touch.clientY]
         this.pressTimer = setTimeout(() => {
-          this.pressPosition = []
+          this.pressPosition = undefined
           e.preventDefault()
           this.longPress()
         }, 1000)
@@ -125,7 +129,7 @@ export class ResetGridDirection implements IControl {
   }
 
   onRemove() {
-    this.pressPosition = []
+    this.pressPosition = undefined
     this.pressTimer = undefined
     while (this.div?.firstChild) {
       this.div.removeChild(this.div.firstChild)
@@ -209,7 +213,8 @@ export class StyleButton implements IControl {
 
   onAdd(map: Map) {
     this.map = map
-    const initialValue = styleList[this.map.getStyle()!.name!].value
+    // A style outside the list (none is offered) leaves the menu without a selection
+    const initialValue = styleList[this.map.getStyle()!.name!]?.value ?? ''
 
     this.vueApp = createApp(StyleButtonComponent, {
       modelValue: initialValue,

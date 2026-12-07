@@ -15,7 +15,6 @@ const mapTypeSchema = z.union([
   z.literal('cs2play'),
   z.literal('unity'),
   z.literal('ue'),
-  z.literal('ocean'),
   z.literal('custom'),
 ])
 
@@ -27,7 +26,7 @@ const samplingSchema = z.union([
 
 export type LngLat = Extract<LngLatLike, [number, number]>
 export type HeightCalcType = 'manual' | 'limit' | 'maximize'
-export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'ocean' | 'custom'
+export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'custom'
 export type StyleType = Record<'label' | 'value' | 'before', string>
 
 export type StyleList = {
@@ -55,10 +54,6 @@ export type MapSpec = {
    */
   sampling: SamplingMode
   grid: GridSpec
-}
-
-export interface MapSpecs {
-  [index: string]: MapSpec
 }
 
 export interface Grid {

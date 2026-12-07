@@ -264,7 +264,8 @@ class FetchCoordinatorWorker {
   }
 
   private decode(bytes: ArrayBuffer, source: RasterDemSource) {
-    const slot = this.decoders[this.nextDecoder]
+    this.ensureDecoders()
+    const slot = this.decoders[this.nextDecoder % this.decoders.length]!
     this.nextDecoder = (this.nextDecoder + 1) % this.decoders.length
     return slot.remote.decode(Comlink.transfer(bytes, [bytes]), { format: source.format, encoding: source.encoding })
   }
@@ -1144,7 +1145,7 @@ class FetchCoordinatorWorker {
           const dst = (y - b0) * side + rx.ext0 + outer
           for (let x = 0; x < sw; x++) {
             const wt = wy * wx[x]!
-            if (wt !== 0) band[dst + x] += wt * stored[src + x]!
+            if (wt !== 0) band[dst + x]! += wt * stored[src + x]!
           }
         }
       }
@@ -1209,8 +1210,8 @@ class FetchCoordinatorWorker {
         const f = [1, (A.tile[i + 1]! - A.tile[i - 1]!) / 2, (A.tile[i + ts]! - A.tile[i - ts]!) / 2]
         const r = B.tile[i]! - A.tile[i]!
         for (let p = 0; p < 3; p++) {
-          v[p] += f[p]! * r
-          for (let q = 0; q < 3; q++) m[p * 3 + q] += f[p]! * f[q]!
+          v[p]! += f[p]! * r
+          for (let q = 0; q < 3; q++) m[p * 3 + q]! += f[p]! * f[q]!
         }
         rms0 += r * r
         count++
