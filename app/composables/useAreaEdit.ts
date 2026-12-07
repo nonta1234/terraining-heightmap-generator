@@ -12,23 +12,18 @@ export const useAreaEdit = () => {
   const maxSize = computed(() => (mapSpec[s().gridInfo].defaultSize || 25) * 4)
   const resolutions = computed(() => mapSpec[s().gridInfo].resolutions)
 
-  /** Height ratio of the height conversion: kept across size changes when it is pinned (Ver2 behavior) */
-  const hScale = () => defaultSize() / s().size
-
   const redraw = (panTo: boolean) => setGrid(mapbox, [s().lng, s().lat], panTo)
 
+  // Ver3 has no height ratio (user decision 2026-12-07): a size change leaves the height scale as set, unlike Ver2's
+  // pinned ratio (fixedRatio)
   const changeSize = (size: number) => {
-    const ratio = s().vertScale / hScale()
     s().size = size
-    if (s().fixedRatio) s().vertScale = ratio * hScale()
     redraw(true)
     useEvent('map:changeMapSize', size)
   }
 
   const resetSize = () => {
     changeSize(defaultSize())
-    // Ratio back to 1 (Ver2 onSizeReset)
-    s().vertScale = hScale()
   }
 
   /** The playable area layer exists only for the presets that have one (CS1 / CS2) */

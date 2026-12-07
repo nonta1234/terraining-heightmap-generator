@@ -8,30 +8,8 @@ import { parseProject, pickArea, PROJECT_FILE_SUFFIX, serializeProject } from '~
 
 const message = ref<{ text: string, error: boolean }>()
 
-/** Chrome / Edge: the save dialog; Firefox / Safari: a download */
-const saveFile = async (name: string, blob: Blob) => {
-  const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }).showSaveFilePicker
-  if (!picker) {
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    a.click()
-    // Later: Firefox starts the download after the click returns
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    return true
-  }
-  try {
-    const handle = await picker.call(window, { suggestedName: name, types: [{ description: 'Terraining project', accept: { 'application/json': [PROJECT_FILE_SUFFIX] } }] })
-    const w = await handle.createWritable()
-    await w.write(blob)
-    await w.close()
-    return true
-  } catch (error) {
-    if ((error as Error).name === 'AbortError') return false
-    throw error
-  }
-}
+/** Save dialog type: the plain .json extension (the suggested name keeps .terraining.json) */
+const PROJECT_TYPE = { description: 'Terraining project', accept: { 'application/json': ['.json'] } }
 
 export const useProject = () => {
   const mapbox = useMapbox()
@@ -42,7 +20,7 @@ export const useProject = () => {
     message.value = undefined
     const json = serializeProject(pickArea(mapbox.value.settings), st.pipelineState())
     try {
-      if (await saveFile(`terraining${PROJECT_FILE_SUFFIX}`, new Blob([json], { type: 'application/json' }))) {
+      if (await saveFile(`terraining${PROJECT_FILE_SUFFIX}`, new Blob([json], { type: 'application/json' }), PROJECT_TYPE)) {
         message.value = { text: 'Project exported.', error: false }
       }
     } catch (error) {

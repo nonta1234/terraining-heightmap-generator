@@ -1,8 +1,155 @@
-// Ver3 UI: state of the heightmap download (ADR 0013). Skeleton: only what other panels need to know.
+// Ver3 UI: the heightmap download (ADR 0013, structure.md §2.5 / §3.4). The job is made when Download is pressed,
+// from the last Preview (its area, source, Bathymetry and Oversampling), the Modify stages and the height conversion
+// of the project, and stays fixed while it runs: changing Modify meanwhile does not change the running DL.
+// idle → running (progress) → done (files) / error / cancelled.
+// The files stay in OPFS until the next DL; each is saved with the save dialog, under the name `lng_lat_angle`
+// (CS2: `_world` and `_playable`), user decision 2026-12-07. The dialog needs a click, so the result shows a Save
+// button per file instead of opening it when the DL ends
+
+import { cancelProxy, download, type DownloadProgress, type DownloadResult } from '~/core/fetchClient'
+import type { PreviewSnapshot } from '~/composables/usePreviewSession'
+
+export type HeightmapFormat = 'raw' | 'png'
+
+export interface SavedFile {
+  /** Output name from the DL: heightmap / worldmap */
+  output: string
+  /** Suggested file name */
+  name: string
+  file: File
+}
 
 const running = ref(false)
+const progress = ref<DownloadProgress>()
+const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
+const error = ref('')
+/** Output format; not saved yet (the project file comes later for it) */
+const format = ref<HeightmapFormat>('raw')
 
-export const useDownloadSession = () => ({
-  /** A download is in progress: the Map tab's Preview button is disabled meanwhile (a new preview would cancel it) */
-  running: readonly(running),
-})
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+
+/** `139.76710_35.68120_15.00`: the center (5 decimals, about 1 m) and the rotation of the Preview */
+export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>
+  `${p.lng.toFixed(5)}_${p.lat.toFixed(5)}_${p.angle.toFixed(2)}`
+
+const suffixOf = (output: string, cs2: boolean) =>
+  output === 'worldmap' ? '_world' : cs2 ? '_playable' : ''
+
+/** Keeps the screen on during a DL (phones stop the page when the screen goes off) */
+let wakeLock: { release: () => Promise<void> } | undefined
+const holdScreen = async () => {
+  try {
+    wakeLock = await (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen')
+  } catch {
+    // Not allowed (background tab, battery saver): the DL runs anyway
+  }
+}
+const releaseScreen = () => {
+  void wakeLock?.release().catch(() => {})
+  wakeLock = undefined
+}
+
+/** User-facing text for a failed DL */
+const describe = (e: Error) => {
+  const m = e.message
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid key/i.test(m)) return 'The terrain source refused the API key. Check the keys in Settings.'
+  if (/memory|allocation|out of memory/i.test(m)) return 'Not enough memory for this download. Try a smaller resolution, or close other tabs.'
+  return `Download failed: ${m}`
+}
+
+export const useDownloadSession = () => {
+  const session = usePreviewSession()
+  const st = usePipelineStages()
+  const mapbox = useMapbox()
+  const isMobileOrTablet = useMobileOrTablet()
+
+  /** Download can start: a Preview was made and nothing else runs */
+  const canStart = computed(() => !!session.snapshot.value && !running.value && !session.busy.value)
+
+  const start = async () => {
+    const p = session.snapshot.value
+    if (!p || running.value) return
+    const s = mapbox.value.settings
+    const cs2 = p.gridType === 'cs2'
+    running.value = true
+    error.value = ''
+    result.value = undefined
+    progress.value = undefined
+    await holdScreen()
+    try {
+      const res = await download({
+        grid: {
+          lng: p.lng,
+          lat: p.lat,
+          sizeKm: p.sizeKm,
+          angle: p.angle,
+          outputResolution: p.outputResolution,
+          previewResolution: p.previewResolution,
+          sampling: p.sampling,
+          paddingMeters: 0,
+        },
+        sourceId: p.sourceId,
+        keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken },
+        lineClasses: [...p.lineClasses],
+        // From the memory budget and the cores (the development panel keeps the manual values)
+        maxChunk: 2048,
+        parallel: 0,
+        oversampling: clone(p.oversampling),
+        effects: clone(st.effects),
+        erosion: st.erosionActive.value ? clone(st.erosion) : null,
+        // The water stages always run (ADR 0015 §1)
+        water: {
+          ...clone(st.waterStage),
+          useBathymetry: p.bathymetry,
+          thinWater: st.water.thinWater,
+          waterLines: st.water.waterLines,
+          lineWidth: st.water.lineWidth,
+          depthPoints: st.correction.enabled ? clone(st.correction.points) : null,
+        },
+        format: format.value,
+        // Ver3 offers Trim (manual) and Normalize (maximize); Ver2's Limit runs as Trim, as the panel shows it
+        encode: { type: s.type === 'maximize' ? 'maximize' : 'manual', baseLevel: s.baseLevel, adjToMin: s.adjToMin, vertScale: s.vertScale, elevationScale: s.elevationScale },
+        cs2,
+        mobile: isMobileOrTablet(),
+      }, (pr) => {
+        progress.value = pr
+      })
+      const base = baseFileName(p)
+      const { files, ...info } = res
+      result.value = {
+        ...info,
+        files: files.map((f) => {
+          const output = f.name.split('-')[0]!
+          return { output, name: `${base}${suffixOf(output, cs2)}.${format.value}`, file: f.file }
+        }),
+      }
+    } catch (e) {
+      const err = e as Error
+      if (err.name !== 'CancelledError') error.value = describe(err)
+    } finally {
+      running.value = false
+      releaseScreen()
+    }
+  }
+
+  const cancel = () => {
+    if (running.value) void cancelProxy()
+  }
+
+  const save = (f: SavedFile) => saveFile(f.name, f.file, f.name.endsWith('.png')
+    ? { description: 'PNG heightmap', accept: { 'image/png': ['.png'] } }
+    : { description: 'RAW heightmap', accept: { 'application/octet-stream': ['.raw'] } })
+
+  return {
+    /** A download is in progress: the Map tab's Preview button is disabled meanwhile (a new preview would cancel it) */
+    running: readonly(running),
+    progress: readonly(progress),
+    result,
+    error: readonly(error),
+    format,
+    canStart,
+    start,
+    cancel,
+    save,
+  }
+}
