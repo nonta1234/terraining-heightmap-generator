@@ -22,7 +22,7 @@
     "@turf/turf": "7.1.0",
     "@types/node": "^24.0.0",
     "@types/three": "^0.187.0",
-    "@xmldom/xmldom": "0.8.10",
+    "@xmldom/xmldom": "0.8.15",
     "canvg": "^4.0.2",
     "comlink": "^4.4.1",
     "eslint": "^10.16.0",

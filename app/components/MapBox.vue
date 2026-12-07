@@ -29,7 +29,7 @@ onMounted(() => {
   mapbox.value.map?.on('style.load', (e) => {
     addSource()
     addTerrain()
-    addHillshadeLayer(e.target.style.stylesheet.name!)
+    addHillshadeLayer(e.target.style?.stylesheet.name ?? '')
     addGridLayer()
   })
 
