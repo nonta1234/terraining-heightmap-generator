@@ -242,11 +242,11 @@ type Ver2Pipeline = z.infer<typeof ver2PipelineSchema>
 const VER2_PIPELINE_KEYS = Object.keys(ver2PipelineSchema.shape) as (keyof Ver2Pipeline)[]
 
 /** Each key checked on its own, so one key of an old or broken type does not drop the others */
-const pickValid = <T extends z.ZodRawShape, K extends keyof T & string>(shape: T, raw: Record<string, unknown>, keys: readonly K[]) => {
+const pickValid = <T extends Record<string, z.ZodType>, K extends keyof T & string>(shape: T, raw: Record<string, unknown>, keys: readonly K[]) => {
   const out: Partial<{ [P in K]: z.infer<T[P]> }> = {}
   for (const k of keys) {
     const r = shape[k]!.safeParse(raw[k])
-    if (r.success && r.data !== undefined) out[k] = r.data
+    if (r.success && r.data !== undefined) out[k] = r.data as z.infer<T[K]>
   }
   return out
 }
