@@ -84,6 +84,23 @@ const onSplitKey = (e: KeyboardEvent) => {
 
 // Mark the page for the M3 look of the shared components (assets/scss/v3-components.scss): their menus are
 // teleported to <body> and the map style menu is a separate app, so a class on <html> reaches them all
+// mapbox-gl redraws only on window resizes: the stage also changes size with the split handle and the header strip,
+// so the map is resized whenever the stage is (once per frame)
+const stageBox = ref<HTMLElement>()
+let stageObserver: ResizeObserver | undefined
+let resizeFrame = 0
+onMounted(() => {
+  stageObserver = new ResizeObserver(() => {
+    cancelAnimationFrame(resizeFrame)
+    resizeFrame = requestAnimationFrame(() => mapbox.value.map?.resize())
+  })
+  if (stageBox.value) stageObserver.observe(stageBox.value)
+})
+onBeforeUnmount(() => {
+  stageObserver?.disconnect()
+  cancelAnimationFrame(resizeFrame)
+})
+
 onMounted(() => {
   document.documentElement.classList.add('ui-v3')
   const saved = Number(localStorage.getItem(SPLIT_KEY))
@@ -142,7 +159,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
       <PlaceSearch v-else-if="searchOpen && stage === 'map'" class="v3-drawer-search" />
     </div>
     <main ref="main" class="v3-main" :style="{ '--v3-split': split }">
-      <section class="v3-stage" aria-label="Stage">
+      <section ref="stageBox" class="v3-stage" aria-label="Stage">
         <!-- Both stages stay mounted: the map and the 3D viewer keep their state across tabs -->
         <MapStage v-show="stage === 'map'" :visible="stage === 'map'" />
         <PreviewStage v-show="stage === 'preview'" />
