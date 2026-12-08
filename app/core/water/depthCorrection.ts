@@ -133,9 +133,10 @@ export const normalizedToSample = (grid: ProxyGrid, u: number) =>
 /**
  * Correction on the proxy grid (side²): cubic B-spline of the coarse grid, separable because the normalized
  * coordinates are axis-aligned with the grid. The padding takes the edge value (positions clamped to 0..1, as Ver2).
+ * `out` (side²) is written instead of a new array (the preview reuses one while a point is dragged)
  */
-export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid): Float32Array =>
-  correctionFromCoarse(coarseCorrection(points), grid)
+export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid, out?: Float32Array): Float32Array =>
+  correctionFromCoarse(coarseCorrection(points), grid, out)
 
 /** Taps and weights of the B-spline per sample index along one axis */
 const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y') => {
@@ -160,7 +161,7 @@ const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y') => {
  * Correction on a grid from the coarse grid (coarseCorrection, computed once per DL and shared by the chunks).
  * The axes are mapped separately, so DL chunks (grid.origin) use their own offsets along x and y
  */
-export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid): Float32Array => {
+export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid, out?: Float32Array): Float32Array => {
   const side = grid.side
   const K = COARSE_SIZE
   const x = axisTaps(grid, 'x')
@@ -175,8 +176,8 @@ export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid): Flo
         + x.weights[b + 2]! * coarse[row + x.taps[b + 2]!]! + x.weights[b + 3]! * coarse[row + x.taps[b + 3]!]!
     }
   }
-  // Vertical pass
-  const out = new Float32Array(side * side)
+  // Vertical pass: every sample is written, into `out` when it has the size
+  const result = out && out.length === side * side ? out : new Float32Array(side * side)
   for (let j = 0; j < side; j++) {
     const b = j * 4
     const r0 = y.taps[b]! * side
@@ -189,10 +190,10 @@ export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid): Flo
     const w3 = y.weights[b + 3]!
     const o = j * side
     for (let i = 0; i < side; i++) {
-      out[o + i] = w0 * tmp[r0 + i]! + w1 * tmp[r1 + i]! + w2 * tmp[r2 + i]! + w3 * tmp[r3 + i]!
+      result[o + i] = w0 * tmp[r0 + i]! + w1 * tmp[r1 + i]! + w2 * tmp[r2 + i]! + w3 * tmp[r3 + i]!
     }
   }
-  return out
+  return result
 }
 
 /** What the points depend on: the map range (ADR 0007 §3 / §4) */

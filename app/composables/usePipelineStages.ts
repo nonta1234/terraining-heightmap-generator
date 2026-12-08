@@ -68,6 +68,8 @@ const pushWater = () => {
   v.setWaterStage(clone(waterStage))
 }
 let correctionFrame = 0
+/** Correction samples of the last push, written again on the next one (17 MB at 2096², pushed on every drag frame) */
+let correctionBuffer: Float32Array | undefined
 const pushCorrection = () => {
   if (correctionFrame) return
   correctionFrame = requestAnimationFrame(() => {
@@ -76,7 +78,12 @@ const pushCorrection = () => {
     const v = view()
     if (!v || !grid) return
     const active = correction.enabled && correction.points.some(p => p.depth !== 0)
-    v.setDepthCorrection(grid.side, active ? correctionOnGrid(correction.points, grid) : null)
+    if (active) {
+      correctionBuffer = correctionOnGrid(correction.points, grid, correctionBuffer)
+      v.setDepthCorrection(grid.side, correctionBuffer)
+    } else {
+      v.setDepthCorrection(grid.side, null)
+    }
   })
 }
 

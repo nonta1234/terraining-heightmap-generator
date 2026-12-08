@@ -564,10 +564,20 @@ export class TerrainView {
     this.applyWaterUniforms()
   }
 
-  /** Area depth correction on the proxy grid (ADR 0007); null removes it */
+  /**
+   * Area depth correction on the proxy grid (ADR 0007); null removes it. Kept by reference. Called on every frame
+   * while a depth point is dragged: a texture of the same size takes the new data (uploaded into its storage) instead
+   * of a new texture being allocated on the GPU
+   */
   public setDepthCorrection(side: number, data: Float32Array | null) {
-    this.correctionTexture?.dispose()
-    this.correctionTexture = data ? createDataTexture(data, side, FloatType) : undefined
+    const t = this.correctionTexture
+    if (data && t && t.image.width === side) {
+      t.image.data = data
+      t.needsUpdate = true
+    } else {
+      t?.dispose()
+      this.correctionTexture = data ? createDataTexture(data, side, FloatType) : undefined
+    }
     let max = 0
     if (data) for (let i = 0; i < data.length; i++) if (data[i]! > max) max = data[i]!
     this.correctionMax = max
