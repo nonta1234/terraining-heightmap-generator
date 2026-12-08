@@ -2,6 +2,8 @@
 //! Mirrors `DropletEroder` and `ThermalRelaxer` in `app/core/effects/erosion.ts` operation by operation: f64
 //! arithmetic in the same order, heights stored as f32, brush weights stored as f32, sqrt instead of hypot.
 //! Keep the two in step; the parity test compares them bit for bit.
+//! Two shortcuts that do not change a bit: the droplet brush skips its bounds test when it is wholly inside, and
+//! the thermal step skips cells whose neighborhood did not change (see `ThermalRelaxer::changed`).
 
 use wasm_bindgen::prelude::*;
 
@@ -80,6 +82,10 @@ pub struct DropletEroder {
     brush_dx: Vec<isize>,
     brush_dy: Vec<isize>,
     brush_w: Vec<f32>,
+    /// brush_w as f64 (exact), the brush offsets dy × side + dx, and the brush reach in samples
+    brush_w64: Vec<f64>,
+    brush_off: Vec<isize>,
+    brush_reach: isize,
 }
 
 #[wasm_bindgen]
@@ -130,7 +136,9 @@ impl DropletEroder {
                 sum += r - d;
             }
         }
-        let brush_w = w.iter().map(|v| (v / sum) as f32).collect();
+        let brush_w: Vec<f32> = w.iter().map(|v| (v / sum) as f32).collect();
+        let brush_w64 = brush_w.iter().map(|v| *v as f64).collect();
+        let brush_off = brush_dx.iter().zip(&brush_dy).map(|(x, y)| y * side as isize + x).collect();
         DropletEroder {
             heights: input.to_vec(),
             side,
@@ -150,6 +158,9 @@ impl DropletEroder {
             brush_dx,
             brush_dy,
             brush_w,
+            brush_w64,
+            brush_off,
+            brush_reach: reach,
         }
     }
 
@@ -255,20 +266,36 @@ impl DropletEroder {
                     let amount = fmin((capacity - sediment) * self.erode_speed, drop);
                     let mut taken = 0.0;
                     let border = self.border;
-                    for b in 0..self.brush_w.len() {
-                        let bx = cx + self.brush_dx[b];
-                        let by = cy + self.brush_dy[b];
-                        if bx < border || by < border || bx > maxi - border || by > maxi - border {
-                            continue;
+                    let reach = self.brush_reach;
+                    if cx - reach >= border && cy - reach >= border && cx + reach <= maxi - border && cy + reach <= maxi - border {
+                        // The whole brush is inside the border: no bounds test per sample (same samples, same order)
+                        let base = cy as usize * side + cx as usize;
+                        for b in 0..self.brush_w.len() {
+                            let k = (base as isize + self.brush_off[b]) as usize;
+                            if is_water(&self.mask, k) {
+                                continue;
+                            }
+                            let hk = self.heights[k] as f64;
+                            let e = fmin(amount * self.brush_w64[b], fmax(hk - floor, 0.0));
+                            self.heights[k] = (hk - e) as f32;
+                            taken += e;
                         }
-                        let k = by as usize * side + bx as usize;
-                        if is_water(&self.mask, k) {
-                            continue;
+                    } else {
+                        for b in 0..self.brush_w.len() {
+                            let bx = cx + self.brush_dx[b];
+                            let by = cy + self.brush_dy[b];
+                            if bx < border || by < border || bx > maxi - border || by > maxi - border {
+                                continue;
+                            }
+                            let k = by as usize * side + bx as usize;
+                            if is_water(&self.mask, k) {
+                                continue;
+                            }
+                            let hk = self.heights[k] as f64;
+                            let e = fmin(amount * self.brush_w[b] as f64, fmax(hk - floor, 0.0));
+                            self.heights[k] = (hk - e) as f32;
+                            taken += e;
                         }
-                        let hk = self.heights[k] as f64;
-                        let e = fmin(amount * self.brush_w[b] as f64, fmax(hk - floor, 0.0));
-                        self.heights[k] = (hk - e) as f32;
-                        taken += e;
                     }
                     sediment += taken;
                 }
@@ -347,6 +374,13 @@ pub struct ThermalRelaxer {
     iterations: u32,
     tan: f64,
     dist: [f64; 8],
+    /// Cells whose height changed in the last step or that had excess in it (all before the first step). A cell with
+    /// none of these in its 3 × 3 neighborhood has the same excess as in the last step, which was none, so the step
+    /// skips it: the result is the same bit for bit as visiting every cell (erosion.ts visits every cell)
+    changed: Vec<u8>,
+    /// Cells with excess in the current step (they may move less than one f32 step and still feed their neighbors)
+    active: Vec<u8>,
+    first: bool,
 }
 
 #[wasm_bindgen]
@@ -375,6 +409,9 @@ impl ThermalRelaxer {
             iterations: thermal_iterations(spacing),
             tan: (angle * std::f64::consts::PI / 180.0).tan(),
             dist,
+            changed: vec![0; heights.len()],
+            active: vec![0; heights.len()],
+            first: true,
         }
     }
 
@@ -396,12 +433,24 @@ impl ThermalRelaxer {
         for k in 0..8 {
             offsets[k] = NEIGHBOR_DY[k] * s + NEIGHBOR_DX[k];
         }
+        let mut limit = [0.0f64; 8];
+        for k in 0..8 {
+            limit[k] = self.tan * self.dist[k];
+        }
         self.b.copy_from_slice(&self.a);
-        let (a, b, rf) = (&self.a, &mut self.b, &self.reference);
+        self.active.fill(0);
+        let first = self.first;
+        let (a, b, rf, ch, act) = (&self.a, &mut self.b, &self.reference, &self.changed, &mut self.active);
         let mut excess = [0.0f64; 8];
         for y in 1..side - 1 {
             for x in 1..side - 1 {
                 let i = y * side + x;
+                if !first {
+                    let (u, d) = (i - side, i + side);
+                    if ch[u - 1] | ch[u] | ch[u + 1] | ch[i - 1] | ch[i] | ch[i + 1] | ch[d - 1] | ch[d] | ch[d + 1] == 0 {
+                        continue;
+                    }
+                }
                 if is_water(&self.mask, i) {
                     continue;
                 }
@@ -412,9 +461,7 @@ impl ThermalRelaxer {
                     let j = (i as isize + offsets[k]) as usize;
                     let mut e = 0.0;
                     if !is_water(&self.mask, j) {
-                        e = hi
-                            - a[j] as f64
-                            - fmax(self.tan * self.dist[k], rf[i] as f64 - rf[j] as f64);
+                        e = hi - a[j] as f64 - fmax(limit[k], rf[i] as f64 - rf[j] as f64);
                         if e < 0.0 {
                             e = 0.0;
                         }
@@ -428,6 +475,7 @@ impl ThermalRelaxer {
                 if largest <= 0.0 {
                     continue;
                 }
+                act[i] = 1;
                 let mv = THERMAL_FACTOR * largest;
                 b[i] = (b[i] as f64 - mv) as f32;
                 for k in 0..8 {
@@ -438,6 +486,10 @@ impl ThermalRelaxer {
                 }
             }
         }
+        for (i, c) in self.changed.iter_mut().enumerate() {
+            *c = (self.a[i].to_bits() != self.b[i].to_bits()) as u8 | self.active[i];
+        }
+        self.first = false;
         std::mem::swap(&mut self.a, &mut self.b);
     }
 }
