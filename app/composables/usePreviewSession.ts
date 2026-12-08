@@ -51,6 +51,8 @@ export type ColorMode = 'grayscale' | 'hypsometric'
 /** Display only (the output is not changed): colors of the heights and the vertical exaggeration of 3D */
 const colorMode = ref<ColorMode>('grayscale')
 const exaggeration = ref(1)
+/** Water surface shown (the view controls); display only, the water stages still shape the heights */
+const showWater = ref(true)
 /** Range of the height exaggeration slider */
 export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
 const HEIGHT_RANGE_DELAY_MS = 300
@@ -173,7 +175,7 @@ const applyWater = () => {
   const w = waterOfProxy()
   if (!view || !w) return
   view.setWater(w.grid.side, w)
-  view.setWaterDisplay(true, false)
+  view.setWaterDisplay(showWater.value, false)
   stagesOnWater()
 }
 
@@ -321,6 +323,10 @@ export const usePreviewSession = () => {
     exaggeration.value = x
     view?.setExaggeration(x)
   }
+  const setShowWater = (on: boolean) => {
+    showWater.value = on
+    view?.setWaterDisplay(on, false)
+  }
   const setCorrectionShade = (on: boolean) => {
     correctionShade = on
     view?.setCorrectionShade(on)
@@ -341,6 +347,7 @@ export const usePreviewSession = () => {
     viewTick: readonly(viewTick),
     colorMode: readonly(colorMode),
     exaggeration: readonly(exaggeration),
+    showWater: readonly(showWater),
     heightRange: readonly(heightRange),
     busy,
     areaChanged,
@@ -355,5 +362,6 @@ export const usePreviewSession = () => {
     setCorrectionShade,
     setColorMode,
     setExaggeration,
+    setShowWater,
   }
 }
