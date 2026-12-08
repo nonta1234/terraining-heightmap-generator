@@ -9,6 +9,8 @@ import type {
   WaterResult,
   BathymetryRequest,
   BathymetryResult,
+  SeabedDetailRequest,
+  SeabedDetailResult,
   DownloadJob,
   DownloadProgress,
   DownloadResult,
@@ -47,6 +49,11 @@ export type { WaterResult }
 export const buildBathymetry = (request: BathymetryRequest): Promise<BathymetryResult> => getCoordinator().buildBathymetry(request)
 
 export type { BathymetryResult }
+
+/** Seabed detail field of a map range (ADR 0006 §2); call after buildBathymetry */
+export const buildSeabedDetail = (request: SeabedDetailRequest): Promise<SeabedDetailResult> => getCoordinator().buildSeabedDetail(request)
+
+export type { SeabedDetailResult }
 
 /** DL M1 (ADR 0009 / 0013); cancelled by cancelProxy or a new buildProxy */
 export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> =>

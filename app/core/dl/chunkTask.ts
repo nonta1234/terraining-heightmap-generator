@@ -27,6 +27,8 @@ export interface ChunkTask {
   water: { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array }
   /** coarseCorrection() of the depth points, or null */
   coarse: Float32Array | null
+  /** Seabed detail field over the output range (size², shared by the chunks) and its strength, or null when off */
+  seabedDetail: { detail: Float32Array, size: number, strength: number } | null
   settings: WaterStageSettings | null
   table: Float32Array
   effects: ChunkEffects

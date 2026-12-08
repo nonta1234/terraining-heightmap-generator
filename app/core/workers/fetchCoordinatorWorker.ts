@@ -31,6 +31,7 @@ import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
 import type { ErosionParams } from '~/core/effects/erosion'
 import { coarseCorrection, type DepthPoint } from '~/core/water/depthCorrection'
+import { buildSeabedDetail, detailGrid, mosaicRelief } from '~/core/water/seabedDetail'
 import { profileTable, type WaterProfile } from '~/core/water/profile'
 
 export interface ProxyRequest {
@@ -129,6 +130,19 @@ export interface BathymetryResult {
   }
 }
 
+export interface SeabedDetailRequest {
+  /** The map range (the detail grid covers it whatever the preview resolution) */
+  area: Pick<ProxyGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
+  keys: SourceKeys
+}
+
+export interface SeabedDetailResult {
+  /** Detail field D (m per unit strength) on a size² vertex grid over the map range (seabedDetail.ts) */
+  detail: Float32Array
+  size: number
+  ms: number
+}
+
 /** Water stage settings of a DL (WaterStageParams of the preview plus its options) */
 export interface DownloadWater {
   depthOcean: number
@@ -142,6 +156,8 @@ export interface DownloadWater {
   lineWidth: number
   /** Area depth correction points (ADR 0007), or null when off */
   depthPoints: DepthPoint[] | null
+  /** Seabed detail strength (SEABED_DETAIL_STRENGTH); 0 = off. Used with the bathymetry only */
+  seabedDetail: number
 }
 
 export interface DownloadJob {
@@ -643,6 +659,29 @@ class FetchCoordinatorWorker {
     return Comlink.transfer(result, [result.data.buffer])
   }
 
+  /**
+   * Seabed detail field of a map range (ADR 0006 §2): built once on its own grid and shared by the preview and the
+   * DL chunks, which upsample it. Call after buildBathymetry (the tiles are then mostly in the cache)
+   */
+  public async buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult> {
+    const t0 = performance.now()
+    const r = await this.seabedDetailOf(request.area, request.keys, this.canceller())
+    const result = { ...r, ms: performance.now() - t0 }
+    return Comlink.transfer(result, [result.detail.buffer])
+  }
+
+  private async seabedDetailOf(area: SeabedDetailRequest['area'], keys: SourceKeys, check: () => void) {
+    const g = detailGrid(area)
+    const b = await this.assembleBathymetry(g, keys, check, true)
+    const mosaic = b.mosaic!
+    const base = resampleToGridWasm(mosaic, g, 'b-spline')
+    const relief = resampleToGridWasm(mosaicRelief(mosaic), g, 'b-spline')
+    check()
+    const detail = buildSeabedDetail(base, relief, g)
+    check()
+    return { detail, size: g.n }
+  }
+
   /** Seabed on any proxy grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
   private async assembleBathymetry(grid: ProxyGrid, keys: SourceKeys, check: () => void, keepMosaic = false): Promise<BathymetryResult & { mosaic?: Mosaic }> {
     await this.initWasm()
@@ -859,6 +898,7 @@ class FetchCoordinatorWorker {
           ...(job.erosion?.thermal ? ['thermal'] : []),
           ...(w ? ['water'] : []),
           ...(w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? ['depth correction'] : []),
+          ...(w?.useBathymetry && w.seabedDetail > 0 ? ['seabed detail'] : []),
         ],
         ms: { total: now - t0, encode: now - te },
       }
@@ -991,6 +1031,10 @@ class FetchCoordinatorWorker {
     const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
     const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
     const useBathymetry = !!w && w.useBathymetry
+    // Seabed detail: one field over this output's range, upsampled by each chunk (no padding, no seams)
+    const seabedDetail = useBathymetry && w.seabedDetail > 0
+      ? { ...(await this.seabedDetailOf(whole, job.keys, check)), strength: w.seabedDetail }
+      : null
     const n = whole.n
     const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
     const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
@@ -1042,6 +1086,7 @@ class FetchCoordinatorWorker {
         bathymetry: bathymetry?.mosaic ?? null,
         water: water.raster,
         coarse,
+        seabedDetail,
         settings: w
           ? {
               depthOcean: w.depthOcean,

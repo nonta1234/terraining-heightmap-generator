@@ -13,6 +13,7 @@ import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LI
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { TerrainView, WaterStageParams } from '~/core/preview/TerrainView'
 import { parsePipeline, pipelineFromVer2, type ProjectPipeline } from '~/core/project/projectFile'
+import { SEABED_DETAIL_STRENGTH } from '~/core/water/seabedDetail'
 
 /** What the session gives this module: the viewer and the last Preview's grid and water mask, when there */
 export interface StageContext {
@@ -34,6 +35,8 @@ export const defaultWaterStage = (): WaterStageParams => ({
 })
 /** Water lines width like Ver2 streamWidth (m) */
 const DEFAULT_LINE_WIDTH = 10
+/** Thin water channels and water lines off; seabed detail low (user decision 2026-12-09) */
+const defaultWaterOptions = (): ProjectPipeline['water'] => ({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH, seabedDetail: 'low' })
 
 // Stages 2–3: Blur / Sharpen and Noise (GPU, real time)
 const effects = reactive<EffectParams>(clone(EFFECT_DEFAULTS))
@@ -41,7 +44,7 @@ const effects = reactive<EffectParams>(clone(EFFECT_DEFAULTS))
 const erosion = reactive<ErosionParams>({ ...EROSION_DEFAULTS })
 // Stages 6–7: Seabed & Depth and Water Area Slope (always run; thin water channels and water lines can be turned off)
 const waterStage = reactive<WaterStageParams>(defaultWaterStage())
-const water = reactive({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH })
+const water = reactive<ProjectPipeline['water']>(defaultWaterOptions())
 /** Area depth correction (ADR 0007); the points are edited on the 2D preview (DepthPoints.vue) */
 const correction = reactive({ enabled: true, points: defaultDepthPoints() as DepthPoint[], contours: true })
 /** Index of the selected point, −1 for none */
@@ -278,7 +281,7 @@ export const defaultPipeline = (): ProjectPipeline => ({
   effects: clone(EFFECT_DEFAULTS),
   erosion: { ...EROSION_DEFAULTS },
   waterStage: defaultWaterStage(),
-  water: { thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH },
+  water: defaultWaterOptions(),
   correction: { enabled: true, points: defaultDepthPoints(), contours: true },
 })
 /** The current settings of every stage and the range the depth points belong to */
@@ -330,7 +333,11 @@ if (import.meta.client) {
   }, { deep: true })
 }
 
+/** Seabed detail strength in use (0 = off); applied by the preview session on the seabed */
+export const seabedDetailStrength = computed(() => SEABED_DETAIL_STRENGTH[water.seabedDetail])
+
 export const usePipelineStages = () => ({
+  seabedDetailStrength,
   effects,
   erosion,
   waterStage,
