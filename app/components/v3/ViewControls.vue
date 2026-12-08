@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // Preview view controls (user decision 2026-12-07: type A). The same M3 vertical toolbar as the Map tab's controls, at
 // the same place (bottom right), so the controls do not move between the tabs. Top to bottom: camera reset | 2D / 3D |
-// height exaggeration (opens a vertical slider beside the toolbar) | grayscale / color. Display only: nothing here
-// changes the output
+// height exaggeration (opens a vertical slider beside the toolbar) | grayscale / color | water surface on / off.
+// Display only: nothing here changes the output
 import { EXAGGERATION } from '~/composables/usePreviewSession'
 
 const session = usePreviewSession()
@@ -93,6 +93,20 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
       >
         <!-- The current colors: a gray or a colored disc -->
         <span class="swatch" :class="{ color: isColor }" aria-hidden="true"></span>
+      </button>
+      <button
+        type="button"
+        class="tool"
+        :title="session.showWater.value ? 'Hide the water surface' : 'Show the water surface'"
+        aria-label="Water surface"
+        :aria-pressed="session.showWater.value"
+        @click="session.setShowWater(!session.showWater.value)"
+      >
+        <!-- Water drop, struck through when hidden -->
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.5c-3 4-5.5 7-5.5 10.2a5.5 5.5 0 0 0 11 0C17.5 10.5 15 7.5 12 3.5z" :fill="session.showWater.value ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+          <path v-if="!session.showWater.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
       </button>
     </div>
   </div>
