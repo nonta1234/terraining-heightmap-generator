@@ -4,7 +4,7 @@
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
-// Download: the PNG compression of the heightmap (app setting)
+// PNG option: the PNG compression of the heightmap (app setting)
 import { GBS_LIMITS } from '~/core/proxy/gbs'
 import { PREVIEW_RESOLUTIONS } from '~/composables/useAppSettings'
 import { isOverpassUrl } from '~/core/osm/overpass'
@@ -212,10 +212,10 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       <p v-if="overpassError" class="field-error" role="alert">{{ overpassError }}</p>
     </div>
 
-    <!-- Download: PNG compression of the heightmap -->
+    <!-- PNG option: compression of the heightmap -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="download" />Download<HelpTip label="Download">PNG compression of the heightmap. Both are lossless and give the same heights: Fast writes the file several times quicker, Best makes it somewhat smaller (about 10 % on typical terrain). RAW files are not compressed.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="filePng" />PNG option<HelpTip label="PNG option">PNG compression of the heightmap. Both are lossless and give the same heights: Fast writes the file several times quicker, Best makes it somewhat smaller (about 10 % on typical terrain). RAW files are not compressed.</HelpTip></h2>
       </div>
       <div class="rows">
         <label class="row" for="v3-png-compression">
