@@ -6,7 +6,6 @@
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
 // PNG option: the PNG compression of the heightmap (app setting)
 import { GBS_LIMITS } from '~/core/proxy/gbs'
-import { PREVIEW_RESOLUTIONS } from '~/composables/useAppSettings'
 import { isOverpassUrl } from '~/core/osm/overpass'
 
 const mapbox = useMapbox()
@@ -17,7 +16,7 @@ const showMaptiler = ref(false)
 const showMapbox = ref(false)
 const saveKeys = () => saveSettings(mapbox.value.settings)
 
-const resolutionOptions = PREVIEW_RESOLUTIONS.map(r => ({ value: r, label: `${r}` }))
+const resolutionOptions = computed(() => app.previewResolutions.value.map(r => ({ value: r, label: `${r}` })))
 const compressionOptions = [
   { value: 'fast', label: 'Fast' },
   { value: 'best', label: 'Best' },
@@ -115,7 +114,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Preview -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="preview" />Preview<HelpTip label="Preview resolution">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). Applies on the next Preview.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="preview" />Preview<HelpTip label="Preview resolution">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). 4096 px is offered on desktop GPUs that take it: it is heavier and makes about 4 times as many tile requests. Applies on the next Preview.</HelpTip></h2>
       </div>
       <div class="rows">
         <label class="row" for="v3-preview-resolution">

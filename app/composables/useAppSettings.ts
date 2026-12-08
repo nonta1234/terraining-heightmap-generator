@@ -15,9 +15,29 @@ const STORAGE_KEY = 'terraining-v3-app'
 /** PNG compression of the heightmap download (the pixels are the same, only the file size and the time differ) */
 export const PNG_COMPRESSIONS = ['fast', 'best'] as const
 
-/** Preview resolutions (px, ADR 0015 §5; 4096 is not offered, user decision 2026-12-07) */
-export const PREVIEW_RESOLUTIONS = [512, 1024, 2048] as const
+/**
+ * Preview resolutions (px, ADR 0015 §5). 4096 is desktop only (user decision 2026-12-09): offered when the GPU
+ * takes textures larger than 4096 px, since the texture side is the resolution plus the padding on both sides
+ */
+export const PREVIEW_RESOLUTIONS = [512, 1024, 2048, 4096] as const
 export type PreviewResolution = typeof PREVIEW_RESOLUTIONS[number]
+const LARGE_PREVIEW = 4096
+
+let maxTextureSize: number | undefined
+/** WebGL2 MAX_TEXTURE_SIZE of this device (0 without WebGL2), read once */
+const getMaxTextureSize = () => {
+  if (maxTextureSize === undefined) {
+    maxTextureSize = 0
+    if (import.meta.client) {
+      const gl = document.createElement('canvas').getContext('webgl2')
+      if (gl) {
+        maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+      }
+    }
+  }
+  return maxTextureSize
+}
 
 const pct = z.number().int().min(0).max(100)
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
@@ -36,8 +56,8 @@ const stopsSchema = z.array(z.object({ at: pct, color: hex })).min(MIN_STOPS).ma
 export const defaultLandStops = (): ColorStop[] => COLOR_PRESETS.hypsometric.map(([p, color]) => ({ at: Math.round(p * 100), color }))
 export const defaultWater = () => ({ color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100) })
 const schema = z.object({
-  /** undefined: the device default (phones and tablets 1024, desktop 2048) */
-  previewResolution: z.union([z.literal(512), z.literal(1024), z.literal(2048)]).optional(),
+  /** undefined: the device default (phones and tablets 1024, desktop 2048); 4096 only where offered */
+  previewResolution: z.union([z.literal(512), z.literal(1024), z.literal(2048), z.literal(4096)]).optional(),
   oversampling: z.object({
     steps: z.number().int().min(0).max(GBS_LIMITS.steps),
     margin: pct,
@@ -90,9 +110,16 @@ if (import.meta.client) {
 
 export const useAppSettings = () => {
   const isMobileOrTablet = useMobileOrTablet()
-  /** The resolution in use: the chosen one or the device default */
+  /** 4096 only on desktop with textures larger than 4096 px */
+  const allowsLargePreview = () => !isMobileOrTablet() && getMaxTextureSize() > LARGE_PREVIEW
+  /** Resolutions offered on this device */
+  const previewResolutions = computed(() => PREVIEW_RESOLUTIONS.filter(r => r < LARGE_PREVIEW || allowsLargePreview()))
+  /** The resolution in use: the chosen one (4096 falls back to 2048 where it is not offered) or the device default */
   const previewResolution = computed<PreviewResolution>({
-    get: () => state.previewResolution ?? (isMobileOrTablet() ? 1024 : 2048),
+    get: () => {
+      const v = state.previewResolution ?? (isMobileOrTablet() ? 1024 : 2048)
+      return v >= LARGE_PREVIEW && !allowsLargePreview() ? 2048 : v
+    },
     set: (v) => {
       state.previewResolution = v
     },
@@ -112,5 +139,5 @@ export const useAppSettings = () => {
     display.waterColor = w.color
     display.waterOpacity = w.opacity
   }
-  return { previewResolution, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm, download: state.download }
+  return { previewResolution, previewResolutions, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm, download: state.download }
 }
