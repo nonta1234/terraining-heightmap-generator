@@ -149,12 +149,12 @@ const onPreview = () => {
         <ToggleSwitch v-model="mapbox.settings.actualSeafloor" name="v3-bathymetry" class="control switch" />
       </div>
     </div>
-    <p v-if="session.areaChanged.value" class="notice" role="status">
-      Changed since the last preview. Modify and Download keep the last preview until you press Preview.
+    <p v-if="session.previewOutdated.value" class="notice notice-card" role="status">
+      {{ session.changesText.value }}. Modify and Download keep the last preview until you press Preview.
     </p>
-    <p v-if="pointsNotice" class="notice warning" role="status">{{ pointsNotice.text }}</p>
+    <p v-if="pointsNotice" class="notice notice-card warning" role="status">{{ pointsNotice.text }}</p>
     <!-- No MapTiler key: Preview is disabled with the reason, and the way to the key (Cancel stays usable) -->
-    <div v-if="!hasMaptilerKey && !session.busy.value" id="preview-key-reason" class="notice key-notice" role="status">
+    <div v-if="!hasMaptilerKey && !session.busy.value" id="preview-key-reason" class="notice notice-card key-notice" role="status">
       <p>Preview needs a MapTiler API key. Add your key in Settings.</p>
       <button type="button" class="tonal-button" @click="openKeySettings">
         Open Settings
@@ -169,7 +169,7 @@ const onPreview = () => {
     >
       {{ session.busy.value ? 'Cancel' : 'Preview' }}
     </button>
-    <p v-if="download.running.value" id="preview-disabled-reason" class="notice">
+    <p v-if="download.running.value" id="preview-disabled-reason" class="notice notice-card">
       Preview is not available during a download.
     </p>
   </div>
