@@ -44,7 +44,11 @@ export const useProject = () => {
       message.value = { text: r.error, error: true }
       return
     }
-    if (!confirm('Load this project? The current area, Modify settings and download choices are replaced.')) return
+    if (!await confirmDialog({
+      title: 'Load this project?',
+      message: 'The current area, Modify settings and download choices are replaced.',
+      confirmLabel: 'Load',
+    })) return
     Object.assign(mapbox.value.settings, r.area)
     // The points belong to the loaded area unless the file says otherwise
     const pointsRange = r.pipeline.pointsRange ?? { lng: r.area.lng, lat: r.area.lat, sizeKm: r.area.size, angle: r.area.angle }
@@ -59,9 +63,13 @@ export const useProject = () => {
     }
   }
 
-  const resetProject = () => {
+  const resetProject = async () => {
     message.value = undefined
-    if (!confirm('Reset every Modify stage to the defaults? The area stays.')) return
+    if (!await confirmDialog({
+      title: 'Reset Modify settings?',
+      message: 'Every Modify stage goes back to its defaults. The area stays.',
+      confirmLabel: 'Reset',
+    })) return
     st.resetPipeline()
     message.value = { text: 'Modify settings reset.', error: false }
   }

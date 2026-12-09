@@ -87,8 +87,13 @@ const onSave = async (f: Parameters<typeof dl.save>[0]) => {
 }
 
 /** No undo: the DL would have to run again (as the project's import and reset, it asks first) */
+const confirmDiscard = (name: string) => confirmDialog({
+  title: 'Discard the file?',
+  message: `${name} is not saved yet; getting it back needs another download.`,
+  confirmLabel: 'Discard',
+})
 const onDiscard = async (f: Parameters<typeof dl.discard>[0]) => {
-  if (!confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) return
+  if (!await confirmDiscard(f.name)) return
   await dl.discard(f)
 }
 
@@ -111,9 +116,10 @@ const onMiSave = async () => {
     saveError.value = `Save failed: ${(e as Error).message}`
   }
 }
-const onMiDiscard = () => {
+const onMiDiscard = async () => {
   const f = mi.result.value
-  if (f && confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) mi.discard()
+  // The result may have been replaced while the dialog was open
+  if (f && await confirmDiscard(f.name) && mi.result.value === f) mi.discard()
 }
 
 // OSM data (ADR 0016)
@@ -128,9 +134,9 @@ const onOsmSave = async () => {
     saveError.value = `Save failed: ${(e as Error).message}`
   }
 }
-const onOsmDiscard = () => {
+const onOsmDiscard = async () => {
   const f = osm.result.value
-  if (f && confirm(`Discard ${f.name}? It is not saved yet; getting it back needs another download.`)) osm.discard()
+  if (f && await confirmDiscard(f.name) && osm.result.value === f) osm.discard()
 }
 
 const RECHECK_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
