@@ -48,6 +48,8 @@ const seabedError = ref('')
 const viewMode = ref<ViewMode>('3d')
 /** Bumped on every frame the viewer draws: overlays in screen coordinates (depth points) follow the camera with it */
 const viewTick = ref(0)
+/** The viewer exists (it is made with the first terrain of a Preview): until then the stage has nothing to show */
+const hasView = ref(false)
 export type ColorMode = 'grayscale' | 'hypsometric'
 /** Display only (the output is not changed): colors of the heights and the vertical exaggeration of 3D */
 const colorMode = ref<ColorMode>('grayscale')
@@ -176,6 +178,7 @@ const ensureView = async () => {
   const mod = await import('~/core/preview/TerrainView')
   if (view || !container) return view
   view = new mod.TerrainView(container)
+  hasView.value = true
   view.setMode(viewMode.value)
   view.onRender = () => { viewTick.value++ }
   view.onHeightsChange = scheduleHeightRange
@@ -390,6 +393,7 @@ export const usePreviewSession = () => {
   const detach = () => {
     view?.dispose()
     view = undefined
+    hasView.value = false
     container = undefined
   }
 
@@ -436,6 +440,10 @@ export const usePreviewSession = () => {
     showWater: readonly(showWater),
     heightRange: readonly(heightRange),
     busy,
+    /** The last Preview came to the end: its terrain is what the stage shows. A cancelled or failed one leaves the
+     * snapshot of its area while the stage still shows the one before, so nothing is made from it */
+    previewDone: computed(() => proxyStatus.value === 'ready'),
+    hasView: readonly(hasView),
     changes,
     previewOutdated,
     changesText,

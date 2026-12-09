@@ -87,7 +87,8 @@ export const useDownloadSession = () => {
   /** Files of the result not saved yet: a new DL or leaving the page would lose them */
   const unsaved = computed(() => result.value?.files.filter(f => !f.saved) ?? [])
 
-  const canStart = computed(() => !!session.snapshot.value && !running.value && !session.busy.value)
+  // The last Preview came to the end (its terrain is the one shown) and nothing else runs
+  const canStart = computed(() => !!session.snapshot.value && session.previewDone.value && !running.value)
 
   const start = async () => {
     const p = session.snapshot.value

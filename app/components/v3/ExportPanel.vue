@@ -24,6 +24,11 @@ const metersPerPixel = computed(() => {
   return intervals > 0 ? p.sizeKm * 1000 / intervals : 0
 })
 const st = usePipelineStages()
+/** Why a download cannot start from the last Preview (none before the first one: the sections say so already) */
+const previewBlock = computed(() => {
+  if (!snap.value || session.previewDone.value) return ''
+  return session.busy.value ? 'Wait for the preview to finish.' : 'The last Preview did not finish. Press Preview on the Map tab.'
+})
 const presetName = computed(() => snap.value ? mapSpec[snap.value.gridType].name : '')
 const oversamplingLabel = computed(() => {
   const steps = snap.value?.oversampling.steps ?? 0
@@ -250,12 +255,12 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
       <!-- The erosion is on but its preview is out of date: the download still applies it, so the file differs from what
            is shown until Update is pressed -->
       <p v-if="snap && st.erosionStale.value" class="hint notice-card" role="status">The preview does not show the erosion yet (Update on the Modify tab); the download applies it.</p>
-      <!-- Disabled while a Preview runs: say why (a new download would be cancelled by it) -->
-      <p v-if="snap && !dl.running.value && session.busy.value" id="v3-download-busy" class="hint notice-card" role="status">Wait for the preview to finish.</p>
+      <!-- Disabled while a Preview runs or after one that was cancelled / failed: say why -->
+      <p v-if="previewBlock && !dl.running.value" id="v3-download-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
       <button
         type="button"
         class="main-button"
-        :aria-describedby="snap && !dl.running.value && session.busy.value ? 'v3-download-busy' : undefined"
+        :aria-describedby="previewBlock && !dl.running.value ? 'v3-download-block' : undefined"
         :disabled="!dl.running.value && !dl.canStart.value"
         @click="dl.running.value ? dl.cancel() : onStart()"
       >
@@ -373,9 +378,11 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           <p v-if="mi.localRotation.value" class="hint notice-card">MapTiler has no rotation: the map is turned here, so its labels turn with it. Use Mapbox for level labels.</p>
           <p v-if="mi.tooMany.value" class="warning notice-card">Too many tiles ({{ mi.plan.value!.images.toLocaleString('en-US') }}; at most {{ MAX_IMAGES.toLocaleString('en-US') }}). Lower the zoom.</p>
           <p v-else-if="mi.requests.value > MANY_REQUESTS" class="warning notice-card">This image takes many requests; they count toward the plan of your key. Lower the zoom or the image size to use fewer.</p>
+          <p v-if="previewBlock && !mi.running.value" id="v3-mi-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
           <button
             type="button"
             class="main-button"
+            :aria-describedby="previewBlock && !mi.running.value ? 'v3-mi-block' : undefined"
             :disabled="!mi.running.value && !mi.canStart.value"
             @click="mi.running.value ? mi.cancel() : onMiStart()"
           >
@@ -439,9 +446,11 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
             <ToggleSwitch v-model="osm.excludePaths.value" name="v3-osm-paths" class="control switch" />
           </div>
         </div>
+        <p v-if="previewBlock && !osm.running.value" id="v3-osm-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
         <button
           type="button"
           class="main-button"
+          :aria-describedby="previewBlock && !osm.running.value ? 'v3-osm-block' : undefined"
           :disabled="!osm.running.value && !osm.canStart.value"
           @click="osm.running.value ? osm.cancel() : onOsmStart()"
         >

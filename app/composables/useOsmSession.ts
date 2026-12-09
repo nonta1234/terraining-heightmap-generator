@@ -48,7 +48,8 @@ export const useOsmSession = () => {
     return { cx: e.centerX, cy: e.centerY, half: (e.topright.x - e.topleft.x) / 2, angle: p.angle }
   })
 
-  const canStart = computed(() => !!frame.value && !running.value)
+  // Only from a Preview that came to the end: the area is then the one the stage shows
+  const canStart = computed(() => session.previewDone.value && !!frame.value && !running.value)
 
   const start = async () => {
     const p = snap.value
