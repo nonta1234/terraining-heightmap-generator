@@ -163,8 +163,8 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           <span class="control readout">{{ oversamplingLabel }}</span>
         </div>
       </div>
-      <p v-else class="hint">Press Preview on the Map tab first.</p>
-      <p v-if="session.areaChanged.value" class="hint">The area changed on the Map tab: the download uses the last preview until you press Preview.</p>
+      <p v-else class="hint notice-card">Press Preview on the Map tab first.</p>
+      <p v-if="session.previewOutdated.value" class="hint notice-card">{{ session.changesText.value }}: the download uses the last preview until you press Preview on the Map tab.</p>
     </div>
 
     <!-- Height conversion (ADR 0015 §7) -->
@@ -194,7 +194,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           <NumberInput v-model="mapbox.settings.vertScale" input-id="v3-vert-scale" class="control field" :min="0" :max="100" :step="0.001" unit="×" :disabled="scaleDisabled" @change="save" />
         </div>
       </div>
-      <div v-if="previewWarnings.length" class="warnings" role="status">
+      <div v-if="previewWarnings.length" class="warnings notice-card" role="status">
         <p v-for="w in previewWarnings" :key="w" class="warning">{{ w }}</p>
         <p class="hint">Estimated from the preview; the download may differ slightly.</p>
       </div>
@@ -260,7 +260,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
             <span class="control readout num"><template v-for="(t, i) in timeParts(dl.result.value.ms.total)" :key="t.unit"><template v-if="i"> </template>{{ t.value }}<span class="unit">{{ t.unit }}</span></template><template v-if="dl.result.value.retries">, {{ dl.result.value.retries }} retried</template></span>
           </div>
         </div>
-        <div v-if="resultWarnings.length" class="warnings" role="status">
+        <div v-if="resultWarnings.length" class="warnings notice-card" role="status">
           <p v-for="w in resultWarnings" :key="w" class="warning">{{ w }}</p>
         </div>
         <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
@@ -274,7 +274,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
         <h2 class="section-title"><SectionIcon name="map" />Map image<HelpTip label="Map image">A map image of the last Preview's area, made from tiles of the static map APIs. Both work with any rotation: Mapbox turns the map and keeps the labels level; MapTiler's map is turned here, labels included. MapTiler uses static maps with a paid plan (each image counts as 15 requests) and map tiles with the free plan (one request per tile); the key is checked once when you choose MapTiler. Auto picks the zoom and the size that fit one tile; set Zoom or Image size to Custom for more detail (more tiles, more requests). MapTiler counts each tile as 15 requests. For CS2, Full area takes the world map instead of the playable area.</HelpTip></h2>
       </div>
       <template v-if="mi.snap.value">
-        <p v-if="mi.blocked.value" class="hint">{{ mi.blocked.value }}</p>
+        <p v-if="mi.blocked.value" class="hint notice-card">{{ mi.blocked.value }}</p>
         <template v-else>
           <div class="rows">
             <label class="row" for="v3-mi-source">
@@ -330,10 +330,10 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
             </div>
           </div>
           <p v-if="mi.mtAccess.value === 'error' && mi.source.value === 'maptiler'" class="error">Couldn't check the MapTiler key. Check the connection and retry.</p>
-          <p v-if="mi.method.value === 'xyz'" class="hint">This key's plan has no static maps, so the image is made from map tiles (one request each), with MapTiler's logo.</p>
-          <p v-if="mi.localRotation.value" class="hint">MapTiler has no rotation: the map is turned here, so its labels turn with it. Use Mapbox for level labels.</p>
-          <p v-if="mi.tooMany.value" class="warning">Too many tiles ({{ mi.plan.value!.images.toLocaleString('en-US') }}; at most {{ MAX_IMAGES.toLocaleString('en-US') }}). Lower the zoom.</p>
-          <p v-else-if="mi.requests.value > MANY_REQUESTS" class="warning">This image takes many requests; they count toward the plan of your key. Lower the zoom or the image size to use fewer.</p>
+          <p v-if="mi.method.value === 'xyz'" class="hint notice-card">This key's plan has no static maps, so the image is made from map tiles (one request each), with MapTiler's logo.</p>
+          <p v-if="mi.localRotation.value" class="hint notice-card">MapTiler has no rotation: the map is turned here, so its labels turn with it. Use Mapbox for level labels.</p>
+          <p v-if="mi.tooMany.value" class="warning notice-card">Too many tiles ({{ mi.plan.value!.images.toLocaleString('en-US') }}; at most {{ MAX_IMAGES.toLocaleString('en-US') }}). Lower the zoom.</p>
+          <p v-else-if="mi.requests.value > MANY_REQUESTS" class="warning notice-card">This image takes many requests; they count toward the plan of your key. Lower the zoom or the image size to use fewer.</p>
           <button
             type="button"
             class="main-button"
@@ -381,7 +381,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           <p v-if="mi.error.value" class="error" role="alert">{{ mi.error.value }}</p>
         </template>
       </template>
-      <p v-else class="hint">Press Preview on the Map tab first.</p>
+      <p v-else class="hint notice-card">Press Preview on the Map tab first.</p>
     </div>
 
     <!-- OSM data (ADR 0016) -->
@@ -446,12 +446,12 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
               <span class="control readout num"><template v-for="(t, i) in timeParts(osm.result.value.ms)" :key="t.unit"><template v-if="i"> </template>{{ t.value }}<span class="unit">{{ t.unit }}</span></template></span>
             </div>
           </div>
-          <p v-if="osm.result.value.ways === 0" class="hint">No roads or railways in this area.</p>
+          <p v-if="osm.result.value.ways === 0" class="hint notice-card">No roads or railways in this area.</p>
         </div>
         <p v-if="osm.error.value" class="error" role="alert">{{ osm.error.value }}</p>
         <p class="hint">Data © OpenStreetMap contributors, ODbL.</p>
       </template>
-      <p v-else class="hint">Press Preview on the Map tab first.</p>
+      <p v-else class="hint notice-card">Press Preview on the Map tab first.</p>
     </div>
   </div>
 </template>

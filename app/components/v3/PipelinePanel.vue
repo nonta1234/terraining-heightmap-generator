@@ -317,7 +317,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <NumberInput v-model="waterStage.depthFresh" input-id="v3-depth-fresh" class="control field" :min="0" :max="9999" unit="m" />
             </div>
           </div>
-          <p v-if="oceanDepthUnused" class="hint">The ocean depth comes from the bathymetry.</p>
+          <p v-if="oceanDepthUnused" class="hint notice-card">The ocean depth comes from the bathymetry.</p>
         </div>
         <div class="section">
           <div class="section-head">
@@ -334,7 +334,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <SelectMenu id="v3-seabed-noise" v-model="water.seabedNoise" class="control" :options="detailOptions" />
             </label>
           </div>
-          <p v-if="noBathymetry" class="hint">Turn on Bathymetry on the Map tab to use it.</p>
+          <p v-if="noBathymetry" class="hint notice-card">Turn on Bathymetry on the Map tab to use it.</p>
         </div>
         <div class="section">
           <div class="section-head">
@@ -375,7 +375,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <ToggleSwitch v-model="correction.contours" name="v3-contours" label="Contours (10 m)" class="control switch" />
             </div>
           </div>
-          <p class="hint">
+          <p class="hint notice-card">
             {{ !canEditPoints ? 'Press Preview on the Map tab to edit the points.'
               : !correction.enabled ? 'Turn the correction on to edit the points.'
                 : 'On the preview: double-click to add a point, drag to move it, right-click to delete it. Corners stay at the corners. Contours every 10 m.' }}

@@ -345,11 +345,23 @@ const cancel = () => {
   }
 }
 
-const isEqualArea = (a: PreviewSnapshot, b: PreviewSnapshot) =>
-  a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle
-  && a.outputResolution === b.outputResolution && a.gridType === b.gridType
-  && a.sampling === b.sampling && a.sourceId === b.sourceId && a.bathymetry === b.bathymetry
-  && a.previewResolution === b.previewResolution && JSON.stringify(a.oversampling) === JSON.stringify(b.oversampling)
+/** What differs between the last Preview and the current settings, in the order of the panels (Map tab, then Settings) */
+const changesBetween = (a: PreviewSnapshot, b: PreviewSnapshot) => {
+  const changes: string[] = []
+  if (a.lng !== b.lng || a.lat !== b.lat || a.sizeKm !== b.sizeKm || a.angle !== b.angle
+    || a.outputResolution !== b.outputResolution || a.gridType !== b.gridType || a.sampling !== b.sampling) changes.push('area')
+  if (a.sourceId !== b.sourceId) changes.push('terrain source')
+  if (a.bathymetry !== b.bathymetry) changes.push('bathymetry')
+  if (a.previewResolution !== b.previewResolution) changes.push('preview resolution')
+  if (JSON.stringify(a.oversampling) !== JSON.stringify(b.oversampling)) changes.push('oversampling')
+  return changes
+}
+
+/** "Area", "Area and oversampling", "Area, bathymetry and oversampling" */
+const listChanges = (changes: string[]) => {
+  const text = changes.length > 1 ? `${changes.slice(0, -1).join(', ')} and ${changes.at(-1)}` : changes[0] ?? ''
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
 
 export const usePreviewSession = () => {
   mapbox ??= useMapbox()
@@ -360,12 +372,16 @@ export const usePreviewSession = () => {
     effectScope(true).run(() => watch(() => appSettings!.display, applyColors, { deep: true }))
   }
   const busy = computed(() => proxyStatus.value === 'fetching' || proxyStatus.value === 'interim')
-  /** The area being edited (or the source / Bathymetry) differs from the last Preview: Modify and Download still show the last one */
-  const areaChanged = computed(() => {
-    if (!snapshot.value) return false
+  /** What was changed since the last Preview (the area, the source, Bathymetry, or the fetch settings of the Settings
+   * tab): Modify and Download still show the last one */
+  const changes = computed(() => {
+    if (!snapshot.value) return []
     const s = settings()
-    return !isEqualArea(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sampling: samplingOf(s), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sampling: samplingOf(s), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
   })
+  const previewOutdated = computed(() => changes.value.length > 0)
+  /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
+  const changesText = computed(() => previewOutdated.value ? `${listChanges(changes.value)} changed since the last preview` : '')
 
   /** Called by the preview stage with its element; the viewer lives as long as the element */
   const attach = (el: HTMLElement) => {
@@ -420,7 +436,9 @@ export const usePreviewSession = () => {
     showWater: readonly(showWater),
     heightRange: readonly(heightRange),
     busy,
-    areaChanged,
+    changes,
+    previewOutdated,
+    changesText,
     start,
     cancel,
     attach,

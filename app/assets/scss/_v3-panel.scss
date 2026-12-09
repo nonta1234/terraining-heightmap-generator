@@ -153,6 +153,16 @@
     font-variant-numeric: tabular-nums;
   }
 
+  // Notices of a panel (what to do next, why something is not available, what changed): a card in the background of
+  // the Modify stage menu (surface-container-highest, radius 1rem; user decision 2026-12-09). The text keeps its own
+  // color and size (hint, warning)
+  .notice-card {
+    margin: 0;
+    padding: .75rem 1rem;
+    border-radius: 1rem;
+    background-color: var(--md-sys-color-surface-container-highest);
+  }
+
   // M3 filled tonal button
   .tonal-button {
     height: 2.5rem;

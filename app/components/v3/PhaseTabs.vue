@@ -2,7 +2,7 @@
 import type { Phase } from '~/composables/useV3Phase'
 
 const { phase, setPhase } = useV3Phase()
-const { areaChanged } = usePreviewSession()
+const { previewOutdated, changesText } = usePreviewSession()
 
 const tabs: { id: Phase, label: string }[] = [
   { id: 'map', label: 'Map' },
@@ -37,8 +37,8 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
       @keydown="onKeydown($event, i)"
     >
       {{ tab.label }}
-      <!-- The area being edited differs from the last Preview -->
-      <span v-if="tab.id === 'map' && areaChanged" class="mark" aria-label="Area changed since the last preview">•</span>
+      <!-- Something the Preview uses differs from the last Preview: the area, the source, Bathymetry or the fetch settings -->
+      <span v-if="tab.id === 'map' && previewOutdated" class="mark" :title="`${changesText}. Press Preview to apply.`" :aria-label="`${changesText}. Press Preview to apply.`">•</span>
     </button>
   </nav>
 </template>

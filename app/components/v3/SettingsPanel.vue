@@ -10,6 +10,10 @@ import { isOverpassUrl } from '~/core/osm/overpass'
 
 const mapbox = useMapbox()
 const app = useAppSettings()
+const session = usePreviewSession()
+/** These two are used when the terrain is fetched: a change waits for the next Preview */
+const resolutionPending = computed(() => session.changes.value.includes('preview resolution'))
+const oversamplingPending = computed(() => session.changes.value.includes('oversampling'))
 
 // API keys: hidden by default, shown with the eye button. Saved with the Ver2 settings when the field is left
 const showMaptiler = ref(false)
@@ -132,6 +136,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           <SelectMenu id="v3-preview-resolution" v-model="resolutionModel" class="control num" :options="resolutionOptions" unit="px" />
         </label>
       </div>
+      <p v-if="resolutionPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
     </div>
 
     <!-- Oversampling (ADR 0011): preview and download -->
@@ -160,6 +165,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           <NumberInput v-model="app.oversampling.damping" input-id="v3-gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" :disabled="oversamplingOff" />
         </div>
       </div>
+      <p v-if="oversamplingPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
     </div>
 
     <!-- Land colors (ADR 0008): the color mode of the view controls; grayscale stays fixed -->
@@ -255,7 +261,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         Reset Modify settings
       </button>
-      <p v-if="project.message.value" class="hint message" :class="{ error: project.message.value.error }" role="status">{{ project.message.value.text }}</p>
+      <p v-if="project.message.value" class="hint notice-card message" :class="{ error: project.message.value.error }" role="status">{{ project.message.value.text }}</p>
     </div>
   </div>
 </template>
