@@ -239,9 +239,12 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           </div>
         </div>
       </div>
+      <!-- Disabled while a Preview runs: say why (a new download would be cancelled by it) -->
+      <p v-if="snap && !dl.running.value && session.busy.value" id="v3-download-busy" class="hint notice-card" role="status">Wait for the preview to finish.</p>
       <button
         type="button"
         class="main-button"
+        :aria-describedby="snap && !dl.running.value && session.busy.value ? 'v3-download-busy' : undefined"
         :disabled="!dl.running.value && !dl.canStart.value"
         @click="dl.running.value ? dl.cancel() : onStart()"
       >

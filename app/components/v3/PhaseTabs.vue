@@ -3,6 +3,11 @@ import type { Phase } from '~/composables/useV3Phase'
 
 const { phase, setPhase } = useV3Phase()
 const { previewOutdated, changesText } = usePreviewSession()
+const dl = useDownloadSession()
+const mi = useMapImageSession()
+const osm = useOsmSession()
+/** A finished download has a file not saved yet (user decision 2026-12-10); a running one shows in the status bar */
+const unsaved = computed(() => dl.unsaved.value.length > 0 || !!mi.unsaved.value || !!osm.unsaved.value)
 
 const tabs: { id: Phase, label: string }[] = [
   { id: 'map', label: 'Map' },
@@ -39,6 +44,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
       {{ tab.label }}
       <!-- Something the Preview uses differs from the last Preview: the area, the source, Bathymetry or the fetch settings -->
       <span v-if="tab.id === 'map' && previewOutdated" class="mark" :title="`${changesText}. Press Preview to apply.`" :aria-label="`${changesText}. Press Preview to apply.`">•</span>
+      <span v-if="tab.id === 'download' && unsaved" class="mark" title="A downloaded file is not saved yet" aria-label="A downloaded file is not saved yet">•</span>
     </button>
   </nav>
 </template>
