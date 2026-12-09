@@ -17,6 +17,16 @@ const showMapbox = ref(false)
 const saveKeys = () => saveSettings(mapbox.value.settings)
 
 const resolutionOptions = computed(() => app.previewResolutions.value.map(r => ({ value: r, label: `${r}` })))
+// 4096 asks first (user decision 2026-12-09): about 4 times the tile requests, and the tile servers may refuse some for a while
+const LARGE_PREVIEW_MESSAGE = 'Preview at 4096 px?\n\nIt fetches about 4 times as many tiles as 2048 px on every Preview, and needs a lot of GPU memory. '
+  + 'Too many requests at once can make the tile servers refuse some for a while.'
+const resolutionModel = computed({
+  get: () => app.previewResolution.value,
+  set: (v: number) => {
+    if (v === 4096 && app.previewResolution.value !== 4096 && !confirm(LARGE_PREVIEW_MESSAGE)) return
+    app.previewResolution.value = v as typeof app.previewResolution.value
+  },
+})
 const compressionOptions = [
   { value: 'fast', label: 'Fast' },
   { value: 'best', label: 'Best' },
@@ -119,7 +129,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       <div class="rows">
         <label class="row" for="v3-preview-resolution">
           <span class="label">Resolution</span>
-          <SelectMenu id="v3-preview-resolution" v-model="app.previewResolution.value" class="control num" :options="resolutionOptions" unit="px" />
+          <SelectMenu id="v3-preview-resolution" v-model="resolutionModel" class="control num" :options="resolutionOptions" unit="px" />
         </label>
       </div>
     </div>
