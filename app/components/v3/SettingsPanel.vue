@@ -22,12 +22,19 @@ const saveKeys = () => saveSettings(mapbox.value.settings)
 
 const resolutionOptions = computed(() => app.previewResolutions.value.map(r => ({ value: r, label: `${r}` })))
 // 4096 asks first (user decision 2026-12-09): about 4 times the tile requests, and the tile servers may refuse some for a while
-const LARGE_PREVIEW_MESSAGE = 'Preview at 4096 px?\n\nIt fetches about 4 times as many tiles as 2048 px on every Preview, and needs a lot of GPU memory. '
+const LARGE_PREVIEW_MESSAGE = 'It fetches about 4 times as many tiles as 2048 px on every Preview, and needs a lot of GPU memory. '
   + 'Too many requests at once can make the tile servers refuse some for a while.'
 const resolutionModel = computed({
   get: () => app.previewResolution.value,
   set: (v: number) => {
-    if (v === 4096 && app.previewResolution.value !== 4096 && !confirm(LARGE_PREVIEW_MESSAGE)) return
+    if (v === 4096 && app.previewResolution.value !== 4096) {
+      // The menu keeps showing the current value until the answer
+      void confirmDialog({ title: 'Preview at 4096 px?', message: LARGE_PREVIEW_MESSAGE, confirmLabel: 'Use 4096 px' })
+        .then((ok) => {
+          if (ok) app.previewResolution.value = 4096
+        })
+      return
+    }
     app.previewResolution.value = v as typeof app.previewResolution.value
   },
 })

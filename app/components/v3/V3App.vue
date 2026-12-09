@@ -191,6 +191,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
         <span class="v3-split-grip" aria-hidden="true"></span>
       </div>
     </main>
+    <ConfirmDialog />
   </div>
 </template>
 
