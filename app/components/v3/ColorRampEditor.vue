@@ -7,7 +7,34 @@ import { MAX_STOPS, MIN_STOPS, type ColorStop } from '~/composables/useAppSettin
 
 const stops = defineModel<ColorStop[]>({ required: true })
 
-const sorted = computed(() => [...stops.value].sort((a, b) => a.at - b.at))
+const byPosition = (list: ColorStop[]) => [...list].sort((a, b) => a.at - b.at)
+const sorted = computed(() => byPosition(stops.value))
+
+// The handles follow the stops' order in the DOM, which is the Tab order: the stops are kept in position order, put
+// back in order when a move ends (release, blur, a typed position), not during it, so a moving handle keeps the focus.
+// A key per stop object lets Vue move the handles instead of relabeling them
+const keys = new WeakMap<ColorStop, number>()
+let nextKey = 0
+const keyOf = (stop: ColorStop) => {
+  let k = keys.get(stop)
+  if (k === undefined) {
+    k = nextKey++
+    keys.set(stop, k)
+  }
+  return k
+}
+const handlesRef = ref<HTMLElement>()
+const sortStops = async () => {
+  const list = stops.value
+  if (list.every((s, i) => i === 0 || list[i - 1]!.at <= s.at)) return
+  // A handle that has the focus gets it back once moved (moving an element can drop its focus)
+  const focused = document.activeElement as HTMLElement | null
+  const focusedKey = focused && handlesRef.value?.contains(focused) ? focused.dataset.key : undefined
+  stops.value = byPosition(list)
+  if (focusedKey === undefined) return
+  await nextTick()
+  handlesRef.value?.querySelector<HTMLElement>(`[data-key="${focusedKey}"]`)?.focus()
+}
 const gradient = computed(() => `linear-gradient(to right, ${sorted.value.map(s => `${s.color} ${s.at}%`).join(', ')})`)
 
 const selected = ref<ColorStop | undefined>(stops.value[0])
@@ -42,7 +69,7 @@ const canRemove = computed(() => stops.value.length > MIN_STOPS)
 const addAt = (at: number) => {
   if (!canAdd.value) return
   const stop = { at: Math.min(Math.max(Math.round(at), 0), 100), color: colorAt(at) }
-  stops.value = [...stops.value, stop]
+  stops.value = byPosition([...stops.value, stop])
   selected.value = stop
 }
 const remove = (stop: ColorStop) => {
@@ -74,6 +101,7 @@ const onHandleMove = (e: PointerEvent) => {
 }
 const onHandleUp = () => {
   dragging = undefined
+  void sortStops()
 }
 const onHandleKey = (e: KeyboardEvent, stop: ColorStop) => {
   const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
@@ -93,10 +121,11 @@ const uid = useId()
     <!-- The gradient and its handles -->
     <div class="bar-wrap">
       <div ref="barRef" class="bar" :style="{ background: gradient }" title="Double-click to add a stop" @dblclick="addAt(atOf($event.clientX))"></div>
-      <div class="handles">
+      <div ref="handlesRef" class="handles">
         <button
-          v-for="(s, i) in stops"
-          :key="i"
+          v-for="s in stops"
+          :key="keyOf(s)"
+          :data-key="keyOf(s)"
           type="button"
           class="handle"
           :class="{ selected: s === selected }"
@@ -108,6 +137,7 @@ const uid = useId()
           @pointerup="onHandleUp"
           @pointercancel="onHandleUp"
           @keydown="onHandleKey($event, s)"
+          @blur="sortStops"
         ></button>
       </div>
     </div>
@@ -117,7 +147,7 @@ const uid = useId()
       <div class="row">
         <label class="label" :for="`${uid}-at`">Position</label>
         <div class="control with-action">
-          <NumberInput :model-value="selected.at" :input-id="`${uid}-at`" class="field" :min="0" :max="100" unit="%" @update:model-value="setAt(selected!, $event)" />
+          <NumberInput :model-value="selected.at" :input-id="`${uid}-at`" class="field" :min="0" :max="100" unit="%" @update:model-value="setAt(selected!, $event); sortStops()" />
           <button type="button" class="icon-button" :disabled="!canRemove" title="Delete the stop" aria-label="Delete the stop" @click="remove(selected!)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="TRASH" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
