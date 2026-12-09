@@ -13,7 +13,7 @@ import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LI
 import type { ProxyGrid } from '~/core/proxy/grid'
 import type { TerrainView, WaterStageParams } from '~/core/preview/TerrainView'
 import { parsePipeline, pipelineFromVer2, type ProjectPipeline } from '~/core/project/projectFile'
-import { SEABED_DETAIL_STRENGTH } from '~/core/water/seabedDetail'
+import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M, type SeabedDetailWeights } from '~/core/water/seabedDetail'
 
 /** What the session gives this module: the viewer and the last Preview's grid and water mask, when there */
 export interface StageContext {
@@ -35,8 +35,8 @@ export const defaultWaterStage = (): WaterStageParams => ({
 })
 /** Water lines width like Ver2 streamWidth (m) */
 const DEFAULT_LINE_WIDTH = 10
-/** Thin water channels and water lines off; seabed detail low (user decision 2026-12-09) */
-const defaultWaterOptions = (): ProjectPipeline['water'] => ({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH, seabedDetail: 'low' })
+/** Thin water channels and water lines off; seabed gullies low, seabed noise none (user decisions 2026-12-09) */
+const defaultWaterOptions = (): ProjectPipeline['water'] => ({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH, seabedDetail: 'low', seabedNoise: 'none' })
 
 // Stages 2–3: Blur / Sharpen and Noise (GPU, real time)
 const effects = reactive<EffectParams>(clone(EFFECT_DEFAULTS))
@@ -333,11 +333,14 @@ if (import.meta.client) {
   }, { deep: true })
 }
 
-/** Seabed detail strength in use (0 = off); applied by the preview session on the seabed */
-export const seabedDetailStrength = computed(() => SEABED_DETAIL_STRENGTH[water.seabedDetail])
+/** Seabed detail weights in use (both 0 = off); applied by the preview session on the seabed */
+export const seabedDetailWeights = computed<SeabedDetailWeights>(() => ({
+  gullies: GULLY_STRENGTH[water.seabedDetail],
+  noise: SEABED_NOISE_AMPLITUDE_M[water.seabedNoise],
+}))
 
 export const usePipelineStages = () => ({
-  seabedDetailStrength,
+  seabedDetailWeights,
   effects,
   erosion,
   waterStage,

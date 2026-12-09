@@ -77,7 +77,7 @@ class DlChunkWorker {
     const dem = resampleToGridWasm(mosaic, g)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
     const sd = task.seabedDetail
-    if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.detail, sd.size, g), sd.strength, bathymetry)
+    if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.fields, sd.size, g), sd.weights, bathymetry)
     // Water fields (the same code as the preview's assembleWater; heavy, so built here in parallel, in Wasm)
     onStep?.('water fields')
     const { mask, segments, freshShore, lines } = task.water

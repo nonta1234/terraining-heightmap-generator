@@ -50,7 +50,7 @@ export interface ProjectPipeline {
   effects: EffectParams
   erosion: ErosionParams
   waterStage: WaterStageParams
-  water: { thinWater: boolean, waterLines: boolean, lineWidth: number, seabedDetail: SeabedDetailLevel }
+  water: { thinWater: boolean, waterLines: boolean, lineWidth: number, seabedDetail: SeabedDetailLevel, seabedNoise: SeabedDetailLevel }
   correction: { enabled: boolean, points: DepthPoint[], contours: boolean }
   /** Range the depth points belong to (the last Preview's), so the next Preview can carry them over (ADR 0007 §4) */
   pointsRange?: PointRange
@@ -145,7 +145,7 @@ const pipelineSchema = z.object({
     fresh: profile(PROFILE_LIMITS.fresh),
     landOffset: clamped(0, PROFILE_LIMITS.landOffset),
   }).partial(),
-  water: z.object({ thinWater: z.boolean(), waterLines: z.boolean(), lineWidth: clamped(1, MAX_LINE_WIDTH_M), seabedDetail: z.enum(SEABED_DETAIL_LEVELS) }).partial(),
+  water: z.object({ thinWater: z.boolean(), waterLines: z.boolean(), lineWidth: clamped(1, MAX_LINE_WIDTH_M), seabedDetail: z.enum(SEABED_DETAIL_LEVELS), seabedNoise: z.enum(SEABED_DETAIL_LEVELS) }).partial(),
   correction: z.object({ enabled: z.boolean(), points: depthPoints, contours: z.boolean() }).partial(),
   pointsRange: pointRange,
 }).partial()
