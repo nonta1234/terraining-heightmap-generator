@@ -413,6 +413,8 @@ uniform float uExaggeration;
 uniform float uUnitsPerMeter;
 /** Side of the plane in scene units */
 uniform float uSize;
+/** Relief: 1 in 3D, eased to 0 while switching to 2D (flat) */
+uniform float uDisplace;
 
 /** 1 where the edge sample is water; height above the bottom of the wall in scene units (for the rim) */
 varying float vWater;
@@ -426,10 +428,10 @@ void main() {
   float top = water ? max(surfaceAt(g, (m & 1) == 0), bottom) : bottom;
   float h = mix(bottom, top, position.z);
   vWater = water ? 1.0 : 0.0;
-  vFromTop = (top - h) * uExaggeration * uUnitsPerMeter;
+  vFromTop = (top - h) * uExaggeration * uUnitsPerMeter * uDisplace;
   float u = (g.x - uPadding) / (uInner - 1.0);
   float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter);
+  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
@@ -471,6 +473,8 @@ uniform float uExaggeration;
 uniform float uUnitsPerMeter;
 /** Side of the plane in scene units */
 uniform float uSize;
+/** Relief: 1 in 3D, eased to 0 while switching to 2D (flat) */
+uniform float uDisplace;
 uniform float uMinHeight;
 uniform float uMaxHeight;
 
@@ -486,7 +490,7 @@ void main() {
   vFace = aFace;
   float u = (g.x - uPadding) / (uInner - 1.0);
   float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter);
+  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `

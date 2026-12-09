@@ -14,8 +14,15 @@ const isColor = computed(() => session.colorMode.value === 'hypsometric')
 const sliderOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 const heightButton = ref<HTMLButtonElement>()
+const sliderRef = ref<HTMLInputElement>()
 const formatX = (v: number) => `×${Number.isInteger(v) ? v : v.toFixed(1)}`
 const onSlider = (e: Event) => session.setExaggeration(Number((e.target as HTMLInputElement).value))
+
+// Opened from the keyboard (a click without a pointer has detail 0): focus the slider, so the arrow keys move it at once
+const toggleSlider = (e: MouseEvent) => {
+  sliderOpen.value = !sliderOpen.value
+  if (sliderOpen.value && e.detail === 0) nextTick(() => sliderRef.value?.focus())
+}
 
 const close = () => {
   sliderOpen.value = false
@@ -39,6 +46,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
       <output class="slider-value" for="v3-exaggeration">{{ formatX(session.exaggeration.value) }}</output>
       <input
         id="v3-exaggeration"
+        ref="sliderRef"
         class="slider"
         type="range"
         :min="EXAGGERATION.min"
@@ -77,7 +85,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         aria-label="Height exaggeration"
         aria-controls="v3-exaggeration-popover"
         :aria-expanded="sliderOpen"
-        @click="sliderOpen = !sliderOpen"
+        @click="toggleSlider"
       >
         <!-- Up-down arrow beside a mountain -->
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M2.5 6.5 5 4l2.5 2.5M2.5 17.5 5 20l2.5-2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M9 20l4.5-11 2.5 5 1.5-2L22 20z" fill="currentColor" /></svg>
