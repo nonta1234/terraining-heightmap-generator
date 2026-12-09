@@ -18,10 +18,11 @@ const sliderRef = ref<HTMLInputElement>()
 const formatX = (v: number) => `×${Number.isInteger(v) ? v : v.toFixed(1)}`
 const onSlider = (e: Event) => session.setExaggeration(Number((e.target as HTMLInputElement).value))
 
-// Opened from the keyboard (a click without a pointer has detail 0): focus the slider, so the arrow keys move it at once
+// Opening focuses the slider (by click or keyboard), so the arrow keys move it at once (user decision 2026-12-09).
+// The focus ring only when opened from the keyboard (a click without a pointer has detail 0)
 const toggleSlider = (e: MouseEvent) => {
   sliderOpen.value = !sliderOpen.value
-  if (sliderOpen.value && e.detail === 0) nextTick(() => sliderRef.value?.focus())
+  if (sliderOpen.value) nextTick(() => sliderRef.value?.focus({ focusVisible: e.detail === 0 }))
 }
 
 const close = () => {
