@@ -322,12 +322,16 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <h3 class="section-title"><SectionIcon name="landscape" />Seabed detail</h3>
-            <HelpTip label="Seabed detail">The measured seafloor is coarse (hundreds of meters per pixel) and looks blurred when enlarged. This adds streaks down its slopes; flat basins and the shallows near the shore stay smooth. A correction for the coarse data, not measured detail. Needs Bathymetry (Map tab).</HelpTip>
+            <HelpTip label="Seabed detail">The measured seafloor is coarse (hundreds of meters per pixel) and looks blurred when enlarged. Gullies: carves gullies down its slopes; flat basins and the shallows near the shore stay smooth. Noise: adds bumps everywhere, also on the flat parts (10, 20 or 30 m), weaker in the first 100 m of depth. A correction for the coarse data, not measured detail. Needs Bathymetry (Map tab).</HelpTip>
           </div>
           <div class="rows">
             <label class="row" for="v3-seabed-detail">
-              <span class="label">Strength</span>
+              <span class="label">Gullies</span>
               <SelectMenu id="v3-seabed-detail" v-model="water.seabedDetail" class="control" :options="detailOptions" />
+            </label>
+            <label class="row" for="v3-seabed-noise">
+              <span class="label">Noise</span>
+              <SelectMenu id="v3-seabed-noise" v-model="water.seabedNoise" class="control" :options="detailOptions" />
             </label>
           </div>
           <p v-if="noBathymetry" class="hint">Turn on Bathymetry on the Map tab to use it.</p>

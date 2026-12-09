@@ -31,7 +31,7 @@ import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
 import type { ErosionParams } from '~/core/effects/erosion'
 import { coarseCorrection, type DepthPoint } from '~/core/water/depthCorrection'
-import { buildSeabedDetail, detailGrid, mosaicRelief } from '~/core/water/seabedDetail'
+import { buildSeabedDetail, detailGrid, mosaicRelief, seabedDetailActive, seabedDetailNeed, type SeabedDetailFields, type SeabedDetailNeed, type SeabedDetailWeights } from '~/core/water/seabedDetail'
 import { profileTable, type WaterProfile } from '~/core/water/profile'
 
 export interface ProxyRequest {
@@ -134,11 +134,13 @@ export interface SeabedDetailRequest {
   /** The map range (the detail grid covers it whatever the preview resolution) */
   area: Pick<ProxyGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
   keys: SourceKeys
+  /** Fields to build (the items that are not None) */
+  need: SeabedDetailNeed
 }
 
 export interface SeabedDetailResult {
-  /** Detail field D (m per unit strength) on a size² vertex grid over the map range (seabedDetail.ts) */
-  detail: Float32Array
+  /** Gullies and noise fields on a size² vertex grid over the map range (seabedDetail.ts) */
+  fields: SeabedDetailFields
   size: number
   ms: number
 }
@@ -156,8 +158,8 @@ export interface DownloadWater {
   lineWidth: number
   /** Area depth correction points (ADR 0007), or null when off */
   depthPoints: DepthPoint[] | null
-  /** Seabed detail strength (SEABED_DETAIL_STRENGTH); 0 = off. Used with the bathymetry only */
-  seabedDetail: number
+  /** Seabed detail: gully strength and noise amplitude (m); both 0 = off. Used with the bathymetry only */
+  seabedDetail: SeabedDetailWeights
 }
 
 export interface DownloadJob {
@@ -665,21 +667,22 @@ class FetchCoordinatorWorker {
    */
   public async buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult> {
     const t0 = performance.now()
-    const r = await this.seabedDetailOf(request.area, request.keys, this.canceller())
+    const r = await this.seabedDetailOf(request.area, request.keys, this.canceller(), request.need)
     const result = { ...r, ms: performance.now() - t0 }
-    return Comlink.transfer(result, [result.detail.buffer])
+    return Comlink.transfer(result, [result.fields.gullies, result.fields.noise].filter(f => !!f).map(f => f.buffer))
   }
 
-  private async seabedDetailOf(area: SeabedDetailRequest['area'], keys: SourceKeys, check: () => void) {
+  private async seabedDetailOf(area: SeabedDetailRequest['area'], keys: SourceKeys, check: () => void, need: SeabedDetailNeed) {
     const g = detailGrid(area)
     const b = await this.assembleBathymetry(g, keys, check, true)
     const mosaic = b.mosaic!
     const base = resampleToGridWasm(mosaic, g, 'b-spline')
-    const relief = resampleToGridWasm(mosaicRelief(mosaic), g, 'b-spline')
+    // The relief feeds the gullies only
+    const relief = need.gullies ? resampleToGridWasm(mosaicRelief(mosaic), g, 'b-spline') : null
     check()
-    const detail = buildSeabedDetail(base, relief, g)
+    const fields = buildSeabedDetail(base, relief, g, need)
     check()
-    return { detail, size: g.n }
+    return { fields, size: g.n }
   }
 
   /** Seabed on any proxy grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
@@ -898,7 +901,7 @@ class FetchCoordinatorWorker {
           ...(job.erosion?.thermal ? ['thermal'] : []),
           ...(w ? ['water'] : []),
           ...(w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? ['depth correction'] : []),
-          ...(w?.useBathymetry && w.seabedDetail > 0 ? ['seabed detail'] : []),
+          ...(w?.useBathymetry && seabedDetailActive(w.seabedDetail) ? ['seabed detail'] : []),
         ],
         ms: { total: now - t0, encode: now - te },
       }
@@ -1032,8 +1035,8 @@ class FetchCoordinatorWorker {
     const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
     const useBathymetry = !!w && w.useBathymetry
     // Seabed detail: one field over this output's range, upsampled by each chunk (no padding, no seams)
-    const seabedDetail = useBathymetry && w.seabedDetail > 0
-      ? { ...(await this.seabedDetailOf(whole, job.keys, check)), strength: w.seabedDetail }
+    const seabedDetail = useBathymetry && seabedDetailActive(w.seabedDetail)
+      ? { ...(await this.seabedDetailOf(whole, job.keys, check, seabedDetailNeed(w.seabedDetail))), weights: w.seabedDetail }
       : null
     const n = whole.n
     const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)

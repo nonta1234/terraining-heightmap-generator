@@ -123,7 +123,7 @@ export const useDownloadSession = () => {
           waterLines: st.water.waterLines,
           lineWidth: st.water.lineWidth,
           depthPoints: st.correction.enabled ? clone(st.correction.points) : null,
-          seabedDetail: st.seabedDetailStrength.value,
+          seabedDetail: { ...st.seabedDetailWeights.value },
         },
         format: format.value,
         pngCompression: app.download.pngCompression,

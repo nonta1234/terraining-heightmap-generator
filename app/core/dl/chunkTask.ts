@@ -6,6 +6,7 @@ import type { ProxyGrid } from '~/core/proxy/grid'
 import type { Mosaic } from '~/core/proxy/resample'
 import type { GbsParams } from '~/core/proxy/gbs'
 import type { WaterStageSettings } from '~/core/water/stage'
+import type { SeabedDetailFields, SeabedDetailWeights } from '~/core/water/seabedDetail'
 
 export interface ChunkTask {
   chunk: Chunk
@@ -27,8 +28,8 @@ export interface ChunkTask {
   water: { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array }
   /** coarseCorrection() of the depth points, or null */
   coarse: Float32Array | null
-  /** Seabed detail field over the output range (size², shared by the chunks) and its strength, or null when off */
-  seabedDetail: { detail: Float32Array, size: number, strength: number } | null
+  /** Seabed detail fields over the output range (size², shared by the chunks) and their weights, or null when off */
+  seabedDetail: { fields: SeabedDetailFields, size: number, weights: SeabedDetailWeights } | null
   settings: WaterStageSettings | null
   table: Float32Array
   effects: ChunkEffects

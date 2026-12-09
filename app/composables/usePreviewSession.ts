@@ -3,13 +3,13 @@
 // Skeleton: the area being edited still comes from the Ver2 map settings (the map and its handles are Ver2's).
 
 import { buildBathymetry, buildProxy, buildSeabedDetail, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
-import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
+import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
 import { proxyPaddingMeters } from '~/core/proxy/padding'
 import type { GbsParams } from '~/core/proxy/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
-import { bindStages, seabedDetailStrength, stagesOnPreviewStart, stagesOnProxy, stagesOnView, stagesOnWater } from './usePipelineStages'
+import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnProxy, stagesOnView, stagesOnWater } from './usePipelineStages'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -79,9 +79,13 @@ let correctionShade = false
 let proxy: ProxyResult | undefined
 let water: WaterResult | undefined
 let seabed: BathymetryResult | undefined
-/** Seabed detail field on the seabed's grid (unit strength), fetched once per Preview when first needed */
-let seabedDetail: Float32Array | undefined
-let seabedDetailRun = 0
+/**
+ * Seabed detail fields on the seabed's grid (unit weights). Each is built when first needed in this Preview (Gullies
+ * or Noise other than None) and kept; `pending` marks the ones asked for
+ */
+const noDetail = (): SeabedDetailFields => ({ gullies: null, noise: null })
+let seabedDetail = noDetail()
+let seabedDetailPending: SeabedDetailNeed = { gullies: false, noise: false }
 /** The seabed with the detail, rewritten when the strength changes */
 let seabedShown: Float32Array | undefined
 let view: TerrainView | undefined
@@ -187,35 +191,49 @@ const applyWater = () => {
 
 const applySeabed = () => {
   if (!view || !proxy || !seabed || seabed.grid.side !== proxy.grid.side) return
-  const strength = seabedDetailStrength.value
-  if (strength > 0 && !seabedDetail) requestSeabedDetail()
-  const data = strength > 0 && seabedDetail
-    ? (seabedShown = applySeabedDetail(seabed.data, seabedDetail, strength, seabedShown?.length === seabed.data.length ? seabedShown : undefined))
+  const weights = seabedDetailWeights.value
+  const need = seabedDetailNeed(weights)
+  const missing = {
+    gullies: need.gullies && !seabedDetail.gullies && !seabedDetailPending.gullies,
+    noise: need.noise && !seabedDetail.noise && !seabedDetailPending.noise,
+  }
+  if (missing.gullies || missing.noise) requestSeabedDetail(missing)
+  const ready = (need.gullies && seabedDetail.gullies) || (need.noise && seabedDetail.noise)
+  const data = ready
+    ? (seabedShown = applySeabedDetail(seabed.data, seabedDetail, weights, seabedShown?.length === seabed.data.length ? seabedShown : undefined))
     : seabed.data
   view.setBathymetry(seabed.grid.side, data)
   view.setUseBathymetry(true)
 }
 
 /** Seabed detail (ADR 0006 §2): built in the worker over the map range, then upsampled to the seabed's grid */
-const requestSeabedDetail = () => {
+const requestSeabedDetail = (need: SeabedDetailNeed) => {
   const p = snapshot.value
-  if (!seabed || !p || seabedDetailRun === run) return
-  seabedDetailRun = run
+  if (!seabed || !p) return
   const id = run
   const grid = seabed.grid
   const s = settings()
-  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken } })
+  const settle = () => {
+    if (need.gullies) seabedDetailPending.gullies = false
+    if (need.noise) seabedDetailPending.noise = false
+  }
+  if (need.gullies) seabedDetailPending.gullies = true
+  if (need.noise) seabedDetailPending.noise = true
+  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken }, need })
     .then((r) => {
       if (id !== run) return
-      seabedDetail = seabedDetailOnGrid(r.detail, r.size, grid)
+      settle()
+      const f = seabedDetailOnGrid(r.fields, r.size, grid)
+      seabedDetail = { gullies: f.gullies ?? seabedDetail.gullies, noise: f.noise ?? seabedDetail.noise }
       applySeabed()
     })
     .catch((e: unknown) => {
-      if (id !== run || isCancelled(e)) return
-      seabedError.value = `Seabed detail: ${(e as Error).message}`
+      if (id !== run) return
+      settle()
+      if (!isCancelled(e)) seabedError.value = `Seabed detail: ${(e as Error).message}`
     })
 }
-watch(seabedDetailStrength, () => applySeabed())
+watch(seabedDetailWeights, () => applySeabed())
 
 const start = async () => {
   const id = ++run
@@ -226,7 +244,8 @@ const start = async () => {
   proxy = undefined
   water = undefined
   seabed = undefined
-  seabedDetail = undefined
+  seabedDetail = noDetail()
+  seabedDetailPending = { gullies: false, noise: false }
   seabedShown = undefined
   view?.clearWater()
   view?.setBathymetry(1, null)

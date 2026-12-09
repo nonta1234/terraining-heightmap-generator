@@ -1,12 +1,13 @@
 /**
- * Seabed detail (ADR 0006 §2, user decision 2026-12-09): streaks down the slopes of the upsampled seabed, so the
- * B-spline of MapTiler Ocean (max zoom 7, hundreds of meters per pixel) does not look blurred.
+ * Seabed detail (ADR 0006 §2 / §5, user decisions 2026-12-09): gullies down the slopes of the upsampled seabed and
+ * noise on the flat parts, so the B-spline of MapTiler Ocean (max zoom 7, hundreds of meters per pixel) does not look
+ * blurred.
  *
- * The detail field D (m per unit strength) is built once per range on its own vertex grid over the map range
+ * The detail fields (gullies D in m per unit strength, noise in m per m of amplitude) are built once per range on its own vertex grid over the map range
  * (about DETAIL_SPACING_M apart, at most DETAIL_MAX_SIZE nodes per side) in the fetch coordinator, then B-spline
  * upsampled to the preview or DL chunk grid like the depth correction (correctionFromCoarse). The preview and every
- * DL chunk thus use the same D: no padding, no seams, nothing to port to GLSL or Rust. The strength is applied last:
- * B' = min(B + strength × D, 0).
+ * DL chunk thus use the same fields: no padding, no seams, nothing to port to GLSL or Rust. The levels are applied
+ * last: B' = min(B + strength × D + amplitude × noise, 0).
  *
  * D at a node = LIC × relief × shore fade × slope weight, where
  * - LIC: fBm (across-slope wavelengths, meters of the map frame like the Noise stage) averaged along the downslope
@@ -14,17 +15,33 @@
  * - relief: max − min of the 3 × 3 source pixels around (the Ocean mosaic), B-spline upsampled, capped at RELIEF_CAP_M
  * - shore fade: smoothstep(0, SHORE_FADE_DEPTH_M, depth), so the shoreline keeps 0 m
  * - slope weight: smoothstep(SLOPE_FROM_DEG, SLOPE_TO_DEG, slope), so flat basins stay smooth
+ * Noise at a node = fBm (the Noise stage's, NOISE wavelengths) × smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth)
  */
 import { createProxyGrid, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
 import type { Mosaic } from '~/core/proxy/resample'
 import { fbm } from '~/core/effects/noise'
 import { correctionFromCoarse } from './depthCorrection'
 
-/** One choice, None included (user decision 2026-12-09: no separate on / off switch) */
+/** One choice per item, None included (user decision 2026-12-09: no separate on / off switch) */
 export const SEABED_DETAIL_LEVELS = ['none', 'low', 'medium', 'high'] as const
 export type SeabedDetailLevel = typeof SEABED_DETAIL_LEVELS[number]
-/** Strength per level: D is multiplied by it (user decision 2026-12-09; low is the default) */
-export const SEABED_DETAIL_STRENGTH: Record<SeabedDetailLevel, number> = { none: 0, low: 0.08, medium: 0.12, high: 0.15 }
+/** Gullies: D is multiplied by it (user decision 2026-12-09; low is the default) */
+export const GULLY_STRENGTH: Record<SeabedDetailLevel, number> = { none: 0, low: 0.08, medium: 0.12, high: 0.15 }
+/** Noise amplitude (m) (user decision 2026-12-09; none is the default) */
+export const SEABED_NOISE_AMPLITUDE_M: Record<SeabedDetailLevel, number> = { none: 0, low: 10, medium: 20, high: 30 }
+
+/** The fields on a grid (size² over the map range, or a preview / chunk grid) */
+export interface SeabedDetailFields {
+  /** null: not built (Gullies None) */
+  gullies: Float32Array | null
+  /** null: not built (Noise None) */
+  noise: Float32Array | null
+}
+/** Weights of the fields: the gully strength and the noise amplitude (m) */
+export interface SeabedDetailWeights {
+  gullies: number
+  noise: number
+}
 
 export const DETAIL_SPACING_M = 25
 export const DETAIL_MAX_SIZE = 2049
@@ -34,6 +51,9 @@ const RELIEF_CAP_M = 1000
 const SHORE_FADE_DEPTH_M = 50
 const SLOPE_FROM_DEG = 1
 const SLOPE_TO_DEG = 4
+/** Seabed noise: largest wavelength 1.5 km, 5 octaves (user decision 2026-12-09 from the comparison) */
+const NOISE = { scale: 1500, octaves: 5, seed: 11 }
+const NOISE_SHORE_FADE_DEPTH_M = 100
 /** Margin around the range so the streamlines near the edges have seabed to follow */
 const MARGIN_M = LIC_LENGTH_M + 2 * DETAIL_SPACING_M
 
@@ -70,11 +90,24 @@ export const mosaicRelief = (m: Mosaic): Mosaic => {
   return { ...m, data: out }
 }
 
+/** Which fields to build: only the items that are not None (the gullies take a few seconds) */
+export interface SeabedDetailNeed {
+  gullies: boolean
+  noise: boolean
+}
+
 /**
- * Detail field on the core of `grid` (detailGrid), size² row-major, from the seabed and the relief on the whole grid
- * (side², B-spline upsampled by the caller). Deterministic: the same range gives the same field
+ * Detail fields on the core of `grid` (detailGrid), size² row-major, from the seabed on the whole grid (side²,
+ * B-spline upsampled by the caller); `relief` (same grid) is needed for the gullies only. Fields not asked for are
+ * null. Deterministic: the same range gives the same fields
  */
-export const buildSeabedDetail = (base: Float32Array, relief: Float32Array, grid: ProxyGrid): Float32Array => {
+export const buildSeabedDetail = (base: Float32Array, relief: Float32Array | null, grid: ProxyGrid, need: SeabedDetailNeed): SeabedDetailFields => ({
+  gullies: need.gullies && relief ? gulliesField(base, relief, grid) : null,
+  noise: need.noise ? noiseField(base, grid) : null,
+})
+
+/** Gullies D on the core: LIC × relief × shore fade × slope weight (see the header) */
+const gulliesField = (base: Float32Array, relief: Float32Array, grid: ProxyGrid): Float32Array => {
   const side = grid.side
   const sp = grid.spacing
   const h = (k: number) => Math.min(base[k]!, 0)
@@ -145,23 +178,45 @@ export const buildSeabedDetail = (base: Float32Array, relief: Float32Array, grid
     for (let i = 0; i < n; i++) {
       const k = (j + p) * side + i + p
       const depth = -h(k)
-      out[j * n + i] = depth > 0
-        ? lic[j * n + i]! * gain * Math.min(relief[k]!, RELIEF_CAP_M) * smoothstep(0, SHORE_FADE_DEPTH_M, depth) * slopeW[k]!
-        : 0
+      if (depth > 0) out[j * n + i] = lic[j * n + i]! * gain * Math.min(relief[k]!, RELIEF_CAP_M) * smoothstep(0, SHORE_FADE_DEPTH_M, depth) * slopeW[k]!
     }
   }
   return out
 }
 
-/** The detail field (size² over the map range) on a preview or DL chunk grid */
-export const seabedDetailOnGrid = (detail: Float32Array, size: number, grid: ProxyGrid): Float32Array =>
-  correctionFromCoarse(detail, grid, undefined, size)
+/** Noise on the core: the Noise stage's fBm × smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth) */
+const noiseField = (base: Float32Array, grid: ProxyGrid): Float32Array => {
+  const { side, spacing: sp, n, padding: p } = grid
+  const c = p + (n - 1) / 2
+  const out = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const depth = -Math.min(base[(j + p) * side + i + p]!, 0)
+      if (depth > 0) out[j * n + i] = fbm((i + p - c) * sp, (j + p - c) * sp, NOISE, sp) * smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth)
+    }
+  }
+  return out
+}
 
-/** B' = min(B + strength × D, 0); `out` may be `seabed` itself */
-export const applySeabedDetail = (seabed: Float32Array, detail: Float32Array, strength: number, out: Float32Array = new Float32Array(seabed.length)): Float32Array => {
+/** The detail fields (size² over the map range) on a preview or DL chunk grid; null fields stay null */
+export const seabedDetailOnGrid = (fields: SeabedDetailFields, size: number, grid: ProxyGrid): SeabedDetailFields => ({
+  gullies: fields.gullies && correctionFromCoarse(fields.gullies, grid, undefined, size),
+  noise: fields.noise && correctionFromCoarse(fields.noise, grid, undefined, size),
+})
+
+/** B' = min(B + strength × D + amplitude × noise, 0), a missing field counting as 0; `out` may be `seabed` itself */
+export const applySeabedDetail = (seabed: Float32Array, fields: SeabedDetailFields, w: SeabedDetailWeights, out: Float32Array = new Float32Array(seabed.length)): Float32Array => {
+  const g = w.gullies > 0 ? fields.gullies : null
+  const z = w.noise > 0 ? fields.noise : null
   for (let k = 0; k < seabed.length; k++) {
-    const v = seabed[k]! + strength * detail[k]!
+    const v = seabed[k]! + (g ? w.gullies * g[k]! : 0) + (z ? w.noise * z[k]! : 0)
     out[k] = v < 0 ? v : 0
   }
   return out
 }
+
+/** The fields the weights use */
+export const seabedDetailNeed = (w: SeabedDetailWeights): SeabedDetailNeed => ({ gullies: w.gullies > 0, noise: w.noise > 0 })
+
+/** Any field in use */
+export const seabedDetailActive = (w: SeabedDetailWeights) => w.gullies > 0 || w.noise > 0
