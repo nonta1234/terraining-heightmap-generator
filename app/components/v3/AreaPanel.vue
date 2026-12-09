@@ -54,6 +54,14 @@ const source = computed({
   },
 })
 
+/** The terrain, the water and the search need the user's MapTiler key: without it Preview cannot work, so it is
+ * disabled and the panel points to Settings instead of letting the first Preview fail with a 403 */
+const hasMaptilerKey = computed(() => !!s.value.accessTokenMT)
+const openKeySettings = async () => {
+  setPhase('settings')
+  await nextTick()
+  document.getElementById('v3-key-maptiler')?.focus()
+}
 const onPreview = () => {
   if (session.busy.value) {
     session.cancel()
@@ -145,11 +153,18 @@ const onPreview = () => {
       Changed since the last preview. Modify and Download keep the last preview until you press Preview.
     </p>
     <p v-if="pointsNotice" class="notice warning" role="status">{{ pointsNotice.text }}</p>
+    <!-- No MapTiler key: Preview is disabled with the reason, and the way to the key (Cancel stays usable) -->
+    <div v-if="!hasMaptilerKey && !session.busy.value" id="preview-key-reason" class="notice key-notice" role="status">
+      <p>Preview needs a MapTiler API key. Add your key in Settings.</p>
+      <button type="button" class="tonal-button" @click="openKeySettings">
+        Open Settings
+      </button>
+    </div>
     <button
       type="button"
       class="preview-button"
-      :disabled="download.running.value"
-      :aria-describedby="download.running.value ? 'preview-disabled-reason' : undefined"
+      :disabled="download.running.value || (!hasMaptilerKey && !session.busy.value)"
+      :aria-describedby="download.running.value ? 'preview-disabled-reason' : !hasMaptilerKey ? 'preview-key-reason' : undefined"
       @click="onPreview"
     >
       {{ session.busy.value ? 'Cancel' : 'Preview' }}
@@ -188,6 +203,18 @@ const onPreview = () => {
 
 .notice {
   color: var(--md-sys-color-on-surface-variant);
+}
+
+// The reason and its button, one under the other (the button keeps its own width)
+.key-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .5rem;
+
+  p {
+    margin: 0;
+  }
 }
 
 .preview-button {
