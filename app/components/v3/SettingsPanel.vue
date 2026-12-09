@@ -7,6 +7,7 @@
 // PNG option: the PNG compression of the heightmap (app setting)
 import { GBS_LIMITS } from '~/core/proxy/gbs'
 import { isOverpassUrl } from '~/core/osm/overpass'
+import { checkKey, type KeyCheck, type KeyService } from '~/core/sources/keyCheck'
 
 const mapbox = useMapbox()
 const app = useAppSettings()
@@ -19,6 +20,51 @@ const oversamplingPending = computed(() => session.changes.value.includes('overs
 const showMaptiler = ref(false)
 const showMapbox = ref(false)
 const saveKeys = () => saveSettings(mapbox.value.settings)
+
+// Key check (user decision 2026-12-10): when a key is pasted, or its field is left / Enter is pressed. Nothing at
+// start; a key already checked in this page is not asked again (checkKey keeps the answers)
+const keyField: Record<KeyService, () => string> = {
+  maptiler: () => mapbox.value.settings.accessTokenMT ?? '',
+  mapbox: () => mapbox.value.settings.accessToken ?? '',
+}
+const KEY_NAME: Record<KeyService, string> = { maptiler: 'MapTiler key', mapbox: 'Mapbox token' }
+const SERVICE_NAME: Record<KeyService, string> = { maptiler: 'MapTiler', mapbox: 'Mapbox' }
+/** The shown answer, for the key it was asked for (an edited key hides it) */
+const keyState = reactive<Record<KeyService, { key: string, state: KeyCheck | 'checking' } | undefined>>({ maptiler: undefined, mapbox: undefined })
+const runKeyCheck = async (service: KeyService) => {
+  const key = keyField[service]().trim()
+  if (!key) {
+    keyState[service] = undefined
+    return
+  }
+  if (keyState[service]?.key === key && keyState[service]!.state !== 'unknown') return
+  keyState[service] = { key, state: 'checking' }
+  const state = await checkKey(service, key)
+  // Still the key in the field
+  if (keyField[service]().trim() === key) keyState[service] = { key, state }
+}
+const onKeyChange = (service: KeyService) => {
+  saveKeys()
+  void runKeyCheck(service)
+}
+/** The pasted text is in the field once the paste's input event has run */
+const onKeyPaste = (service: KeyService) => {
+  setTimeout(() => void runKeyCheck(service), 0)
+}
+/** Typing hides an answer that belongs to another key */
+const onKeyInput = (service: KeyService) => {
+  if (keyState[service] && keyState[service]!.key !== keyField[service]().trim()) keyState[service] = undefined
+}
+const keyMessage = (service: KeyService) => {
+  const k = keyState[service]
+  if (!k) return undefined
+  const name = KEY_NAME[service]
+  if (k.state === 'checking') return { text: `Checking the ${name}…`, error: false }
+  if (k.state === 'valid') return { text: `${name}: valid.`, error: false }
+  if (k.state === 'restricted') return { text: 'Mapbox accepts this token, but not for the terrain from this site. Check its URL restrictions.', error: true }
+  if (k.state === 'refused') return { text: `${SERVICE_NAME[service]} refused this ${service === 'mapbox' ? 'token' : 'key'}. Check that it is copied in full and allowed for this site.`, error: true }
+  return { text: `Couldn't check the ${name}. Check the connection; it is saved anyway.`, error: false }
+}
 
 const resolutionOptions = computed(() => app.previewResolutions.value.map(r => ({ value: r, label: `${r}` })))
 // 4096 asks first (user decision 2026-12-09): about 4 times the tile requests, and the tile servers may refuse some for a while
@@ -99,12 +145,15 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
             <input
               id="v3-key-maptiler"
               v-model.trim="mapbox.settings.accessTokenMT"
+              :aria-describedby="keyMessage('maptiler') ? 'v3-key-maptiler-check' : undefined"
               class="input"
               :type="showMaptiler ? 'text' : 'password'"
               autocomplete="off"
               spellcheck="false"
               placeholder="Required"
-              @change="saveKeys"
+              @change="onKeyChange('maptiler')"
+              @paste="onKeyPaste('maptiler')"
+              @input="onKeyInput('maptiler')"
             >
             <button type="button" class="eye" :aria-pressed="showMaptiler" :aria-label="showMaptiler ? 'Hide the MapTiler key' : 'Show the MapTiler key'" @click="showMaptiler = !showMaptiler">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="EYE" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" /><path v-if="!showMaptiler" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
@@ -117,12 +166,15 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
             <input
               id="v3-key-mapbox"
               v-model.trim="mapbox.settings.accessToken"
+              :aria-describedby="keyMessage('mapbox') ? 'v3-key-mapbox-check' : undefined"
               class="input"
               :type="showMapbox ? 'text' : 'password'"
               autocomplete="off"
               spellcheck="false"
               placeholder="Optional"
-              @change="saveKeys"
+              @change="onKeyChange('mapbox')"
+              @paste="onKeyPaste('mapbox')"
+              @input="onKeyInput('mapbox')"
             >
             <button type="button" class="eye" :aria-pressed="showMapbox" :aria-label="showMapbox ? 'Hide the Mapbox token' : 'Show the Mapbox token'" @click="showMapbox = !showMapbox">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="EYE" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" /><path v-if="!showMapbox" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
@@ -130,6 +182,16 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           </div>
         </div>
       </div>
+      <template v-for="svc in (['maptiler', 'mapbox'] as const)" :key="svc">
+        <p
+          v-if="keyMessage(svc)"
+          :id="`v3-key-${svc}-check`"
+          :class="keyMessage(svc)!.error ? 'field-error' : 'hint'"
+          :role="keyMessage(svc)!.error ? 'alert' : 'status'"
+        >
+          {{ keyMessage(svc)!.text }}
+        </p>
+      </template>
     </div>
 
     <!-- Preview -->
