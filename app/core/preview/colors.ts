@@ -3,8 +3,8 @@
 /** Color ramp stops: position 0..1 of the color range and #rrggbb */
 export type ColorStops = readonly (readonly [number, string])[]
 
-/** Water display defaults: the blue used until now, 30% opaque */
-export const WATER_DEFAULT = { color: '#2961bf', opacity: 0.3 } as const
+/** Water display defaults: deep water color and opacity, as on satellite images (user decision 2026-12-09) */
+export const WATER_DEFAULT = { color: '#0b2545', opacity: 0.5 } as const
 
 export const COLOR_PRESETS = {
   grayscale: [[0, '#000000'], [1, '#ffffff']],

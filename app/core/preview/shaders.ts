@@ -222,6 +222,14 @@ ${waterStage}
 uniform sampler2D uRamp;
 uniform float uMinHeight;
 uniform float uMaxHeight;
+/**
+ * Land colors (the color mode): the ramp spans the lowest land height to the highest height, and anything lower
+ * (the carved seabed and lake beds) takes the rock color. Off (grayscale): the ramp spans the lowest to the highest
+ * height, like the output heightmap
+ */
+uniform bool uLandRamp;
+/** Lowest land height (m) inside the area, outside the water */
+uniform float uLandMin;
 uniform float uExaggeration;
 uniform bool uShowWater;
 uniform bool uShowDistance;
@@ -231,6 +239,12 @@ uniform float uDistanceStep;
 uniform bool uShowCorrection;
 
 varying vec2 vUv;
+
+/** Rock below the lowest land in the color mode: the color just under it and the color it darkens to with depth */
+const vec3 ROCK_SHALLOW = vec3(0.50, 0.48, 0.44);
+const vec3 ROCK_DEEP = vec3(0.12, 0.12, 0.13);
+/** Depth (m) over which the land color at 0 % turns into the rock color, so that the shore does not change abruptly */
+const float ROCK_BLEND_M = 10.0;
 
 int maskAt(vec2 g) {
   return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
@@ -258,9 +272,22 @@ void main() {
   vec3 light = normalize(vec3(-0.5, -0.5, 0.70710678));
   float shade = max(dot(normal, light), 0.0);
 
-  float t = clamp((h - uMinHeight) / max(uMaxHeight - uMinHeight, 1e-6), 0.0, 1.0);
-  vec3 color = texture(uRamp, vec2(t, 0.5)).rgb;
-  vec3 rgb = color * 0.6 + vec3(shade) * 0.4;
+  vec3 rgb;
+  if (uLandRamp) {
+    float landT = clamp((h - uLandMin) / max(uMaxHeight - uLandMin, 1.0), 0.0, 1.0);
+    vec3 land = texture(uRamp, vec2(landT, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
+    // Rock: darker with depth, from the lowest land to the lowest height of the area (like the land colors up to
+    // the highest), in one color without a pattern. The shading multiplies the color (instead of adding white like
+    // on land) so that the relief of the seabed reads clearly
+    float below = uLandMin - h;
+    float depthT = clamp(below / max(uLandMin - uMinHeight, 1.0), 0.0, 1.0);
+    vec3 rock = mix(ROCK_SHALLOW, ROCK_DEEP, pow(depthT, 0.7));
+    rock *= 0.6 + 0.6 * shade;
+    rgb = mix(land, rock, smoothstep(0.0, ROCK_BLEND_M, below));
+  } else {
+    float t = clamp((h - uMinHeight) / max(uMaxHeight - uMinHeight, 1e-6), 0.0, 1.0);
+    rgb = texture(uRamp, vec2(t, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
+  }
 
   // Temporary water display for checking the mask and distance field (final water colors: ADR 0008, user decision)
   // Areas whose water tiles failed (unknown), sample-based
@@ -282,31 +309,11 @@ void main() {
 `
 
 /**
- * Water surface: the water polygons drawn as a semi-transparent mesh (user decision 2026-12-04).
- * Vertex positions are grid coordinates. Sea surface at 0 m (ocean base, user decision 2026-12-04);
- * fresh water surface at the proxy height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary
- * over the ocean band width like the carving base (user decision 2026-12-05).
+ * Water surface height (m) at continuous sample index g: the sea at 0 m (ocean base, user decision 2026-12-04); fresh
+ * water at the proxy height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary over the ocean
+ * band width like the carving base (user decision 2026-12-05)
  */
-export const waterVertexShader = /* glsl */ `
-${common}
-uniform float uDisplace;
-uniform float uExaggeration;
-uniform float uUnitsPerMeter;
-/** Side of the plane in scene units */
-uniform float uSize;
-
-/** Water stages on: fresh water surface follows the estuary base (DEM × s, ADR 0005 §24) */
-uniform bool uWaterStage;
-uniform sampler2D uEstuary;
-uniform float uWidthOcean;
-
-attribute float aType;
-varying float vType;
-/** Position on the area (0..1 inside); the mesh also covers the fetch padding, which is cut in the fragment shader */
-varying vec2 vArea;
-/** Grid coordinates (samples), for the correction shade */
-varying vec2 vGrid;
-
+const waterSurface = /* glsl */ `
 /** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
 float estuaryAt(vec2 g) {
   vec2 c = clamp(g, vec2(0.0), vec2(uSide - 1.0));
@@ -316,36 +323,60 @@ float estuaryAt(vec2 g) {
     min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
 }
 
+float surfaceAt(vec2 g, bool fresh) {
+  if (!fresh) return 0.0;
+  float s = heightAt(g);
+  if (uWaterStage && uWidthOcean > 0.0) s *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
+  return s;
+}
+`
+
+/**
+ * Water surface: the water polygons drawn as a semi-transparent mesh over the terrain (user decision 2026-12-04).
+ * Vertex positions are grid coordinates; the surface height is surfaceAt
+ */
+export const waterVertexShader = /* glsl */ `
+${common}
+${waterStage}
+${waterSurface}
+uniform float uDisplace;
+uniform float uExaggeration;
+uniform float uUnitsPerMeter;
+/** Side of the plane in scene units */
+uniform float uSize;
+
+attribute float aType;
+/** Position on the area (0..1 inside); the mesh also covers the fetch padding, which is cut in the fragment shader */
+varying vec2 vArea;
+/** Grid coordinates (samples) */
+varying vec2 vGrid;
+
 void main() {
   vec2 g = position.xy;
   float u = (g.x - uPadding) / (uInner - 1.0);
   float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  // Sea surface at 0 m; fresh water surface at the DEM, pulled to 0 m towards the estuary like the carving base
-  float surface = 0.0;
-  if (aType > 1.5) {
-    surface = heightAt(g);
-    if (uWaterStage && uWidthOcean > 0.0) surface *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
-  }
+  float surface = surfaceAt(g, aType > 1.5);
   vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
-  vType = aType;
   vArea = vec2(u, v);
   vGrid = g;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
 
+/**
+ * Water surface color, display only (nothing here reaches the output): the set color at the set opacity everywhere,
+ * whatever the depth or the camera
+ */
 export const waterFragmentShader = /* glsl */ `
-precision highp float;
+${common}
+${waterStage}
 uniform float uOpacity;
-uniform float uSide;
-/** Area depth correction (m) on the grid, and whether to shade the water by it (the correction editing screen) */
-uniform sampler2D uCorrection;
+/** Correction editing: shade the water by the area depth correction */
 uniform bool uCorrectionShade;
 /** 1 in 3D, 0 in 2D */
 uniform float uDisplace;
 /** Water color (0..1, as written: no color space conversion, like the ramp) */
 uniform vec3 uWaterColor;
-varying float vType;
 varying vec2 vArea;
 varying vec2 vGrid;
 
@@ -355,17 +386,120 @@ const float SHADE_FULL_M = 100.0;
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
-  // Same color for ocean and fresh water (user decision 2026-12-04), set on the Settings tab (Display)
   vec3 color = uWaterColor;
   float alpha = uOpacity;
   // Correction editing: the blue gets darker with the correction (user decision 2026-12-07). More opaque too in 2D
   // only: in 3D the water stays see-through so that the carved bottom shows (user decision 2026-12-07)
   if (uCorrectionShade) {
-    ivec2 i = ivec2(clamp(floor(vGrid + 0.5), vec2(0.0), vec2(uSide - 1.0)));
-    float k = clamp(texelFetch(uCorrection, i, 0).r / SHADE_FULL_M, 0.0, 1.0);
+    float k = clamp(bilinear(uCorrection, vGrid) / SHADE_FULL_M, 0.0, 1.0);
     color = mix(color, vec3(0.02, 0.05, 0.16), k);
-    if (uDisplace < 0.5) alpha = mix(uOpacity, 0.85, k);
+    if (uDisplace < 0.5) alpha = mix(alpha, 0.85, k);
   }
   gl_FragColor = vec4(color, alpha);
+}
+`
+
+/**
+ * Sides of the water along the area edges (3D only), so that the water looks filled down to the bottom instead of a
+ * sheet floating over the carved terrain. Each wall vertex sits on the area edge: the bottom one at the final height
+ * (the terrain's edge), the top one at the water surface where the edge sample is water, or at the bottom on land
+ * (no wall)
+ */
+export const waterWallVertexShader = /* glsl */ `
+${common}
+${waterStage}
+${waterSurface}
+uniform float uExaggeration;
+uniform float uUnitsPerMeter;
+/** Side of the plane in scene units */
+uniform float uSize;
+
+/** 1 where the edge sample is water; height above the bottom of the wall in scene units (for the rim) */
+varying float vWater;
+varying float vFromTop;
+
+void main() {
+  vec2 g = position.xy;
+  int m = maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
+  bool water = (m & 3) != 0;
+  float bottom = finalHeightAt(g);
+  float top = water ? max(surfaceAt(g, (m & 1) == 0), bottom) : bottom;
+  float h = mix(bottom, top, position.z);
+  vWater = water ? 1.0 : 0.0;
+  vFromTop = (top - h) * uExaggeration * uUnitsPerMeter;
+  float u = (g.x - uPadding) / (uInner - 1.0);
+  float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
+  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}
+`
+
+/**
+ * Water seen from the side, in the set color. A view through the side crosses more water than a view down through
+ * the surface, so the side is as opaque as WALL_LAYERS layers of the set opacity. A thin light rim marks the surface
+ * along the top edge, so that the water reads as filled up to the brim even when it is clear
+ */
+export const waterWallFragmentShader = /* glsl */ `
+precision highp float;
+uniform float uOpacity;
+uniform vec3 uWaterColor;
+varying float vWater;
+varying float vFromTop;
+
+/** Layers of the set opacity seen through the side */
+const float WALL_LAYERS = 1.5;
+/** Width of the surface rim (screen pixels) and its color */
+const float RIM_PX = 1.5;
+const vec3 RIM = vec3(0.75, 0.85, 0.95);
+
+void main() {
+  if (vWater < 0.5) discard;
+  float alpha = 1.0 - pow(1.0 - uOpacity, WALL_LAYERS);
+  float rim = 1.0 - smoothstep(0.0, RIM_PX, vFromTop / max(fwidth(vFromTop), 1e-9));
+  gl_FragColor = vec4(mix(uWaterColor, RIM, rim * 0.7), max(alpha, rim * 0.8));
+}
+`
+
+/**
+ * Cross-section of the ground along the area edges (3D only), like the side of a diorama: from the terrain's edge
+ * (final height) down to a base below the lowest point of the color range, in one color. Display only
+ */
+export const strataVertexShader = /* glsl */ `
+${common}
+${waterStage}
+uniform float uExaggeration;
+uniform float uUnitsPerMeter;
+/** Side of the plane in scene units */
+uniform float uSize;
+uniform float uMinHeight;
+uniform float uMaxHeight;
+
+attribute float aFace;
+/** Face of the edge: 0 north, 1 east, 2 south, 3 west */
+varying float vFace;
+
+void main() {
+  vec2 g = position.xy;
+  float top = finalHeightAt(g);
+  float base = uMinHeight - max(0.08 * (uMaxHeight - uMinHeight), 20.0);
+  float h = mix(base, top, position.z);
+  vFace = aFace;
+  float u = (g.x - uPadding) / (uInner - 1.0);
+  float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
+  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}
+`
+
+export const strataFragmentShader = /* glsl */ `
+precision highp float;
+varying float vFace;
+
+/** Ground color of the cross-section */
+const vec3 GROUND = vec3(0.54, 0.44, 0.31);
+
+void main() {
+  // Light from the north-west like the terrain: the north and west faces are lit, the east and south ones in shade
+  gl_FragColor = vec4(GROUND * (vFace < 0.5 || vFace > 2.5 ? 0.9 : 0.65), 1.0);
 }
 `

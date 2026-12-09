@@ -148,7 +148,8 @@ const gridInput = (p: PreviewSnapshot) => ({
 const applyColors = () => {
   if (!view || !colorPresets || !appSettings) return
   const d = appSettings.display
-  view.setColorStops(colorMode.value === 'grayscale' ? colorPresets.grayscale : d.landStops.map(s => [s.at / 100, s.color] as const))
+  if (colorMode.value === 'grayscale') view.setColorStops(colorPresets.grayscale)
+  else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
   view.setWaterColor(d.waterColor, d.waterOpacity / 100)
 }
 let colorsWatched = false
