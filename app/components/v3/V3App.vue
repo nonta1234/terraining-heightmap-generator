@@ -10,9 +10,16 @@ const session = usePreviewSession()
 // layout, user decision 2026-12-08). One strip at a time
 const coordsOpen = ref(false)
 const searchOpen = ref(false)
-const toggleCoords = () => {
+// The strip is under the header, after the tabs in the focus order. Opened from the keyboard (a click without a pointer
+// has detail 0), the focus moves into it; a tap leaves it on the button, so the phone's keyboard does not pop up just
+// to read the coordinates
+const toggleCoords = async (e: MouseEvent) => {
   coordsOpen.value = !coordsOpen.value
-  if (coordsOpen.value) searchOpen.value = false
+  if (!coordsOpen.value) return
+  searchOpen.value = false
+  if (e.detail !== 0) return
+  await nextTick()
+  document.querySelector<HTMLInputElement>('.v3-drawer input')?.focus()
 }
 const toggleSearch = async () => {
   searchOpen.value = !searchOpen.value
@@ -164,13 +171,8 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
         <MapStage v-show="stage === 'map'" :visible="stage === 'map'" />
         <PreviewStage v-show="stage === 'preview'" />
       </section>
-      <aside class="v3-side" aria-label="Side panel">
-        <AreaPanel v-if="phase === 'map'" />
-        <PipelinePanel v-else-if="phase === 'modify'" />
-        <ExportPanel v-else-if="phase === 'download'" />
-        <SettingsPanel v-else />
-      </aside>
-      <StatusBar class="v3-status" />
+      <!-- Focus order follows the narrow portrait layout (stage, boundary, status, panel); the grid areas place them, so
+           on wide windows the status bar still comes right after the stage it is under -->
       <!-- Narrow portrait: drag (or arrow keys) to share the height between the stage and the panel -->
       <div
         v-if="stacked"
@@ -190,6 +192,13 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
       >
         <span class="v3-split-grip" aria-hidden="true"></span>
       </div>
+      <StatusBar class="v3-status" />
+      <aside class="v3-side" aria-label="Side panel">
+        <AreaPanel v-if="phase === 'map'" />
+        <PipelinePanel v-else-if="phase === 'modify'" />
+        <ExportPanel v-else-if="phase === 'download'" />
+        <SettingsPanel v-else />
+      </aside>
     </main>
     <ConfirmDialog />
   </div>

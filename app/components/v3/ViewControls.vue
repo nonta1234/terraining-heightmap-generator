@@ -15,6 +15,8 @@ const sliderOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 const heightButton = ref<HTMLButtonElement>()
 const sliderRef = ref<HTMLInputElement>()
+const resetRef = ref<HTMLButtonElement>()
+const colorButton = ref<HTMLButtonElement>()
 const formatX = (v: number) => `×${Number.isInteger(v) ? v : v.toFixed(1)}`
 const onSlider = (e: Event) => session.setExaggeration(Number((e.target as HTMLInputElement).value))
 
@@ -37,13 +39,40 @@ const onKeydown = (e: KeyboardEvent) => {
     heightButton.value?.focus()
   }
 }
+// The card comes before the toolbar in the DOM (it sits left of it), so Tab would leave it for the toolbar's top. Tab
+// goes on as if the card were right after the height button: forward to the colors button, back to the height button
+const onCardKeydown = (e: KeyboardEvent) => {
+  if (e.key !== 'Tab') return
+  const last = resetRef.value && !resetRef.value.disabled ? resetRef.value : sliderRef.value
+  if (!e.shiftKey && e.target === last) {
+    e.preventDefault()
+    close()
+    colorButton.value?.focus()
+  } else if (e.shiftKey && e.target === sliderRef.value) {
+    e.preventDefault()
+    heightButton.value?.focus()
+  }
+}
+/** Focus moved to another control (not into nowhere, as a click on a button does in Safari): close the card */
+const onCardFocusout = (e: FocusEvent) => {
+  const to = e.relatedTarget as Node | null
+  if (to && !(e.currentTarget as HTMLElement).contains(to) && to !== heightButton.value) close()
+}
 onMounted(() => document.addEventListener('pointerdown', onDocumentPointer))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer))
 </script>
 
 <template>
   <div ref="rootRef" class="view-controls" @keydown="onKeydown">
-    <div v-if="sliderOpen" id="v3-exaggeration-popover" class="slider-card" role="group" aria-label="Height exaggeration">
+    <div
+      v-if="sliderOpen"
+      id="v3-exaggeration-popover"
+      class="slider-card"
+      role="group"
+      aria-label="Height exaggeration"
+      @keydown="onCardKeydown"
+      @focusout="onCardFocusout"
+    >
       <output class="slider-value" for="v3-exaggeration">{{ formatX(session.exaggeration.value) }}</output>
       <input
         id="v3-exaggeration"
@@ -59,7 +88,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         :style="{ '--fill': `${(session.exaggeration.value - EXAGGERATION.min) / (EXAGGERATION.max - EXAGGERATION.min) * 100}%` }"
         @input="onSlider"
       >
-      <button type="button" class="slider-reset" title="Back to ×1" :disabled="session.exaggeration.value === 1" @click="session.setExaggeration(1)">×1</button>
+      <button ref="resetRef" type="button" class="slider-reset" title="Back to ×1" :disabled="session.exaggeration.value === 1" @click="session.setExaggeration(1)">×1</button>
     </div>
 
     <div class="toolbar" role="toolbar" aria-label="View controls" aria-orientation="vertical">
@@ -94,6 +123,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
       </button>
       <span class="divider" aria-hidden="true"></span>
       <button
+        ref="colorButton"
         type="button"
         class="tool"
         :title="isColor ? 'Colors: hypsometric (switch to grayscale)' : 'Colors: grayscale (switch to hypsometric)'"
