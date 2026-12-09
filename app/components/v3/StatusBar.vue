@@ -27,6 +27,12 @@ const terrainText = computed(() => {
   return 'Ready'
 })
 
+/** Read out when the Preview's state changes, without the tile count (it changes with every tile) */
+const terrainAnnouncement = computed(() => {
+  const s = session.proxyStatus.value
+  return s === 'fetching' || s === 'interim' ? 'Fetching terrain' : s === 'error' ? 'Preview failed' : s === 'ready' ? 'Preview ready' : ''
+})
+
 /** Chunks / tiles done of a download's progress */
 const doneOf = (states: readonly string[]) => states.filter(c => c === 'done' || c === 'retried').length
 const heightmapDone = computed(() => doneOf(dl.progress.value?.chunks ?? []))
@@ -117,7 +123,7 @@ const lastPreview = computed(() => {
 
 // Messages longer than their space scroll without end (user decision 2026-12-10): a copy follows the text 3rem after
 // its end, and the pair moves left at a steady speed; when the copy reaches the start the loop begins again, so the
-// seam does not show. Only when the text does not fit. Hover (mouse), a tap or keyboard focus pauses it
+// seam does not show. Only when the text does not fit. Hover (mouse), a tap or keyboard focus (a tab stop only while it scrolls) pauses it
 // (WCAG 2.2.2). With "reduce motion" it does not move: the bar wraps to show the whole text
 const SCROLL_PX_PER_S = 40
 /** Before the first loop, so the start can be read */
@@ -223,9 +229,8 @@ onBeforeUnmount(() => {
     >
       <i :style="{ width: `${bar.fraction * 100}%` }"></i>
     </div>
-    <span class="main" :class="{ error: session.proxyStatus.value === 'error' }" role="status">
-      {{ terrainText }}
-    </span>
+    <span class="main" :class="{ error: session.proxyStatus.value === 'error' }">{{ terrainText }}</span>
+    <span class="visually-hidden" role="status">{{ terrainAnnouncement }}</span>
     <template v-for="l in layers" :key="l.name">
       <span class="sep" aria-hidden="true">·</span>
       <span :class="{ error: l.state === 'failed' }">{{ l.name }}: {{ l.state }}</span>
@@ -237,7 +242,7 @@ onBeforeUnmount(() => {
       :class="{ wrap: reduceMotion }"
       :role="messagesRole"
       :title="messagesText"
-      tabindex="0"
+      :tabindex="looping ? 0 : undefined"
       @pointerenter="onMessageEnter"
       @pointerleave="onMessageLeave"
       @pointerup="onMessageTap"
@@ -336,5 +341,15 @@ onBeforeUnmount(() => {
 
 .error {
   color: var(--md-sys-color-error);
+}
+
+// For screen readers only
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 </style>
