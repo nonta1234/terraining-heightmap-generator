@@ -141,12 +141,12 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       </div>
       <div class="rows">
         <div class="row">
-          <label class="label" for="v3-key-maptiler">MapTiler</label>
+          <label class="label" for="key-maptiler">MapTiler</label>
           <div class="control field key">
             <input
-              id="v3-key-maptiler"
+              id="key-maptiler"
               v-model.trim="mapbox.settings.accessTokenMT"
-              :aria-describedby="keyMessage('maptiler') ? 'v3-key-maptiler-check' : undefined"
+              :aria-describedby="keyMessage('maptiler') ? 'key-maptiler-check' : undefined"
               class="input"
               :type="showMaptiler ? 'text' : 'password'"
               autocomplete="off"
@@ -162,12 +162,12 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           </div>
         </div>
         <div class="row">
-          <label class="label" for="v3-key-mapbox">Mapbox</label>
+          <label class="label" for="key-mapbox">Mapbox</label>
           <div class="control field key">
             <input
-              id="v3-key-mapbox"
+              id="key-mapbox"
               v-model.trim="mapbox.settings.accessToken"
-              :aria-describedby="keyMessage('mapbox') ? 'v3-key-mapbox-check' : undefined"
+              :aria-describedby="keyMessage('mapbox') ? 'key-mapbox-check' : undefined"
               class="input"
               :type="showMapbox ? 'text' : 'password'"
               autocomplete="off"
@@ -186,7 +186,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       <template v-for="svc in (['maptiler', 'mapbox'] as const)" :key="svc">
         <p
           v-if="keyMessage(svc)"
-          :id="`v3-key-${svc}-check`"
+          :id="`key-${svc}-check`"
           :class="keyMessage(svc)!.error ? 'field-error' : 'hint'"
           :role="keyMessage(svc)!.error ? 'alert' : 'status'"
         >
@@ -201,9 +201,9 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         <h2 class="section-title"><SectionIcon name="preview" />Preview<HelpTip label="Preview resolution">Up to the output resolution. Lower it on slow devices (default: 2048 px on desktop, 1024 px on phones and tablets). 4096 px is offered on desktop GPUs that take it: it is heavier and makes about 4 times as many tile requests. Applies on the next Preview.</HelpTip></h2>
       </div>
       <div class="rows">
-        <label class="row" for="v3-preview-resolution">
+        <label class="row" for="preview-resolution">
           <span class="label">Resolution</span>
-          <SelectMenu id="v3-preview-resolution" v-model="resolutionModel" class="control num" :options="resolutionOptions" unit="px" />
+          <SelectMenu id="preview-resolution" v-model="resolutionModel" class="control num" :options="resolutionOptions" unit="px" />
         </label>
       </div>
       <p v-if="resolutionPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
@@ -218,21 +218,21 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         </button>
       </div>
       <div class="rows">
-        <label class="row" for="v3-oversampling">
+        <label class="row" for="oversampling">
           <span class="label">Steps</span>
-          <SelectMenu id="v3-oversampling" v-model="app.oversampling.steps" class="control" :options="stepOptions" />
+          <SelectMenu id="oversampling" v-model="app.oversampling.steps" class="control" :options="stepOptions" />
         </label>
         <div class="row">
-          <label class="label" for="v3-gbs-margin">Margin</label>
-          <NumberInput v-model="app.oversampling.margin" input-id="v3-gbs-margin" class="control field" :min="0" :max="GBS_LIMITS.margin" unit="%" :disabled="oversamplingOff" />
+          <label class="label" for="gbs-margin">Margin</label>
+          <NumberInput v-model="app.oversampling.margin" input-id="gbs-margin" class="control field" :min="0" :max="GBS_LIMITS.margin" unit="%" :disabled="oversamplingOff" />
         </div>
         <div class="row">
-          <label class="label" for="v3-gbs-enhance">Enhance</label>
-          <NumberInput v-model="app.oversampling.enhance" input-id="v3-gbs-enhance" class="control field" :min="0" :max="GBS_LIMITS.enhance" unit="%" :disabled="oversamplingOff" />
+          <label class="label" for="gbs-enhance">Enhance</label>
+          <NumberInput v-model="app.oversampling.enhance" input-id="gbs-enhance" class="control field" :min="0" :max="GBS_LIMITS.enhance" unit="%" :disabled="oversamplingOff" />
         </div>
         <div class="row">
-          <label class="label" for="v3-gbs-damping">Damping</label>
-          <NumberInput v-model="app.oversampling.damping" input-id="v3-gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" :disabled="oversamplingOff" />
+          <label class="label" for="gbs-damping">Damping</label>
+          <NumberInput v-model="app.oversampling.damping" input-id="gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" :disabled="oversamplingOff" />
         </div>
       </div>
       <p v-if="oversamplingPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
@@ -259,15 +259,15 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       </div>
       <div class="rows">
         <div class="row">
-          <label class="label" for="v3-water-color">Color</label>
+          <label class="label" for="water-color">Color</label>
           <div class="control field color-field">
             <input class="swatch" type="color" :value="app.display.waterColor" aria-label="Pick the water color" @input="setWaterColor">
-            <input id="v3-water-color" class="input hex" :value="app.display.waterColor" spellcheck="false" maxlength="7" @change="setWaterColor">
+            <input id="water-color" class="input hex" :value="app.display.waterColor" spellcheck="false" maxlength="7" @change="setWaterColor">
           </div>
         </div>
         <div class="row">
-          <label class="label" for="v3-water-opacity">Opacity</label>
-          <NumberInput v-model="app.display.waterOpacity" input-id="v3-water-opacity" class="control field" :min="0" :max="100" unit="%" />
+          <label class="label" for="water-opacity">Opacity</label>
+          <NumberInput v-model="app.display.waterOpacity" input-id="water-opacity" class="control field" :min="0" :max="100" unit="%" />
         </div>
       </div>
     </div>
@@ -279,10 +279,10 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       </div>
       <div class="rows">
         <div class="row">
-          <label class="label" for="v3-overpass-url">Overpass</label>
+          <label class="label" for="overpass-url">Overpass</label>
           <div class="control field key url">
             <input
-              id="v3-overpass-url"
+              id="overpass-url"
               v-model="overpassDraft"
               class="input"
               type="url"
@@ -303,9 +303,9 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         <h2 class="section-title"><SectionIcon name="filePng" />PNG option<HelpTip label="PNG option">PNG compression of the heightmap. Both are lossless and give the same heights: Fast writes the file several times quicker, Best makes it somewhat smaller (about 10 % on typical terrain). RAW files are not compressed.</HelpTip></h2>
       </div>
       <div class="rows">
-        <label class="row" for="v3-png-compression">
+        <label class="row" for="png-compression">
           <span class="label">PNG</span>
-          <SelectMenu id="v3-png-compression" v-model="app.download.pngCompression" class="control" :options="compressionOptions" />
+          <SelectMenu id="png-compression" v-model="app.download.pngCompression" class="control" :options="compressionOptions" />
         </label>
       </div>
     </div>
@@ -337,7 +337,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
 </template>
 
 <style lang="scss" scoped>
-@use "@/assets/scss/v3-panel" as panel;
+@use "@/assets/scss/panel" as panel;
 
 @include panel.controls;
 @include panel.sections;

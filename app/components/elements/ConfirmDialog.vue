@@ -32,14 +32,14 @@ const onBackdrop = (e: MouseEvent) => {
   <dialog
     ref="dialog"
     class="confirm-dialog"
-    aria-labelledby="v3-confirm-title"
-    aria-describedby="v3-confirm-message"
+    aria-labelledby="confirm-title"
+    aria-describedby="confirm-message"
     @cancel="onCancel"
     @click="onBackdrop"
   >
     <div v-if="request" class="box">
-      <h2 id="v3-confirm-title" class="headline">{{ request.title }}</h2>
-      <p id="v3-confirm-message" class="message">{{ request.message }}</p>
+      <h2 id="confirm-title" class="headline">{{ request.title }}</h2>
+      <p id="confirm-message" class="message">{{ request.message }}</p>
       <div class="actions">
         <button ref="cancelButton" type="button" class="text-button" @click="answer(false)">Cancel</button>
         <button type="button" class="text-button" @click="answer(true)">{{ request.confirmLabel }}</button>

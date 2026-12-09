@@ -1,5 +1,5 @@
 // Ver3 side panels: rows of a label and a control, the fields and the icon buttons (Area and Modify panels)
-// Use in a scoped style: @use "@/assets/scss/v3-panel" as panel; then @include panel.controls; (and panel.sections)
+// Use in a scoped style: @use "@/assets/scss/panel" as panel; then @include panel.controls; (and panel.sections)
 
 @mixin controls {
   // Label on the left, control on the right (layout A, user decision 2026-12-06)

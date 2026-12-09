@@ -307,7 +307,7 @@ const pointsNotice = (range: PointRange): { text: string, warning: boolean } | u
 }
 
 // ---------- Project (ADR 0014): the whole pipeline as one value ----------
-const PIPELINE_STORAGE_KEY = 'terraining-v3-project'
+const PIPELINE_STORAGE_KEY = 'terraining-project'
 const SAVE_DELAY_MS = 300
 
 export const defaultPipeline = (): ProjectPipeline => ({

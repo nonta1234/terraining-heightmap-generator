@@ -4,7 +4,7 @@
 
 export type MapTilerAccess = 'static' | 'tiles'
 
-const STORAGE_KEY = 'terraining-v3-maptiler-access'
+const STORAGE_KEY = 'terraining-maptiler-access'
 const PROBE_URL = 'https://api.maptiler.com/maps/streets-v4/static/0,0,0/1x1.png'
 
 const hashOf = async (key: string) => {

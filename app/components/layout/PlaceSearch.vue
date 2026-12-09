@@ -5,7 +5,7 @@ import type { PlaceResult } from '~/utils/searchPlaces'
 
 const mapbox = useMapbox()
 // Like the coordinate fields: only while the stage shows the map
-const { stage } = useV3Phase()
+const { stage } = usePhase()
 const locked = computed(() => stage.value !== 'map')
 
 const query = ref('')

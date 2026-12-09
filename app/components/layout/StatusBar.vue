@@ -9,7 +9,7 @@ const session = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
 const osm = useOsmSession()
-const { phase } = useV3Phase()
+const { phase } = usePhase()
 
 // A failed download stays in the footer until its error is seen on the Download tab (the panel keeps the error until
 // the next run). A failure while the Download tab is open is seen at once

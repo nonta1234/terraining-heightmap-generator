@@ -857,7 +857,7 @@ class FetchCoordinatorWorker {
       const t = encodeTransform(job.encode, min, max)
       const files: DownloadResult['files'] = []
       for (const im of images) {
-        const fileName = `${im.name}-v3-${im.n}.${job.format}`
+        const fileName = `${im.name}-${im.n}.${job.format}`
         const rows = Math.max(1, Math.floor(BAND_SAMPLES / im.n))
         const out = await openAppender(outDir, fileName)
         const png = job.format === 'png' ? new PngStream(im.n, im.n, job.pngCompression === 'fast' ? 'Fast' : 'Best') : null

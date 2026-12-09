@@ -1,5 +1,5 @@
 // The app's confirm dialog (replaces window.confirm, user decision 2026-12-09: M3 basic dialog). One dialog for the
-// whole app, mounted in V3App; callers await the answer. A second request while one is open answers the first "no"
+// whole app, mounted in AppShell; callers await the answer. A second request while one is open answers the first "no"
 
 export interface ConfirmRequest {
   /** Headline, a question ("Discard the file?") */

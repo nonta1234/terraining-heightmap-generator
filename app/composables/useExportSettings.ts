@@ -4,7 +4,7 @@
 
 import { defaultExports, parseExports, type ProjectExports } from '~/core/project/projectFile'
 
-const STORAGE_KEY = 'terraining-v3-export'
+const STORAGE_KEY = 'terraining-export'
 const SAVE_DELAY_MS = 300
 
 const load = (): ProjectExports => {

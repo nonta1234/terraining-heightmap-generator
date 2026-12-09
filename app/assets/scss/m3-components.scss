@@ -1,10 +1,10 @@
 // Ver3: M3 look of the components shared with the Ver2 UI (ToggleSwitch, SelectMenu and its menu, also the map style
-// menu, which is a separate Vue app). V3App marks the page with html.ui-v3; these rules sit above the components'
-// scoped rules by that extra class. The menu is teleported to <body>, so this cannot be scoped to V3App.
+// menu, which is a separate Vue app). AppShell marks the page with html.ui-m3; these rules sit above the components'
+// scoped rules by that extra class. The menu is teleported to <body>, so this cannot be scoped to AppShell.
 // The 2025 rounded look (user decision 2026-12-07: B): rounded menu and items, a check on the selected item and in the
 // handle of a switch that is on
 
-html.ui-v3 {
+html.ui-m3 {
   // ---------- Switch (M3: track 52 × 32, outline 2px off; handle 16px off, 24px on, 28px pressed) ----------
   .toggle-switch {
     display: block;

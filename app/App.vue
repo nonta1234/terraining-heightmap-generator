@@ -1,3 +1,3 @@
 <template>
-  <V3App />
+  <AppShell />
 </template>

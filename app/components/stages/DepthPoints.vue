@@ -7,7 +7,7 @@ import { CORNER_COUNT } from '~/core/water/depthCorrection'
 
 const session = usePreviewSession()
 const st = usePipelineStages()
-const { phase } = useV3Phase()
+const { phase } = usePhase()
 
 /** The correction editing screen: Seabed & Depth open with the correction on and the water layers there */
 const editing = computed(() => phase.value === 'modify' && st.currentStage.value === 'seabedDepth'

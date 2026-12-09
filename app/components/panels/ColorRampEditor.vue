@@ -165,7 +165,7 @@ const uid = useId()
 </template>
 
 <style lang="scss" scoped>
-@use "@/assets/scss/v3-panel" as panel;
+@use "@/assets/scss/panel" as panel;
 
 @include panel.controls;
 
