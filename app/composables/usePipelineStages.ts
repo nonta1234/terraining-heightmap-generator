@@ -269,6 +269,22 @@ export const stagesOnPreviewStart = (range: PointRange) => {
   }
   lastRange.value = range
 }
+/** The points and their range before a Preview moves them, to put back when that Preview is cancelled or fails */
+export interface StagesRangeState {
+  points: DepthPoint[]
+  selected: number
+  range: PointRange | undefined
+}
+export const stagesSaveRange = (): StagesRangeState => ({
+  points: correction.points.map(p => ({ ...p })),
+  selected: selectedPoint.value,
+  range: lastRange.value,
+})
+export const stagesRestoreRange = (state: StagesRangeState) => {
+  correction.points = state.points
+  selectedPoint.value = state.selected
+  lastRange.value = state.range
+}
 /** What the next Preview will do to the points (shown on the Map tab before pressing it): a warning when points are lost */
 const pointsNotice = (range: PointRange): { text: string, warning: boolean } | undefined => {
   if (!lastRange.value) return undefined

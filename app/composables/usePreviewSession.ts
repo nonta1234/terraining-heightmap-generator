@@ -9,7 +9,7 @@ import type { GbsParams } from '~/core/proxy/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
-import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnProxy, stagesOnView, stagesOnWater } from './usePipelineStages'
+import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnProxy, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -36,7 +36,14 @@ export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
 // Fixed for now; these move to the Settings tab
 const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']
 
+// A Preview replaces the last one only once it comes to the end (user decision 2026-12-10): cancelled or failed, the
+// last one stays, on the stage too. Three snapshots:
+// - snapshot: the last Preview that came to the end; downloads and "changed since the last preview" go by it
+// - shownSnapshot: the one whose data is in the viewer (the running one once its first terrain is shown)
+// - runSnapshot: the one being fetched
 const snapshot = shallowRef<PreviewSnapshot>()
+const shownSnapshot = shallowRef<PreviewSnapshot>()
+const runSnapshot = shallowRef<PreviewSnapshot>()
 const proxyStatus = ref<LoadStatus>('idle')
 const waterStatus = ref<LoadStatus>('idle')
 const seabedStatus = ref<LoadStatus>('idle')
@@ -94,6 +101,31 @@ let view: TerrainView | undefined
 let container: HTMLElement | undefined
 /** Bumped by every run: results of an older run are dropped */
 let run = 0
+/** The run whose data is in the viewer (0: none) */
+let shownRun = 0
+/** Water and seabed of the running Preview that came before its terrain was shown: kept for it, not shown on the
+ * terrain of the last one */
+let nextWater: WaterResult | undefined
+let nextSeabed: BathymetryResult | undefined
+/** What the viewer showed before the running Preview's terrain replaced it, to put back if that one does not finish */
+let backup: {
+  run: number
+  snapshot: PreviewSnapshot | undefined
+  proxy: ProxyResult | undefined
+  water: WaterResult | undefined
+  seabed: BathymetryResult | undefined
+  seabedDetail: SeabedDetailFields
+  stages: StagesRangeState
+} | undefined
+/** The status bar's states before the run, put back when it is cancelled (a failure keeps its error) */
+let statusBefore: {
+  proxy: LoadStatus
+  water: LoadStatus
+  seabed: LoadStatus
+  error: string
+  waterError: string
+  seabedError: string
+} | undefined
 // Nuxt composables taken in setup (usePreviewSession), not in click handlers
 let mapbox: ReturnType<typeof useMapbox> | undefined
 let appSettings: ReturnType<typeof useAppSettings> | undefined
@@ -172,11 +204,12 @@ const applyColors = () => {
 }
 let colorsWatched = false
 
-/** The viewer is created on the first result (Three.js is loaded only then, ADR 0008) */
-const ensureView = async () => {
+/** The viewer is created on the first result (Three.js is loaded only then, ADR 0008); `wanted` is asked again after
+ * the load, so a run cancelled meanwhile does not leave an empty viewer */
+const ensureView = async (wanted: () => boolean = () => true) => {
   if (view || !container) return view
   const mod = await import('~/core/preview/TerrainView')
-  if (view || !container) return view
+  if (view || !container || !wanted()) return view
   view = new mod.TerrainView(container)
   hasView.value = true
   view.setMode(viewMode.value)
@@ -191,10 +224,80 @@ const ensureView = async () => {
 }
 
 const showProxy = async (r: ProxyResult, id: number) => {
-  const v = await ensureView()
+  const v = await ensureView(() => id === run)
   if (!v || id !== run) return
   proxy = r
   v.setProxy(r.grid, r.data)
+  stagesOnProxy()
+  applyWater()
+  applySeabed()
+}
+
+/** Clear the water and the seabed layers of the viewer (a new grid is coming) */
+const clearLayers = () => {
+  view?.clearWater()
+  view?.setBathymetry(1, null)
+  view?.setUseBathymetry(false)
+}
+
+/**
+ * A terrain of the running Preview (interim or final): the first one replaces what the viewer shows. What was shown is
+ * kept to put back, the depth points move to the new range (and are kept too), and the water / seabed that came early
+ * join it
+ */
+const showRunProxy = async (r: ProxyResult, id: number, p: PreviewSnapshot) => {
+  if (shownRun !== id) {
+    backup = {
+      run: shownRun,
+      snapshot: shownSnapshot.value,
+      proxy,
+      water,
+      seabed,
+      seabedDetail,
+      stages: stagesSaveRange(),
+    }
+    stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
+    // No terrain until showProxy sets this run's: the new water / seabed never meet the last terrain meanwhile
+    proxy = undefined
+    water = nextWater
+    seabed = nextSeabed
+    nextWater = nextSeabed = undefined
+    seabedDetail = noDetail()
+    seabedDetailPending = { gullies: false, noise: false }
+    seabedShown = undefined
+    clearLayers()
+    shownSnapshot.value = p
+    shownRun = id
+  }
+  await showProxy(r, id)
+}
+
+/** The running Preview did not finish: the viewer goes back to what it showed before (or to nothing on a first one) */
+const putBack = () => {
+  nextWater = nextSeabed = undefined
+  runSnapshot.value = undefined
+  const b = backup
+  backup = undefined
+  if (!b) return // its terrain was never shown: the viewer still shows the last Preview
+  stagesRestoreRange(b.stages)
+  shownSnapshot.value = b.snapshot
+  shownRun = b.run
+  proxy = b.proxy
+  water = b.water
+  seabed = b.seabed
+  seabedDetail = b.seabedDetail
+  seabedDetailPending = { gullies: false, noise: false }
+  seabedShown = undefined
+  clearLayers()
+  if (!proxy) {
+    // A first Preview: nothing to go back to, the stage shows its notice again
+    view?.dispose()
+    view = undefined
+    hasView.value = false
+    heightRange.value = undefined
+    return
+  }
+  view?.setProxy(proxy.grid, proxy.data)
   stagesOnProxy()
   applyWater()
   applySeabed()
@@ -228,7 +331,7 @@ const applySeabed = () => {
 
 /** Seabed detail (ADR 0006 §2): built in the worker over the map range, then upsampled to the seabed's grid */
 const requestSeabedDetail = (need: SeabedDetailNeed) => {
-  const p = snapshot.value
+  const p = shownSnapshot.value
   if (!seabed || !p) return
   const id = run
   const grid = seabed.grid
@@ -258,18 +361,17 @@ watch(seabedDetailWeights, () => applySeabed())
 const start = async () => {
   const id = ++run
   const p = takeSnapshot()
-  snapshot.value = p
-  stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
-  heightRange.value = undefined
-  proxy = undefined
-  water = undefined
-  seabed = undefined
-  seabedDetail = noDetail()
-  seabedDetailPending = { gullies: false, noise: false }
-  seabedShown = undefined
-  view?.clearWater()
-  view?.setBathymetry(1, null)
-  view?.setUseBathymetry(false)
+  runSnapshot.value = p
+  nextWater = nextSeabed = undefined
+  backup = undefined
+  statusBefore = {
+    proxy: proxyStatus.value,
+    water: waterStatus.value,
+    seabed: seabedStatus.value,
+    error: errorMessage.value,
+    waterError: waterError.value,
+    seabedError: seabedError.value,
+  }
   errorMessage.value = ''
   waterError.value = ''
   seabedError.value = ''
@@ -292,15 +394,20 @@ const start = async () => {
     (interim) => {
       if (id !== run) return
       proxyStatus.value = 'interim'
-      void showProxy(interim, id)
+      void showRunProxy(interim, id, p)
     },
   )
-  // Water polygons come from MapTiler regardless of the terrain source (ADR 0005)
+  // Water polygons come from MapTiler regardless of the terrain source (ADR 0005). Before this run's terrain is shown
+  // they wait for it (nextWater)
   buildWater({ grid, keys, lineClasses: p.lineClasses })
     .then((w) => {
       if (id !== run) return
-      water = w
       waterStatus.value = 'ready'
+      if (shownRun !== id) {
+        nextWater = w
+        return
+      }
+      water = w
       applyWater()
     })
     .catch((e: unknown) => {
@@ -313,8 +420,12 @@ const start = async () => {
     buildBathymetry({ grid, keys })
       .then((b) => {
         if (id !== run) return
-        seabed = b
         seabedStatus.value = 'ready'
+        if (shownRun !== id) {
+          nextSeabed = b
+          return
+        }
+        seabed = b
         applySeabed()
       })
       .catch((e: unknown) => {
@@ -327,25 +438,46 @@ const start = async () => {
   try {
     const r = await proxyPromise
     if (id !== run) return
-    await showProxy(r, id)
+    await showRunProxy(r, id, p)
+    if (id !== run) return
+    // Came to the end: this is now the last Preview
+    snapshot.value = p
+    runSnapshot.value = undefined
+    backup = undefined
     proxyStatus.value = 'ready'
   } catch (e) {
     if (id !== run) return
     if (isCancelled(e)) {
-      proxyStatus.value = 'idle'
-    } else {
-      proxyStatus.value = 'error'
-      errorMessage.value = describe(e, p.sourceId === 'mapbox' ? 'Mapbox' : 'MapTiler')
+      cancel()
+      return
     }
+    // Failed: the last Preview comes back on the stage; the status bar keeps this error
+    putBack()
+    const before = statusBefore
+    proxyStatus.value = 'error'
+    errorMessage.value = describe(e, p.sourceId === 'mapbox' ? 'Mapbox' : 'MapTiler')
+    waterStatus.value = before?.water ?? 'idle'
+    seabedStatus.value = before?.seabed ?? 'idle'
+    waterError.value = ''
+    seabedError.value = ''
   }
 }
 
+/** Cancel the running Preview: everything goes back to the last one (the stage, the points and the status bar) */
 const cancel = () => {
+  if (!runSnapshot.value) return
   run++
   void cancelProxy()
-  for (const s of [proxyStatus, waterStatus, seabedStatus]) {
-    if (s.value === 'fetching' || s.value === 'interim') s.value = 'idle'
-  }
+  putBack()
+  const before = statusBefore
+  statusBefore = undefined
+  progress.value = undefined
+  proxyStatus.value = before?.proxy ?? 'idle'
+  waterStatus.value = before?.water ?? 'idle'
+  seabedStatus.value = before?.seabed ?? 'idle'
+  errorMessage.value = before?.error ?? ''
+  waterError.value = before?.waterError ?? ''
+  seabedError.value = before?.seabedError ?? ''
 }
 
 /** What differs between the last Preview and the current settings, in the order of the panels (Map tab, then Settings) */
@@ -426,6 +558,8 @@ export const usePreviewSession = () => {
 
   return {
     snapshot: readonly(snapshot),
+    shownSnapshot: readonly(shownSnapshot),
+    runSnapshot: readonly(runSnapshot),
     proxyStatus: readonly(proxyStatus),
     waterStatus: readonly(waterStatus),
     seabedStatus: readonly(seabedStatus),
@@ -440,9 +574,8 @@ export const usePreviewSession = () => {
     showWater: readonly(showWater),
     heightRange: readonly(heightRange),
     busy,
-    /** The last Preview came to the end: its terrain is what the stage shows. A cancelled or failed one leaves the
-     * snapshot of its area while the stage still shows the one before, so nothing is made from it */
-    previewDone: computed(() => proxyStatus.value === 'ready'),
+    /** A Preview came to the end and none runs: the stage shows its terrain, so the downloads can be made of it */
+    previewDone: computed(() => !!snapshot.value && !busy.value),
     hasView: readonly(hasView),
     changes,
     previewOutdated,
