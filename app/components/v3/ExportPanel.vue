@@ -16,6 +16,14 @@ const mapbox = useMapbox()
 const s = computed(() => mapbox.value.settings)
 
 const snap = computed(() => session.snapshot.value)
+// Pixel spacing as on the Map tab: vertex sampling spans resolution - 1 intervals, cell-center (CS2) resolution
+const metersPerPixel = computed(() => {
+  const p = snap.value
+  if (!p) return 0
+  const intervals = p.sampling === 'vertex' ? p.outputResolution - 1 : p.outputResolution
+  return intervals > 0 ? p.sizeKm * 1000 / intervals : 0
+})
+const st = usePipelineStages()
 const presetName = computed(() => snap.value ? mapSpec[snap.value.gridType].name : '')
 const oversamplingLabel = computed(() => {
   const steps = snap.value?.oversampling.steps ?? 0
@@ -181,7 +189,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
         </div>
         <div class="row">
           <span class="label">Distance per pixel</span>
-          <span class="control readout num">{{ (snap.sizeKm * 1000 / snap.outputResolution).toFixed(2) }}<span class="unit">m/px</span></span>
+          <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<span class="unit">m/px</span></span>
         </div>
         <div class="row">
           <span class="label">Oversampling</span>
@@ -239,6 +247,9 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           </div>
         </div>
       </div>
+      <!-- The erosion is on but its preview is out of date: the download still applies it, so the file differs from what
+           is shown until Update is pressed -->
+      <p v-if="snap && st.erosionStale.value" class="hint notice-card" role="status">The preview does not show the erosion yet (Update on the Modify tab); the download applies it.</p>
       <!-- Disabled while a Preview runs: say why (a new download would be cancelled by it) -->
       <p v-if="snap && !dl.running.value && session.busy.value" id="v3-download-busy" class="hint notice-card" role="status">Wait for the preview to finish.</p>
       <button
