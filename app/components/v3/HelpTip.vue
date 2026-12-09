@@ -71,6 +71,12 @@ const onKeydown = (e: KeyboardEvent) => {
     button.value?.focus()
   }
 }
+/** The focus moved on (Tab) to a control outside the help: close it, as a click outside does. A click elsewhere is left
+ * to onDocumentPointer (in Safari a click on a button moves the focus into nowhere) */
+const onFocusout = (e: FocusEvent) => {
+  const to = e.relatedTarget as Node | null
+  if (open.value && to && !root.value?.contains(to) && !card.value?.contains(to)) open.value = false
+}
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointer)
   // Capture: the side panel's own scroll too
@@ -85,7 +91,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="root" class="help-tip" @keydown="onKeydown">
+  <span ref="root" class="help-tip" @keydown="onKeydown" @focusout="onFocusout">
     <button
       ref="button"
       type="button"
