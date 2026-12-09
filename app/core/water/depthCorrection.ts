@@ -138,10 +138,10 @@ export const normalizedToSample = (grid: ProxyGrid, u: number) =>
 export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid, out?: Float32Array): Float32Array =>
   correctionFromCoarse(coarseCorrection(points), grid, out)
 
-/** Taps and weights of the B-spline per sample index along one axis */
-const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y') => {
+/** Taps and weights of the B-spline per sample index along one axis (coarse grid of `size` nodes over 0..1) */
+const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y', size: number) => {
   const side = grid.side
-  const last = COARSE_SIZE - 1
+  const last = size - 1
   const taps = new Int32Array(side * 4)
   const weights = new Float32Array(side * 4)
   for (let i = 0; i < side; i++) {
@@ -159,13 +159,14 @@ const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y') => {
 
 /**
  * Correction on a grid from the coarse grid (coarseCorrection, computed once per DL and shared by the chunks).
- * The axes are mapped separately, so DL chunks (grid.origin) use their own offsets along x and y
+ * The axes are mapped separately, so DL chunks (grid.origin) use their own offsets along x and y.
+ * `size`: nodes per side of the coarse grid (nodes at k / (size − 1) of the map range); also used for the seabed detail
  */
-export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid, out?: Float32Array): Float32Array => {
+export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid, out?: Float32Array, size = COARSE_SIZE): Float32Array => {
   const side = grid.side
-  const K = COARSE_SIZE
-  const x = axisTaps(grid, 'x')
-  const y = grid.origin ? axisTaps(grid, 'y') : x
+  const K = size
+  const x = axisTaps(grid, 'x', K)
+  const y = grid.origin ? axisTaps(grid, 'y', K) : x
   // Horizontal pass: K rows x side columns
   const tmp = new Float32Array(K * side)
   for (let r = 0; r < K; r++) {

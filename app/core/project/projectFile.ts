@@ -17,6 +17,7 @@ import { CORNER_COUNT, DEPTH_CORRECTION_LIMIT, type DepthPoint, type PointRange 
 import type { WaterStageParams } from '~/core/preview/TerrainView'
 import { MAX_IMAGE, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
 import { MAP_IMAGE_STYLES, type MapImageSource } from '~/core/mapImage/styles'
+import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabedDetail'
 
 export const PROJECT_SCHEMA_VERSION = 1
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
@@ -49,7 +50,7 @@ export interface ProjectPipeline {
   effects: EffectParams
   erosion: ErosionParams
   waterStage: WaterStageParams
-  water: { thinWater: boolean, waterLines: boolean, lineWidth: number }
+  water: { thinWater: boolean, waterLines: boolean, lineWidth: number, seabedDetail: SeabedDetailLevel }
   correction: { enabled: boolean, points: DepthPoint[], contours: boolean }
   /** Range the depth points belong to (the last Preview's), so the next Preview can carry them over (ADR 0007 §4) */
   pointsRange?: PointRange
@@ -144,7 +145,7 @@ const pipelineSchema = z.object({
     fresh: profile(PROFILE_LIMITS.fresh),
     landOffset: clamped(0, PROFILE_LIMITS.landOffset),
   }).partial(),
-  water: z.object({ thinWater: z.boolean(), waterLines: z.boolean(), lineWidth: clamped(1, MAX_LINE_WIDTH_M) }).partial(),
+  water: z.object({ thinWater: z.boolean(), waterLines: z.boolean(), lineWidth: clamped(1, MAX_LINE_WIDTH_M), seabedDetail: z.enum(SEABED_DETAIL_LEVELS) }).partial(),
   correction: z.object({ enabled: z.boolean(), points: depthPoints, contours: z.boolean() }).partial(),
   pointsRange: pointRange,
 }).partial()

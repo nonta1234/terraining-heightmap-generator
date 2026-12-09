@@ -6,6 +6,7 @@
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
 import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
+import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
@@ -75,6 +76,8 @@ class DlChunkWorker {
     onStep?.('resample')
     const dem = resampleToGridWasm(mosaic, g)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
+    const sd = task.seabedDetail
+    if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.detail, sd.size, g), sd.strength, bathymetry)
     // Water fields (the same code as the preview's assembleWater; heavy, so built here in parallel, in Wasm)
     onStep?.('water fields')
     const { mask, segments, freshShore, lines } = task.water

@@ -89,6 +89,14 @@ const thermalFields = [
 
 /** With the seabed of the last Preview the ocean depth comes from it; the field is not used (ADR 0006 §4) */
 const oceanDepthUnused = computed(() => !!session.snapshot.value?.bathymetry && session.seabedStatus.value === 'ready')
+/** Seabed detail works on the bathymetry only (Map tab) */
+const noBathymetry = computed(() => !session.snapshot.value?.bathymetry)
+const detailOptions = [
+  { value: 'none', label: 'None' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+]
 
 // Shore profile of one water kind at a time
 const editing = ref<'ocean' | 'fresh'>('ocean')
@@ -310,6 +318,19 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
             </div>
           </div>
           <p v-if="oceanDepthUnused" class="hint">The ocean depth comes from the bathymetry.</p>
+        </div>
+        <div class="section">
+          <div class="section-head">
+            <h3 class="section-title"><SectionIcon name="landscape" />Seabed detail</h3>
+            <HelpTip label="Seabed detail">The measured seafloor is coarse (hundreds of meters per pixel) and looks blurred when enlarged. This adds streaks down its slopes; flat basins and the shallows near the shore stay smooth. A correction for the coarse data, not measured detail. Needs Bathymetry (Map tab).</HelpTip>
+          </div>
+          <div class="rows">
+            <label class="row" for="v3-seabed-detail">
+              <span class="label">Strength</span>
+              <SelectMenu id="v3-seabed-detail" v-model="water.seabedDetail" class="control" :options="detailOptions" />
+            </label>
+          </div>
+          <p v-if="noBathymetry" class="hint">Turn on Bathymetry on the Map tab to use it.</p>
         </div>
         <div class="section">
           <div class="section-head">
