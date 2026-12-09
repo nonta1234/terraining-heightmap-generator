@@ -37,7 +37,8 @@ const terrainText = computed(() => {
     return p && p.total > 0 ? `Fetching terrain ${p.done} / ${p.total} tiles` : 'Fetching terrain'
   }
   if (s === 'interim') return 'Retrying tiles that failed'
-  if (s === 'error') return 'Preview failed'
+  // A failed Preview leaves the last one on the stage (and for the downloads): say so
+  if (s === 'error') return session.snapshot.value ? 'Preview failed: showing the last preview' : 'Preview failed'
   if (s === 'ready') return 'Preview ready'
   return 'Ready'
 })

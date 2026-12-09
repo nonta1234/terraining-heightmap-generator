@@ -269,18 +269,24 @@ export const stagesOnPreviewStart = (range: PointRange) => {
   }
   lastRange.value = range
 }
+/** Bumped when a project is loaded or reset: points kept before that are not put back over the new ones */
+let pipelineVersion = 0
 /** The points and their range before a Preview moves them, to put back when that Preview is cancelled or fails */
 export interface StagesRangeState {
   points: DepthPoint[]
   selected: number
   range: PointRange | undefined
+  version: number
 }
 export const stagesSaveRange = (): StagesRangeState => ({
   points: correction.points.map(p => ({ ...p })),
   selected: selectedPoint.value,
   range: lastRange.value,
+  version: pipelineVersion,
 })
 export const stagesRestoreRange = (state: StagesRangeState) => {
+  // A project loaded or reset meanwhile wins: its points stay
+  if (state.version !== pipelineVersion) return
   correction.points = state.points
   selectedPoint.value = state.selected
   lastRange.value = state.range
@@ -332,6 +338,7 @@ const applyPipeline = (p: ProjectPipeline) => {
   Object.assign(correction, v.correction)
   lastRange.value = v.pointsRange
   selectedPoint.value = -1
+  pipelineVersion++
 }
 /** Project reset (user decision 2026-12-07): every stage back to the defaults, switches included; the area stays */
 const resetPipeline = () => applyPipeline({ ...defaultPipeline(), pointsRange: lastRange.value })
