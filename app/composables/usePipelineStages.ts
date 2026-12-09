@@ -114,6 +114,17 @@ let erosionRun = 0
 /** The shown result is older than the input or the settings: Update is enabled and the tab gets the orange dot */
 const erosionStale = computed(() => erosionActive.value && !erosionRunning.value && erosionCacheKey.value !== erosionKey.value)
 
+/**
+ * User-facing text for a failed erosion preview: what went wrong and what to do. The download computes the erosion in
+ * its own workers (Rust), so a preview that cannot run it does not stop the download from applying it
+ */
+const describeErosionError = (e: Error) => {
+  const m = e.message ?? String(e)
+  if (/float textures/i.test(m)) return 'This device cannot hand the preview to the erosion, so it cannot be previewed. The download still applies it.'
+  if (/memory|allocation|out of bounds/i.test(m)) return 'Not enough memory for the erosion. Lower the preview resolution in Settings, or close other tabs, then press Update.'
+  return `The erosion stopped unexpectedly (${m}). Press Update to try again.`
+}
+
 const runErosion = async () => {
   const v = view()
   const grid = ctx?.grid()
@@ -136,7 +147,7 @@ const runErosion = async () => {
     if (erosionActive.value) view()?.setErosionDelta(grid.side, out.delta)
   } catch (error) {
     const e = error as Error
-    if (run === erosionRun && e.name !== 'CancelledError') erosionError.value = e.message
+    if (run === erosionRun && e.name !== 'CancelledError') erosionError.value = describeErosionError(e)
   } finally {
     if (run === erosionRun) erosionRunning.value = false
   }
