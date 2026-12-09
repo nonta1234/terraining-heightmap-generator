@@ -151,8 +151,8 @@ const uid = useId()
 
 .bar-wrap {
   position: relative;
-
-  padding-bottom: 1.25rem;
+  // The bar is 8px in from both sides (user decision 2026-12-09); the handles follow it
+  padding: 0 .5rem 1.25rem;
 }
 
 .bar {
@@ -168,7 +168,7 @@ const uid = useId()
 // Handles under the bar, centered on their position
 .handles {
   position: absolute;
-  inset: auto 0 0;
+  inset: auto .5rem 0;
   height: 1.25rem;
 }
 
