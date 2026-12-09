@@ -50,10 +50,97 @@ const lastPreview = computed(() => {
   const intervals = p.sampling === 'vertex' ? p.outputResolution - 1 : p.outputResolution
   return `Last preview: ${mapSpec[p.gridType].name} · ${p.outputResolution} px · ${(p.sizeKm * 1000 / intervals).toFixed(1)} m/px`
 })
+
+// An error longer than its space scrolls without end (user decision 2026-12-10): a copy follows the text 3rem after
+// its end, and the pair moves left at a steady speed; when the copy reaches the start the loop begins again, so the
+// seam does not show. Only when the text does not fit. Hover (mouse), a tap or keyboard focus pauses it
+// (WCAG 2.2.2). With "reduce motion" it does not move: the bar wraps to show the whole text
+const SCROLL_PX_PER_S = 40
+/** Before the first loop, so the start can be read */
+const START_DELAY_MS = 2000
+const errorBox = ref<HTMLElement>()
+const errorTrack = ref<HTMLElement>()
+const errorText = ref<HTMLElement>()
+const errorCopy = ref<HTMLElement>()
+/** The text does not fit and scrolls: the copy is shown */
+const looping = ref(false)
+const reduceMotion = ref(false)
+let motionQuery: MediaQueryList | undefined
+const onMotionChange = () => {
+  reduceMotion.value = !!motionQuery?.matches
+}
+let scroll: Animation | undefined
+/** Paused by a tap (touch / pen), kept until the next tap */
+let tapPaused = false
+let resizeObserver: ResizeObserver | undefined
+
+const stopScroll = () => {
+  scroll?.cancel()
+  scroll = undefined
+  tapPaused = false
+}
+/** Restart the scroll for the current text and width (nothing when it fits or motion is reduced) */
+const updateScroll = async () => {
+  stopScroll()
+  const box = errorBox.value
+  const text = errorText.value
+  looping.value = !!box && !!text && !reduceMotion.value && text.offsetWidth - box.clientWidth > 1
+  if (!looping.value) return
+  await nextTick()
+  const track = errorTrack.value
+  const copy = errorCopy.value
+  if (!track || !copy || !looping.value) return
+  // One loop: from the text's start to the copy's start (the text's width and the 3rem gap)
+  const distance = copy.offsetLeft - text!.offsetLeft
+  scroll = track.animate(
+    [{ transform: 'translateX(0)' }, { transform: `translateX(${-distance}px)` }],
+    { duration: distance / SCROLL_PX_PER_S * 1000, delay: START_DELAY_MS, iterations: Infinity, easing: 'linear' },
+  )
+}
+const onErrorEnter = (e: PointerEvent) => {
+  if (e.pointerType === 'mouse') scroll?.pause()
+}
+const onErrorLeave = (e: PointerEvent) => {
+  if (e.pointerType === 'mouse' && !tapPaused) scroll?.play()
+}
+const onErrorTap = (e: PointerEvent) => {
+  if (e.pointerType === 'mouse' || !scroll) return
+  tapPaused = !tapPaused
+  if (tapPaused) scroll.pause()
+  else scroll.play()
+}
+const onErrorFocus = () => scroll?.pause()
+const onErrorBlur = () => {
+  if (!tapPaused) scroll?.play()
+}
+
+watch([error, reduceMotion], async () => {
+  await nextTick()
+  resizeObserver?.disconnect()
+  if (errorBox.value) resizeObserver?.observe(errorBox.value)
+  void updateScroll()
+})
+onMounted(() => {
+  motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  onMotionChange()
+  motionQuery.addEventListener('change', onMotionChange)
+  // The space changes with the window and the other items of the bar; once per frame
+  let frame = 0
+  resizeObserver = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => void updateScroll())
+  })
+  if (errorBox.value) resizeObserver.observe(errorBox.value)
+})
+onBeforeUnmount(() => {
+  motionQuery?.removeEventListener('change', onMotionChange)
+  resizeObserver?.disconnect()
+  stopScroll()
+})
 </script>
 
 <template>
-  <footer class="status-bar">
+  <footer class="status-bar" :class="{ wrap: reduceMotion && error }">
     <div
       v-if="fraction !== undefined"
       class="progress"
@@ -72,7 +159,25 @@ const lastPreview = computed(() => {
       <span class="sep" aria-hidden="true">·</span>
       <span :class="{ error: l.state === 'failed' }">{{ l.name }}: {{ l.state }}</span>
     </template>
-    <span v-if="error" class="end error" role="alert" :title="error">{{ error }}</span>
+    <span
+      v-if="error"
+      ref="errorBox"
+      class="end error"
+      :class="{ wrap: reduceMotion }"
+      role="alert"
+      :title="error"
+      tabindex="0"
+      @pointerenter="onErrorEnter"
+      @pointerleave="onErrorLeave"
+      @pointerup="onErrorTap"
+      @focus="onErrorFocus"
+      @blur="onErrorBlur"
+    ><span ref="errorTrack" class="end-track"><span ref="errorText" class="end-text">{{ error }}</span><span
+      v-if="looping"
+      ref="errorCopy"
+      class="end-text end-copy"
+      aria-hidden="true"
+    >{{ error }}</span></span></span>
     <span v-else-if="lastPreview" class="end">{{ lastPreview }}</span>
   </footer>
 </template>
@@ -119,6 +224,43 @@ const lastPreview = computed(() => {
   margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+// The scrolling error: the box clips, the text moves inside it (no ellipsis, the end comes into view)
+.end.error {
+  text-overflow: clip;
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
+  }
+}
+
+.end-track,
+.end-text {
+  display: inline-block;
+}
+
+// The copy that closes the loop, 3rem after the text's end
+.end-copy {
+  margin-left: 3rem;
+}
+
+// Reduce motion: the bar wraps and the error shows in full on as many lines as it needs
+.status-bar.wrap {
+  flex-wrap: wrap;
+  row-gap: .25rem;
+  padding-block: .5rem;
+  white-space: normal;
+}
+
+.end.wrap {
+  overflow: visible;
+
+  .end-track,
+  .end-text {
+    display: inline;
+  }
 }
 
 .error {
