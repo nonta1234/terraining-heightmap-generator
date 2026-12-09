@@ -1,8 +1,13 @@
 <script setup lang="ts">
 // Status bar under the stage, on every tab: the place for progress and messages (user decision 2026-12-07, type A).
-// Left: what is running (terrain tiles, water, seabed) or Ready; right: the error of a failed step, or the conditions
-// of the last Preview. A thin line on the top edge shows the tile progress. Download progress joins here later
+// Left: what the Preview is doing (terrain tiles, water, seabed) or Ready. Right: the error of a failed Preview step
+// and the downloads (heightmap, map image, OSM data): their progress while they run, then "ready" until every file is
+// saved, or that one failed (user decision 2026-12-10: the Download tab may be out of sight meanwhile); with none of
+// these, the conditions of the last Preview. A thin line on the top edge shows the tile or download progress
 const session = usePreviewSession()
+const dl = useDownloadSession()
+const mi = useMapImageSession()
+const osm = useOsmSession()
 
 const layerState = (status: LoadStatus) =>
   status === 'fetching' || status === 'interim' ? 'loading' : status === 'ready' ? 'ready' : status === 'error' ? 'failed' : ''
@@ -22,11 +27,26 @@ const terrainText = computed(() => {
   return 'Ready'
 })
 
-/** Tile progress 0–1 while the tiles are fetched; undefined hides the line */
-const fraction = computed(() => {
+/** Chunks / tiles done of a download's progress */
+const doneOf = (states: readonly string[]) => states.filter(c => c === 'done' || c === 'retried').length
+const heightmapDone = computed(() => doneOf(dl.progress.value?.chunks ?? []))
+const mapImageTotal = computed(() => mi.progress.value?.tiles.filter(c => c !== 'skipped').length ?? 0)
+const mapImageDone = computed(() => doneOf(mi.progress.value?.tiles ?? []))
+
+/** The line on the top edge: the terrain tiles while the Preview fetches, else a running download (0–1) */
+const bar = computed<{ label: string, fraction: number } | undefined>(() => {
   const p = session.progress.value
-  if (session.proxyStatus.value !== 'fetching' || !p || p.total <= 0) return undefined
-  return p.phase === 'assembling' ? 1 : p.done / p.total
+  if (session.proxyStatus.value === 'fetching' && p && p.total > 0) {
+    return { label: 'Terrain tiles', fraction: p.phase === 'assembling' ? 1 : p.done / p.total }
+  }
+  const h = dl.progress.value
+  if (dl.running.value && h && h.chunks.length > 0) {
+    return { label: 'Heightmap download', fraction: h.phase === 'chunks' ? heightmapDone.value / h.chunks.length : 1 }
+  }
+  if (mi.running.value && mi.progress.value && mapImageTotal.value > 0) {
+    return { label: 'Map image download', fraction: mi.progress.value.phase === 'fetching' ? mapImageDone.value / mapImageTotal.value : 1 }
+  }
+  return undefined
 })
 
 /** Water and seabed (the seabed only when Bathymetry was on for the run) */
@@ -42,6 +62,50 @@ const error = computed(() =>
     ? session.errorMessage.value
     : session.seabedError.value || session.waterError.value)
 
+/** "Heightmap", "Heightmap and map image", "Heightmap, map image and OSM data" */
+const listNames = (names: string[]) => {
+  const text = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] ?? ''
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+interface Message { text: string, error?: boolean }
+
+/** The downloads: one message per running one, then one for the finished ones not saved, one for the failed ones */
+const downloadMessages = computed<Message[]>(() => {
+  const out: Message[] = []
+  const h = dl.progress.value
+  if (dl.running.value) {
+    out.push({ text: h?.phase === 'chunks' ? `Downloading heightmap ${heightmapDone.value} / ${h.chunks.length}` : h ? 'Finishing heightmap' : 'Downloading heightmap' })
+  }
+  const m = mi.progress.value
+  if (mi.running.value) {
+    out.push({ text: m?.phase === 'fetching' ? `Downloading map image ${mapImageDone.value} / ${mapImageTotal.value}` : m ? 'Finishing map image' : 'Downloading map image' })
+  }
+  const o = osm.progress.value
+  if (osm.running.value) {
+    out.push({ text: o?.phase === 'waiting' ? 'OSM data: waiting for Overpass' : o?.phase === 'writing' ? 'Finishing OSM data' : 'Downloading OSM data' })
+  }
+  const ready = [
+    !dl.running.value && dl.unsaved.value.length > 0 ? 'heightmap' : '',
+    !mi.running.value && mi.unsaved.value ? 'map image' : '',
+    !osm.running.value && osm.unsaved.value ? 'OSM data' : '',
+  ].filter(Boolean)
+  if (ready.length) out.push({ text: `${listNames(ready)} ready: Save ${ready.length > 1 ? 'them' : 'it'} on the Download tab` })
+  const failed = [
+    !dl.running.value && dl.error.value ? 'heightmap' : '',
+    !mi.running.value && mi.error.value ? 'map image' : '',
+    !osm.running.value && osm.error.value ? 'OSM data' : '',
+  ].filter(Boolean)
+  if (failed.length) out.push({ text: `${listNames(failed)} failed: see the Download tab`, error: true })
+  return out
+})
+
+/** Right side: the Preview error first, then the downloads */
+const messages = computed<Message[]>(() => [...(error.value ? [{ text: error.value, error: true }] : []), ...downloadMessages.value])
+const messagesText = computed(() => messages.value.map(m => m.text).join(' · '))
+/** Read out: an error at once, "ready" politely; the counting progress not at all (it changes with every chunk) */
+const messagesRole = computed(() => messages.value.some(m => m.error) ? 'alert' : downloadMessages.value.some(m => /ready:/.test(m.text)) ? 'status' : undefined)
+
 /** Conditions of the last Preview: preset, resolution and pixel spacing */
 const lastPreview = computed(() => {
   const p = session.snapshot.value
@@ -51,17 +115,17 @@ const lastPreview = computed(() => {
   return `Last preview: ${mapSpec[p.gridType].name} · ${p.outputResolution} px · ${(p.sizeKm * 1000 / intervals).toFixed(1)} m/px`
 })
 
-// An error longer than its space scrolls without end (user decision 2026-12-10): a copy follows the text 3rem after
+// Messages longer than their space scroll without end (user decision 2026-12-10): a copy follows the text 3rem after
 // its end, and the pair moves left at a steady speed; when the copy reaches the start the loop begins again, so the
 // seam does not show. Only when the text does not fit. Hover (mouse), a tap or keyboard focus pauses it
 // (WCAG 2.2.2). With "reduce motion" it does not move: the bar wraps to show the whole text
 const SCROLL_PX_PER_S = 40
 /** Before the first loop, so the start can be read */
 const START_DELAY_MS = 2000
-const errorBox = ref<HTMLElement>()
-const errorTrack = ref<HTMLElement>()
-const errorText = ref<HTMLElement>()
-const errorCopy = ref<HTMLElement>()
+const messageBox = ref<HTMLElement>()
+const messageTrack = ref<HTMLElement>()
+const messageText = ref<HTMLElement>()
+const messageCopy = ref<HTMLElement>()
 /** The text does not fit and scrolls: the copy is shown */
 const looping = ref(false)
 const reduceMotion = ref(false)
@@ -73,22 +137,28 @@ let scroll: Animation | undefined
 /** Paused by a tap (touch / pen), kept until the next tap */
 let tapPaused = false
 let resizeObserver: ResizeObserver | undefined
+/** Text width, box width and motion setting of the running scroll: a progress count that keeps the width (tabular
+ * figures) does not restart it */
+let measured = ''
 
 const stopScroll = () => {
   scroll?.cancel()
   scroll = undefined
   tapPaused = false
 }
-/** Restart the scroll for the current text and width (nothing when it fits or motion is reduced) */
+/** (Re)start the scroll for the current text and width (nothing when it fits or motion is reduced) */
 const updateScroll = async () => {
+  const box = messageBox.value
+  const text = messageText.value
+  const now = box && text ? `${text.offsetWidth}:${box.clientWidth}:${reduceMotion.value}` : ''
+  if (now && now === measured) return
+  measured = now
   stopScroll()
-  const box = errorBox.value
-  const text = errorText.value
   looping.value = !!box && !!text && !reduceMotion.value && text.offsetWidth - box.clientWidth > 1
   if (!looping.value) return
   await nextTick()
-  const track = errorTrack.value
-  const copy = errorCopy.value
+  const track = messageTrack.value
+  const copy = messageCopy.value
   if (!track || !copy || !looping.value) return
   // One loop: from the text's start to the copy's start (the text's width and the 3rem gap)
   const distance = copy.offsetLeft - text!.offsetLeft
@@ -97,27 +167,28 @@ const updateScroll = async () => {
     { duration: distance / SCROLL_PX_PER_S * 1000, delay: START_DELAY_MS, iterations: Infinity, easing: 'linear' },
   )
 }
-const onErrorEnter = (e: PointerEvent) => {
+const onMessageEnter = (e: PointerEvent) => {
   if (e.pointerType === 'mouse') scroll?.pause()
 }
-const onErrorLeave = (e: PointerEvent) => {
+const onMessageLeave = (e: PointerEvent) => {
   if (e.pointerType === 'mouse' && !tapPaused) scroll?.play()
 }
-const onErrorTap = (e: PointerEvent) => {
+const onMessageTap = (e: PointerEvent) => {
   if (e.pointerType === 'mouse' || !scroll) return
   tapPaused = !tapPaused
   if (tapPaused) scroll.pause()
   else scroll.play()
 }
-const onErrorFocus = () => scroll?.pause()
-const onErrorBlur = () => {
+const onMessageFocus = () => scroll?.pause()
+const onMessageBlur = () => {
   if (!tapPaused) scroll?.play()
 }
 
-watch([error, reduceMotion], async () => {
+watch([messagesText, reduceMotion], async () => {
   await nextTick()
   resizeObserver?.disconnect()
-  if (errorBox.value) resizeObserver?.observe(errorBox.value)
+  if (messageBox.value) resizeObserver?.observe(messageBox.value)
+  if (messageText.value) resizeObserver?.observe(messageText.value)
   void updateScroll()
 })
 onMounted(() => {
@@ -130,7 +201,7 @@ onMounted(() => {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => void updateScroll())
   })
-  if (errorBox.value) resizeObserver.observe(errorBox.value)
+  if (messageBox.value) resizeObserver.observe(messageBox.value)
 })
 onBeforeUnmount(() => {
   motionQuery?.removeEventListener('change', onMotionChange)
@@ -140,17 +211,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <footer class="status-bar" :class="{ wrap: reduceMotion && error }">
+  <footer class="status-bar" :class="{ wrap: reduceMotion && messages.length }">
     <div
-      v-if="fraction !== undefined"
+      v-if="bar"
       class="progress"
       role="progressbar"
-      aria-label="Terrain tiles"
-      :aria-valuenow="Math.round(fraction * 100)"
+      :aria-label="bar.label"
+      :aria-valuenow="Math.round(bar.fraction * 100)"
       aria-valuemin="0"
       aria-valuemax="100"
     >
-      <i :style="{ width: `${fraction * 100}%` }"></i>
+      <i :style="{ width: `${bar.fraction * 100}%` }"></i>
     </div>
     <span class="main" :class="{ error: session.proxyStatus.value === 'error' }" role="status">
       {{ terrainText }}
@@ -160,24 +231,24 @@ onBeforeUnmount(() => {
       <span :class="{ error: l.state === 'failed' }">{{ l.name }}: {{ l.state }}</span>
     </template>
     <span
-      v-if="error"
-      ref="errorBox"
-      class="end error"
+      v-if="messages.length"
+      ref="messageBox"
+      class="end messages"
       :class="{ wrap: reduceMotion }"
-      role="alert"
-      :title="error"
+      :role="messagesRole"
+      :title="messagesText"
       tabindex="0"
-      @pointerenter="onErrorEnter"
-      @pointerleave="onErrorLeave"
-      @pointerup="onErrorTap"
-      @focus="onErrorFocus"
-      @blur="onErrorBlur"
-    ><span ref="errorTrack" class="end-track"><span ref="errorText" class="end-text">{{ error }}</span><span
+      @pointerenter="onMessageEnter"
+      @pointerleave="onMessageLeave"
+      @pointerup="onMessageTap"
+      @focus="onMessageFocus"
+      @blur="onMessageBlur"
+    ><span ref="messageTrack" class="end-track"><span ref="messageText" class="end-text"><template v-for="(m, i) in messages" :key="i"><span v-if="i" class="sep" aria-hidden="true"> · </span><span :class="{ error: m.error }">{{ m.text }}</span></template></span><span
       v-if="looping"
-      ref="errorCopy"
+      ref="messageCopy"
       class="end-text end-copy"
       aria-hidden="true"
-    >{{ error }}</span></span></span>
+    ><template v-for="(m, i) in messages" :key="i"><span v-if="i" class="sep"> · </span><span :class="{ error: m.error }">{{ m.text }}</span></template></span></span></span>
     <span v-else-if="lastPreview" class="end">{{ lastPreview }}</span>
   </footer>
 </template>
@@ -226,8 +297,8 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-// The scrolling error: the box clips, the text moves inside it (no ellipsis, the end comes into view)
-.end.error {
+// The scrolling messages: the box clips, the text moves inside it (no ellipsis, the end comes into view)
+.end.messages {
   text-overflow: clip;
 
   &:focus-visible {
@@ -246,7 +317,7 @@ onBeforeUnmount(() => {
   margin-left: 3rem;
 }
 
-// Reduce motion: the bar wraps and the error shows in full on as many lines as it needs
+// Reduce motion: the bar wraps and the messages show in full on as many lines as it needs
 .status-bar.wrap {
   flex-wrap: wrap;
   row-gap: .25rem;
