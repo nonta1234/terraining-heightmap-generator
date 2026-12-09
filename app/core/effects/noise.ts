@@ -29,15 +29,15 @@ export interface NoiseParams {
   shoreFade: number
 }
 
-/** The elevation default is an impossible value, so the stage acts nowhere until a threshold is set (as Ver2) */
+/** Elevation threshold default: user decision 2026-12-09 (noise above 1000 m, 100 m fade) */
 export const NOISE_DEFAULTS: NoiseParams = {
   enabled: false,
   amplitude: 5,
   scale: 200,
   octaves: 4,
   seed: 0,
-  threshold: 10000,
-  fade: 0,
+  threshold: 1000,
+  fade: 100,
   slope: 0,
   slopeFade: 5,
   shoreFade: 100,
