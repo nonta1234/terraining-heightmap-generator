@@ -2,12 +2,27 @@
 // Status bar under the stage, on every tab: the place for progress and messages (user decision 2026-12-07, type A).
 // Left: what the Preview is doing (terrain tiles, water, seabed) or Ready. Right: the error of a failed Preview step
 // and the downloads (heightmap, map image, OSM data): their progress while they run, then "ready" until every file is
-// saved, or that one failed (user decision 2026-12-10: the Download tab may be out of sight meanwhile); with none of
+// saved, or that one failed until its error is seen on the Download tab (user decision 2026-12-10: the Download tab
+// may be out of sight meanwhile); with none of
 // these, the conditions of the last Preview. A thin line on the top edge shows the tile or download progress
 const session = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
 const osm = useOsmSession()
+const { phase } = useV3Phase()
+
+// A failed download stays in the footer until its error is seen on the Download tab (the panel keeps the error until
+// the next run). A failure while the Download tab is open is seen at once
+const failureUnseen = reactive({ heightmap: false, mapImage: false, osm: false })
+const watchFailure = (key: keyof typeof failureUnseen, error: () => string) => watch(error, (e) => {
+  failureUnseen[key] = !!e && phase.value !== 'download'
+})
+watchFailure('heightmap', () => dl.error.value)
+watchFailure('mapImage', () => mi.error.value)
+watchFailure('osm', () => osm.error.value)
+watch(phase, (p) => {
+  if (p === 'download') Object.assign(failureUnseen, { heightmap: false, mapImage: false, osm: false })
+})
 
 const layerState = (status: LoadStatus) =>
   status === 'fetching' || status === 'interim' ? 'loading' : status === 'ready' ? 'ready' : status === 'error' ? 'failed' : ''
@@ -98,9 +113,9 @@ const downloadMessages = computed<Message[]>(() => {
   ].filter(Boolean)
   if (ready.length) out.push({ text: `${listNames(ready)} ready: Save ${ready.length > 1 ? 'them' : 'it'} on the Download tab` })
   const failed = [
-    !dl.running.value && dl.error.value ? 'heightmap' : '',
-    !mi.running.value && mi.error.value ? 'map image' : '',
-    !osm.running.value && osm.error.value ? 'OSM data' : '',
+    !dl.running.value && failureUnseen.heightmap ? 'heightmap' : '',
+    !mi.running.value && failureUnseen.mapImage ? 'map image' : '',
+    !osm.running.value && failureUnseen.osm ? 'OSM data' : '',
   ].filter(Boolean)
   if (failed.length) out.push({ text: `${listNames(failed)} failed: see the Download tab`, error: true })
   return out
