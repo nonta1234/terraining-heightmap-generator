@@ -130,7 +130,8 @@ export const useMapImageSession = () => {
   }, { immediate: true })
 
   const tooMany = computed(() => !!plan.value && plan.value.images > MAX_IMAGES)
-  const canStart = computed(() => !!plan.value && !!method.value && !tooMany.value && !running.value && sources.value.includes(source.value))
+  // Only from a Preview that came to the end: the area is then the one the stage shows
+  const canStart = computed(() => session.previewDone.value && !!plan.value && !!method.value && !tooMany.value && !running.value && sources.value.includes(source.value))
 
   const start = async () => {
     const p = snap.value

@@ -4,6 +4,13 @@
 const session = usePreviewSession()
 const viewRef = ref<HTMLDivElement>()
 
+/** Before the viewer exists: no Preview yet (or the first one cancelled), the first one running, or it failed */
+const stageNotice = computed(() => {
+  if (session.hasView.value) return ''
+  if (session.busy.value) return 'Fetching terrain…'
+  if (session.proxyStatus.value === 'error') return 'Preview failed. See the status bar.'
+  return 'Press Preview on the Map tab.'
+})
 onMounted(() => {
   if (viewRef.value) session.attach(viewRef.value)
 })
@@ -18,8 +25,9 @@ onBeforeUnmount(() => {
   <div class="preview-stage">
     <div ref="viewRef" class="view"></div>
     <DepthPoints />
-    <p v-if="!session.snapshot.value" class="notice">Press Preview on the Map tab.</p>
-    <ViewControls v-if="session.snapshot.value" class="controls" />
+    <!-- Until the first terrain makes the viewer, the stage says what is going on -->
+    <p v-if="stageNotice" class="notice" role="status">{{ stageNotice }}</p>
+    <ViewControls v-if="session.hasView.value" class="controls" />
   </div>
 </template>
 
