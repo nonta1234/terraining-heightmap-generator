@@ -24,7 +24,8 @@ const onZoomChange = () => {
 }
 
 const NONE = '—'
-const snap = computed(() => session.snapshot.value)
+// The area on the stage (a running Preview's once its terrain is shown)
+const snap = computed(() => session.shownSnapshot.value)
 const fetched = computed(() => ({
   lng: snap.value ? snap.value.lng.toFixed(5) : NONE,
   lat: snap.value ? snap.value.lat.toFixed(5) : NONE,

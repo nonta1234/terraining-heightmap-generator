@@ -24,11 +24,9 @@ const metersPerPixel = computed(() => {
   return intervals > 0 ? p.sizeKm * 1000 / intervals : 0
 })
 const st = usePipelineStages()
-/** Why a download cannot start from the last Preview (none before the first one: the sections say so already) */
-const previewBlock = computed(() => {
-  if (!snap.value || session.previewDone.value) return ''
-  return session.busy.value ? 'Wait for the preview to finish.' : 'The last Preview did not finish. Press Preview on the Map tab.'
-})
+/** Why a download cannot start while a Preview runs: the stage may show its terrain already, not the last one's
+ * (none before the first Preview: the sections say so already) */
+const previewBlock = computed(() => snap.value && session.busy.value ? 'Wait for the preview to finish.' : '')
 const presetName = computed(() => snap.value ? mapSpec[snap.value.gridType].name : '')
 const oversamplingLabel = computed(() => {
   const steps = snap.value?.oversampling.steps ?? 0

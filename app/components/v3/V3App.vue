@@ -44,7 +44,7 @@ const coordsSummary = computed(() => {
     const s = mapbox.value.settings
     return `${s.lng.toFixed(4)}, ${s.lat.toFixed(4)} · ${s.angle.toFixed(1)}°`
   }
-  const p = session.snapshot.value
+  const p = session.shownSnapshot.value
   return p ? `${p.lng.toFixed(4)}, ${p.lat.toFixed(4)} · ${p.angle.toFixed(1)}°` : 'No preview'
 })
 

@@ -87,10 +87,10 @@ const thermalFields = [
   f(erosion, 'talusAngle', 'Talus angle', EROSION_LIMITS.talusAngleMin, EROSION_LIMITS.talusAngleMax, '°'),
 ]
 
-/** With the seabed of the last Preview the ocean depth comes from it; the field is not used (ADR 0006 §4) */
-const oceanDepthUnused = computed(() => !!session.snapshot.value?.bathymetry && session.seabedStatus.value === 'ready')
+/** With the seabed of the Preview on the stage the ocean depth comes from it; the field is not used (ADR 0006 §4) */
+const oceanDepthUnused = computed(() => !!session.shownSnapshot.value?.bathymetry && session.seabedStatus.value === 'ready')
 /** Seabed detail works on the bathymetry only (Map tab) */
-const noBathymetry = computed(() => !session.snapshot.value?.bathymetry)
+const noBathymetry = computed(() => !session.shownSnapshot.value?.bathymetry)
 const detailOptions = [
   { value: 'none', label: 'None' },
   { value: 'low', label: 'Low' },

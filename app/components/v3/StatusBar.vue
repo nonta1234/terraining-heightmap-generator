@@ -72,9 +72,11 @@ const bar = computed<{ label: string, fraction: number } | undefined>(() => {
 
 /** Water and seabed (the seabed only when Bathymetry was on for the run) */
 const layers = computed(() => {
-  if (!session.snapshot.value || session.proxyStatus.value === 'idle') return []
+  // The states are the running Preview's while one runs, else the last one's
+  const p = session.runSnapshot.value ?? session.snapshot.value
+  if (!p || session.proxyStatus.value === 'idle') return []
   const items = [{ name: 'Water', state: layerState(session.waterStatus.value) }]
-  if (session.snapshot.value.bathymetry) items.push({ name: 'Seabed', state: layerState(session.seabedStatus.value) })
+  if (p.bathymetry) items.push({ name: 'Seabed', state: layerState(session.seabedStatus.value) })
   return items.filter(i => i.state !== '')
 })
 
