@@ -72,7 +72,7 @@ const lastPreview = computed(() => {
       <span class="sep" aria-hidden="true">·</span>
       <span :class="{ error: l.state === 'failed' }">{{ l.name }}: {{ l.state }}</span>
     </template>
-    <span v-if="error" class="end error" role="alert">{{ error }}</span>
+    <span v-if="error" class="end error" role="alert" :title="error">{{ error }}</span>
     <span v-else-if="lastPreview" class="end">{{ lastPreview }}</span>
   </footer>
 </template>
