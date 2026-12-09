@@ -39,7 +39,7 @@ import { applyNoise } from '~/core/effects/noise'
 import { applyWaterStage } from '~/core/water/stage'
 import { EFFECT_DEFAULTS, EffectPipeline, vertexShader as passVertexShader, type EffectParams } from './effects'
 import { COLOR_PRESETS, WATER_DEFAULT, type ColorStops } from './colors'
-import { stageReadbackFragmentShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader } from './shaders'
+import { stageReadbackFragmentShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, strataFragmentShader, strataVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
 
 export type ViewMode = '2d' | '3d'
 
@@ -107,6 +107,8 @@ const terrainUniforms = (t: UniformTextures) => ({
   uSpacing: { value: 1 },
   uMinHeight: { value: 0 },
   uMaxHeight: { value: 1 },
+  uLandRamp: { value: false },
+  uLandMin: { value: 0 },
   uExaggeration: { value: 1 },
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: 0 },
@@ -140,22 +142,56 @@ const terrainUniforms = (t: UniformTextures) => ({
   uShowCorrection: { value: false },
 })
 
-/** Uniforms of the water surface shaders (shaders.ts) */
-const waterUniforms = (t: UniformTextures, displace: number) => ({
-  uHeight: { value: null as Texture | null },
-  uSide: { value: 1 },
-  uPadding: { value: 0 },
-  uInner: { value: 1 },
-  uExaggeration: { value: 1 },
+type TerrainUniforms = ReturnType<typeof terrainUniforms>
+
+/**
+ * Terrain uniforms the water surface also reads: the grid, the heights and the water stages, so that it finds the
+ * bottom under the surface exactly where the terrain is drawn
+ */
+const SHARED_WITH_WATER = [
+  'uHeight',
+  'uSide',
+  'uPadding',
+  'uInner',
+  'uSpacing',
+  'uExaggeration',
+  'uWaterMask',
+  'uSdf',
+  'uToOcean',
+  'uToFresh',
+  'uWaterStage',
+  'uBathymetry',
+  'uUseBathymetry',
+  'uCorrection',
+  'uUseCorrection',
+  'uEstuary',
+  'uThinDist',
+  'uThinHalf',
+  'uThinWater',
+  'uLineDist',
+  'uWaterLines',
+  'uLineWidth',
+  'uDepthOcean',
+  'uDepthFresh',
+  'uWidthOcean',
+  'uWidthFresh',
+  'uLandWidthOcean',
+  'uLandWidthFresh',
+  'uLandOffset',
+  'uProfile',
+] as const satisfies readonly (keyof TerrainUniforms)[]
+
+/**
+ * Uniforms of the water surface shaders (shaders.ts). The shared ones are the terrain material's own objects, so
+ * every change to the terrain reaches the water without being set twice
+ */
+const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
+  ...(Object.fromEntries(SHARED_WITH_WATER.map(k => [k, terrain[k]])) as Pick<TerrainUniforms, typeof SHARED_WITH_WATER[number]>),
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: displace },
   uSize: { value: 1 },
   uOpacity: { value: WATER_DEFAULT.opacity as number },
   uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
-  uWaterStage: { value: false },
-  uEstuary: { value: t.emptySdf },
-  uWidthOcean: { value: 0 },
-  uCorrection: { value: t.emptySdf },
   uCorrectionShade: { value: false },
 })
 
@@ -212,6 +248,11 @@ export class TerrainView {
   public onHeightsChange?: () => void
   private stage: WaterStageParams | null = null
   private heightRange = { min: 0, max: 1 }
+  /** Lowest land height (m) inside the area: the land colors start there. Proxy heights outside the water mask */
+  private landMin = 0
+  /** Kept by reference for the lowest land height */
+  private proxyData?: Float32Array
+  private maskData?: Uint8Array
   private profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
   private profileTexture = createProfileTexture(this.profileData)
   private showWater = true
@@ -220,6 +261,13 @@ export class TerrainView {
   private waterMaterial3d: WaterMaterial
   private water2d?: Mesh
   private water3d?: Mesh
+  /** 3D only: the sides of the water along the area edges, from the surface down to the bottom */
+  private wallGeometry?: BufferGeometry
+  private wallMaterial: WaterMaterial
+  private wall3d?: Mesh
+  /** 3D only: the cross-section of the ground along the area edges, from the terrain down to a base below the lowest point */
+  private strataMaterial: ShaderMaterial
+  private strata3d?: Mesh
   private showDistance = false
   private sizeKm = 1
   private resizeObserver: ResizeObserver
@@ -250,8 +298,24 @@ export class TerrainView {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     }
-    this.waterMaterial2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(textures, 0) }) as WaterMaterial
-    this.waterMaterial3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(textures, 1) }) as WaterMaterial
+    this.waterMaterial2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(this.material2d.uniforms, 0) }) as WaterMaterial
+    this.waterMaterial3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(this.material3d.uniforms, 1) }) as WaterMaterial
+    this.wallMaterial = new ShaderMaterial({
+      vertexShader: waterWallVertexShader,
+      fragmentShader: waterWallFragmentShader,
+      uniforms: waterUniforms(this.material3d.uniforms, 1),
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+    }) as WaterMaterial
+    const t3 = this.material3d.uniforms
+    this.strataMaterial = new ShaderMaterial({
+      vertexShader: strataVertexShader,
+      fragmentShader: strataFragmentShader,
+      // The color range sets the base and the layer thickness; shared, so it follows the carving
+      uniforms: { ...waterUniforms(t3, 1), uMinHeight: t3.uMinHeight, uMaxHeight: t3.uMaxHeight },
+      side: DoubleSide,
+    })
 
     this.effects = new EffectPipeline(this.renderer)
 
@@ -296,15 +360,10 @@ export class TerrainView {
 
     const { min, max } = innerRange(grid, data)
     this.heightRange = { min, max }
+    this.proxyData = data
+    this.updateLandMin()
     const sizeKmForWater = (grid.n - 1) * grid.spacing * UNITS_PER_METER
-    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) {
-      const u = m.uniforms
-      u.uHeight.value = texture
-      u.uSide.value = grid.side
-      u.uPadding.value = grid.padding
-      u.uInner.value = grid.n
-      u.uSize.value = sizeKmForWater
-    }
+    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) m.uniforms.uSize.value = sizeKmForWater
     for (const m of [this.material2d, this.material3d]) {
       const u = m.uniforms
       u.uHeight.value = texture
@@ -332,6 +391,14 @@ export class TerrainView {
     this.mesh3d.frustumCulled = false // displaced in the vertex shader
     this.scene2d.add(this.mesh2d)
     this.scene3d.add(this.mesh3d)
+    this.wallGeometry?.dispose()
+    this.wallGeometry = createWallGeometry(grid, segments)
+    this.wallMaterial.uniforms.uSize.value = sizeKm
+    this.strataMaterial.uniforms.uSize!.value = sizeKm
+    this.strata3d = new Mesh(this.wallGeometry, this.strataMaterial)
+    this.strata3d.rotation.x = -Math.PI / 2
+    this.strata3d.frustumCulled = false
+    this.scene3d.add(this.strata3d)
     this.addWaterMeshes()
 
     this.effectsDirty = true
@@ -497,7 +564,7 @@ export class TerrainView {
         this.onEffectError?.((error as Error).message)
       }
     }
-    for (const m of [this.material2d, this.material3d, this.waterMaterial2d, this.waterMaterial3d]) m.uniforms.uHeight.value = out
+    for (const m of [this.material2d, this.material3d]) m.uniforms.uHeight.value = out
   }
 
   /**
@@ -506,6 +573,8 @@ export class TerrainView {
    */
   public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, estuary: Float32Array, thinDist: Float32Array, thinHalf: Float32Array, lineDist: Float32Array, mesh: WaterMesh }) {
     const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, mesh } = water
+    this.maskData = mask
+    this.updateLandMin()
     this.disposeWaterTextures()
     this.maskTexture = createDataTexture(mask, side, UnsignedByteType)
     this.sdfTexture = createDataTexture(sdf, side, FloatType)
@@ -534,6 +603,8 @@ export class TerrainView {
   }
 
   public clearWater() {
+    this.maskData = undefined
+    this.updateLandMin()
     this.effectsDirty = true
     this.disposeWaterTextures()
     this.waterGeometry?.dispose()
@@ -607,7 +678,7 @@ export class TerrainView {
   /** Shade the water surface by the correction: darker blue for deeper (the correction editing screen) */
   /** Water color (#rrggbb) and opacity (0..1), the same for ocean and fresh water */
   public setWaterColor(color: string, opacity: number) {
-    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) {
+    for (const m of [this.waterMaterial2d, this.waterMaterial3d, this.wallMaterial]) {
       ;(m.uniforms.uWaterColor.value as Vector3).set(...hexToUnit(color))
       m.uniforms.uOpacity.value = opacity
     }
@@ -652,12 +723,44 @@ export class TerrainView {
     this.applyWaterUniforms()
   }
 
+  /**
+   * Lowest proxy height outside the water (mask bits 1 and 2) inside the area, so that land below sea level (polders,
+   * the Dead Sea) still takes the land colors. All heights before the water arrives; 0 m when there is no land
+   */
+  private updateLandMin() {
+    const g = this.grid
+    const data = this.proxyData
+    if (!g || !data) return
+    const mask = this.maskData && this.maskData.length === data.length ? this.maskData : undefined
+    let min = Infinity
+    for (let y = g.padding; y < g.padding + g.n; y++) {
+      const row = y * g.side
+      for (let x = g.padding; x < g.padding + g.n; x++) {
+        if (mask && (mask[row + x]! & 3) !== 0) continue
+        const v = data[row + x]!
+        if (v < min) min = v
+      }
+    }
+    this.landMin = Number.isFinite(min) ? min : 0
+    for (const m of [this.material2d, this.material3d]) m.uniforms.uLandMin.value = this.landMin
+  }
+
   private addWaterMeshes() {
     if (this.water2d) this.scene2d.remove(this.water2d)
     if (this.water3d) this.scene3d.remove(this.water3d)
+    if (this.wall3d) this.scene3d.remove(this.wall3d)
     this.water2d = undefined
     this.water3d = undefined
+    this.wall3d = undefined
     if (!this.waterGeometry) return
+    if (this.wallGeometry) {
+      this.wall3d = new Mesh(this.wallGeometry, this.wallMaterial)
+      this.wall3d.rotation.x = -Math.PI / 2
+      this.wall3d.frustumCulled = false
+      this.wall3d.renderOrder = 1
+      this.wall3d.visible = this.showWater
+      this.scene3d.add(this.wall3d)
+    }
     this.water2d = new Mesh(this.waterGeometry, this.waterMaterial2d)
     this.water3d = new Mesh(this.waterGeometry, this.waterMaterial3d)
     this.water3d.rotation.x = -Math.PI / 2
@@ -714,17 +817,13 @@ export class TerrainView {
       const carve = has && st ? Math.max(bathy ? -this.bathymetryMin : st.depthOcean, st.depthFresh) + this.correctionMax : 0
       u.uMinHeight.value = this.heightRange.min - carve
       u.uMaxHeight.value = this.heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
+      // A negative land offset lowers the land next to the water
+      u.uLandMin.value = this.landMin + (has && st ? Math.min(st.landOffset, 0) : 0)
     }
-    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) {
-      const u = m.uniforms
-      u.uWaterStage.value = has && !!this.stage
-      u.uEstuary.value = this.estuaryTexture ?? this.emptySdf
-      u.uWidthOcean.value = this.stage?.ocean.waterWidth ?? 0
-      u.uCorrection.value = this.correctionTexture ?? this.emptySdf
-      u.uCorrectionShade.value = this.correctionShade && !!this.correctionTexture
-    }
+    for (const m of [this.waterMaterial2d, this.waterMaterial3d]) m.uniforms.uCorrectionShade.value = this.correctionShade && !!this.correctionTexture
     if (this.water2d) this.water2d.visible = this.showWater
     if (this.water3d) this.water3d.visible = this.showWater
+    if (this.wall3d) this.wall3d.visible = this.showWater
     this.requestRender()
   }
 
@@ -736,15 +835,22 @@ export class TerrainView {
   }
 
   public setExaggeration(value: number) {
-    for (const m of [this.material2d, this.material3d, this.waterMaterial2d, this.waterMaterial3d]) m.uniforms.uExaggeration.value = value
+    for (const m of [this.material2d, this.material3d]) m.uniforms.uExaggeration.value = value
     this.requestRender()
   }
 
-  public setColorStops(stops: ColorStops) {
+  /**
+   * Color ramp. landRange: the stops span the lowest land height to the highest height, and anything lower (the
+   * carved seabed and lake beds) is rock (the land colors); otherwise they span the lowest to the highest height
+   * (grayscale)
+   */
+  public setColorStops(stops: ColorStops, landRange = false) {
     const old = this.rampTexture
     this.rampTexture = createRampTexture(stops)
-    this.material2d.uniforms.uRamp.value = this.rampTexture
-    this.material3d.uniforms.uRamp.value = this.rampTexture
+    for (const m of [this.material2d, this.material3d]) {
+      m.uniforms.uRamp.value = this.rampTexture
+      m.uniforms.uLandRamp.value = landRange
+    }
     old.dispose()
     this.requestRender()
   }
@@ -847,6 +953,9 @@ export class TerrainView {
     this.material3d.dispose()
     this.waterMaterial2d.dispose()
     this.waterMaterial3d.dispose()
+    this.wallMaterial.dispose()
+    this.strataMaterial.dispose()
+    this.wallGeometry?.dispose()
     this.waterGeometry?.dispose()
     this.heightTexture?.dispose()
     this.disposeWaterTextures()
@@ -901,6 +1010,40 @@ export class TerrainView {
   private onContextLost = (e: Event) => {
     e.preventDefault() // allow restoring; Three.js re-uploads the textures from the CPU data
   }
+}
+
+/**
+ * Sides of the water and of the ground along the 4 edges of the area: a strip per edge with the terrain mesh's vertices along it (so the
+ * bottom of the strip follows the terrain's edge exactly), each as a pair (x, y = grid coordinates, z = 0 bottom /
+ * 1 top). The vertex shader raises the top to the water surface where the edge is in water
+ */
+const createWallGeometry = (grid: ProxyGrid, segments: number) => {
+  const a = grid.padding
+  const b = grid.padding + grid.n - 1
+  const edges: [number, number, number, number][] = [[a, a, b, a], [b, a, b, b], [b, b, a, b], [a, b, a, a]]
+  const positions: number[] = []
+  const faces: number[] = []
+  const indices: number[] = []
+  for (const [f, [x0, y0, x1, y1]] of edges.entries()) {
+    const base = positions.length / 3
+    for (let k = 0; k <= segments; k++) {
+      const t = k / segments
+      const x = x0 + (x1 - x0) * t
+      const y = y0 + (y1 - y0) * t
+      positions.push(x, y, 0, x, y, 1)
+      faces.push(f, f)
+      if (k < segments) {
+        const i = base + k * 2
+        indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3)
+      }
+    }
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
+  // 0 north, 1 east, 2 south, 3 west (grid y grows to the south)
+  geometry.setAttribute('aFace', new BufferAttribute(new Float32Array(faces), 1))
+  geometry.setIndex(indices)
+  return geometry
 }
 
 /** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */

@@ -165,7 +165,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Land colors (ADR 0008): the color mode of the view controls; grayscale stays fixed -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="palette" />Land colors<HelpTip label="Land colors">The colors of the color mode (the swatch button on the preview). Stops are placed in % of the color range, from the lowest to the highest height of the area. Display only: nothing here changes the output.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="palette" />Land colors<HelpTip label="Land colors">The colors of the color mode (the swatch button on the preview). Stops are placed in % from the lowest to the highest land height of the area (land below sea level included); the ground under the water below the lowest land is shown in a rock color that darkens down to the lowest height. Display only: nothing here changes the output.</HelpTip></h2>
         <button type="button" class="icon-button" title="Back to Hypsometric" aria-label="Reset land colors" @click="app.resetLandColors()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
