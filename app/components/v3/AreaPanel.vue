@@ -57,6 +57,19 @@ const source = computed({
 /** The terrain, the water and the search need the user's MapTiler key: without it Preview cannot work, so it is
  * disabled and the panel points to Settings instead of letting the first Preview fail with a 403 */
 const hasMaptilerKey = computed(() => !!s.value.accessTokenMT)
+// A key the Settings tab found refused (only keys checked in this page; Preview stays possible, the check may be stale)
+const keyCheck = useKeyCheck()
+const refusedKey = computed(() => {
+  const mt = s.value.accessTokenMT
+  if (mt && keyCheck.knownAnswer('maptiler', mt) === 'refused') return 'MapTiler refused this key. Check it in Settings.'
+  const mb = s.value.accessToken
+  if (source.value === 'mapbox' && mb) {
+    const a = keyCheck.knownAnswer('mapbox', mb)
+    if (a === 'refused') return 'Mapbox refused this token. Check it in Settings.'
+    if (a === 'restricted') return 'Mapbox does not allow this token for the terrain from this site. Check it in Settings.'
+  }
+  return ''
+})
 const openKeySettings = async () => {
   setPhase('settings')
   await nextTick()
@@ -156,6 +169,12 @@ const onPreview = () => {
     <!-- No MapTiler key: Preview is disabled with the reason, and the way to the key (Cancel stays usable) -->
     <div v-if="!hasMaptilerKey && !session.busy.value" id="preview-key-reason" class="notice notice-card key-notice" role="status">
       <p>Preview needs a MapTiler API key. Add your key in Settings.</p>
+      <button type="button" class="tonal-button" @click="openKeySettings">
+        Open Settings
+      </button>
+    </div>
+    <div v-else-if="refusedKey && !session.busy.value" class="notice notice-card warning key-notice" role="status">
+      <p>{{ refusedKey }}</p>
       <button type="button" class="tonal-button" @click="openKeySettings">
         Open Settings
       </button>

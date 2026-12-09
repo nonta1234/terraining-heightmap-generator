@@ -7,7 +7,7 @@
 // PNG option: the PNG compression of the heightmap (app setting)
 import { GBS_LIMITS } from '~/core/proxy/gbs'
 import { isOverpassUrl } from '~/core/osm/overpass'
-import { checkKey, type KeyCheck, type KeyService } from '~/core/sources/keyCheck'
+import type { KeyCheck, KeyService } from '~/core/sources/keyCheck'
 
 const mapbox = useMapbox()
 const app = useAppSettings()
@@ -23,6 +23,7 @@ const saveKeys = () => saveSettings(mapbox.value.settings)
 
 // Key check (user decision 2026-12-10): when a key is pasted, or its field is left / Enter is pressed. Nothing at
 // start; a key already checked in this page is not asked again (checkKey keeps the answers)
+const keyCheck = useKeyCheck()
 const keyField: Record<KeyService, () => string> = {
   maptiler: () => mapbox.value.settings.accessTokenMT ?? '',
   mapbox: () => mapbox.value.settings.accessToken ?? '',
@@ -39,7 +40,7 @@ const runKeyCheck = async (service: KeyService) => {
   }
   if (keyState[service]?.key === key && keyState[service]!.state !== 'unknown') return
   keyState[service] = { key, state: 'checking' }
-  const state = await checkKey(service, key)
+  const state = await keyCheck.check(service, key)
   // Still the key in the field
   if (keyField[service]().trim() === key) keyState[service] = { key, state }
 }
