@@ -22,6 +22,8 @@ export interface SavedFile {
   /** Name of the file in OPFS (until the next DL) */
   stored: string
   file: File
+  /** Saved with Save at least once: discarding it, or a new DL, loses nothing */
+  saved?: boolean
 }
 
 const running = ref(false)
@@ -82,6 +84,9 @@ export const useDownloadSession = () => {
   const format = toRef(useExportSettings().heightmap, 'format') as Ref<HeightmapFormat>
 
   /** Download can start: a Preview was made and nothing else runs */
+  /** Files of the result not saved yet: a new DL or leaving the page would lose them */
+  const unsaved = computed(() => result.value?.files.filter(f => !f.saved) ?? [])
+
   const canStart = computed(() => !!session.snapshot.value && !running.value && !session.busy.value)
 
   const start = async () => {
@@ -155,9 +160,15 @@ export const useDownloadSession = () => {
     if (running.value) void cancelProxy()
   }
 
-  const save = (f: SavedFile) => saveFile(f.name, f.file, f.name.endsWith('.png')
-    ? { description: 'PNG heightmap', accept: { 'image/png': ['.png'] } }
-    : { description: 'RAW heightmap', accept: { 'application/octet-stream': ['.raw'] } })
+  /** Save dialog; marks the file saved unless the dialog was closed */
+  const save = async (f: SavedFile) => {
+    const ok = await saveFile(f.name, f.file, f.name.endsWith('.png')
+      ? { description: 'PNG heightmap', accept: { 'image/png': ['.png'] } }
+      : { description: 'RAW heightmap', accept: { 'application/octet-stream': ['.raw'] } })
+    const r = result.value
+    if (ok && r?.files.includes(f)) result.value = { ...r, files: r.files.map(x => x === f ? { ...x, saved: true } : x) }
+    return ok
+  }
 
   /** Discard a file not saved yet: out of OPFS and the list (the result goes when no file is left) */
   const discard = async (f: SavedFile) => {
@@ -173,6 +184,7 @@ export const useDownloadSession = () => {
     running: readonly(running),
     progress: readonly(progress),
     result,
+    unsaved,
     error: readonly(error),
     format,
     canStart,
