@@ -92,8 +92,27 @@ const confirmDiscard = (name: string) => confirmDialog({
   message: `${name} is not saved yet; getting it back needs another download.`,
   confirmLabel: 'Discard',
 })
+/** A new run replaces the files of the last one: ask when some are not saved yet */
+const confirmReplace = (names: string[]) => names.length === 0 || confirmDialog({
+  title: names.length > 1 ? 'Replace the unsaved files?' : 'Replace the unsaved file?',
+  message: `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} not saved yet. A new download discards ${names.length > 1 ? 'them' : 'it'}.`,
+  confirmLabel: 'Download',
+})
+const onStart = async () => {
+  if (await confirmReplace(dl.unsaved.value.map(f => f.name))) void dl.start()
+}
+const onMiStart = async () => {
+  const f = mi.unsaved.value
+  if (await confirmReplace(f ? [f.name] : [])) void mi.start()
+}
+const onOsmStart = async () => {
+  const f = osm.unsaved.value
+  if (await confirmReplace(f ? [f.name] : [])) void osm.start()
+}
+
+/** A saved file goes without asking */
 const onDiscard = async (f: Parameters<typeof dl.discard>[0]) => {
-  if (!await confirmDiscard(f.name)) return
+  if (!f.saved && !await confirmDiscard(f.name)) return
   await dl.discard(f)
 }
 
@@ -119,7 +138,7 @@ const onMiSave = async () => {
 const onMiDiscard = async () => {
   const f = mi.result.value
   // The result may have been replaced while the dialog was open
-  if (f && await confirmDiscard(f.name) && mi.result.value === f) mi.discard()
+  if (f && (f.saved || await confirmDiscard(f.name)) && mi.result.value === f) mi.discard()
 }
 
 // OSM data (ADR 0016)
@@ -136,7 +155,7 @@ const onOsmSave = async () => {
 }
 const onOsmDiscard = async () => {
   const f = osm.result.value
-  if (f && await confirmDiscard(f.name) && osm.result.value === f) osm.discard()
+  if (f && (f.saved || await confirmDiscard(f.name)) && osm.result.value === f) osm.discard()
 }
 
 const RECHECK_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
@@ -224,7 +243,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
         type="button"
         class="main-button"
         :disabled="!dl.running.value && !dl.canStart.value"
-        @click="dl.running.value ? dl.cancel() : dl.start()"
+        @click="dl.running.value ? dl.cancel() : onStart()"
       >
         {{ dl.running.value ? 'Cancel' : 'Download' }}
       </button>
@@ -344,7 +363,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
             type="button"
             class="main-button"
             :disabled="!mi.running.value && !mi.canStart.value"
-            @click="mi.running.value ? mi.cancel() : mi.start()"
+            @click="mi.running.value ? mi.cancel() : onMiStart()"
           >
             {{ mi.running.value ? 'Cancel' : 'Download' }}
           </button>
@@ -410,7 +429,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           type="button"
           class="main-button"
           :disabled="!osm.running.value && !osm.canStart.value"
-          @click="osm.running.value ? osm.cancel() : osm.start()"
+          @click="osm.running.value ? osm.cancel() : onOsmStart()"
         >
           {{ osm.running.value ? 'Cancel' : 'Download' }}
         </button>

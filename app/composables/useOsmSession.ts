@@ -15,6 +15,8 @@ export interface OsmFile {
   ways: number
   nodes: number
   ms: number
+  /** Saved with Save at least once: discarding it, or a new run, loses nothing */
+  saved?: boolean
 }
 
 const running = ref(false)
@@ -73,7 +75,14 @@ export const useOsmSession = () => {
     if (running.value) void cancelOsm()
   }
 
-  const save = (f: OsmFile) => saveFile(f.name, f.blob, { description: 'OpenStreetMap data', accept: { 'application/xml': ['.osm'] } })
+  /** Save dialog; marks the file saved unless the dialog was closed */
+  const save = async (f: OsmFile) => {
+    const ok = await saveFile(f.name, f.blob, { description: 'OpenStreetMap data', accept: { 'application/xml': ['.osm'] } })
+    if (ok && result.value === f) result.value = { ...f, saved: true }
+    return ok
+  }
+  /** The file not saved yet: a new run or leaving the page would lose it */
+  const unsaved = computed(() => result.value && !result.value.saved ? result.value : undefined)
 
   const discard = () => {
     result.value = undefined
@@ -86,6 +95,7 @@ export const useOsmSession = () => {
     running: readonly(running),
     progress: readonly(progress),
     result,
+    unsaved,
     error: readonly(error),
     canStart,
     start,

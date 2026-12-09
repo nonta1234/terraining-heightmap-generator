@@ -5,6 +5,8 @@ const { phase, stage, setPhase } = useV3Phase()
 const { compact, stacked } = useV3Layout()
 const mapbox = useMapbox()
 const session = usePreviewSession()
+// Closing or reloading the page asks first while a download runs or a downloaded file is not saved yet
+useLeaveGuard()
 
 // Phones (compact): the coordinates and the search open in a strip under the header, from two header buttons (mobile
 // layout, user decision 2026-12-08). One strip at a time

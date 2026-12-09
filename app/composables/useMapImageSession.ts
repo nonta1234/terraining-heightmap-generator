@@ -17,6 +17,8 @@ export interface MapImageFile {
   size: number
   ms: number
   retries: number
+  /** Saved with Save at least once: discarding it, or a new run, loses nothing */
+  saved?: boolean
 }
 
 /** MapTiler key: static maps (paid plans) or tiles only (free plan), checked when MapTiler is chosen */
@@ -168,7 +170,14 @@ export const useMapImageSession = () => {
     if (running.value) void cancelMapImage()
   }
 
-  const save = (f: MapImageFile) => saveFile(f.name, f.blob, { description: 'PNG image', accept: { 'image/png': ['.png'] } })
+  /** Save dialog; marks the file saved unless the dialog was closed */
+  const save = async (f: MapImageFile) => {
+    const ok = await saveFile(f.name, f.blob, { description: 'PNG image', accept: { 'image/png': ['.png'] } })
+    if (ok && result.value === f) result.value = { ...f, saved: true }
+    return ok
+  }
+  /** The file not saved yet: a new run or leaving the page would lose it */
+  const unsaved = computed(() => result.value && !result.value.saved ? result.value : undefined)
 
   const discard = () => {
     result.value = undefined
@@ -199,6 +208,7 @@ export const useMapImageSession = () => {
     running: readonly(running),
     progress: readonly(progress),
     result,
+    unsaved,
     error: readonly(error),
     canStart,
     start,
