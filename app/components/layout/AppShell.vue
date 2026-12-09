@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // Ver3 UI shell. Colors are Material 3 roles (--md-sys-color-*, m3-theme.css): surfaces are told apart by tone,
 // not by borders or shadows. The side panel width follows the 2026-12-01 wireframe.
-const { phase, stage, setPhase } = useV3Phase()
-const { compact, stacked } = useV3Layout()
+const { phase, stage, setPhase } = usePhase()
+const { compact, stacked } = useViewport()
 const mapbox = useMapbox()
 const session = usePreviewSession()
 // Closing or reloading the page asks first while a download runs or a downloaded file is not saved yet
@@ -21,14 +21,14 @@ const toggleCoords = async (e: MouseEvent) => {
   searchOpen.value = false
   if (e.detail !== 0) return
   await nextTick()
-  document.querySelector<HTMLInputElement>('.v3-drawer input')?.focus()
+  document.querySelector<HTMLInputElement>('.shell-drawer input')?.focus()
 }
 const toggleSearch = async () => {
   searchOpen.value = !searchOpen.value
   if (!searchOpen.value) return
   coordsOpen.value = false
   await nextTick()
-  document.querySelector<HTMLInputElement>('.v3-drawer .place-search input')?.focus()
+  document.querySelector<HTMLInputElement>('.shell-drawer .place-search input')?.focus()
 }
 // No search on the preview stage (as on wide windows)
 watch(stage, (s) => {
@@ -50,7 +50,7 @@ const coordsSummary = computed(() => {
 
 // Narrow portrait (stacked): the boundary between the stage and the side panel is dragged; the panel's share of the
 // height is kept per browser, and gives way to the stage's minimum height
-const SPLIT_KEY = 'terraining-v3-split'
+const SPLIT_KEY = 'terraining-split'
 const SPLIT_MIN = 0.2
 const SPLIT_MAX = 0.8
 /** The stage keeps at least this height (the map toolbar and the attribution fit, user decision 2026-12-08); the same
@@ -60,8 +60,8 @@ const clampSplit = (v: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v))
 /** Largest share the panel can take now without the stage going under STAGE_MIN_PX */
 const splitLimit = () => {
   const m = main.value
-  const stageEl = m?.querySelector('.v3-stage')
-  const sideEl = m?.querySelector('.v3-side')
+  const stageEl = m?.querySelector('.shell-stage')
+  const sideEl = m?.querySelector('.shell-side')
   if (!m || !stageEl || !sideEl) return SPLIT_MAX
   const free = stageEl.getBoundingClientRect().height + sideEl.getBoundingClientRect().height - STAGE_MIN_PX
   return Math.max(SPLIT_MIN, free / m.getBoundingClientRect().height)
@@ -91,7 +91,7 @@ const onSplitKey = (e: KeyboardEvent) => {
   localStorage.setItem(SPLIT_KEY, split.value.toFixed(3))
 }
 
-// Mark the page for the M3 look of the shared components (assets/scss/v3-components.scss): their menus are
+// Mark the page for the M3 look of the shared components (assets/scss/m3-components.scss): their menus are
 // teleported to <body> and the map style menu is a separate app, so a class on <html> reaches them all
 // mapbox-gl redraws only on window resizes: the stage also changes size with the split handle and the header strip,
 // so the map is resized whenever the stage is (once per frame)
@@ -111,23 +111,23 @@ onBeforeUnmount(() => {
 })
 
 onMounted(() => {
-  document.documentElement.classList.add('ui-v3')
+  document.documentElement.classList.add('ui-m3')
   const saved = Number(localStorage.getItem(SPLIT_KEY))
   if (saved) split.value = clampSplit(saved)
 })
-onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
+onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
 </script>
 
 <template>
-  <div class="v3-app">
-    <header class="v3-header" :class="{ compact }">
+  <div class="shell">
+    <header class="shell-header" :class="{ compact }">
       <!-- The brand goes back to the Map tab, like a home link -->
-      <button type="button" class="v3-brand" title="Go to Map" @click="setPhase('map')">
-        <BrandIcon class="v3-brand-icon" />
-        <span class="v3-brand-name">Terraining</span>
+      <button type="button" class="shell-brand" title="Go to Map" @click="setPhase('map')">
+        <BrandIcon class="shell-brand-icon" />
+        <span class="shell-brand-name">Terraining</span>
       </button>
       <!-- Everything right of the brand wraps inside this box, so nothing goes under the brand -->
-      <div class="v3-header-main">
+      <div class="shell-header-main">
         <template v-if="!compact">
           <HeaderCoords />
           <!-- The preview tabs show the fetched area: no search there (user decision 2026-12-07) -->
@@ -136,39 +136,39 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
         <template v-else>
           <button
             type="button"
-            class="v3-coords-toggle"
+            class="shell-coords-toggle"
             :class="{ open: coordsOpen }"
             :aria-expanded="coordsOpen"
-            aria-controls="v3-drawer"
+            aria-controls="shell-drawer"
             :aria-label="`Coordinates: ${coordsSummary}`"
             @click="toggleCoords"
           >
-            <span class="v3-coords-text">{{ coordsSummary }}</span>
-            <svg class="v3-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <span class="shell-coords-text">{{ coordsSummary }}</span>
+            <svg class="shell-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
           <button
             v-if="stage === 'map'"
             type="button"
-            class="v3-icon-button"
+            class="shell-icon-button"
             :class="{ open: searchOpen }"
             :aria-expanded="searchOpen"
-            aria-controls="v3-drawer"
+            aria-controls="shell-drawer"
             aria-label="Search place"
             @click="toggleSearch"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
           </button>
         </template>
-        <PhaseTabs class="v3-tabs" />
+        <PhaseTabs class="shell-tabs" />
       </div>
     </header>
     <!-- Phones: the fields of the header buttons -->
-    <div v-if="compact && (coordsOpen || searchOpen)" id="v3-drawer" class="v3-drawer">
+    <div v-if="compact && (coordsOpen || searchOpen)" id="shell-drawer" class="shell-drawer">
       <HeaderCoords v-if="coordsOpen" />
-      <PlaceSearch v-else-if="searchOpen && stage === 'map'" class="v3-drawer-search" />
+      <PlaceSearch v-else-if="searchOpen && stage === 'map'" class="shell-drawer-search" />
     </div>
-    <main ref="main" class="v3-main" :style="{ '--v3-split': split }">
-      <section ref="stageBox" class="v3-stage" aria-label="Stage">
+    <main ref="main" class="shell-main" :style="{ '--shell-split': split }">
+      <section ref="stageBox" class="shell-stage" aria-label="Stage">
         <!-- Both stages stay mounted: the map and the 3D viewer keep their state across tabs -->
         <MapStage v-show="stage === 'map'" :visible="stage === 'map'" />
         <PreviewStage v-show="stage === 'preview'" />
@@ -178,7 +178,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
       <!-- Narrow portrait: drag (or arrow keys) to share the height between the stage and the panel -->
       <div
         v-if="stacked"
-        class="v3-split"
+        class="shell-split"
         role="separator"
         aria-orientation="horizontal"
         aria-label="Resize the side panel"
@@ -192,10 +192,10 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
         @pointercancel="onSplitUp"
         @keydown="onSplitKey"
       >
-        <span class="v3-split-grip" aria-hidden="true"></span>
+        <span class="shell-split-grip" aria-hidden="true"></span>
       </div>
-      <StatusBar class="v3-status" />
-      <aside class="v3-side" aria-label="Side panel">
+      <StatusBar class="shell-status" />
+      <aside class="shell-side" aria-label="Side panel">
         <AreaPanel v-if="phase === 'map'" />
         <PipelinePanel v-else-if="phase === 'modify'" />
         <ExportPanel v-else-if="phase === 'download'" />
@@ -207,7 +207,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 </template>
 
 <style lang="scss" scoped>
-.v3-app {
+.shell {
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -218,7 +218,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   font-size: 14px;
 }
 
-.v3-header {
+.shell-header {
   display: flex;
   align-items: flex-start;
   gap: 1rem;
@@ -232,7 +232,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 // The coordinates on the left, the phase tabs on the right. When the window is too narrow for one row, the tabs wrap
 // under the coordinates (still right-aligned by their auto margin); narrower still, the rotation / zoom pair wraps too
 // (HeaderCoords has one root per pair), then each field. All of it stays right of the brand
-.v3-header-main {
+.shell-header-main {
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -241,7 +241,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   gap: .5rem 1rem;
 }
 
-.v3-brand {
+.shell-brand {
   display: flex;
   align-items: center;
   gap: .5rem;
@@ -267,21 +267,21 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 
 // Phones: the mark only, so the fields and the tabs keep a usable width beside it
 @media (max-width: 479px) {
-  .v3-brand-name {
+  .shell-brand-name {
     display: none;
   }
 }
 
-.v3-tabs {
+.shell-tabs {
   margin-left: auto;
 }
 
-.v3-brand-icon {
+.shell-brand-icon {
   // primary, not a green role: a green mountain mark reads too close to the Nuxt logo
   color: var(--md-sys-color-primary);
 }
 
-.v3-main {
+.shell-main {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
@@ -292,13 +292,13 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
     "status side";
 }
 
-.v3-stage {
+.shell-stage {
   grid-area: stage;
   position: relative;
   overflow: hidden;
 }
 
-.v3-side {
+.shell-side {
   grid-area: side;
   overflow-y: auto;
   // 3rem at the bottom, so the last item does not sit on the edge when scrolled down (user decision 2026-12-07)
@@ -306,17 +306,17 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   background: var(--md-sys-color-surface-container);
 }
 
-.v3-status {
+.shell-status {
   grid-area: status;
 }
 
 // Narrow portrait (STACKED_QUERY): the side panel goes under the stage (landscape keeps it on the right), its height
 // share set by the boundary handle
 @media (orientation: portrait) and (max-width: 767px) {
-  .v3-main {
+  .shell-main {
     grid-template-columns: minmax(0, 1fr);
     // The stage at least STAGE_MIN_PX (70% of the height on very short windows); the panel gives way
-    grid-template-rows: minmax(min(304px, 70%), 1fr) auto auto minmax(0, calc(var(--v3-split, .4) * 100%));
+    grid-template-rows: minmax(min(304px, 70%), 1fr) auto auto minmax(0, calc(var(--shell-split, .4) * 100%));
     grid-template-areas:
       "stage"
       "split"
@@ -327,12 +327,12 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 
 // Short landscape phones: a narrower panel, so the stage keeps more than half the width
 @media (max-height: 499px) and (orientation: landscape) {
-  .v3-main {
+  .shell-main {
     grid-template-columns: minmax(0, 1fr) 18rem;
   }
 }
 
-.v3-split {
+.shell-split {
   grid-area: split;
   display: grid;
   place-items: center;
@@ -349,7 +349,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 }
 
 // M3 bottom sheet drag handle: 32 × 4, on-surface-variant
-.v3-split-grip {
+.shell-split-grip {
   width: 2rem;
   height: .25rem;
   border-radius: 9999px;
@@ -358,25 +358,25 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 }
 
 // Phones (COMPACT_QUERY): one row of buttons beside the brand mark; in portrait the tabs take a full-width second row
-.v3-header.compact {
+.shell-header.compact {
   padding: .375rem .75rem;
   gap: .5rem;
 
   flex-wrap: wrap;
   align-items: center;
 
-  .v3-brand-name {
+  .shell-brand-name {
     display: none;
   }
 
   // The buttons and the tabs become items of the header itself, so the tabs' row starts at the left edge
-  .v3-header-main {
+  .shell-header-main {
     display: contents;
   }
 }
 
 @media (orientation: portrait) {
-  .v3-header.compact .v3-tabs {
+  .shell-header.compact .shell-tabs {
     flex: 1 1 100%;
     margin-left: 0;
 
@@ -386,7 +386,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   }
 }
 
-.v3-coords-toggle {
+.shell-coords-toggle {
   display: flex;
   align-items: center;
   gap: .25rem;
@@ -406,7 +406,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   &.open {
     border-color: var(--md-sys-color-primary);
 
-    .v3-chevron {
+    .shell-chevron {
       transform: rotate(180deg);
     }
   }
@@ -418,12 +418,12 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 
 // Landscape: the button only as wide as its text, the tabs right after
 @media (orientation: landscape) {
-  .v3-coords-toggle {
+  .shell-coords-toggle {
     flex: 0 1 auto;
   }
 }
 
-.v3-coords-text {
+.shell-coords-text {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -432,7 +432,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   text-align: left;
 }
 
-.v3-chevron {
+.shell-chevron {
   flex: none;
   width: 1.25rem;
   height: 1.25rem;
@@ -440,7 +440,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   transition: transform .15s;
 }
 
-.v3-icon-button {
+.shell-icon-button {
   display: grid;
   place-items: center;
   flex: none;
@@ -469,7 +469,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 }
 
 // The strip under the header: the same surface, the fields wrapping
-.v3-drawer {
+.shell-drawer {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem;
@@ -478,7 +478,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
   background: var(--md-sys-color-surface-container);
 }
 
-.v3-drawer-search {
+.shell-drawer-search {
   flex: 1 1 100%;
 
   :deep(.input) {
@@ -489,4 +489,4 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-v3'))
 }
 </style>
 
-<style lang="scss" src="~/assets/scss/v3-components.scss"></style>
+<style lang="scss" src="~/assets/scss/m3-components.scss"></style>

@@ -28,7 +28,7 @@ const place = () => {
   const b = button.value
   const c = card.value
   if (!open.value || !b || !c) return
-  const side = (b.closest('.v3-side') ?? b).getBoundingClientRect()
+  const side = (b.closest('.shell-side') ?? b).getBoundingClientRect()
   const br = b.getBoundingClientRect()
   const centerY = br.top + br.height / 2
   const h = c.offsetHeight
@@ -105,7 +105,7 @@ onBeforeUnmount(() => {
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /><circle cx="12" cy="17" r="1.2" fill="currentColor" /></svg>
     </button>
     <!-- In the app root: keeps the app's font, out of the panel's scroll -->
-    <Teleport to=".v3-app">
+    <Teleport to=".shell">
       <span
         v-show="open"
         :id="id"

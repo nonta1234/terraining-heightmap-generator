@@ -7,7 +7,7 @@
 // of the zoom the highest and lowest final height of the area (padding excluded), with the water depths, the area
 // correction and the land offset applied (user decision 2026-12-07)
 const mapbox = useMapbox()
-const { stage } = useV3Phase()
+const { stage } = usePhase()
 const session = usePreviewSession()
 const onMap = computed(() => stage.value === 'map')
 

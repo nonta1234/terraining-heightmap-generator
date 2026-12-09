@@ -15,7 +15,7 @@ const stageOf = (p: Phase): StageKind | undefined => {
   return undefined
 }
 
-export const useV3Phase = () => {
+export const usePhase = () => {
   const setPhase = (p: Phase) => {
     phase.value = p
     const s = stageOf(p)

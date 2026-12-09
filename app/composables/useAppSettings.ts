@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/proxy/gbs'
 import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 
-const STORAGE_KEY = 'terraining-v3-app'
+const STORAGE_KEY = 'terraining-app'
 
 /** PNG compression of the heightmap download (the pixels are the same, only the file size and the time differ) */
 export const PNG_COMPRESSIONS = ['fast', 'best'] as const

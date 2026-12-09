@@ -83,7 +83,7 @@ onMounted(() => {
 
   function addGridLayer() {
     addHitLayers()
-    addGridLayersV3(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings, !!mapbox.value.grid?.playArea)
+    addGridLayers(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings, !!mapbox.value.grid?.playArea)
   }
 
   /** The move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle) */
@@ -422,7 +422,7 @@ onMounted(() => {
     box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%);
   }
 
-  // Phones (COMPACT_QUERY of useV3Layout): no zoom buttons, the map zooms by pinching (user decision 2026-12-08); the
+  // Phones (COMPACT_QUERY of useViewport): no zoom buttons, the map zooms by pinching (user decision 2026-12-08); the
   // toolbar then fits the shorter stage
   @media (max-width: 599px), (max-height: 499px) {
     :deep(.mapboxgl-ctrl-zoom-in),

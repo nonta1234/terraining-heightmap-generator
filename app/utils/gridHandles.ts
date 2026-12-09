@@ -131,7 +131,7 @@ export const addPlayLineLayer = (map: MapboxMap) => {
 }
 
 /** Ver3 frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent) */
-export const addGridLayersV3 = (map: MapboxMap, grid: Grid, s: Settings, hasPlay: boolean) => {
+export const addGridLayers = (map: MapboxMap, grid: Grid, s: Settings, hasPlay: boolean) => {
   const angle = s.angle
   addGridHandleImages(map)
   if (!map.getSource('handles')) map.addSource('handles', { type: 'geojson', data: gridHandles(grid, angle) })

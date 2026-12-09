@@ -30,12 +30,12 @@ const current = st.currentStage
 
 // Phones: the stage tabs are one row that scrolls sideways (mobile layout, user decision 2026-12-08); the selected one
 // is brought into view
-const { compact, stacked } = useV3Layout()
+const { compact, stacked } = useViewport()
 const rowTabs = computed(() => compact.value || stacked.value)
 watch([current, rowTabs], async () => {
   if (!rowTabs.value) return
   await nextTick()
-  document.getElementById(`v3-stage-tab-${current.value}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  document.getElementById(`stage-tab-${current.value}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }, { immediate: true })
 
 /** One number field: the value is target[key] */
@@ -151,7 +151,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   const list = stages.value
   const next = list[(index + step + list.length) % list.length]!
   current.value = next.id
-  document.getElementById(`v3-stage-tab-${next.id}`)?.focus()
+  document.getElementById(`stage-tab-${next.id}`)?.focus()
 }
 
 /** The points can be edited: a Preview with its water layers (the 2D switch is automatic on this stage) */
@@ -166,14 +166,14 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
     <div class="stage-tabs" :class="{ row: rowTabs }" role="tablist" aria-label="Pipeline stages" :aria-orientation="rowTabs ? 'horizontal' : 'vertical'">
       <button
         v-for="(stage, i) in stages"
-        :id="`v3-stage-tab-${stage.id}`"
+        :id="`stage-tab-${stage.id}`"
         :key="stage.id"
         type="button"
         role="tab"
         class="stage-tab"
         :class="{ active: current === stage.id }"
         :aria-selected="current === stage.id"
-        :aria-controls="`v3-stage-${stage.id}`"
+        :aria-controls="`stage-${stage.id}`"
         :tabindex="current === stage.id ? 0 : -1"
         @click="current = stage.id"
         @keydown="onKeydown($event, i)"
@@ -187,42 +187,42 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
     </div>
 
     <section
-      :id="`v3-stage-${current}`"
+      :id="`stage-${current}`"
       class="stage-body"
       role="tabpanel"
-      :aria-labelledby="`v3-stage-tab-${current}`"
+      :aria-labelledby="`stage-tab-${current}`"
     >
       <!-- Stage 2: Blur / Sharpen -->
       <template v-if="current === 'blurSharpen'">
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-blur"><SectionIcon name="lensBlur" />Blur</label>
+            <label class="section-title" for="blur"><SectionIcon name="lensBlur" />Blur</label>
             <HelpTip label="Blur">Smooths the terrain below the threshold height: full strength from threshold − fade and lower, none at the threshold and higher. Amount in %, radius in m (how far the smoothing reaches). Use it to soften noisy lowlands.</HelpTip>
-            <ToggleSwitch v-model="effects.blur.enabled" name="v3-blur" label="Blur" />
+            <ToggleSwitch v-model="effects.blur.enabled" name="blur" label="Blur" />
             <button type="button" class="icon-button" title="Reset the blur parameters" aria-label="Reset blur" @click="st.resetBlur()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div v-for="x in blurFields" :key="x.key" class="row">
-              <label class="label" :for="`v3-blur-${x.key}`">{{ x.label }}</label>
-              <NumberInput v-model="x.target[x.key]" :input-id="`v3-blur-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+              <label class="label" :for="`blur-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`blur-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-sharpen"><SectionIcon name="deblur" />Sharpen</label>
+            <label class="section-title" for="sharpen"><SectionIcon name="deblur" />Sharpen</label>
             <HelpTip label="Sharpen">Brings out detail above the threshold height: none at the threshold and lower, full strength from threshold + fade and higher. Amount up to 200%, radius in m. Use it to give mountains crisper ridges.</HelpTip>
-            <ToggleSwitch v-model="effects.sharpen.enabled" name="v3-sharpen" label="Sharpen" />
+            <ToggleSwitch v-model="effects.sharpen.enabled" name="sharpen" label="Sharpen" />
             <button type="button" class="icon-button" title="Reset the sharpen parameters" aria-label="Reset sharpen" @click="st.resetSharpen()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div v-for="x in sharpenFields" :key="x.key" class="row">
-              <label class="label" :for="`v3-sharpen-${x.key}`">{{ x.label }}</label>
-              <NumberInput v-model="x.target[x.key]" :input-id="`v3-sharpen-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+              <label class="label" :for="`sharpen-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`sharpen-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
         </div>
@@ -231,17 +231,17 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <!-- Stage 3: Noise -->
       <div v-else-if="current === 'noise'" class="section">
         <div class="section-head">
-          <label class="section-title" for="v3-noise"><SectionIcon name="grain" />Noise</label>
+          <label class="section-title" for="noise"><SectionIcon name="grain" />Noise</label>
             <HelpTip label="Noise">Adds fractal noise. Amplitude: the largest height added. Scale: the size of the largest bumps; each octave adds finer ones. Threshold / fade and slope / slope fade limit it to high or steep ground, shore fade keeps it away from the water. Another seed gives another pattern.</HelpTip>
-          <ToggleSwitch v-model="effects.noise.enabled" name="v3-noise" label="Noise" />
+          <ToggleSwitch v-model="effects.noise.enabled" name="noise" label="Noise" />
           <button type="button" class="icon-button" title="Reset the noise parameters" aria-label="Reset noise" @click="st.resetNoise()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
         </div>
         <div class="rows">
           <div v-for="x in noiseFields" :key="x.key" class="row">
-            <label class="label" :for="`v3-noise-${x.key}`">{{ x.label }}</label>
-            <NumberInput v-model="x.target[x.key]" :input-id="`v3-noise-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+            <label class="label" :for="`noise-${x.key}`">{{ x.label }}</label>
+            <NumberInput v-model="x.target[x.key]" :input-id="`noise-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
           </div>
         </div>
       </div>
@@ -250,33 +250,33 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <template v-else-if="current === 'erosion'">
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-hydraulic"><SectionIcon name="waterDrop" />Hydraulic</label>
+            <label class="section-title" for="hydraulic"><SectionIcon name="waterDrop" />Hydraulic</label>
             <HelpTip label="Hydraulic erosion">Simulated raindrops carve valleys and carry sediment downhill. Rain: drops per area. Max travel: how far a drop runs. Brush: the width it erodes. Strength and carry: how fast it erodes and how much it can carry. Computed in the background; after changing an earlier stage, press Update.</HelpTip>
-            <ToggleSwitch v-model="erosion.hydraulic" name="v3-hydraulic" label="Hydraulic erosion" />
+            <ToggleSwitch v-model="erosion.hydraulic" name="hydraulic" label="Hydraulic erosion" />
             <button type="button" class="icon-button" title="Reset the hydraulic erosion parameters" aria-label="Reset hydraulic erosion" @click="st.resetHydraulic()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div v-for="x in hydraulicFields" :key="x.key" class="row">
-              <label class="label" :for="`v3-erosion-${x.key}`">{{ x.label }}</label>
-              <NumberInput v-model="x.target[x.key]" :input-id="`v3-erosion-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+              <label class="label" :for="`erosion-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`erosion-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-thermal"><SectionIcon name="landslide" />Thermal</label>
+            <label class="section-title" for="thermal"><SectionIcon name="landslide" />Thermal</label>
             <HelpTip label="Thermal erosion">Slopes steeper than the talus angle crumble until they settle. Only steepness that is not in the source DEM collapses, so real cliffs stay.</HelpTip>
-            <ToggleSwitch v-model="erosion.thermal" name="v3-thermal" label="Thermal erosion" />
+            <ToggleSwitch v-model="erosion.thermal" name="thermal" label="Thermal erosion" />
             <button type="button" class="icon-button" title="Reset the thermal erosion parameters" aria-label="Reset thermal erosion" @click="st.resetThermal()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div v-for="x in thermalFields" :key="x.key" class="row">
-              <label class="label" :for="`v3-erosion-${x.key}`">{{ x.label }}</label>
-              <NumberInput v-model="x.target[x.key]" :input-id="`v3-erosion-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+              <label class="label" :for="`erosion-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`erosion-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
         </div>
@@ -309,12 +309,12 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
           </div>
           <div class="rows">
             <div class="row">
-              <label class="label" for="v3-depth-ocean">Ocean</label>
-              <NumberInput v-model="waterStage.depthOcean" input-id="v3-depth-ocean" class="control field" :min="0" :max="9999" unit="m" :disabled="oceanDepthUnused" />
+              <label class="label" for="depth-ocean">Ocean</label>
+              <NumberInput v-model="waterStage.depthOcean" input-id="depth-ocean" class="control field" :min="0" :max="9999" unit="m" :disabled="oceanDepthUnused" />
             </div>
             <div class="row">
-              <label class="label" for="v3-depth-fresh">Fresh water</label>
-              <NumberInput v-model="waterStage.depthFresh" input-id="v3-depth-fresh" class="control field" :min="0" :max="9999" unit="m" />
+              <label class="label" for="depth-fresh">Fresh water</label>
+              <NumberInput v-model="waterStage.depthFresh" input-id="depth-fresh" class="control field" :min="0" :max="9999" unit="m" />
             </div>
           </div>
           <p v-if="oceanDepthUnused" class="hint notice-card">The ocean depth comes from the bathymetry.</p>
@@ -325,33 +325,33 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
             <HelpTip label="Seabed detail">The measured seafloor is coarse (hundreds of meters per pixel) and looks blurred when enlarged. Gullies: carves gullies down its slopes; flat basins and the shallows near the shore stay smooth. Noise: adds bumps everywhere, also on the flat parts (10, 20 or 30 m), weaker in the first 100 m of depth. A correction for the coarse data, not measured detail. Needs Bathymetry (Map tab).</HelpTip>
           </div>
           <div class="rows">
-            <label class="row" for="v3-seabed-detail">
+            <label class="row" for="seabed-detail">
               <span class="label">Gullies</span>
-              <SelectMenu id="v3-seabed-detail" v-model="water.seabedDetail" class="control" :options="detailOptions" />
+              <SelectMenu id="seabed-detail" v-model="water.seabedDetail" class="control" :options="detailOptions" />
             </label>
-            <label class="row" for="v3-seabed-noise">
+            <label class="row" for="seabed-noise">
               <span class="label">Noise</span>
-              <SelectMenu id="v3-seabed-noise" v-model="water.seabedNoise" class="control" :options="detailOptions" />
+              <SelectMenu id="seabed-noise" v-model="water.seabedNoise" class="control" :options="detailOptions" />
             </label>
           </div>
           <p v-if="noBathymetry" class="hint notice-card">Turn on Bathymetry on the Map tab to use it.</p>
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-correction"><SectionIcon name="tune" />Area depth correction</label>
+            <label class="section-title" for="correction"><SectionIcon name="tune" />Area depth correction</label>
             <HelpTip label="Area depth correction">Makes parts of the water deeper with points on the 2D preview: each point adds 0–100 m, spread smoothly between the points. The 4 corners always stay. Contours show the correction every 10 m.</HelpTip>
-            <ToggleSwitch v-model="correction.enabled" name="v3-correction" label="Area depth correction" />
+            <ToggleSwitch v-model="correction.enabled" name="correction" label="Area depth correction" />
             <button type="button" class="icon-button" title="Reset the correction points" aria-label="Reset correction points" @click="st.resetCorrection()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div class="row">
-              <label class="label" for="v3-point-depth">Point</label>
+              <label class="label" for="point-depth">Point</label>
               <div class="control with-action">
                 <NumberInput
                   v-model="st.selectedDepth.value"
-                  input-id="v3-point-depth"
+                  input-id="point-depth"
                   class="field"
                   :min="0"
                   :max="DEPTH_CORRECTION_LIMIT"
@@ -371,8 +371,8 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               </div>
             </div>
             <div class="row">
-              <label class="label" for="v3-contours">Contours</label>
-              <ToggleSwitch v-model="correction.contours" name="v3-contours" label="Contours (10 m)" class="control switch" />
+              <label class="label" for="contours">Contours</label>
+              <ToggleSwitch v-model="correction.contours" name="contours" label="Contours (10 m)" class="control switch" />
             </div>
           </div>
           <p class="hint notice-card">
@@ -398,49 +398,49 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
             <button type="button" :aria-pressed="editing === 'fresh'" :class="{ selected: editing === 'fresh' }" @click="editing = 'fresh'">Fresh water</button>
           </div>
           <!-- Widths of the slope bands under a small heading (user decision 2026-12-07) -->
-          <h4 id="v3-slope-width" class="sub-title">Slope width</h4>
-          <div class="rows" role="group" aria-labelledby="v3-slope-width">
+          <h4 id="slope-width" class="sub-title">Slope width</h4>
+          <div class="rows" role="group" aria-labelledby="slope-width">
             <div v-for="x in profileFields" :key="`${editing}-${x.key}`" class="row">
-              <label class="label" :for="`v3-profile-${x.key}`">{{ x.label }}</label>
-              <NumberInput v-model="x.target[x.key]" :input-id="`v3-profile-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
+              <label class="label" :for="`profile-${x.key}`">{{ x.label }}</label>
+              <NumberInput v-model="x.target[x.key]" :input-id="`profile-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
           <ProfileEditor v-model:water="waterStage[editing].water" v-model:land="waterStage[editing].land" :presets="false" class="profile" />
           <div class="rows">
-            <label class="row" for="v3-water-preset">
+            <label class="row" for="water-preset">
               <span class="label">Water preset</span>
-              <SelectMenu id="v3-water-preset" v-model="waterPreset" class="control" :options="presetOptions" placeholder="Custom" />
+              <SelectMenu id="water-preset" v-model="waterPreset" class="control" :options="presetOptions" placeholder="Custom" />
             </label>
-            <label class="row" for="v3-land-preset">
+            <label class="row" for="land-preset">
               <span class="label">Land preset</span>
-              <SelectMenu id="v3-land-preset" v-model="landPreset" class="control" :options="presetOptions" placeholder="Custom" />
+              <SelectMenu id="land-preset" v-model="landPreset" class="control" :options="presetOptions" placeholder="Custom" />
             </label>
             <div class="row">
-              <label class="label" for="v3-land-offset">Land offset</label>
-              <NumberInput v-model="waterStage.landOffset" input-id="v3-land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" unit="m" />
+              <label class="label" for="land-offset">Land offset</label>
+              <NumberInput v-model="waterStage.landOffset" input-id="land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" unit="m" />
             </div>
           </div>
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-thin-water"><SectionIcon name="stream" />Thin water channels</label>
+            <label class="section-title" for="thin-water"><SectionIcon name="stream" />Thin water channels</label>
             <HelpTip label="Thin water channels">Rivers narrower than about two samples break up or vanish at this resolution. This carves a channel at least about 1.5 samples wide along them, as deep as the fresh water profile would make it.</HelpTip>
-            <ToggleSwitch v-model="water.thinWater" name="v3-thin-water" label="Thin water channels" />
+            <ToggleSwitch v-model="water.thinWater" name="thin-water" label="Thin water channels" />
           </div>
         </div>
         <div class="section">
           <div class="section-head">
-            <label class="section-title" for="v3-water-lines"><SectionIcon name="polyline" />Water lines</label>
+            <label class="section-title" for="water-lines"><SectionIcon name="polyline" />Water lines</label>
             <HelpTip label="Water lines">Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the line width.</HelpTip>
-            <ToggleSwitch v-model="water.waterLines" name="v3-water-lines" label="Water lines" />
+            <ToggleSwitch v-model="water.waterLines" name="water-lines" label="Water lines" />
             <button type="button" class="icon-button" title="Reset the line width" aria-label="Reset water lines" @click="st.resetWaterLines()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div class="row">
-              <label class="label" for="v3-line-width">Line width</label>
-              <NumberInput v-model="water.lineWidth" input-id="v3-line-width" class="control field" :min="1" :max="MAX_LINE_WIDTH_M" unit="m" />
+              <label class="label" for="line-width">Line width</label>
+              <NumberInput v-model="water.lineWidth" input-id="line-width" class="control field" :min="1" :max="MAX_LINE_WIDTH_M" unit="m" />
             </div>
           </div>
         </div>
@@ -450,7 +450,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 </template>
 
 <style lang="scss" scoped>
-@use "@/assets/scss/v3-panel" as panel;
+@use "@/assets/scss/panel" as panel;
 
 @include panel.controls;
 @include panel.sections;

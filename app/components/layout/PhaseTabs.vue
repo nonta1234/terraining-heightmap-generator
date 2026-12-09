@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { Phase } from '~/composables/useV3Phase'
+import type { Phase } from '~/composables/usePhase'
 
-const { phase, setPhase } = useV3Phase()
+const { phase, setPhase } = usePhase()
 const { previewOutdated, changesText } = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
@@ -22,7 +22,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   e.preventDefault()
   const next = tabs[(index + step + tabs.length) % tabs.length]!
   setPhase(next.id)
-  document.getElementById(`v3-tab-${next.id}`)?.focus()
+  document.getElementById(`phase-tab-${next.id}`)?.focus()
 }
 </script>
 
@@ -30,7 +30,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   <nav class="phase-tabs" role="tablist" aria-label="Phases">
     <button
       v-for="(tab, i) in tabs"
-      :id="`v3-tab-${tab.id}`"
+      :id="`phase-tab-${tab.id}`"
       :key="tab.id"
       type="button"
       role="tab"

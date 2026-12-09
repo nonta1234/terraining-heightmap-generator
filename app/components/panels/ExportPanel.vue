@@ -210,24 +210,24 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
       </div>
       <div class="rows">
         <div class="row">
-          <label class="label" for="v3-elev-scale">Elevation scale</label>
-          <NumberInput v-model="mapbox.settings.elevationScale" input-id="v3-elev-scale" class="control field" :min="0" :max="100000" :step="0.001" unit="m" :disabled="elevationFixed" @change="save" />
+          <label class="label" for="elev-scale">Elevation scale</label>
+          <NumberInput v-model="mapbox.settings.elevationScale" input-id="elev-scale" class="control field" :min="0" :max="100000" :step="0.001" unit="m" :disabled="elevationFixed" @change="save" />
         </div>
         <div class="row">
-          <label class="label" for="v3-base-level">Base level</label>
-          <NumberInput v-model="mapbox.settings.baseLevel" input-id="v3-base-level" class="control field" :min="-9999" :max="9999" :step="0.1" unit="m" :disabled="mapbox.settings.adjToMin" @change="save" />
+          <label class="label" for="base-level">Base level</label>
+          <NumberInput v-model="mapbox.settings.baseLevel" input-id="base-level" class="control field" :min="-9999" :max="9999" :step="0.1" unit="m" :disabled="mapbox.settings.adjToMin" @change="save" />
         </div>
         <div class="row">
-          <label class="label" for="v3-adj-min">Adjust to min</label>
-          <ToggleSwitch v-model="mapbox.settings.adjToMin" name="v3-adj-min" class="control switch" @update:model-value="save" />
+          <label class="label" for="adj-min">Adjust to min</label>
+          <ToggleSwitch v-model="mapbox.settings.adjToMin" name="adj-min" class="control switch" @update:model-value="save" />
         </div>
-        <label class="row" for="v3-height-type">
+        <label class="row" for="height-type">
           <span class="label">Scale mode</span>
-          <SelectMenu id="v3-height-type" v-model="scaleMode" class="control" :options="modeOptions" @change="save" />
+          <SelectMenu id="height-type" v-model="scaleMode" class="control" :options="modeOptions" @change="save" />
         </label>
         <div class="row">
-          <label class="label" for="v3-vert-scale">Height scale</label>
-          <NumberInput v-model="mapbox.settings.vertScale" input-id="v3-vert-scale" class="control field" :min="0" :max="100" :step="0.001" unit="×" :disabled="scaleDisabled" @change="save" />
+          <label class="label" for="vert-scale">Height scale</label>
+          <NumberInput v-model="mapbox.settings.vertScale" input-id="vert-scale" class="control field" :min="0" :max="100" :step="0.001" unit="×" :disabled="scaleDisabled" @change="save" />
         </div>
       </div>
       <div v-if="previewWarnings.length" class="warnings notice-card" role="status">
@@ -243,8 +243,8 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
       </div>
       <div class="rows">
         <div class="row">
-          <span id="v3-format-label" class="label">Format</span>
-          <div class="control segmented" role="group" aria-labelledby="v3-format-label">
+          <span id="format-label" class="label">Format</span>
+          <div class="control segmented" role="group" aria-labelledby="format-label">
             <button type="button" :aria-pressed="dl.format.value === 'raw'" :class="{ selected: dl.format.value === 'raw' }" :disabled="dl.running.value" @click="dl.format.value = 'raw'">RAW</button>
             <button type="button" :aria-pressed="dl.format.value === 'png'" :class="{ selected: dl.format.value === 'png' }" :disabled="dl.running.value" @click="dl.format.value = 'png'">PNG</button>
           </div>
@@ -254,11 +254,11 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
            is shown until Update is pressed -->
       <p v-if="snap && st.erosionStale.value" class="hint notice-card" role="status">The preview does not show the erosion yet (Update on the Modify tab); the download applies it.</p>
       <!-- Disabled while a Preview runs or after one that was cancelled / failed: say why -->
-      <p v-if="previewBlock && !dl.running.value" id="v3-download-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
+      <p v-if="previewBlock && !dl.running.value" id="download-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
       <button
         type="button"
         class="main-button"
-        :aria-describedby="previewBlock && !dl.running.value ? 'v3-download-block' : undefined"
+        :aria-describedby="previewBlock && !dl.running.value ? 'download-block' : undefined"
         :disabled="!dl.running.value && !dl.canStart.value"
         @click="dl.running.value ? dl.cancel() : onStart()"
       >
@@ -319,9 +319,9 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
         <p v-if="mi.blocked.value" class="hint notice-card">{{ mi.blocked.value }}</p>
         <template v-else>
           <div class="rows">
-            <label class="row" for="v3-mi-source">
+            <label class="row" for="mi-source">
               <span class="label">Source</span>
-              <SelectMenu v-if="sourceOptions.length > 1" id="v3-mi-source" v-model="mi.source.value" class="control" :options="sourceOptions" />
+              <SelectMenu v-if="sourceOptions.length > 1" id="mi-source" v-model="mi.source.value" class="control" :options="sourceOptions" />
               <span v-else class="control readout">{{ SOURCE_LABEL[mi.source.value] }}</span>
             </label>
             <div v-if="mi.source.value === 'maptiler'" class="row">
@@ -338,9 +338,9 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
                 </button>
               </div>
             </div>
-            <label class="row" for="v3-mi-style">
+            <label class="row" for="mi-style">
               <span class="label">Style</span>
-              <SelectMenu id="v3-mi-style" v-model="mi.style.value" class="control" :options="styleOptions" />
+              <SelectMenu id="mi-style" v-model="mi.style.value" class="control" :options="styleOptions" />
             </label>
             <div class="row">
               <span class="label">Zoom</span>
@@ -349,8 +349,8 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
               </div>
             </div>
             <div class="row">
-              <label class="label" for="v3-mi-zoom">Zoom level</label>
-              <NumberInput v-model="mi.zoom.value" input-id="v3-mi-zoom" class="control field" :min="ZOOM_RANGE.min" :max="ZOOM_RANGE.max" :step="0.01" :disabled="mi.zoomMode.value === 'auto' || mi.running.value" />
+              <label class="label" for="mi-zoom">Zoom level</label>
+              <NumberInput v-model="mi.zoom.value" input-id="mi-zoom" class="control field" :min="ZOOM_RANGE.min" :max="ZOOM_RANGE.max" :step="0.01" :disabled="mi.zoomMode.value === 'auto' || mi.running.value" />
             </div>
             <div class="row">
               <span class="label">Image size</span>
@@ -359,12 +359,12 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
               </div>
             </div>
             <div class="row">
-              <label class="label" for="v3-mi-size">Size</label>
-              <NumberInput v-model="mi.size.value" input-id="v3-mi-size" class="control field" :min="1" :max="MAX_IMAGE" :step="1" unit="px" :disabled="mi.sizeMode.value === 'auto' || mi.running.value" />
+              <label class="label" for="mi-size">Size</label>
+              <NumberInput v-model="mi.size.value" input-id="mi-size" class="control field" :min="1" :max="MAX_IMAGE" :step="1" unit="px" :disabled="mi.sizeMode.value === 'auto' || mi.running.value" />
             </div>
             <div v-if="mi.cs2.value" class="row">
-              <label class="label" for="v3-mi-full">Full area</label>
-              <ToggleSwitch v-model="mi.fullArea.value" name="v3-mi-full" class="control switch" />
+              <label class="label" for="mi-full">Full area</label>
+              <ToggleSwitch v-model="mi.fullArea.value" name="mi-full" class="control switch" />
             </div>
             <div v-if="mi.plan.value" class="row">
               <span class="label">Requests</span>
@@ -376,11 +376,11 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
           <p v-if="mi.localRotation.value" class="hint notice-card">MapTiler has no rotation: the map is turned here, so its labels turn with it. Use Mapbox for level labels.</p>
           <p v-if="mi.tooMany.value" class="warning notice-card">Too many tiles ({{ mi.plan.value!.images.toLocaleString('en-US') }}; at most {{ MAX_IMAGES.toLocaleString('en-US') }}). Lower the zoom.</p>
           <p v-else-if="mi.requests.value > MANY_REQUESTS" class="warning notice-card">This image takes many requests; they count toward the plan of your key. Lower the zoom or the image size to use fewer.</p>
-          <p v-if="previewBlock && !mi.running.value" id="v3-mi-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
+          <p v-if="previewBlock && !mi.running.value" id="mi-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
           <button
             type="button"
             class="main-button"
-            :aria-describedby="previewBlock && !mi.running.value ? 'v3-mi-block' : undefined"
+            :aria-describedby="previewBlock && !mi.running.value ? 'mi-block' : undefined"
             :disabled="!mi.running.value && !mi.canStart.value"
             @click="mi.running.value ? mi.cancel() : onMiStart()"
           >
@@ -440,15 +440,15 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
             <span class="control readout">{{ osm.cs2.value ? 'Playable area' : 'Whole area' }}</span>
           </div>
           <div class="row">
-            <label class="label" for="v3-osm-paths">Exclude paths</label>
-            <ToggleSwitch v-model="osm.excludePaths.value" name="v3-osm-paths" class="control switch" />
+            <label class="label" for="osm-paths">Exclude paths</label>
+            <ToggleSwitch v-model="osm.excludePaths.value" name="osm-paths" class="control switch" />
           </div>
         </div>
-        <p v-if="previewBlock && !osm.running.value" id="v3-osm-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
+        <p v-if="previewBlock && !osm.running.value" id="osm-block" class="hint notice-card" role="status">{{ previewBlock }}</p>
         <button
           type="button"
           class="main-button"
-          :aria-describedby="previewBlock && !osm.running.value ? 'v3-osm-block' : undefined"
+          :aria-describedby="previewBlock && !osm.running.value ? 'osm-block' : undefined"
           :disabled="!osm.running.value && !osm.canStart.value"
           @click="osm.running.value ? osm.cancel() : onOsmStart()"
         >
@@ -503,7 +503,7 @@ const SAVE_ICON = 'M12 4v11M7 10l5 5 5-5M5 20h14'
 </template>
 
 <style lang="scss" scoped>
-@use "@/assets/scss/v3-panel" as panel;
+@use "@/assets/scss/panel" as panel;
 
 @include panel.controls;
 @include panel.sections;

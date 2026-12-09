@@ -66,16 +66,16 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   <div ref="rootRef" class="view-controls" @keydown="onKeydown">
     <div
       v-if="sliderOpen"
-      id="v3-exaggeration-popover"
+      id="exaggeration-popover"
       class="slider-card"
       role="group"
       aria-label="Height exaggeration"
       @keydown="onCardKeydown"
       @focusout="onCardFocusout"
     >
-      <output class="slider-value" for="v3-exaggeration">{{ formatX(session.exaggeration.value) }}</output>
+      <output class="slider-value" for="exaggeration">{{ formatX(session.exaggeration.value) }}</output>
       <input
-        id="v3-exaggeration"
+        id="exaggeration"
         ref="sliderRef"
         class="slider"
         type="range"
@@ -113,7 +113,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         :class="{ selected: sliderOpen }"
         title="Height exaggeration"
         aria-label="Height exaggeration"
-        aria-controls="v3-exaggeration-popover"
+        aria-controls="exaggeration-popover"
         :aria-expanded="sliderOpen"
         @click="toggleSlider"
       >
@@ -158,7 +158,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   gap: .5rem;
 }
 
-// Same pill as the Map tab's toolbar (MapBox.vue #map.v3): surface-container, 40px buttons, 8px at both ends
+// Same pill as the Map tab's toolbar (MapBox.vue #map): surface-container, 40px buttons, 8px at both ends
 .toolbar {
   display: flex;
   flex-direction: column;

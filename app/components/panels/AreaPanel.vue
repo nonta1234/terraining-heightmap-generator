@@ -10,7 +10,7 @@ const stages = usePipelineStages()
 const pointsNotice = computed(() => session.snapshot.value
   ? stages.pointsNotice({ lng: s.value.lng, lat: s.value.lat, sizeKm: s.value.size, angle: s.value.angle })
   : undefined)
-const { setPhase } = useV3Phase()
+const { setPhase } = usePhase()
 const download = useDownloadSession()
 const area = useAreaEdit()
 /** Resolutions of the preset (the unit is drawn by SelectMenu, dimmed) */
@@ -73,7 +73,7 @@ const refusedKey = computed(() => {
 const openKeySettings = async () => {
   setPhase('settings')
   await nextTick()
-  document.getElementById('v3-key-maptiler')?.focus()
+  document.getElementById('key-maptiler')?.focus()
 }
 const onPreview = () => {
   if (session.busy.value) {
@@ -90,16 +90,16 @@ const onPreview = () => {
   <div class="area-panel">
     <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
-      <label class="row" for="v3-preset">
+      <label class="row" for="preset">
         <span class="label">Preset</span>
-        <SelectMenu id="v3-preset" v-model="mapbox.settings.gridInfo" class="control" :options="presetOptions" @change="area.changePreset()" />
+        <SelectMenu id="preset" v-model="mapbox.settings.gridInfo" class="control" :options="presetOptions" @change="area.changePreset()" />
       </label>
       <div class="row">
-        <label class="label" for="v3-size">World size</label>
+        <label class="label" for="size">World size</label>
         <div class="control with-action">
           <NumberInput
             v-model="mapbox.settings.size"
-            input-id="v3-size"
+            input-id="size"
             class="field"
             :min="area.minSize.value"
             :max="area.maxSize.value"
@@ -114,21 +114,21 @@ const onPreview = () => {
       </div>
       <template v-if="mapbox.settings.gridInfo === 'ue'">
         <div class="row">
-          <label class="label" for="v3-wp">World Partition</label>
-          <ToggleSwitch v-model="mapbox.settings.worldPartition" name="v3-wp" class="control switch" @change="area.changeWorldPartition()" />
+          <label class="label" for="wp">World Partition</label>
+          <ToggleSwitch v-model="mapbox.settings.worldPartition" name="wp" class="control switch" @change="area.changeWorldPartition()" />
         </div>
         <div v-if="mapbox.settings.worldPartition" class="row">
-          <label class="label" for="v3-cells">Cells</label>
-          <NumberInput v-model="mapbox.settings.wpCells" input-id="v3-cells" class="control field" :min="1" :max="32" :step="1" @change="area.changeCells()" />
+          <label class="label" for="cells">Cells</label>
+          <NumberInput v-model="mapbox.settings.wpCells" input-id="cells" class="control field" :min="1" :max="32" :step="1" @change="area.changeCells()" />
         </div>
       </template>
       <template v-if="isCustom">
         <!-- Custom: any resolution and pixel placement (user decision 2026-12-06) -->
         <div class="row">
-          <label class="label" for="v3-resolution">Resolution</label>
+          <label class="label" for="resolution">Resolution</label>
           <NumberInput
             v-model="mapbox.settings.resolution"
-            input-id="v3-resolution"
+            input-id="resolution"
             class="control field"
             :min="CUSTOM_RESOLUTION.min"
             :max="CUSTOM_RESOLUTION.max"
@@ -137,29 +137,29 @@ const onPreview = () => {
             @change="area.saveArea()"
           />
         </div>
-        <label class="row" for="v3-sampling">
+        <label class="row" for="sampling">
           <span class="label">Sampling</span>
-          <SelectMenu id="v3-sampling" v-model="mapbox.settings.customSampling" class="control" :options="samplingOptions" @change="area.saveArea()" />
+          <SelectMenu id="sampling" v-model="mapbox.settings.customSampling" class="control" :options="samplingOptions" @change="area.saveArea()" />
         </label>
       </template>
       <div v-else class="row">
-        <label v-if="!resolutionFixed" class="label" for="v3-resolution">Resolution</label>
+        <label v-if="!resolutionFixed" class="label" for="resolution">Resolution</label>
         <span v-else class="label">Resolution</span>
         <!-- Fixed by the game for CS1 / CS2, and by the cells with UE World Partition: shown, not editable -->
         <span v-if="resolutionFixed" class="control readout num">{{ s.resolution }}<span class="unit">px</span></span>
-        <SelectMenu v-else id="v3-resolution" v-model="mapbox.settings.resolution" class="control num" :options="resolutionOptions" unit="px" />
+        <SelectMenu v-else id="resolution" v-model="mapbox.settings.resolution" class="control num" :options="resolutionOptions" unit="px" />
       </div>
       <div class="row">
         <span class="label">Distance per pixel</span>
         <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<span class="unit">m/px</span></span>
       </div>
       <div class="row">
-        <label class="label" for="v3-source">Terrain source</label>
-        <SelectMenu id="v3-source" v-model="source" class="control" :options="sourceOptions" />
+        <label class="label" for="source">Terrain source</label>
+        <SelectMenu id="source" v-model="source" class="control" :options="sourceOptions" />
       </div>
       <div class="row">
-        <label class="label" for="v3-bathymetry">Bathymetry</label>
-        <ToggleSwitch v-model="mapbox.settings.actualSeafloor" name="v3-bathymetry" class="control switch" />
+        <label class="label" for="bathymetry">Bathymetry</label>
+        <ToggleSwitch v-model="mapbox.settings.actualSeafloor" name="bathymetry" class="control switch" />
       </div>
     </div>
     <p v-if="session.previewOutdated.value" class="notice notice-card" role="status">
@@ -195,7 +195,7 @@ const onPreview = () => {
 </template>
 
 <style lang="scss" scoped>
-@use "@/assets/scss/v3-panel" as panel;
+@use "@/assets/scss/panel" as panel;
 
 .area-panel {
   display: flex;
