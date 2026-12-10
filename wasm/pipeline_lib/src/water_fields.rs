@@ -282,7 +282,10 @@ fn estuary_distance(mask: &[u8], side: usize, spacing: f64, limit_m: f64) -> Vec
             if ty(mask[j]) == 0 {
                 continue;
             }
-            // Knight moves pass between two samples: both must be water
+            // Knight moves pass between two samples: both must be water. Diagonal moves are not tested on purpose: a
+            // river one sample wide on a diagonal is rasterized as samples joined at their corners only, the same shape
+            // as two land samples touching at a corner, and testing would cut such rivers off from the estuary (user
+            // decision 2026-12-11: the shortcut of a few samples between corner-touching water bodies is accepted)
             if dx.abs() == 2
                 && (ty(mask[(y * s + x + dx / 2) as usize]) == 0
                     || ty(mask[(ny * s + x + dx / 2) as usize]) == 0)
