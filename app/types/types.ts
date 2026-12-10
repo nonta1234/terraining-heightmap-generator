@@ -3,14 +3,17 @@ import type { Map, LngLatLike } from 'mapbox-gl'
 import type { FeatureCollection, Feature, Polygon, GeoJsonProperties, MultiLineString } from 'geojson'
 import type { SamplingMode } from '~/core/grid/sampleGrid'
 
-const mapTypeSchema = z.union([
-  z.literal('cs1'),
-  z.literal('cs2'),
-  z.literal('cs2play'),
-  z.literal('unity'),
-  z.literal('ue'),
-  z.literal('custom'),
-])
+/** Ver2's 'cs2play' (CS2 with the playable area shown) is read as 'cs2': Ver3 always shows the playable area */
+const mapTypeSchema = z.preprocess(
+  v => (v === 'cs2play' ? 'cs2' : v),
+  z.union([
+    z.literal('cs1'),
+    z.literal('cs2'),
+    z.literal('unity'),
+    z.literal('ue'),
+    z.literal('custom'),
+  ]),
+)
 
 /** Pixel placement of the Custom preset (mapSpec sampling of the others) */
 const samplingSchema = z.union([
@@ -19,7 +22,7 @@ const samplingSchema = z.union([
 ])
 
 export type LngLat = Extract<LngLatLike, [number, number]>
-export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'custom'
+export type MapType = 'cs1' | 'cs2' | 'unity' | 'ue' | 'custom'
 type StyleType = Record<'label' | 'value' | 'before', string>
 
 export type StyleList = {

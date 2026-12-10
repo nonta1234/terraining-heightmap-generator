@@ -22,7 +22,7 @@ export interface PreviewSnapshot {
   angle: number
   outputResolution: number
   /** Map type of the area (preset); the CS2 playable variant counts as CS2 */
-  gridType: GridType
+  gridType: MapType
   sampling: 'vertex' | 'cell-center'
   previewResolution: number
   sourceId: AvailableSourceId
@@ -31,8 +31,6 @@ export interface PreviewSnapshot {
   oversampling: GbsParams
   lineClasses: WaterwayClass[]
 }
-
-type GridType = Exclude<MapType, 'cs2play'>
 
 export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
 
@@ -141,8 +139,6 @@ bindStages({
   waterMask: () => waterOfDem()?.mask ?? null,
 })
 
-const toGridType = (t: MapType): GridType => t === 'cs2play' ? 'cs2' : t
-
 /**
  * User-facing text for a failed Preview step, short enough for the one-line status bar (the full text is its
  * tooltip): what went wrong and what to do. `part` names the step for the water and the seabed (the terrain is
@@ -168,7 +164,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     sizeKm: s.sizeKm,
     angle: s.angle,
     outputResolution: s.resolution,
-    gridType: toGridType(s.preset),
+    gridType: s.preset,
     sampling: samplingOf(s),
     // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
     previewResolution: appSettings!.previewResolution.value,
@@ -507,7 +503,7 @@ export const usePreviewSession = () => {
   const changes = computed(() => {
     if (!snapshot.value) return []
     const s = useArea()
-    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.preset), sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: s.preset, sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
   })
   const previewOutdated = computed(() => changes.value.length > 0)
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */

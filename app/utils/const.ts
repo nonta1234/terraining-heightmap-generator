@@ -58,15 +58,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     sampling: 'cell-center',
     grid: gridCs2,
   },
-  cs2play: {
-    name: 'CS2',
-    defaultSize: 57.344,
-    defaultRes: 4096,
-    defaultEs: 4096,
-    resolutions: [4096],
-    sampling: 'cell-center',
-    grid: gridCs2,
-  },
   unity: {
     name: 'Unity',
     defaultSize: undefined,
