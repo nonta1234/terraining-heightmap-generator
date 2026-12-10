@@ -127,7 +127,7 @@ export const fbm = (mx: number, my: number, p: Pick<NoiseParams, 'scale' | 'octa
 }
 
 /**
- * The whole stage on the CPU (reference for wasm/pipeline_lib and the preview shader in preview/effects.ts).
+ * The whole stage on the CPU (reference for wasm/pipeline_lib and the preview shader in preview/effectPasses.ts).
  * Grid: side² samples with `padding` samples on each side of the n² core; map-frame meters are measured from the
  * center of the whole range. For a DL chunk, origin (i, j) is the global core index of the chunk's core index 0 and
  * n is the whole grid's n, so chunks reproduce the undivided grid exactly. Land only (mask 0), above the elevation threshold, on slopes steeper than the slope threshold

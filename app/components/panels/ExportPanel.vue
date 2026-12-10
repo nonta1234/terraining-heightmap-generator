@@ -33,7 +33,7 @@ const oversamplingLabel = computed(() => {
   return steps > 0 ? `x${2 ** steps}` : 'Off'
 })
 
-// Height conversion: the Ver2 settings keys. Two modes (user decision 2026-12-07): Trim (Ver2 manual: the height scale
+// Height conversion: the map settings keys. Two modes (user decision 2026-12-07): Trim (Ver2 manual: the height scale
 // as set, what goes over 65535 is cut off; the default) and Normalize (Ver2 maximize: base level to the highest point
 // fitted to the elevation scale, shrunk or stretched). Ver2's Limit is shown and run as Trim. No height ratio
 type ScaleMode = Extract<HeightCalcType, 'manual' | 'maximize'>

@@ -4,7 +4,7 @@
  *   (left drag: pan, right drag: rotate / tilt, wheel: zoom to cursor)
  * - 2D: one quad in the output orientation, pan and zoom only
  * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
- * The CPU-side proxy stays the source of truth; the GPU textures are rebuilt after a context loss.
+ * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
  */
 import {
   BufferAttribute,
@@ -30,14 +30,14 @@ import {
   type Texture,
 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
-import type { ProxyGrid } from '~/core/proxy/grid'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import type { WaterMesh } from '~/core/water/polygons'
 import { PROFILE_LUT_SIZE, profileTable, type WaterProfile } from '~/core/water/profile'
 import { applyBlurSharpen } from '~/core/effects/blurSharpen'
 import { applyNoise } from '~/core/effects/noise'
 import { applyWaterStage } from '~/core/water/stage'
-import { EffectPipeline, vertexShader as passVertexShader } from './effects'
+import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
 import { COLOR_PRESETS, WATER_DEFAULT, type ColorStops } from './colors'
 import { stageReadbackFragmentShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, strataFragmentShader, strataVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
@@ -262,17 +262,17 @@ export class TerrainView {
   private correctionTexture?: DataTexture
   private correctionMax = 0
   private correctionShade = false
-  private grid?: ProxyGrid
+  private grid?: SampleGrid
   /** Called after each render (camera or content changed); used by overlays */
   public onRender?: () => void
-  /** Called when the shown heights may have changed (a new proxy, a stage parameter, the erosion, the water layers) */
+  /** Called when the shown heights may have changed (a new preview DEM, a stage parameter, the erosion, the water layers) */
   public onHeightsChange?: () => void
   private stage: WaterStageParams | null = null
   private heightRange = { min: 0, max: 1 }
-  /** Lowest land height (m) inside the area: the land colors start there. Proxy heights outside the water mask */
+  /** Lowest land height (m) inside the area: the land colors start there. Preview DEM heights outside the water mask */
   private landMin = 0
   /** Kept by reference for the lowest land height */
-  private proxyData?: Float32Array
+  private demData?: Float32Array
   private maskData?: Uint8Array
   private profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
   private profileTexture = createProfileTexture(this.profileData)
@@ -375,8 +375,8 @@ export class TerrainView {
     this.resize()
   }
 
-  /** Show a proxy. The data is kept by reference (do not transfer it away afterwards). */
-  public setProxy(grid: ProxyGrid, data: Float32Array) {
+  /** Show a preview DEM. The data is kept by reference (do not transfer it away afterwards). */
+  public setDem(grid: SampleGrid, data: Float32Array) {
     const maxSize = this.renderer.capabilities.maxTextureSize
     if (grid.side > maxSize) {
       throw new Error(`The preview (${grid.side} px) exceeds this device's maximum texture size (${maxSize} px). Lower the preview resolution.`)
@@ -393,7 +393,7 @@ export class TerrainView {
 
     const { min, max } = innerRange(grid, data)
     this.heightRange = { min, max }
-    this.proxyData = data
+    this.demData = data
     this.updateLandMin()
     const sizeKmForWater = (grid.n - 1) * grid.spacing * UNITS_PER_METER
     for (const m of [this.waterMaterial2d, this.waterMaterial3d]) m.uniforms.uSize.value = sizeKmForWater
@@ -459,7 +459,7 @@ export class TerrainView {
 
   /**
    * Development: compare the preview shaders with the CPU references (blurSharpen.ts, noise.ts, water/stage.ts,
-   * which the Wasm port matches bit for bit). Effects: stages 2–3 from the raw proxy. Water: the water stages
+   * which the Wasm port matches bit for bit). Effects: stages 2–3 from the raw preview DEM. Water: the water stages
    * on the heights the view currently shows (after effects and erosion). null where a stage is off
    */
   public parityCheck(): { effects: ParityDiff | null, water: ParityDiff | null } | null {
@@ -533,7 +533,7 @@ export class TerrainView {
   /**
    * Lowest and highest final height (m) inside the area, padding excluded: the heights as shown, after the effects,
    * the erosion and the water stages (depths, area correction, land offset). Reads the whole grid back from the GPU,
-   * so call it debounced. null before a proxy is shown or where float read-back is not supported
+   * so call it debounced. null before a preview DEM is shown or where float read-back is not supported
    */
   public finalHeightRange(): { min: number, max: number } | null {
     const g = this.grid
@@ -564,7 +564,7 @@ export class TerrainView {
     }
   }
 
-  /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a proxy is shown */
+  /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a preview DEM is shown */
   public readErosionInput(): { input: Float32Array, reference: Float32Array } | null {
     const raw = this.heightTexture
     const g = this.grid
@@ -601,7 +601,7 @@ export class TerrainView {
   }
 
   /**
-   * Water type mask, signed distance field (same grid as the proxy; ADR 0005 §20 / §21)
+   * Water type mask, signed distance field (same grid as the preview DEM; ADR 0005 §20 / §21)
    * and the water polygons for the semi-transparent water surface
    */
   public setWater(side: number, water: { mask: Uint8Array, sdf: Float32Array, toOcean: Float32Array, toFresh: Float32Array, estuary: Float32Array, thinDist: Float32Array, thinHalf: Float32Array, lineDist: Float32Array, mesh: WaterMesh }) {
@@ -658,7 +658,7 @@ export class TerrainView {
     this.toFreshTexture = undefined
   }
 
-  /** Seabed on the proxy grid (ADR 0006); null removes it */
+  /** Seabed on the sample grid (ADR 0006); null removes it */
   public setBathymetry(side: number, data: Float32Array | null) {
     this.bathymetryTexture?.dispose()
     this.bathymetryTexture = data ? createDataTexture(data, side, FloatType) : undefined
@@ -669,7 +669,7 @@ export class TerrainView {
   }
 
   /**
-   * Area depth correction on the proxy grid (ADR 0007); null removes it. Kept by reference. Called on every frame
+   * Area depth correction on the sample grid (ADR 0007); null removes it. Kept by reference. Called on every frame
    * while a depth point is dragged: a texture of the same size takes the new data (uploaded into its storage) instead
    * of a new texture being allocated on the GPU
    */
@@ -758,12 +758,12 @@ export class TerrainView {
   }
 
   /**
-   * Lowest proxy height outside the water (mask bits 1 and 2) inside the area, so that land below sea level (polders,
+   * Lowest preview DEM height outside the water (mask bits 1 and 2) inside the area, so that land below sea level (polders,
    * the Dead Sea) still takes the land colors. All heights before the water arrives; 0 m when there is no land
    */
   private updateLandMin() {
     const g = this.grid
-    const data = this.proxyData
+    const data = this.demData
     if (!g || !data) return
     const mask = this.maskData && this.maskData.length === data.length ? this.maskData : undefined
     let min = Infinity
@@ -863,7 +863,7 @@ export class TerrainView {
 
   /**
    * Switch between 2D and 3D, eased (SWITCH_MS); the view keeps its center, scale and bearing (user decisions
-   * 2026-12-09). Without a proxy, or to the mode already shown, at once
+   * 2026-12-09). Without a preview DEM, or to the mode already shown, at once
    */
   public setMode(mode: ViewMode) {
     this.stopCameraAnimation() // ends a switch under way
@@ -1279,7 +1279,7 @@ export class TerrainView {
  * bottom of the strip follows the terrain's edge exactly), each as a pair (x, y = grid coordinates, z = 0 bottom /
  * 1 top). The vertex shader raises the top to the water surface where the edge is in water
  */
-const createWallGeometry = (grid: ProxyGrid, segments: number) => {
+const createWallGeometry = (grid: SampleGrid, segments: number) => {
   const a = grid.padding
   const b = grid.padding + grid.n - 1
   const edges: [number, number, number, number][] = [[a, a, b, a], [b, a, b, b], [b, b, a, b], [a, b, a, a]]
@@ -1337,7 +1337,7 @@ const createProfileTexture = (data: Float32Array) => {
 }
 
 /** Min / max of the inner n x n (padding excluded) */
-const innerRange = (grid: ProxyGrid, data: Float32Array) => {
+const innerRange = (grid: SampleGrid, data: Float32Array) => {
   let min = Infinity
   let max = -Infinity
   for (let y = grid.padding; y < grid.padding + grid.n; y++) {

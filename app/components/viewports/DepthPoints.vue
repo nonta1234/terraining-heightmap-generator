@@ -7,10 +7,10 @@ import { CORNER_COUNT } from '~/core/water/depthCorrection'
 
 const session = usePreviewSession()
 const st = usePipelineStages()
-const { phase } = usePhase()
+const { tab } = useTab()
 
 /** The correction editing screen: Seabed & Depth open with the correction on and the water layers there */
-const editing = computed(() => phase.value === 'modify' && st.currentStage.value === 'seabedDepth'
+const editing = computed(() => tab.value === 'modify' && st.currentStage.value === 'seabedDepth'
   && st.correction.enabled && session.waterStatus.value === 'ready')
 /** The points are shown and edited in 2D only */
 const active = computed(() => editing.value && session.viewMode.value === '2d')
@@ -50,7 +50,7 @@ const onPointUp = () => {
   dragging = -1
 }
 
-// Double-click and right-click land on the viewer under the overlay: listen on the stage element
+// Double-click and right-click land on the viewer under the overlay: listen on the viewport element
 const onDoubleClick = (e: MouseEvent) => {
   if (!active.value) return
   const { x, y } = localPos(e)

@@ -4,10 +4,10 @@ import DecodeWorker from '~/core/workers/decodeWorker.ts?worker'
 import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
 import { getSource, getSourceKey, waterVectorSource, type AvailableSourceId } from '~/core/sources/definitions'
 import type { RasterDemSource, SourceKeys } from '~/core/sources/types'
-import { createProxyGrid, gridToWorld, requiredZoom, WORLD_TILE_SIZE, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
-import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/proxy/resample'
-import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
-import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/proxy/gbs'
+import { createSampleGrid, gridToWorld, requiredZoom, WORLD_TILE_SIZE, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
+import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/grid/resample'
+import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
+import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/grid/gbs'
 import { planTiles } from '~/core/fetch/plan'
 import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, type SchedulerStats, type SourceTally } from '~/core/fetch/scheduler'
 import { TileCache } from '~/core/fetch/tileCache'
@@ -18,7 +18,7 @@ import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import initPipeline from '~~/wasm/pipeline_lib/pkg'
 import initPng, { PngStream } from '~~/wasm/png_lib/pkg'
-import { chunkGrid } from '~/core/proxy/grid'
+import { chunkGrid } from '~/core/grid/sampleGrid'
 import { axisWeight, blendSamples, planChunks, storedRange, type Chunk } from '~/core/dl/plan'
 import { encodeRow, encodeTransform, type EncodeSettings } from '~/core/dl/encode'
 import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from '~/core/dl/opfs'
@@ -34,21 +34,21 @@ import { coarseCorrection, type DepthPoint } from '~/core/water/depthCorrection'
 import { buildSeabedDetail, detailGrid, mosaicRelief, seabedDetailActive, seabedDetailNeed, type SeabedDetailFields, type SeabedDetailNeed, type SeabedDetailWeights } from '~/core/water/seabedDetail'
 import { profileTable, type WaterProfile } from '~/core/water/profile'
 
-export interface ProxyRequest {
-  grid: ProxyGridInput
+export interface PreviewDemRequest {
+  grid: SampleGridInput
   sourceId: AvailableSourceId
   keys: SourceKeys
   /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
   oversampling?: GbsParams
 }
 
-export interface ProxyProgress {
+export interface PreviewDemProgress {
   phase: 'fetching' | 'refetching' | 'assembling' | 'done'
   done: number
   total: number
 }
 
-export interface ProxyStats {
+export interface PreviewDemStats {
   /** Fetched zoom */
   zoom: number
   /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */
@@ -65,23 +65,23 @@ export interface ProxyStats {
   ms: { total: number, fetchDecode: number, resample: number, decode: number }
 }
 
-export interface ProxyResult {
-  grid: ProxyGrid
+export interface PreviewDemResult {
+  grid: SampleGrid
   data: Float32Array
   /** True while transient failures are being refetched; a final result follows */
   interim: boolean
-  stats: ProxyStats
+  stats: PreviewDemStats
 }
 
 export interface WaterRequest {
-  grid: ProxyGridInput
+  grid: SampleGridInput
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
 }
 
 export interface WaterResult extends WaterFields {
-  grid: ProxyGrid
+  grid: SampleGrid
   /** Water type mask (bit0 ocean, bit1 fresh water, bit2 unknown; ADR 0005 §20) */
   mask: Uint8Array
   /** Water polygons as triangles for the semi-transparent water surface (display only) */
@@ -106,13 +106,13 @@ export interface WaterResult extends WaterFields {
 }
 
 export interface BathymetryRequest {
-  grid: ProxyGridInput
+  grid: SampleGridInput
   keys: SourceKeys
 }
 
 export interface BathymetryResult {
-  grid: ProxyGrid
-  /** Seabed height B (m, ≤ 0) on the proxy grid, B-spline upsampled (ADR 0006) */
+  grid: SampleGrid
+  /** Seabed height B (m, ≤ 0) on the sample grid, B-spline upsampled (ADR 0006) */
   data: Float32Array
   stats: {
     zoom: number
@@ -120,7 +120,7 @@ export interface BathymetryResult {
     fromCache: number
     fromParent: number
     missingTiles: number
-    /** Source pixels per proxy pixel (< 1: upsampling) */
+    /** Source pixels per grid pixel (< 1: upsampling) */
     scale: number
     ms: { total: number, fetchDecode: number, resample: number }
   }
@@ -128,7 +128,7 @@ export interface BathymetryResult {
 
 export interface SeabedDetailRequest {
   /** The map range (the detail grid covers it whatever the preview resolution) */
-  area: Pick<ProxyGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
+  area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
   keys: SourceKeys
   /** Fields to build (the items that are not None) */
   need: SeabedDetailNeed
@@ -163,7 +163,7 @@ export interface DownloadJob {
    * The whole output grid; previewResolution is ignored (the DL uses the output resolution) and so is paddingMeters
    * (the DL takes it from the stages that are on, dlPaddingMeters)
    */
-  grid: ProxyGridInput
+  grid: SampleGridInput
   sourceId: AvailableSourceId
   keys: SourceKeys
   lineClasses: WaterwayClass[]
@@ -328,7 +328,7 @@ class FetchCoordinatorWorker {
     this.abortDl?.(new CancelledError())
   }
 
-  /** A check that throws CancelledError once cancel() or a new buildProxy has run */
+  /** A check that throws CancelledError once cancel() or a new buildPreviewDem has run */
   private canceller() {
     const generation = this.generation
     return () => {
@@ -336,21 +336,21 @@ class FetchCoordinatorWorker {
     }
   }
 
-  public async buildProxy(
-    request: ProxyRequest,
-    onProgress?: (p: ProxyProgress) => void,
-    onInterim?: (r: ProxyResult) => void,
-  ): Promise<ProxyResult> {
+  public async buildPreviewDem(
+    request: PreviewDemRequest,
+    onProgress?: (p: PreviewDemProgress) => void,
+    onInterim?: (r: PreviewDemResult) => void,
+  ): Promise<PreviewDemResult> {
     this.cancel()
     const check = this.canceller()
-    const grid = createProxyGrid(request.grid)
+    const grid = createSampleGrid(request.grid)
     const gbs = request.oversampling
     let fetchZoom: number | undefined
     if (gbs && gbs.steps > 0) {
       // Fetch at the DL's zoom (n below the output's) and subdivide up to the preview's zoom only: GBS levels depend
       // on the world position alone, so the preview shows the level the DL passes through (ADR 0011)
       const source = getSource(request.sourceId)
-      const output = createProxyGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
+      const output = createSampleGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
       const dlFetch = requiredZoom(output, source.maxZoom, source.minZoom) - gbs.steps
       fetchZoom = Math.max(Math.min(requiredZoom(grid, source.maxZoom, source.minZoom), dlFetch), source.minZoom)
     }
@@ -366,25 +366,25 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * DEM on any proxy grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.
+   * DEM on any sample grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.
    * keepMosaic: return the filled mosaic instead of resampling (`data` is empty); a DL chunk worker resamples.
    * fetchZoom: fetch at this zoom (≤ the required one) for GBS Oversampling (ADR 0011), with the plan widened by the
    * pixels the subdivision consumes. Without keepMosaic the mosaic is subdivided with `gbs` up to the required zoom
    * before resampling; with keepMosaic the chunk worker does it. `stats.zoom` is the fetched zoom
    */
   private async assembleDem(
-    grid: ProxyGrid,
+    grid: SampleGrid,
     sourceId: AvailableSourceId,
     keys: SourceKeys,
     check: () => void,
     opts: {
-      onProgress?: (p: ProxyProgress) => void
-      onInterim?: (r: ProxyResult) => void
+      onProgress?: (p: PreviewDemProgress) => void
+      onInterim?: (r: PreviewDemResult) => void
       keepMosaic?: boolean
       fetchZoom?: number
       gbs?: GbsParams
     } = {},
-  ): Promise<ProxyResult & { mosaic?: Mosaic }> {
+  ): Promise<PreviewDemResult & { mosaic?: Mosaic }> {
     const { onProgress, onInterim, keepMosaic = false, gbs } = opts
     await this.initWasm()
     const t0 = performance.now()
@@ -414,7 +414,7 @@ class FetchCoordinatorWorker {
     let done = 0
     let fromCache = 0
     let fromParent = 0
-    const report = (phase: ProxyProgress['phase']) => onProgress?.({ phase, done, total })
+    const report = (phase: PreviewDemProgress['phase']) => onProgress?.({ phase, done, total })
     report('fetching')
 
     const cacheKey = (z: number, x: number, y: number) => `${source.id}/${z}/${x}/${y}`
@@ -459,7 +459,7 @@ class FetchCoordinatorWorker {
     try {
       await Promise.all(plan.tiles.map(loadOne))
 
-      const finish = (interim: boolean): ProxyResult & { mosaic?: Mosaic } => {
+      const finish = (interim: boolean): PreviewDemResult & { mosaic?: Mosaic } => {
         const work = new Float32Array(mosaic.data) // keep the mosaic intact for later refetch
         const filledPixels = fillMissing(work, mosaic.width, mosaic.height)
         const tResample = performance.now()
@@ -487,7 +487,7 @@ class FetchCoordinatorWorker {
         }
       }
 
-      // Refetch transient failures after a delay; show an interim proxy meanwhile
+      // Refetch transient failures after a delay; show an interim DEM meanwhile
       for (const delay of REFETCH_DELAYS_MS) {
         if (transient.length === 0) break
         report('assembling')
@@ -515,16 +515,16 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * Water type mask and distance fields on the proxy grid (ADR 0005 §17 steps 1-4).
-   * Call right after buildProxy; it does not cancel the running build, and buildProxy / cancel cancel it.
+   * Water type mask and distance fields on the sample grid (ADR 0005 §17 steps 1-4).
+   * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
    */
   public async buildWater(request: WaterRequest): Promise<WaterResult> {
-    const result = await this.assembleWater(createProxyGrid(request.grid), request.keys, request.lineClasses, this.canceller())
+    const result = await this.assembleWater(createSampleGrid(request.grid), request.keys, request.lineClasses, this.canceller())
     return Comlink.transfer(result, waterBuffers(result))
   }
 
-  /** Water mask and distance fields on any proxy grid */
-  private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> {
+  /** Water mask and distance fields on any sample grid */
+  private async assembleWater(grid: SampleGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> {
     await this.initWasm()
     const t0 = performance.now()
     const r = await this.rasterizeWater(grid, keys, lineClasses, check, true)
@@ -557,11 +557,11 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * Water vector tiles of a proxy grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
+   * Water vector tiles of a sample grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
    * water surface mesh when `mesh` (preview only). The distance fields are built from this by the caller: on this
    * thread for the preview (assembleWater), in the chunk workers for a DL (they are the heavy part)
    */
-  private async rasterizeWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) {
+  private async rasterizeWater(grid: SampleGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) {
     const source = waterVectorSource
     const key = getSourceKey(source, keys)
     const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
@@ -633,12 +633,12 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * Seabed of the proxy range from MapTiler Ocean (max zoom 7), B-spline upsampled to the proxy grid and limited
-   * to ≤ 0 m (ADR 0006 §1 / §2). Call right after buildProxy; it does not cancel the running build.
+   * Seabed of the grid range from MapTiler Ocean (max zoom 7), B-spline upsampled to the sample grid and limited
+   * to ≤ 0 m (ADR 0006 §1 / §2). Call right after buildPreviewDem; it does not cancel the running build.
    * Missing tiles are filled from the surroundings (no delayed refetch; test).
    */
   public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
-    const result = await this.assembleBathymetry(createProxyGrid(request.grid), request.keys, this.canceller())
+    const result = await this.assembleBathymetry(createSampleGrid(request.grid), request.keys, this.canceller())
     return Comlink.transfer(result, [result.data.buffer])
   }
 
@@ -666,8 +666,8 @@ class FetchCoordinatorWorker {
     return { fields, size: g.n }
   }
 
-  /** Seabed on any proxy grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
-  private async assembleBathymetry(grid: ProxyGrid, keys: SourceKeys, check: () => void, keepMosaic = false): Promise<BathymetryResult & { mosaic?: Mosaic }> {
+  /** Seabed on any sample grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
+  private async assembleBathymetry(grid: SampleGrid, keys: SourceKeys, check: () => void, keepMosaic = false): Promise<BathymetryResult & { mosaic?: Mosaic }> {
     await this.initWasm()
     const t0 = performance.now()
     this.ensureDecoders()
@@ -750,7 +750,7 @@ class FetchCoordinatorWorker {
    * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled
    * band by band into an f32 image file in OPFS; CS2 makes the playable map first and puts its 4 × 4 means into the
    * world map rows. All outputs share one 16-bit scale, so the files are encoded (RAW or streamed PNG) after all
-   * images are assembled. Memory stays at the chunks in flight plus one band. Cancelled by cancel() or a new buildProxy
+   * images are assembled. Memory stays at the chunks in flight plus one band. Cancelled by cancel() or a new buildPreviewDem
    */
   public async download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
     const check = this.canceller()
@@ -763,7 +763,7 @@ class FetchCoordinatorWorker {
     })
     aborted.catch(() => undefined)
     const paddingMeters = dlPaddingMeters(job)
-    const world = createProxyGrid({ ...job.grid, previewResolution: job.grid.outputResolution, paddingMeters })
+    const world = createSampleGrid({ ...job.grid, previewResolution: job.grid.outputResolution, paddingMeters })
     this.scheduler.startTally()
     try {
       const dir = await openDlDir()
@@ -794,7 +794,7 @@ class FetchCoordinatorWorker {
           close: () => out.close(),
         }
       }
-      const render = async (output: string, grid: ProxyGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
+      const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
         const o = await this.renderOutput(output, grid, outer, job, check, aborted, sink, onProgress)
         outputs.push(o.stats)
         retries += o.retries
@@ -916,7 +916,7 @@ class FetchCoordinatorWorker {
    */
   private async renderOutput(
     output: string,
-    whole: ProxyGrid,
+    whole: SampleGrid,
     outer: number,
     job: DownloadJob,
     check: () => void,

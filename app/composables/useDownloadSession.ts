@@ -1,4 +1,4 @@
-// Ver3 UI: the heightmap download (ADR 0013, structure.md §2.5 / §3.4). The job is made when Download is pressed,
+// The heightmap download (ADR 0013, structure.md §2.5 / §3.4). The job is made when Download is pressed,
 // from the last Preview (its area, source, Bathymetry and Oversampling), the Modify stages and the height conversion
 // of the project, and stays fixed while it runs: changing Modify meanwhile does not change the running DL.
 // idle → running (progress) → done (files) / error / cancelled.
@@ -6,7 +6,7 @@
 // (CS2: `_world` and `_playable`), user decision 2026-12-07. The dialog needs a click, so the result shows a Save
 // button per file instead of opening it when the DL ends
 
-import { cancelProxy, download, type DownloadProgress, type DownloadResult } from '~/core/fetchClient'
+import { cancelFetch, download, type DownloadProgress, type DownloadResult } from '~/core/clients/fetchClient'
 import { removeOutFile } from '~/core/dl/opfs'
 import type { EncodeSettings } from '~/core/dl/encode'
 import type { Settings } from '~/types/types'
@@ -38,7 +38,7 @@ export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) 
   `${p.lng.toFixed(5)}_${p.lat.toFixed(5)}_${p.angle.toFixed(2)}`
 
 /**
- * Height conversion of the project for the DL (and for the panel's fit warning). Ver3 offers Trim (manual) and
+ * Height conversion of the project for the DL (and for the panel's fit warning). The app offers Trim (manual) and
  * Normalize (maximize); Ver2's Limit runs as Trim, as the panel shows it
  */
 export const encodeSettingsOf = (s: Settings): EncodeSettings => ({
@@ -158,7 +158,7 @@ export const useDownloadSession = () => {
   }
 
   const cancel = () => {
-    if (running.value) void cancelProxy()
+    if (running.value) void cancelFetch()
   }
 
   /** Save dialog; marks the file saved unless the dialog was closed */

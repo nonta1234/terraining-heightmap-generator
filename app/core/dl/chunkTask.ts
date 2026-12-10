@@ -2,15 +2,15 @@
 import type { Chunk } from './plan'
 import type { ChunkEffects } from './stages'
 import type { ErosionParams } from '~/core/effects/erosion'
-import type { ProxyGrid } from '~/core/proxy/grid'
-import type { Mosaic } from '~/core/proxy/resample'
-import type { GbsParams } from '~/core/proxy/gbs'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
+import type { Mosaic } from '~/core/grid/resample'
+import type { GbsParams } from '~/core/grid/gbs'
 import type { WaterStageSettings } from '~/core/water/stage'
 import type { SeabedDetailFields, SeabedDetailWeights } from '~/core/water/seabedDetail'
 
 export interface ChunkTask {
   chunk: Chunk
-  grid: ProxyGrid
+  grid: SampleGrid
   /** Samples per side of the whole output */
   n: number
   /** Half width of the seam crossfade (samples) */

@@ -3,13 +3,13 @@
 // Map tab: the area center, the grid rotation and the map zoom, editable. Typed values apply on Enter / blur
 // (NumberInput), as in the Ver2 info panel: the center and the rotation redraw the grid (the center also pans the map
 // there), the zoom zooms the map. Dragging or zooming the map updates the fields. Longitude first, as in Ver2.
-// Modify and Download (the preview stage): the center and rotation the last Preview fetched, read-only, and in place
+// Modify and Download (the preview viewport): the center and rotation the last Preview fetched, read-only, and in place
 // of the zoom the highest and lowest final height of the area (padding excluded), with the water depths, the area
 // correction and the land offset applied (user decision 2026-12-07)
 const mapbox = useMapbox()
-const { stage } = usePhase()
+const { viewport } = useTab()
 const session = usePreviewSession()
-const onMap = computed(() => stage.value === 'map')
+const onMap = computed(() => viewport.value === 'map')
 
 const onLngLatChange = () => {
   setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], true)
@@ -24,7 +24,7 @@ const onZoomChange = () => {
 }
 
 const NONE = '—'
-// The area on the stage (a running Preview's once its terrain is shown)
+// The area in the viewport (a running Preview's once its terrain is shown)
 const snap = computed(() => session.shownSnapshot.value)
 const fetched = computed(() => ({
   lng: snap.value ? snap.value.lng.toFixed(5) : NONE,

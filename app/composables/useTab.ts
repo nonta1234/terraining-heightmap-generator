@@ -1,29 +1,29 @@
-// Ver3 UI: the four independent tabs (ADR 0008). Moving between them never fetches or applies anything.
+// The four independent tabs (ADR 0008). Moving between them never fetches or applies anything.
 
-export type Phase = 'map' | 'modify' | 'download' | 'settings'
+export type TabId = 'map' | 'modify' | 'download' | 'settings'
 
-/** What the stage shows: the map (Map tab) or the preview (Modify and Download tabs) */
-export type StageKind = 'map' | 'preview'
+/** What the viewport shows: the map (Map tab) or the preview (Modify and Download tabs) */
+export type ViewportKind = 'map' | 'preview'
 
-const phase = ref<Phase>('map')
-/** Settings keeps the stage of the tab it was opened from */
-const lastStage = ref<StageKind>('map')
+const tab = ref<TabId>('map')
+/** Settings keeps the viewport of the tab it was opened from */
+const lastViewport = ref<ViewportKind>('map')
 
-const stageOf = (p: Phase): StageKind | undefined => {
-  if (p === 'map') return 'map'
-  if (p === 'modify' || p === 'download') return 'preview'
+const viewportOf = (t: TabId): ViewportKind | undefined => {
+  if (t === 'map') return 'map'
+  if (t === 'modify' || t === 'download') return 'preview'
   return undefined
 }
 
-export const usePhase = () => {
-  const setPhase = (p: Phase) => {
-    phase.value = p
-    const s = stageOf(p)
-    if (s) lastStage.value = s
+export const useTab = () => {
+  const setTab = (t: TabId) => {
+    tab.value = t
+    const v = viewportOf(t)
+    if (v) lastViewport.value = v
   }
   return {
-    phase: readonly(phase),
-    stage: readonly(lastStage),
-    setPhase,
+    tab: readonly(tab),
+    viewport: readonly(lastViewport),
+    setTab,
   }
 }

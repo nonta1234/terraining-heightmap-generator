@@ -1,6 +1,6 @@
 /**
  * Padding of a DL from the stages that are on and their values (user decision 2026-12-06; the preview keeps the fixed
- * proxyPaddingMeters so that its grid does not change with the settings). A chunk equals the whole grid when every
+ * previewPaddingMeters so that its grid does not change with the settings). A chunk equals the whole grid when every
  * core sample sees all it depends on:
  * - heights: Blur → Sharpen → Noise → erosion. Erosion at a sample reads the noise output within its reach E; noise
  *   at a sample reads the blurred heights there (and 1 sample around for the slope) and the shoreline distance there
@@ -14,7 +14,7 @@ import { SEAM_BLEND_M } from './plan'
 import type { ChunkEffects } from './stages'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { THERMAL_REACH_M, type ErosionParams } from '~/core/effects/erosion'
-import { INTERPOLATION_MARGIN_M } from '~/core/proxy/padding'
+import { INTERPOLATION_MARGIN_M } from '~/core/grid/padding'
 import type { WaterProfile } from '~/core/water/profile'
 
 export interface PaddingStages {

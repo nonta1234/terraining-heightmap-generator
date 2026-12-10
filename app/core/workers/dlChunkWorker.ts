@@ -5,7 +5,7 @@
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/proxy/resampleWasm'
+import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
 import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'

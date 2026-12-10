@@ -4,9 +4,9 @@
 import type { PlaceResult } from '~/utils/searchPlaces'
 
 const mapbox = useMapbox()
-// Like the coordinate fields: only while the stage shows the map
-const { stage } = usePhase()
-const locked = computed(() => stage.value !== 'map')
+// Like the coordinate fields: only while the viewport shows the map
+const { viewport } = useTab()
+const locked = computed(() => viewport.value !== 'map')
 
 const query = ref('')
 const results = ref<PlaceResult[]>([])
@@ -210,7 +210,7 @@ onBeforeUnmount(() => controller?.abort())
   }
 }
 
-// M3 menu: surface-container, rounded, above the stage
+// M3 menu: surface-container, rounded, above the viewport
 .popup {
   position: absolute;
   top: calc(100% + .25rem);

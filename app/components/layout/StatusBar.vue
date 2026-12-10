@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Status bar under the stage, on every tab: the place for progress and messages (user decision 2026-12-07, type A).
+// Status bar under the viewport, on every tab: the place for progress and messages (user decision 2026-12-07, type A).
 // Left: what the Preview is doing (terrain tiles, water, seabed) or Ready. Right: the error of a failed Preview step
 // and the downloads (heightmap, map image, OSM data): their progress while they run, then "ready" until every file is
 // saved, or that one failed until its error is seen on the Download tab (user decision 2026-12-10: the Download tab
@@ -9,18 +9,18 @@ const session = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
 const osm = useOsmSession()
-const { phase } = usePhase()
+const { tab } = useTab()
 
 // A failed download stays in the footer until its error is seen on the Download tab (the panel keeps the error until
 // the next run). A failure while the Download tab is open is seen at once
 const failureUnseen = reactive({ heightmap: false, mapImage: false, osm: false })
 const watchFailure = (key: keyof typeof failureUnseen, error: () => string) => watch(error, (e) => {
-  failureUnseen[key] = !!e && phase.value !== 'download'
+  failureUnseen[key] = !!e && tab.value !== 'download'
 })
 watchFailure('heightmap', () => dl.error.value)
 watchFailure('mapImage', () => mi.error.value)
 watchFailure('osm', () => osm.error.value)
-watch(phase, (p) => {
+watch(tab, (p) => {
   if (p === 'download') Object.assign(failureUnseen, { heightmap: false, mapImage: false, osm: false })
 })
 
@@ -29,7 +29,7 @@ const layerState = (status: LoadStatus) =>
 
 /** Terrain step, the main message */
 const terrainText = computed(() => {
-  const s = session.proxyStatus.value
+  const s = session.demStatus.value
   const p = session.progress.value
   if (s === 'fetching') {
     if (p?.phase === 'refetching') return 'Retrying tiles that failed'
@@ -37,7 +37,7 @@ const terrainText = computed(() => {
     return p && p.total > 0 ? `Fetching terrain ${p.done} / ${p.total} tiles` : 'Fetching terrain'
   }
   if (s === 'interim') return 'Retrying tiles that failed'
-  // A failed Preview leaves the last one on the stage (and for the downloads): say so
+  // A failed Preview leaves the last one in the viewport (and for the downloads): say so
   if (s === 'error') return session.snapshot.value ? 'Preview failed: showing the last preview' : 'Preview failed'
   if (s === 'ready') return 'Preview ready'
   return 'Ready'
@@ -45,7 +45,7 @@ const terrainText = computed(() => {
 
 /** Read out when the Preview's state changes, without the tile count (it changes with every tile) */
 const terrainAnnouncement = computed(() => {
-  const s = session.proxyStatus.value
+  const s = session.demStatus.value
   return s === 'fetching' || s === 'interim' ? 'Fetching terrain' : s === 'error' ? 'Preview failed' : s === 'ready' ? 'Preview ready' : ''
 })
 
@@ -58,7 +58,7 @@ const mapImageDone = computed(() => doneOf(mi.progress.value?.tiles ?? []))
 /** The line on the top edge: the terrain tiles while the Preview fetches, else a running download (0–1) */
 const bar = computed<{ label: string, fraction: number } | undefined>(() => {
   const p = session.progress.value
-  if (session.proxyStatus.value === 'fetching' && p && p.total > 0) {
+  if (session.demStatus.value === 'fetching' && p && p.total > 0) {
     return { label: 'Terrain tiles', fraction: p.phase === 'assembling' ? 1 : p.done / p.total }
   }
   const h = dl.progress.value
@@ -75,14 +75,14 @@ const bar = computed<{ label: string, fraction: number } | undefined>(() => {
 const layers = computed(() => {
   // The states are the running Preview's while one runs, else the last one's
   const p = session.runSnapshot.value ?? session.snapshot.value
-  if (!p || session.proxyStatus.value === 'idle') return []
+  if (!p || session.demStatus.value === 'idle') return []
   const items = [{ name: 'Water', state: layerState(session.waterStatus.value) }]
   if (p.bathymetry) items.push({ name: 'Seabed', state: layerState(session.seabedStatus.value) })
   return items.filter(i => i.state !== '')
 })
 
 const error = computed(() =>
-  session.proxyStatus.value === 'error'
+  session.demStatus.value === 'error'
     ? session.errorMessage.value
     : session.seabedError.value || session.waterError.value)
 
@@ -134,7 +134,7 @@ const messagesRole = computed(() => messages.value.some(m => m.error) ? 'alert' 
 const lastPreview = computed(() => {
   const p = session.snapshot.value
   // Only once that Preview is done (during a run the snapshot is the run's own)
-  if (!p || session.proxyStatus.value !== 'ready') return ''
+  if (!p || session.demStatus.value !== 'ready') return ''
   const intervals = p.sampling === 'vertex' ? p.outputResolution - 1 : p.outputResolution
   return `Last preview: ${mapSpec[p.gridType].name} · ${p.outputResolution} px · ${(p.sizeKm * 1000 / intervals).toFixed(1)} m/px`
 })
@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
     >
       <i :style="{ width: `${bar.fraction * 100}%` }"></i>
     </div>
-    <span class="main" :class="{ error: session.proxyStatus.value === 'error' }">{{ terrainText }}</span>
+    <span class="main" :class="{ error: session.demStatus.value === 'error' }">{{ terrainText }}</span>
     <span class="visually-hidden" role="status">{{ terrainAnnouncement }}</span>
     <template v-for="l in layers" :key="l.name">
       <span class="sep" aria-hidden="true">·</span>

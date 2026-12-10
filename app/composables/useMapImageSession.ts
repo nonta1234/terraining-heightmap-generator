@@ -1,13 +1,13 @@
-// Ver3 UI: the map image of the Download tab (ADR 0016). Same area as the heightmap: the last Preview (rotation and
+// The map image of the Download tab (ADR 0016). Same area as the heightmap: the last Preview (rotation and
 // preset included). Source: Mapbox (turned by the bearing: labels stay level) or MapTiler (no bearing in its API: the
 // tiles are turned here, labels turn with the map, user decision 2026-12-07); the style list follows the source.
 // Zoom and image size are Auto or Custom as in Ver2; CS2 has Full area (the world map) or the playable area. The
 // choices are kept with the project. The file is kept in memory until the next map image, Save or Discard, and is
 // named `lng_lat_angle_style.png` (user decision 2026-12-07)
 
-import { cancelMapImage, makeMapImage, type MapImageProgress } from '~/core/mapImageClient'
+import { cancelMapImage, makeMapImage, type MapImageProgress } from '~/core/clients/mapImageClient'
 import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, planMapImage, type MapImageArea, type MapImageMethod } from '~/core/mapImage/plan'
-import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/core/mapImage/maptilerPlan'
+import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/core/mapImage/maptilerAccess'
 import { attributionOf, MAP_IMAGE_STYLES, styleById, type MapImageSource } from '~/core/mapImage/styles'
 import { baseFileName } from '~/composables/useDownloadSession'
 
@@ -130,7 +130,7 @@ export const useMapImageSession = () => {
   }, { immediate: true })
 
   const tooMany = computed(() => !!plan.value && plan.value.images > MAX_IMAGES)
-  // Only from a Preview that came to the end: the area is then the one the stage shows
+  // Only from a Preview that came to the end: the area is then the one the viewport shows
   const canStart = computed(() => session.previewDone.value && !!plan.value && !!method.value && !tooMany.value && !running.value && sources.value.includes(source.value))
 
   const start = async () => {

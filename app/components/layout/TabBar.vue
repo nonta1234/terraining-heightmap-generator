@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { Phase } from '~/composables/usePhase'
+import type { TabId } from '~/composables/useTab'
 
-const { phase, setPhase } = usePhase()
+const { tab: current, setTab } = useTab()
 const { previewOutdated, changesText } = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
@@ -9,7 +9,7 @@ const osm = useOsmSession()
 /** A finished download has a file not saved yet (user decision 2026-12-10); a running one shows in the status bar */
 const unsaved = computed(() => dl.unsaved.value.length > 0 || !!mi.unsaved.value || !!osm.unsaved.value)
 
-const tabs: { id: Phase, label: string }[] = [
+const tabs: { id: TabId, label: string }[] = [
   { id: 'map', label: 'Map' },
   { id: 'modify', label: 'Modify' },
   { id: 'download', label: 'Download' },
@@ -21,24 +21,24 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   if (!step) return
   e.preventDefault()
   const next = tabs[(index + step + tabs.length) % tabs.length]!
-  setPhase(next.id)
-  document.getElementById(`phase-tab-${next.id}`)?.focus()
+  setTab(next.id)
+  document.getElementById(`tab-${next.id}`)?.focus()
 }
 </script>
 
 <template>
-  <nav class="phase-tabs" role="tablist" aria-label="Phases">
+  <nav class="tab-bar" role="tablist" aria-label="Tabs">
     <button
       v-for="(tab, i) in tabs"
-      :id="`phase-tab-${tab.id}`"
+      :id="`tab-${tab.id}`"
       :key="tab.id"
       type="button"
       role="tab"
-      class="phase-tab"
-      :class="{ active: phase === tab.id }"
-      :aria-selected="phase === tab.id"
-      :tabindex="phase === tab.id ? 0 : -1"
-      @click="setPhase(tab.id)"
+      class="tab"
+      :class="{ active: current === tab.id }"
+      :aria-selected="current === tab.id"
+      :tabindex="current === tab.id ? 0 : -1"
+      @click="setTab(tab.id)"
       @keydown="onKeydown($event, i)"
     >
       {{ tab.label }}
@@ -50,7 +50,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
 </template>
 
 <style lang="scss" scoped>
-.phase-tabs {
+.tab-bar {
   // M3 segmented button: one 1px outline around the group, dividers between the items. outline-variant, not the
   // standard outline: the frame only groups the items and stays behind the labels
   display: flex;
@@ -59,7 +59,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
   overflow: hidden;
 }
 
-.phase-tab {
+.tab {
   border: none;
   background: transparent;
   color: var(--md-sys-color-on-surface-variant);

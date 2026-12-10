@@ -1,4 +1,4 @@
-// Project of the Settings tab (ADR 0014): export to `*.terraining.json`, import (Ver3 and Ver2 files) and reset.
+// Project of the Settings tab (ADR 0014): export to `*.terraining.json`, import (project files and Ver2 settings files) and reset.
 // Import replaces the area, the pipeline settings and the Download tab choices and fetches nothing (ADR 0014 §3): Preview fetches. Import and
 // reset ask first, as there is no undo (user decision 2026-12-07). Reset puts the pipeline back to the defaults and
 // keeps the area (user decision 2026-12-07)

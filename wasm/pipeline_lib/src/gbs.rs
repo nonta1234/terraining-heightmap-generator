@@ -1,5 +1,5 @@
 //! Oversampling by Gradient-Based Subdivision (ADR 0011). Mirrors `gbsStep` / `cornerNoise` in
-//! `app/core/proxy/gbs.ts` operation by operation.
+//! `app/core/grid/gbs.ts` operation by operation.
 
 use wasm_bindgen::prelude::*;
 

@@ -2,7 +2,7 @@
 name = "pipeline_lib"
 version = "0.1.0"
 edition = "2021"
-description = "Ver3 fixed pipeline stages for the download (ADR 0015); each module mirrors a TS reference in app/core/effects"
+description = "Fixed pipeline stages for the download (ADR 0015); each module mirrors a TS reference in app/core/effects"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

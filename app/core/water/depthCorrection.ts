@@ -4,10 +4,10 @@
  * that is added to the target depth T inside water (ADR 0005 §22). C is 0 or more: deeper only, so the water never
  * rises over the water surface (user decision 2026-12-07); the interpolation below stays within the points' range.
  * Interpolation: thin-plate spline RBF with a linear term, clamped to the points' min..max,
- * computed on a coarse COARSE_SIZE² grid and upsampled to the proxy grid with a cubic B-spline (ADR 0007 §1 / §2).
+ * computed on a coarse COARSE_SIZE² grid and upsampled to the sample grid with a cubic B-spline (ADR 0007 §1 / §2).
  */
-import { globalIndex, globalN, type ProxyGrid } from '~/core/proxy/grid'
-import { B_SPLINE } from '~/core/proxy/resample'
+import { globalIndex, globalN, type SampleGrid } from '~/core/grid/sampleGrid'
+import { B_SPLINE } from '~/core/grid/resample'
 
 export interface DepthPoint {
   x: number
@@ -119,27 +119,27 @@ export const coarseCorrection = (points: DepthPoint[]): Float32Array => {
 }
 
 /**
- * Normalized map coordinate of proxy sample index i (same for both axes).
- * Offset from the center is (i − padding − (n − 1) / 2) × spacing (ProxyGrid), divided by the map side L.
+ * Normalized map coordinate of grid sample index i (same for both axes).
+ * Offset from the center is (i − padding − (n − 1) / 2) × spacing (SampleGrid), divided by the map side L.
  */
-export const sampleToNormalized = (grid: ProxyGrid, i: number, axis: 'x' | 'y' = 'x') =>
+export const sampleToNormalized = (grid: SampleGrid, i: number, axis: 'x' | 'y' = 'x') =>
   grid.origin
     ? 0.5 + (globalIndex(grid, i, axis) - (globalN(grid) - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
     : 0.5 + (i - grid.padding - (grid.n - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
 
-export const normalizedToSample = (grid: ProxyGrid, u: number) =>
+export const normalizedToSample = (grid: SampleGrid, u: number) =>
   grid.padding + (grid.n - 1) / 2 + (u - 0.5) * grid.sizeKm * 1000 / grid.spacing
 
 /**
- * Correction on the proxy grid (side²): cubic B-spline of the coarse grid, separable because the normalized
+ * Correction on the sample grid (side²): cubic B-spline of the coarse grid, separable because the normalized
  * coordinates are axis-aligned with the grid. The padding takes the edge value (positions clamped to 0..1, as Ver2).
  * `out` (side²) is written instead of a new array (the preview reuses one while a point is dragged)
  */
-export const correctionOnGrid = (points: DepthPoint[], grid: ProxyGrid, out?: Float32Array): Float32Array =>
+export const correctionOnGrid = (points: DepthPoint[], grid: SampleGrid, out?: Float32Array): Float32Array =>
   correctionFromCoarse(coarseCorrection(points), grid, out)
 
 /** Taps and weights of the B-spline per sample index along one axis (coarse grid of `size` nodes over 0..1) */
-const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y', size: number) => {
+const axisTaps = (grid: SampleGrid, axis: 'x' | 'y', size: number) => {
   const side = grid.side
   const last = size - 1
   const taps = new Int32Array(side * 4)
@@ -162,7 +162,7 @@ const axisTaps = (grid: ProxyGrid, axis: 'x' | 'y', size: number) => {
  * The axes are mapped separately, so DL chunks (grid.origin) use their own offsets along x and y.
  * `size`: nodes per side of the coarse grid (nodes at k / (size − 1) of the map range); also used for the seabed detail
  */
-export const correctionFromCoarse = (coarse: Float32Array, grid: ProxyGrid, out?: Float32Array, size = COARSE_SIZE): Float32Array => {
+export const correctionFromCoarse = (coarse: Float32Array, grid: SampleGrid, out?: Float32Array, size = COARSE_SIZE): Float32Array => {
   const side = grid.side
   const K = size
   const x = axisTaps(grid, 'x', K)
@@ -202,7 +202,7 @@ export interface PointRange {
   lng: number
   lat: number
   sizeKm: number
-  /** Clockwise rotation (deg), same as ProxyGrid.angle */
+  /** Clockwise rotation (deg), same as SampleGrid.angle */
   angle: number
 }
 

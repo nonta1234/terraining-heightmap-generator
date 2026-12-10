@@ -1,4 +1,4 @@
-import { gridToWorld, kernelRadius, type ProxyGrid } from '~/core/proxy/grid'
+import { gridToWorld, kernelRadius, type SampleGrid } from '~/core/grid/sampleGrid'
 
 export interface TileCoord {
   z: number
@@ -20,10 +20,10 @@ export interface TilePlan {
 
 
 /**
- * Plan the tiles that intersect the rotated rectangle of the proxy grid (range + padding).
+ * Plan the tiles that intersect the rotated rectangle of the sample grid (range + padding).
  * Corner tiles of the bounding box that do not touch the rectangle are skipped (ADR 0012 §3).
  */
-export const planTiles = (grid: ProxyGrid, zoom: number, tileSize: number, extraMargin = 0): TilePlan => {
+export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extraMargin = 0): TilePlan => {
   const { map, scale } = gridToWorld(grid, zoom)
   // Extra source pixels around the sample area for the bicubic kernel:
   // a sample at world coordinate p reads pixel centers within p ± kernel radius (pixel j is centered at j + 0.5)

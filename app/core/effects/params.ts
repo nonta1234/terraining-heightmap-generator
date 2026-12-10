@@ -1,6 +1,6 @@
 /**
  * Parameters of pipeline stages 2 (Blur / Sharpen, ADR 0019) and 3 (Noise, ADR 0020): types, defaults and input
- * ranges. Apart from the GPU passes (core/preview/effects.ts) so that the settings, the project file and the panels
+ * ranges. Apart from the GPU passes (core/preview/effectPasses.ts) so that the settings, the project file and the panels
  * can use them without loading Three.js.
  */
 import { NOISE_DEFAULTS, type NoiseParams } from '~/core/effects/noise'
