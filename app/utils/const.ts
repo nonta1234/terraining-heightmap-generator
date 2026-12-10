@@ -13,23 +13,19 @@ export const styleList: StyleList = {
   'Mapbox Satellite Streets': { label: 'Sat. Streets', value: 'mapbox/satellite-streets-v12', before: '' },
 }
 
-// Fractions of the area side (the cell blocks of the 9 (CS1), 24 (CS2) and 8 (Unity / UE) cell grids)
+// Fractions of the area side (the cell blocks of the 9 (CS1) and 24 (CS2) cell grids); the move area is the same for
+// every preset (composables/map/frame.ts moveArea)
 const gridCs1: GridSpec = {
-  // Center cell
-  center: 1 / 9,
   // 5 × 5 cells: 9.6 km of 17.28 km
   play: 5 / 9,
 }
 
 const gridCs2: GridSpec = {
-  // 2 × 2 center cells
-  center: 2 / 24,
   // 6 × 6 cells: 14.336 km of 57.344 km
   play: 6 / 24,
 }
 
 const gridEngine: GridSpec = {
-  center: 2 / 8,
   play: undefined,
 }
 

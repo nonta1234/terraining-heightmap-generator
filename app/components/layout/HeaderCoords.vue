@@ -14,11 +14,11 @@ const session = usePreviewSession()
 const onMap = computed(() => viewport.value === 'map')
 
 const onLngLatChange = () => {
-  setGrid(mapbox, [area.lng, area.lat], true)
+  setGrid([area.lng, area.lat], true)
 }
 
 const onAngleChange = () => {
-  setGrid(mapbox, [area.lng, area.lat], false)
+  setGrid([area.lng, area.lat], false)
 }
 
 const onZoomChange = () => {

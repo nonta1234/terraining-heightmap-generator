@@ -10,7 +10,7 @@ export const useAreaEdit = () => {
   const maxSize = computed(() => areaSizeOf(area.preset).max)
   const resolutions = computed(() => mapSpec[area.preset].resolutions)
 
-  const redraw = (panTo: boolean) => setGrid(mapbox, [area.lng, area.lat], panTo)
+  const redraw = (panTo: boolean) => setGrid([area.lng, area.lat], panTo)
 
   // No height ratio (user decision 2026-12-07): a size change leaves the height scale as set
   const changeSize = (size: number) => {

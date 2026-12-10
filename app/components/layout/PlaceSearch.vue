@@ -3,7 +3,6 @@
 // move there (as a click on the map does). Searches only on Enter (one request each). ARIA combobox with a listbox
 import type { PlaceResult } from '~/utils/searchPlaces'
 
-const mapbox = useMapbox()
 const apiKeys = useApiKeys()
 // Like the coordinate fields: only while the viewport shows the map
 const { viewport } = useTab()
@@ -51,7 +50,7 @@ const close = () => {
 }
 
 const select = (place: PlaceResult) => {
-  setGrid(mapbox, place.center, true)
+  setGrid(place.center, true)
   query.value = place.name
   edited.value = false
   close()

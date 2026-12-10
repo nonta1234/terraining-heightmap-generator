@@ -31,8 +31,6 @@ export type StyleList = {
 
 /** Areas of the area frame, each a centered square as a fraction of the area side */
 export type GridSpec = {
-  /** Move area: centered square */
-  center: number
   /** Playable area (CS1 / CS2): centered square; undefined without one */
   play: number | undefined
 }
@@ -54,7 +52,6 @@ export type MapSpec = {
 export interface Grid {
   gridArea: FeatureCollection<Polygon, GeoJsonProperties>
   playArea: Feature<Polygon, GeoJsonProperties> | undefined
-  centerArea: Feature<Polygon, GeoJsonProperties>
   sideLines: Feature<MultiLineString, GeoJsonProperties>
 }
 

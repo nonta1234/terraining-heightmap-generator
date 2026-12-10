@@ -40,17 +40,16 @@ const areaFrame = (lng: number, lat: number, size: number, angle: number) => {
 /** Centered square of side f (fraction of the area side) */
 const centeredSquare = (point: (u: number, v: number) => Position, f: number) => turf.polygon([ring(point, centered(f))])
 
-/** Shapes of the area frame for a preset (mapSpec grid: the playable area and the center square as fractions) */
+/** Shapes of the area frame for a preset (mapSpec grid: the playable area as a fraction) */
 export const frameGeometry = (grid: GridSpec, lng: number, lat: number, size: number, angle: number) => {
   const { point } = areaFrame(lng, lat, size, angle)
 
   const area = turf.polygon([ring(point, [0, 0, 1, 1])])
   const playArea = grid.play ? turf.polygon([ring(point, centered(grid.play))]) : undefined
-  const centerArea = turf.polygon([ring(point, centered(grid.center))])
   const [bl, tl, tr, br] = [point(0, 0), point(0, 1), point(1, 1), point(1, 0)]
   const sideLines = turf.multiLineString([[bl, tl], [tl, tr], [tr, br], [br, bl]])
 
-  const result: Grid = { gridArea: turf.featureCollection([area]), playArea, centerArea, sideLines }
+  const result: Grid = { gridArea: turf.featureCollection([area]), playArea, sideLines }
   return result
 }
 
