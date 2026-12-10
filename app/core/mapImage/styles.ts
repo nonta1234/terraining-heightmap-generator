@@ -3,7 +3,7 @@
 
 export type MapImageSource = 'mapbox' | 'maptiler'
 
-export interface MapImageStyle {
+interface MapImageStyle {
   /** Style path in the request URL (Mapbox `owner/id`, MapTiler map ID) */
   id: string
   label: string

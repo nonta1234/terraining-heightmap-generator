@@ -29,8 +29,7 @@ export interface WaterFeature {
  * Returns 0 for features that are not dug (swimming pools, tunnels, intermittent water; ADR 0005 §16).
  */
 /** Waterway classes that can be drawn as water lines (OpenMapTiles `waterway` layer) */
-export const WATERWAY_CLASSES = ['river', 'canal', 'stream', 'drain', 'ditch'] as const
-export type WaterwayClass = typeof WATERWAY_CLASSES[number]
+export type WaterwayClass = 'river' | 'canal' | 'stream' | 'drain' | 'ditch'
 
 /** Whether a waterway line is drawn: one of the chosen classes, not in a tunnel, not intermittent (like the polygons) */
 export const acceptWaterway = (properties: Record<string, unknown>, classes: readonly string[]) =>

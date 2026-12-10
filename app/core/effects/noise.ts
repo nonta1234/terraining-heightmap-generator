@@ -1,6 +1,7 @@
 /**
- * Pipeline stage 3: Noise (ADR 0020). Reference implementation; the preview shader (effects.ts) and the DL
- * (Rust) follow the same formulas so that they give the same values.
+ * Pipeline stage 3: Noise (ADR 0020): parameters, the PCG hash and the fBm (also used by the seabed detail). The
+ * stage runs in the preview shader (app/core/preview/effectPasses.ts) and in wasm/pipeline_lib/src/noise.rs with the
+ * same formulas so that they give the same values.
  *
  * fBm of 2D simplex noise in meters of the map frame (offset from the range center, x right, y down), so the
  * pattern does not depend on the resolution. Zero mean. Gradients come from a fixed table of 8 unit vectors
@@ -9,6 +10,8 @@
  * Octave k has wavelength scale / 2^k and weight gain^k (lacunarity 2, gain 0.5). Octaves that the grid cannot
  * carry are faded out: weight × clamp((λ / spacing − 2) / 2, 0, 1) (0 below 2 samples per wavelength, 1 from 4).
  * The sum is divided by Σ gain^k (without the fade), so dropping fine octaves only removes detail.
+ * Shore fade: smoothstep from 0 at the shoreline to 1 at shoreFade m inland, on the signed distance to the shoreline
+ * (m, land +, the union of ocean and fresh water polygons); 1 without water data.
  */
 
 export interface NoiseParams {
@@ -65,17 +68,6 @@ const S = 0.7071067811865476
 const GRAD_X = [1, -1, 0, 0, S, -S, S, -S]
 const GRAD_Y = [0, 0, 1, -1, S, S, -S, -S]
 
-/**
- * Weight of the noise near the shoreline (ADR 0020): smoothstep from 0 at the shoreline to 1 at `fade` m inland.
- * `sdf` is the signed distance to the shoreline (m, land +, the union of ocean and fresh water polygons).
- * Without water data the caller uses 1.
- */
-export const shoreWeight = (sdf: number, fade: number) => {
-  if (fade <= 0) return 1
-  const t = Math.min(Math.max(sdf / fade, 0), 1)
-  return t * t * (3 - 2 * t)
-}
-
 /** PCG hash (32-bit unsigned) */
 export const pcg = (v: number) => {
   const s = (Math.imul(v >>> 0, 747796405) + 2891336453) >>> 0
@@ -94,7 +86,7 @@ const corner = (ix: number, iy: number, x: number, y: number, seed: number) => {
 }
 
 /** 2D simplex noise, about [−1, 1] */
-export const simplex2 = (x: number, y: number, seed: number) => {
+const simplex2 = (x: number, y: number, seed: number) => {
   const sk = (x + y) * F2
   const i = Math.floor(x + sk)
   const j = Math.floor(y + sk)
@@ -124,49 +116,4 @@ export const fbm = (mx: number, my: number, p: Pick<NoiseParams, 'scale' | 'octa
     wavelength *= 0.5
   }
   return norm > 0 ? sum / norm : 0
-}
-
-/**
- * The whole stage on the CPU (reference for wasm/pipeline_lib and the preview shader in preview/effectPasses.ts).
- * Grid: side² samples with `padding` samples on each side of the n² core; map-frame meters are measured from the
- * center of the whole range. For a DL chunk, origin (i, j) is the global core index of the chunk's core index 0 and
- * n is the whole grid's n, so chunks reproduce the undivided grid exactly. Land only (mask 0), above the elevation threshold, on slopes steeper than the slope threshold
- * (central differences of the input, clamped at the edge), faded in from the shoreline.
- */
-export const applyNoise = (
-  input: Float32Array,
-  grid: { side: number, padding: number, n: number, spacing: number, origin?: { i: number, j: number } },
-  p: NoiseParams,
-  water: { mask: Uint8Array, sdf: Float32Array } | null,
-): Float32Array => {
-  const { side, padding, n, spacing } = grid
-  const oi = grid.origin?.i ?? 0
-  const oj = grid.origin?.j ?? 0
-  const out = new Float32Array(input.length)
-  const half = (n - 1) / 2
-  const at = (x: number, y: number) => input[Math.min(Math.max(y, 0), side - 1) * side + Math.min(Math.max(x, 0), side - 1)]!
-  for (let y = 0; y < side; y++) {
-    for (let x = 0; x < side; x++) {
-      const i = y * side + x
-      const h = input[i]!
-      let a = 1
-      if (water && water.mask[i] !== 0) a = 0
-      if (water && p.shoreFade > 0) a *= shoreWeight(water.sdf[i]!, p.shoreFade)
-      if (h >= p.threshold + p.fade) a *= 1
-      else if (h <= p.threshold) a = 0
-      else a *= (h - p.threshold) / p.fade
-      if (a > 0 && p.slope > 0) {
-        const gx = (at(x + 1, y) - at(x - 1, y)) / (2 * spacing)
-        const gy = (at(x, y + 1) - at(x, y - 1)) / (2 * spacing)
-        const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) * 180 / Math.PI
-        if (deg >= p.slope + p.slopeFade) a *= 1
-        else if (deg <= p.slope) a = 0
-        else a *= (deg - p.slope) / p.slopeFade
-      }
-      let v = h
-      if (a > 0) v += p.amplitude * a * fbm((x - padding + oi - half) * spacing, (y - padding + oj - half) * spacing, p, spacing)
-      out[i] = v
-    }
-  }
-  return out
 }

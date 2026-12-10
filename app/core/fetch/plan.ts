@@ -1,6 +1,6 @@
 import { gridToWorld, kernelRadius, type SampleGrid } from '~/core/grid/sampleGrid'
 
-export interface TileCoord {
+interface TileCoord {
   z: number
   x: number
   y: number

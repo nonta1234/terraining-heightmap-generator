@@ -1,6 +1,6 @@
 // Map image size, zoom and tiles (Ver2 CustomizeMapImagePanel / getCustomMapImageWorker, ADR 0016).
 // The zoom is the static APIs' zoom (512 px tiles). Images are fetched at @2x, so the image at full detail has
-// side512 · 2^(zoom + 1) pixels ("native" px). Three ways to fetch (method):
+// (side of the area at zoom 0 in 512 px tiles) · 2^(zoom + 1) pixels ("native" px). Three ways to fetch (method):
 // - bearing: static images turned by the bearing (Mapbox; labels stay level). Requested at 1005 × 1005 @2x (2010 px,
 //   under MapTiler's 2048 px and Mapbox's 1280 @2x) and laid every 2000 px: the 5 px overlap hides the seams.
 //   Auto / Auto takes one image (one request)
@@ -12,13 +12,13 @@
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { pixel2lat, pixel2lng } from '~/utils/tiles'
 
-export const TILE_STEP = 2000
+const TILE_STEP = 2000
 /** Requested size of a static image (before @2x) */
 export const TILE_REQUEST = 1005
-export const TILE_MARGIN = (TILE_REQUEST * 2 - TILE_STEP) / 2
+const TILE_MARGIN = (TILE_REQUEST * 2 - TILE_STEP) / 2
 /** Pixels of an XYZ tile (256 @2x) */
-export const XYZ_TILE_PX = 512
-export const XYZ_MAX_ZOOM = 22
+const XYZ_TILE_PX = 512
+const XYZ_MAX_ZOOM = 22
 export const MAX_IMAGE = 16384
 export const ZOOM_RANGE = { min: 0, max: 20 } as const
 /** Ver2's caution threshold */
@@ -41,7 +41,7 @@ export interface MapImageArea {
 
 export type SizingMode = 'auto' | 'custom'
 
-export interface MapImageSizing {
+interface MapImageSizing {
   zoomMode: SizingMode
   zoom: number
   sizeMode: SizingMode
@@ -112,9 +112,6 @@ const frameOf = (a: MapImageArea): Frame => {
   const { topleft, topright, centerX, centerY } = getExtentInWorldCoords(a.lng, a.lat, a.sizeKm, a.offset, 1024)
   return { cx: centerX, cy: centerY, side: (topright.x - topleft.x) / 2 }
 }
-
-/** Side of the area at zoom 0 in 512 px tiles */
-export const side512 = (a: MapImageArea) => frameOf(a).side
 
 /** Whole tile zoom with at least the detail of the zoom */
 const xyzZoomOf = (zoom: number) => Math.min(XYZ_MAX_ZOOM, Math.ceil(zoom + 1 - 1e-9))
@@ -252,7 +249,7 @@ export interface TileRequest {
   tile?: { z: number, x: number, y: number }
 }
 
-export interface TileLayout {
+interface TileLayout {
   cols: number
   rows: number
   /** Drawn side of each tile (native px) */

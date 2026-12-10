@@ -5,7 +5,7 @@
 // Tags and shape only (out body, user decision 2026-12-07)
 
 /** Interpreter endpoints used when Settings names none, in order */
-export const OVERPASS_DEFAULT_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'] as const
+const OVERPASS_DEFAULT_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'] as const
 
 /** An http(s) URL (the interpreter endpoint, e.g. https://example.com/api/interpreter) */
 export const isOverpassUrl = (s: string) => {
@@ -27,9 +27,9 @@ export const overpassEndpoints = (custom: string): string[] => {
 const statusUrlOf = (endpoint: string) => endpoint.replace(/\/interpreter\/?(\?.*)?$/, '/status$1')
 
 /** Footways and the like, left out with "Exclude paths" */
-export const PATH_HIGHWAYS = ['footway', 'path', 'cycleway', 'steps', 'pedestrian', 'bridleway', 'corridor'] as const
+const PATH_HIGHWAYS = ['footway', 'path', 'cycleway', 'steps', 'pedestrian', 'bridleway', 'corridor'] as const
 
-export interface Box {
+interface Box {
   west: number
   east: number
   north: number
@@ -81,7 +81,7 @@ export const splitBox = (b: Box, maxDeg = 0.25): Box[] => {
   return out
 }
 
-export class OverpassError extends Error {
+class OverpassError extends Error {
   constructor(message: string, readonly status?: number) {
     super(message)
     this.name = 'OverpassError'

@@ -8,7 +8,7 @@
  * - water mesh, crop and slack                                                                ≈ 19 B
  * Wasm memory never shrinks, so a chunk worker keeps its peak while the DL runs: the estimate is per worker.
  */
-export const BYTES_PER_SAMPLE = 120
+const BYTES_PER_SAMPLE = 120
 
 /** Share of the device memory a DL may use */
 const BUDGET_SHARE = 0.25
@@ -20,12 +20,12 @@ const BUDGET_SHARE = 0.25
 const DEFAULT_DESKTOP_GB = 8
 const DEFAULT_MOBILE_GB = 3
 /** Upper limit of chunk workers (fetching shares one scheduler, so more workers mostly add memory) */
-export const MAX_PARALLEL = 4
+const MAX_PARALLEL = 4
 
 export const chunkBytes = (side: number) => side * side * BYTES_PER_SAMPLE
 
 /** Device memory (GB): the browser's value, else the assumption for the device class (mobile: useMobileOrTablet on the page) */
-export const deviceMemoryGb = (mobile: boolean) =>
+const deviceMemoryGb = (mobile: boolean) =>
   (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? (mobile ? DEFAULT_MOBILE_GB : DEFAULT_DESKTOP_GB)
 
 export const memoryBudget = (mobile = false) => deviceMemoryGb(mobile) * 1024 ** 3 * BUDGET_SHARE

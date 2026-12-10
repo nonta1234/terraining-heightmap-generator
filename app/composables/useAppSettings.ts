@@ -14,14 +14,14 @@ import { autoSave, readStored } from '~/core/storage/persist'
 const STORAGE_KEY = 'terraining-app'
 
 /** PNG compression of the heightmap download (the pixels are the same, only the file size and the time differ) */
-export const PNG_COMPRESSIONS = ['fast', 'best'] as const
+const PNG_COMPRESSIONS = ['fast', 'best'] as const
 
 /**
  * Preview resolutions (px, ADR 0015 §5). 4096 is desktop only (user decision 2026-12-09): offered when the GPU
  * takes textures larger than 4096 px, since the texture side is the resolution plus the padding on both sides
  */
-export const PREVIEW_RESOLUTIONS = [512, 1024, 2048, 4096] as const
-export type PreviewResolution = typeof PREVIEW_RESOLUTIONS[number]
+const PREVIEW_RESOLUTIONS = [512, 1024, 2048, 4096] as const
+type PreviewResolution = typeof PREVIEW_RESOLUTIONS[number]
 const LARGE_PREVIEW = 4096
 
 let maxTextureSize: number | undefined
@@ -54,8 +54,8 @@ export const MAX_STOPS = 16
 const stopsSchema = z.array(z.object({ at: pct, color: hex })).min(MIN_STOPS).max(MAX_STOPS)
 
 /** Land colors of the color mode: Hypsometric (the only preset, user decision 2026-12-07) */
-export const defaultLandStops = (): ColorStop[] => COLOR_PRESETS.hypsometric.map(([p, color]) => ({ at: Math.round(p * 100), color }))
-export const defaultWater = () => ({ color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100) })
+const defaultLandStops = (): ColorStop[] => COLOR_PRESETS.hypsometric.map(([p, color]) => ({ at: Math.round(p * 100), color }))
+const defaultWater = () => ({ color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100) })
 const schema = z.object({
   apiKeys: z.object({ mapbox: z.string(), maptiler: z.string() }),
   map: z.object({ zoom: z.number(), hillshade: z.boolean() }),

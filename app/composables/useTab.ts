@@ -3,7 +3,7 @@
 export type TabId = 'map' | 'modify' | 'download' | 'settings'
 
 /** What the viewport shows: the map (Map tab) or the preview (Modify and Download tabs) */
-export type ViewportKind = 'map' | 'preview'
+type ViewportKind = 'map' | 'preview'
 
 const tab = ref<TabId>('map')
 /** Settings keeps the viewport of the tab it was opened from */

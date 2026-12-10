@@ -26,7 +26,7 @@ export const encodeRow = (heights: Float32Array, out: Uint8Array, offset: number
 }
 
 /** What the encoding cuts off for a height range: heights above `top` (16-bit overflow), below `base` (written as 0) */
-export interface EncodeFit {
+interface EncodeFit {
   /** Highest height that fits (m), when the highest point is above it */
   over?: { top: number }
   /** Base level (m), when the lowest point is below it */

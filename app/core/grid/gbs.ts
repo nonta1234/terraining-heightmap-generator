@@ -37,7 +37,7 @@ export const GBS_LIMITS = { steps: 3, margin: 100, enhance: 100, damping: 100 }
 export const GBS_PLAN_MARGIN_PX = 4
 
 /** Bell-shaped value in [−1, 1] (σ = 1/3) from the corner's world pixel (cx, cy) at `zoom` */
-export const cornerNoise = (cx: number, cy: number, zoom: number) => {
+const cornerNoise = (cx: number, cy: number, zoom: number) => {
   const h0 = pcg((cx >>> 0) ^ pcg((cy >>> 0) ^ pcg(zoom + 0x6b5)))
   const h1 = pcg(h0)
   const h2 = pcg(h1)
@@ -45,7 +45,7 @@ export const cornerNoise = (cx: number, cy: number, zoom: number) => {
 }
 
 /** One x2 step. noise: fraction of tri (enhance × (1 − damping)^step) */
-export const gbsStep = (m: Mosaic, margin: number, noise: number): Mosaic => {
+const gbsStep = (m: Mosaic, margin: number, noise: number): Mosaic => {
   const { data, width: w, height: h } = m
   const ow = (w - 4) * 2
   const oh = (h - 4) * 2

@@ -6,7 +6,7 @@ import * as Comlink from 'comlink'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
 
-export interface ChunkWorker {
+interface ChunkWorker {
   remote: Comlink.Remote<DlChunkWorkerType>
   worker: Worker
   /** Rejects when the worker fails outside a call (e.g. out of memory) */

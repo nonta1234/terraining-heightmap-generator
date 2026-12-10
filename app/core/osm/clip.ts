@@ -2,10 +2,10 @@
 // crosses the edge a new node is made. Nodes outside are dropped with the parts outside
 
 /** A point of a cut way: a node of the input, or a new node on the edge */
-export type ClipPoint = { id: number } | { u: number, v: number }
+type ClipPoint = { id: number } | { u: number, v: number }
 
 /** Part [t0, t1] of the segment p → q inside the unit square (Liang–Barsky), or undefined */
-export const clipSegment = (pu: number, pv: number, qu: number, qv: number): [number, number] | undefined => {
+const clipSegment = (pu: number, pv: number, qu: number, qv: number): [number, number] | undefined => {
   let t0 = 0
   let t1 = 1
   const du = qu - pu

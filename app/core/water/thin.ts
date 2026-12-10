@@ -23,7 +23,7 @@ export const THIN_FALLOFF_PX = 1
 const SAMPLE_STEP = 0.25
 const NONE = 1e6
 
-export interface ThinWaterFields {
+interface ThinWaterFields {
   /** Distance (m) from each sample to its centerline point; NONE (1e6) where there is none */
   thinDist: Float32Array
   /** Half width (m) of the water at that centerline point */
@@ -37,7 +37,7 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
-export const thinWeight = (rPx: number, halfPx: number) => {
+const thinWeight = (rPx: number, halfPx: number) => {
   const core = Math.max(THIN_CORE_PX, halfPx)
   return 1 - smoothstep(core, core + THIN_FALLOFF_PX, rPx)
 }

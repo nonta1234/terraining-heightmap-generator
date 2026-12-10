@@ -43,9 +43,9 @@ export interface SeabedDetailWeights {
   noise: number
 }
 
-export const DETAIL_SPACING_M = 25
-export const DETAIL_MAX_SIZE = 2049
-export const LIC_LENGTH_M = 400
+const DETAIL_SPACING_M = 25
+const DETAIL_MAX_SIZE = 2049
+const LIC_LENGTH_M = 400
 const ACROSS = { scale: 800, octaves: 4, seed: 7 }
 const RELIEF_CAP_M = 1000
 const SHORE_FADE_DEPTH_M = 50

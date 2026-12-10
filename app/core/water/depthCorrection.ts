@@ -30,7 +30,7 @@ export const defaultDepthPoints = (): DepthPoint[] => [
 ]
 
 /** Coarse grid nodes per side; node k is at k / (COARSE_SIZE − 1) */
-export const COARSE_SIZE = 257
+const COARSE_SIZE = 257
 
 const tps = (r2: number) => (r2 > 0 ? 0.5 * r2 * Math.log(r2) : 0) // r² ln r = ½ r² ln r²
 
@@ -38,7 +38,7 @@ const tps = (r2: number) => (r2 > 0 ? 0.5 * r2 * Math.log(r2) : 0) // r² ln r =
  * Thin-plate spline through the points. Points closer than 1e-9 to an earlier one are dropped (singular system).
  * Returns the evaluator, or a constant when all values are equal.
  */
-export const thinPlateSpline = (input: DepthPoint[]): ((x: number, y: number) => number) => {
+const thinPlateSpline = (input: DepthPoint[]): ((x: number, y: number) => number) => {
   const pts: DepthPoint[] = []
   for (const p of input) {
     if (!pts.some(q => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < 1e-18)) pts.push(p)
@@ -212,7 +212,7 @@ const SAME_KM = 1e-6
 const SAME_ANGLE = 1e-6
 const INSIDE_EPS = 1e-9
 
-export type PointsUpdate =
+type PointsUpdate =
   | { kind: 'same', points: DepthPoint[] }
   /** Only the rotation changed: points moved so that they stay on the same ground; `dropped` fell outside */
   | { kind: 'rotated', points: DepthPoint[], dropped: number }

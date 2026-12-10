@@ -2,7 +2,7 @@
 // the suggested name elsewhere (Firefox / Safari ask or use their download folder, by their own setting).
 // The dialog needs a user gesture: call it from a click
 
-export interface SaveFileType {
+interface SaveFileType {
   description: string
   /** MIME type to extensions, e.g. { 'image/png': ['.png'] } */
   accept: Record<string, string[]>

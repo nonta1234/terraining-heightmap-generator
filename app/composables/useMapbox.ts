@@ -45,7 +45,7 @@ export const areaFrame = (lng: number, lat: number, size: number, angle: number)
 /** Centered square of side f (fraction of the area side) */
 export const centeredSquare = (point: (u: number, v: number) => Position, f: number) => turf.polygon([ring(point, centered(f))])
 
-export const getGrid = (grid: GridSpec, lng: number, lat: number, size: number, angle: number) => {
+const getGrid = (grid: GridSpec, lng: number, lat: number, size: number, angle: number) => {
   const { point } = areaFrame(lng, lat, size, angle)
 
   const area = turf.polygon([ring(point, [0, 0, 1, 1])])

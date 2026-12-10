@@ -1,7 +1,7 @@
 /**
  * Pipeline stages 2–6 on one DL chunk with the Wasm port (wasm/pipeline_lib), in the fixed order of ADR 0015:
  * Blur / Sharpen → Noise → Erosion (hydraulic, then thermal) → water stages. Same inputs and order as the preview
- * (TerrainView), so a 1 × 1 plan gives the preview's CPU reference at the output resolution.
+ * (TerrainView), so a 1 × 1 plan matches the preview at the output resolution.
  * Call `await init()` of pipeline_lib before use.
  */
 import { apply_blur_sharpen, apply_noise, apply_water_stage, DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
@@ -17,7 +17,7 @@ export interface ChunkEffects {
   noise: NoiseParams
 }
 
-export interface ChunkWater {
+interface ChunkWater {
   fields: WaterStageFields
   /** null: the water stages are off */
   settings: WaterStageSettings | null

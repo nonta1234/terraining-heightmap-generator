@@ -1,6 +1,6 @@
 import { gridToWorld, kernelRadius, type SampleGrid } from './sampleGrid'
 
-export type CubicKernel = (x: number) => number
+type CubicKernel = (x: number) => number
 
 /** Cubic of the Mitchell-Netravali family with parameters B and C (support |x| < 2) */
 const bcCubic = (B: number, C: number): CubicKernel => {
@@ -20,7 +20,7 @@ const bcCubic = (B: number, C: number): CubicKernel => {
 }
 
 /** Mitchell-Netravali (B = C = 1/3), same as Ver2 getHeightMapBicubic. Terrain DEM */
-export const MITCHELL = bcCubic(1 / 3, 1 / 3)
+const MITCHELL = bcCubic(1 / 3, 1 / 3)
 /** Cubic B-spline (B = 1, C = 0): C2-continuous, no ringing. Bathymetry upsampling (ADR 0006 §2) */
 export const B_SPLINE = bcCubic(1, 0)
 

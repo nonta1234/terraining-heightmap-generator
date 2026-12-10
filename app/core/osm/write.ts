@@ -6,7 +6,7 @@ import { clipWay } from './clip'
 import { boundsOf, lngLatOfUv, uvMapper, type OsmFrame } from './frame'
 import type { OsmJsonElement, OsmJsonNode, OsmJsonWay } from './overpass'
 
-export interface OsmOutput {
+interface OsmOutput {
   /** XML in parts (a large area is many MB) */
   parts: string[]
   ways: number

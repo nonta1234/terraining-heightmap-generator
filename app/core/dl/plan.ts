@@ -12,7 +12,7 @@
 /** Half width (m) of the crossfade band on each side of a seam. Erosion reaches 810 m (STAGE_MAX_RADIUS_M), so a
  * neighbour's value at most 500 m into its padding still has its full erosion input within the 1,780 m padding */
 export const SEAM_BLEND_M = 500
-export interface ChunkAxis {
+interface ChunkAxis {
   /** First core sample of the chunk (global index) */
   start: number
   /** Owned range [own0, own1) (global indices) */
@@ -28,7 +28,7 @@ export interface Chunk {
   y: ChunkAxis
 }
 
-export interface ChunkPlan {
+interface ChunkPlan {
   n: number
   cols: number
   core: number
