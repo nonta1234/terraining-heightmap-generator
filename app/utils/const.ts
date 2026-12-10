@@ -123,7 +123,6 @@ export const initialValue: Settings = {
   baseLevel: 0,
   adjToMin: false,
   vertScale: 1.00,
-  fixedRatio: true,
   type: 'manual',
   actualSeafloor: false,
   customSampling: 'vertex',

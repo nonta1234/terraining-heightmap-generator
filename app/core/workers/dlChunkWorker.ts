@@ -18,54 +18,6 @@ import type { ChunkTask } from '~/core/dl/chunkTask'
 class DlChunkWorker {
   private ready?: Promise<unknown>
 
-  /**
-   * Development (Safari check): Wasm init, OPFS sync access in a nested worker, and how far a Wasm memory can grow
-   * here (256 MB steps up to 4 GB)
-   */
-  public async envCheck() {
-    const out: { wasm: string, opfs: string, wasmMemoryMB: number } = { wasm: '', opfs: '', wasmMemoryMB: 0 }
-    try {
-      this.ready ??= init()
-      await this.ready
-      out.wasm = 'ok'
-    } catch (e) {
-      out.wasm = (e as Error).message || String(e)
-    }
-    try {
-      const dir = await openDlDir()
-      const file = await dir.getFileHandle('env-check-nested.bin', { create: true })
-      const handle = await file.createSyncAccessHandle()
-      try {
-        handle.write(new Uint8Array([1, 2, 3, 4]), { at: 0 })
-        const size: unknown = handle.getSize()
-        out.opfs = typeof size === 'number' ? `ok (sync, ${size} bytes)` : `async API (getSize returned ${Object.prototype.toString.call(size)})`
-      } finally {
-        handle.close()
-      }
-      await dir.removeEntry('env-check-nested.bin')
-    } catch (e) {
-      out.opfs = (e as Error).message || String(e)
-    }
-    const step = 4096 // pages of 64 KB = 256 MB
-    try {
-      const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 })
-      let pages = 1
-      while (pages + step <= 65536) {
-        try {
-          memory.grow(step)
-          pages += step
-        } catch {
-          break
-        }
-      }
-      out.wasmMemoryMB = Math.round((pages * 65536) / 1048576)
-    } catch (e) {
-      out.wasmMemoryMB = -1
-      out.opfs += ` / memory test: ${(e as Error).message}`
-    }
-    return out
-  }
-
   public async process(task: ChunkTask, onStep?: (step: string) => void): Promise<{ ms: number }> {
     this.ready ??= init()
     await this.ready

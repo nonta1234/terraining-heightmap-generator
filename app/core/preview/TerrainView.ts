@@ -37,7 +37,8 @@ import { PROFILE_LUT_SIZE, profileTable, type WaterProfile } from '~/core/water/
 import { applyBlurSharpen } from '~/core/effects/blurSharpen'
 import { applyNoise } from '~/core/effects/noise'
 import { applyWaterStage } from '~/core/water/stage'
-import { EFFECT_DEFAULTS, EffectPipeline, vertexShader as passVertexShader, type EffectParams } from './effects'
+import { EffectPipeline, vertexShader as passVertexShader } from './effects'
+import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
 import { COLOR_PRESETS, WATER_DEFAULT, type ColorStops } from './colors'
 import { stageReadbackFragmentShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, strataFragmentShader, strataVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
 

@@ -13,7 +13,7 @@ import { AuthError, CancelledError, FetchScheduler, sleep, type FetchOutcome, ty
 import { TileCache } from '~/core/fetch/tileCache'
 import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type WaterwayClass } from '~/core/water/rasterize'
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
-import { buildWaterFields, type WaterFields } from '~/core/water/distance'
+import type { WaterFields } from '~/core/water/distance'
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import initPipeline from '~~/wasm/pipeline_lib/pkg'
@@ -26,7 +26,7 @@ import type { ChunkEffects } from '~/core/dl/stages'
 import { chunkTaskBuffers, type ChunkTask } from '~/core/dl/chunkTask'
 import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from '~/core/dl/cs2'
 import { dlPaddingMeters } from '~/core/dl/padding'
-import { chunkBytes, deviceMemoryGb, memoryBudget, parallelChunks } from '~/core/dl/budget'
+import { chunkBytes, memoryBudget, parallelChunks } from '~/core/dl/budget'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
 import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
 import type { ErosionParams } from '~/core/effects/erosion'
@@ -78,8 +78,6 @@ export interface WaterRequest {
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
-  /** Development: also build the fields with the TS reference and compare (time, differing samples) */
-  compareTs?: boolean
 }
 
 export interface WaterResult extends WaterFields {
@@ -103,8 +101,6 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
-    /** compareTs: TS reference time and samples whose bits differ from the Wasm fields (all four fields) */
-    compare?: { tsMs: number, differing: number, segments: number }
     ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number }
   }
 }
@@ -190,8 +186,6 @@ export interface DownloadJob {
   cs2: boolean
   /** Phone or tablet (useMobileOrTablet on the page): the memory assumption when the browser does not tell */
   mobile: boolean
-  /** Development: the first attempt of chunk 0 fails as if its worker crashed (checks the retry) */
-  simulateFailure?: boolean
 }
 
 export interface DownloadProgress {
@@ -525,12 +519,12 @@ class FetchCoordinatorWorker {
    * Call right after buildProxy; it does not cancel the running build, and buildProxy / cancel cancel it.
    */
   public async buildWater(request: WaterRequest): Promise<WaterResult> {
-    const result = await this.assembleWater(createProxyGrid(request.grid), request.keys, request.lineClasses, this.canceller(), request.compareTs)
+    const result = await this.assembleWater(createProxyGrid(request.grid), request.keys, request.lineClasses, this.canceller())
     return Comlink.transfer(result, waterBuffers(result))
   }
 
   /** Water mask and distance fields on any proxy grid */
-  private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void, compareTs = false): Promise<WaterResult> {
+  private async assembleWater(grid: ProxyGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> {
     await this.initWasm()
     const t0 = performance.now()
     const r = await this.rasterizeWater(grid, keys, lineClasses, check, true)
@@ -540,18 +534,6 @@ class FetchCoordinatorWorker {
     const fields = buildWaterFieldsWasm(mask, grid.side, grid.spacing, segments)
     check()
     const tDistance = performance.now()
-    let compare: WaterResult['stats']['compare']
-    if (compareTs) {
-      const tc = performance.now()
-      const ts = buildWaterFields(mask, grid.side, grid.spacing, segments)
-      const tsMs = performance.now() - tc
-      let differing = 0
-      for (const k of ['sdf', 'toOcean', 'toFresh', 'estuary'] as const) {
-        for (let i = 0; i < mask.length; i++) if (!Object.is(ts[k][i], fields[k][i])) differing++
-      }
-      compare = { tsMs, differing, segments: segments.length / 4 }
-    }
-    const tThin = performance.now() // after the comparison, so that it is not counted as thin water
     const thin = buildThinWater(freshShore, grid.side, grid.spacing)
     const lineDist = buildLineDistance(lines, grid.side, grid.spacing)
     check()
@@ -569,8 +551,7 @@ class FetchCoordinatorWorker {
       stats: {
         ...counts,
         thinPoints: thin.points,
-        compare,
-        ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tDistance - tFields, thin: tMesh - tThin, mesh: now - tMesh },
+        ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tDistance - tFields, thin: tMesh - tDistance, mesh: now - tMesh },
       },
     }
   }
@@ -915,81 +896,6 @@ class FetchCoordinatorWorker {
     }
   }
 
-  /**
-   * Development (Safari check, ADR 0013 "確認すること"): what a DL needs from the browser, step by step — secure context,
-   * OPFS and its sync access handle here and in a nested chunk worker, Wasm in the nested worker and how far its
-   * memory grows, and writing / reading a large OPFS file (sizeMB, within the free quota)
-   */
-  public async envCheck(sizeMB: number, mobile: boolean) {
-    const steps: { name: string, result: string }[] = []
-    const step = async (name: string, fn: () => Promise<string> | string) => {
-      try {
-        steps.push({ name, result: await fn() })
-      } catch (e) {
-        steps.push({ name, result: `FAILED: ${(e as Error).message || String(e)}` })
-      }
-    }
-    const nav = navigator as Navigator & { deviceMemory?: number }
-    await step('browser', () => `secure context ${self.isSecureContext}, cores ${nav.hardwareConcurrency ?? '?'}, ${mobile ? 'phone / tablet' : 'desktop'}, deviceMemory ${nav.deviceMemory ?? `not given (assumed ${deviceMemoryGb(mobile)}`} GB${nav.deviceMemory ? '' : ')'}, DL budget ${Math.round(memoryBudget(mobile) / 1048576)} MB (16321 px chunk ${Math.round(chunkBytes(2173) / 1048576)} MB → parallel ${parallelChunks(2173, 64, 0, mobile)})`)
-    let free = Infinity
-    await step('storage', async () => {
-      const e = await navigator.storage.estimate()
-      free = (e.quota ?? 0) - (e.usage ?? 0)
-      return `quota ${Math.round((e.quota ?? 0) / 1048576)} MB, used ${Math.round((e.usage ?? 0) / 1048576)} MB`
-    })
-    await step('OPFS sync access (coordinator)', async () => {
-      const dir = await openDlDir()
-      const file = await dir.getFileHandle('env-check.bin', { create: true })
-      const handle = await file.createSyncAccessHandle()
-      try {
-        handle.write(new Uint8Array([1, 2, 3, 4]), { at: 0 })
-        const size: unknown = handle.getSize()
-        return typeof size === 'number' ? `ok (sync, ${size} bytes)` : `async API (getSize returned ${Object.prototype.toString.call(size)})`
-      } finally {
-        handle.close()
-        await dir.removeEntry('env-check.bin').catch(() => undefined)
-      }
-    })
-    await step('nested chunk worker', async () => {
-      const w = this.startChunkWorker()
-      try {
-        const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('no answer in 20 s')), 20_000))
-        const r = await Promise.race([w.remote.envCheck(), w.crashed, timeout])
-        return `started; Wasm ${r.wasm}; OPFS ${r.opfs}; Wasm memory grew to ${r.wasmMemoryMB} MB`
-      } finally {
-        w.remote[Comlink.releaseProxy]()
-        w.worker.terminate()
-      }
-    })
-    await step('large OPFS file', async () => {
-      const mb = Math.max(Math.min(sizeMB, Math.floor((free * 0.8) / 1048576)), 16)
-      const block = new Uint8Array(16 * 1048576)
-      for (let i = 0; i < block.length; i++) block[i] = i & 255
-      const dir = await openDlDir()
-      const out = await openAppender(dir, 'env-check-large.bin')
-      const tw = performance.now()
-      try {
-        for (let k = 0; k < mb / 16; k++) out.append(block)
-      } finally {
-        out.close()
-      }
-      const writeS = (performance.now() - tw) / 1000
-      const tr = performance.now()
-      let bad = 0
-      for (const at of [0, Math.floor(mb / 2) * 1048576, (mb - 16) * 1048576]) {
-        const f = await readFloats(dir, 'env-check-large.bin', at / 4, 1024)
-        const bytes = new Uint8Array(f.buffer)
-        for (let i = 0; i < bytes.length; i++) if (bytes[i] !== ((at + i) & 255)) bad++
-      }
-      const file = await (await dir.getFileHandle('env-check-large.bin')).getFile()
-      const size = file.size
-      await dir.removeEntry('env-check-large.bin')
-      return `${mb} MB written in ${writeS.toFixed(1)} s (${(mb / writeS).toFixed(0)} MB/s), size ${Math.round(size / 1048576)} MB, read back ${bad === 0 ? 'ok' : `${bad} wrong bytes`} (${((performance.now() - tr) / 1000).toFixed(2)} s)`
-    })
-    await clearDlDir()
-    return steps
-  }
-
   /** A DL chunk worker; `crashed` rejects when the worker fails outside a call (e.g. out of memory) */
   private startChunkWorker() {
     const worker = new DlChunkWorker()
@@ -1111,9 +1017,6 @@ class FetchCoordinatorWorker {
         erosion: job.erosion,
       }
       const worker = this.chunkWorkers[slot]!
-      if (job.simulateFailure && c.index === 0 && attempt === 0) {
-        worker.worker.dispatchEvent(new ErrorEvent('error', { message: 'simulated crash' }))
-      }
       const out = await Promise.race([
         worker.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string) => {
           steps.set(c.index, step)
@@ -1223,150 +1126,6 @@ class FetchCoordinatorWorker {
     }
   }
 
-  /**
-   * Development: registration of source B against source A at `zoom` around (lng, lat). Fits B − A ≈ c + d · ∇A on the
-   * tile (c: elevation offset, d: B's pixel x holds A's value at x + d, in pixels of `zoom`). `residual` removes the two
-   * sources' levelShift (d − (s_B − s_A)): the misregistration that remains after the corrections.
-   * coast: compare the shorelines instead of the elevations. Terrain sources are 0 at sea and bathymetry is 0 on land,
-   * so each tile becomes a land mask (terrain > 0, bathymetry ≥ 0), smoothed by a 5 × 5 box so that it has gradients
-   * across the shoreline; then the same fit (c absorbs a different land share)
-   */
-  public async sourceAlignment(a: AvailableSourceId, b: AvailableSourceId, keys: SourceKeys, lng: number, lat: number, zoom: number, coast = false) {
-    this.ensureDecoders()
-    const n = 2 ** zoom
-    const s = Math.sin(lat * Math.PI / 180)
-    const tx = Math.floor((lng + 180) / 360 * n)
-    const ty = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n)
-    const load = async (id: AvailableSourceId) => {
-      const source = getSource(id)
-      const k = `${source.id}/${zoom}/${tx}/${ty}`
-      const tile = this.cache.get(k) ?? (await this.loadRasterTile(source, k, source.url(zoom, tx, ty, getSourceKey(source, keys)))).tile
-      if (!tile) throw new Error(`No tile ${k}`)
-      return { tile: coast ? landMask(tile, source.tileSize, source.role === 'bathymetry') : tile, shift: source.levelShift?.(zoom) ?? 0, size: source.tileSize }
-    }
-    const [A, B] = await Promise.all([load(a), load(b)])
-    const ts = A.size
-    // Samples on the shoreline (where the smoothed mask of A is neither land nor sea)
-    let shore = 0
-    if (coast) for (let i = 0; i < A.tile.length; i++) if (A.tile[i]! > 0.05 && A.tile[i]! < 0.95) shore++
-    // Normal equations of r = c + dx gx + dy gy
-    const m = new Float64Array(9)
-    const v = new Float64Array(3)
-    let rms0 = 0
-    let count = 0
-    for (let y = 2; y < ts - 2; y++) {
-      for (let x = 2; x < ts - 2; x++) {
-        const i = y * ts + x
-        const f = [1, (A.tile[i + 1]! - A.tile[i - 1]!) / 2, (A.tile[i + ts]! - A.tile[i - ts]!) / 2]
-        const r = B.tile[i]! - A.tile[i]!
-        for (let p = 0; p < 3; p++) {
-          v[p]! += f[p]! * r
-          for (let q = 0; q < 3; q++) m[p * 3 + q]! += f[p]! * f[q]!
-        }
-        rms0 += r * r
-        count++
-      }
-    }
-    const sol = solve3(m, v)
-    let rms1 = 0
-    for (let y = 2; y < ts - 2; y++) {
-      for (let x = 2; x < ts - 2; x++) {
-        const i = y * ts + x
-        const r = B.tile[i]! - A.tile[i]! - sol[0]! - sol[1]! * (A.tile[i + 1]! - A.tile[i - 1]!) / 2 - sol[2]! * (A.tile[i + ts]! - A.tile[i - ts]!) / 2
-        rms1 += r * r
-      }
-    }
-    const expected = B.shift - A.shift
-    return {
-      offset: sol[0]!,
-      dx: sol[1]!,
-      dy: sol[2]!,
-      residual: { dx: sol[1]! - expected, dy: sol[2]! - expected },
-      rmsBefore: Math.sqrt(rms0 / count),
-      rmsAfter: Math.sqrt(rms1 / count),
-      shore,
-    }
-  }
-
-  /**
-   * Development: position of a zoom level's pixels relative to the source's max zoom, around (lng, lat). The max-zoom
-   * tile at the point is box-averaged down to `zoom` (2 × 2 per level, so its pixels stand for their centers) and
-   * compared with the same area of the tile at `zoom`. Result in pixels of `zoom`: + = the level's value belongs
-   * further right / down than its pixel center. Least squares on P(x) ≈ D(x) + d · ∇D over the area interior
-   */
-  public async zoomAlignment(sourceId: AvailableSourceId, keys: SourceKeys, lng: number, lat: number, zoom: number, refZoom?: number) {
-    this.ensureDecoders()
-    const source = getSource(sourceId)
-    const key = getSourceKey(source, keys)
-    const ref = refZoom ?? source.maxZoom
-    const tileAt = (z: number) => {
-      const n = 2 ** z
-      const s = Math.sin(lat * Math.PI / 180)
-      return { x: Math.floor((lng + 180) / 360 * n), y: Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n) }
-    }
-    const load = async (z: number, x: number, y: number) => {
-      const k = `${source.id}/${z}/${x}/${y}`
-      const tile = this.cache.get(k) ?? (await this.loadRasterTile(source, k, source.url(z, x, y, key))).tile
-      if (!tile) throw new Error(`No tile ${k}`)
-      return tile
-    }
-    const ts = source.tileSize
-    const f = 2 ** (ref - zoom)
-    const r = tileAt(ref)
-    const fine = await load(ref, r.x, r.y)
-    // The max-zoom tile covers a (ts / f)² block of the zoom tile, starting at (ox, oy)
-    const px = Math.floor(r.x / f)
-    const py = Math.floor(r.y / f)
-    const parent = await load(zoom, px, py)
-    const bs = ts / f
-    const ox = (r.x - px * f) * bs
-    const oy = (r.y - py * f) * bs
-    // D: box average of f × f fine pixels per zoom pixel
-    const d = new Float64Array(bs * bs)
-    for (let y = 0; y < bs; y++) {
-      for (let x = 0; x < bs; x++) {
-        let sum = 0
-        for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) sum += fine[(y * f + j) * ts + x * f + i]!
-        d[y * bs + x] = sum / (f * f)
-      }
-    }
-    const p = (x: number, y: number) => parent[(oy + y) * ts + ox + x]!
-    let sxx = 0
-    let sxy = 0
-    let syy = 0
-    let sxr = 0
-    let syr = 0
-    let rms0 = 0
-    let count = 0
-    for (let y = 2; y < bs - 2; y++) {
-      for (let x = 2; x < bs - 2; x++) {
-        const i = y * bs + x
-        const gx = (d[i + 1]! - d[i - 1]!) / 2
-        const gy = (d[i + bs]! - d[i - bs]!) / 2
-        const res = p(x, y) - d[i]!
-        sxx += gx * gx
-        sxy += gx * gy
-        syy += gy * gy
-        sxr += gx * res
-        syr += gy * res
-        rms0 += res * res
-        count++
-      }
-    }
-    const det = sxx * syy - sxy * sxy
-    const dx = (syy * sxr - sxy * syr) / det
-    const dy = (sxx * syr - sxy * sxr) / det
-    let rms1 = 0
-    for (let y = 2; y < bs - 2; y++) {
-      for (let x = 2; x < bs - 2; x++) {
-        const i = y * bs + x
-        const res = p(x, y) - d[i]! - dx * (d[i + 1]! - d[i - 1]!) / 2 - dy * (d[i + bs]! - d[i - bs]!) / 2
-        rms1 += res * res
-      }
-    }
-    return { ref, dx, dy, rmsBefore: Math.sqrt(rms0 / count), rmsAfter: Math.sqrt(rms1 / count) }
-  }
-
   public dispose() {
     this.cancel()
     for (const d of this.decoders) {
@@ -1404,37 +1163,3 @@ const waterBuffers = (w: WaterResult): ArrayBuffer[] => [
   w.mesh.types.buffer,
   w.mesh.indices.buffer,
 ] as ArrayBuffer[]
-
-/** Solve the symmetric 3 × 3 system m x = v (Cramer's rule) */
-const solve3 = (m: Float64Array, v: Float64Array): number[] => {
-  const det = (a: number[]) => a[0]! * (a[4]! * a[8]! - a[5]! * a[7]!) - a[1]! * (a[3]! * a[8]! - a[5]! * a[6]!) + a[2]! * (a[3]! * a[7]! - a[4]! * a[6]!)
-  const base = [...m]
-  const d = det(base)
-  return [0, 1, 2].map((c) => {
-    const a = [...base]
-    for (let r = 0; r < 3; r++) a[r * 3 + c] = v[r]!
-    return det(a) / d
-  })
-}
-
-/** Land mask of a DEM tile (terrain > 0 m, or bathymetry ≥ 0 m) smoothed by a 5 × 5 box (edges clamped) */
-const landMask = (tile: Float32Array, ts: number, bathymetry: boolean): Float32Array => {
-  const m = new Float32Array(tile.length)
-  for (let i = 0; i < tile.length; i++) m[i] = (bathymetry ? tile[i]! >= 0 : tile[i]! > 0) ? 1 : 0
-  const pass = (src: Float32Array, alongX: boolean) => {
-    const out = new Float32Array(src.length)
-    for (let y = 0; y < ts; y++) {
-      for (let x = 0; x < ts; x++) {
-        let sum = 0
-        for (let k = -2; k <= 2; k++) {
-          const xx = alongX ? Math.min(Math.max(x + k, 0), ts - 1) : x
-          const yy = alongX ? y : Math.min(Math.max(y + k, 0), ts - 1)
-          sum += src[yy * ts + xx]!
-        }
-        out[y * ts + x] = sum / 5
-      }
-    }
-    return out
-  }
-  return pass(pass(m, true), false)
-}
