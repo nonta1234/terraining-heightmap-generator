@@ -11,6 +11,8 @@ import type { AvailableSourceId } from '~/core/sources/definitions'
 import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnDem, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { attachView, detachView, disposeView, ensureView, getView, hasView } from './preview/view'
+import { describe } from './preview/describe'
+import { changesBetween, listChanges } from './preview/changes'
 import { bindDisplaySettings, clearHeightRange, colorMode, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setupDisplay, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION } from './preview/display'
@@ -107,22 +109,6 @@ bindStages({
   grid: () => dem?.grid,
   waterMask: () => waterOfDem()?.mask ?? null,
 })
-
-/**
- * User-facing text for a failed Preview step, short enough for the one-line status bar (the full text is its
- * tooltip): what went wrong and what to do. `part` names the step for the water and the seabed (the terrain is
- * already named by "Preview failed"); `service` is who answered the requests
- */
-const describe = (e: unknown, service: string, part?: string) => {
-  const m = (e as Error).message ?? String(e)
-  const prefix = part ? `${part}: ` : ''
-  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid key/i.test(m)) return `${prefix}${service} refused the API key. Check it in Settings.`
-  if (/maximum texture size/i.test(m)) return 'Preview resolution too high for this device. Lower it in Settings.'
-  if (/float textures/i.test(m)) return m
-  if (/memory|allocation/i.test(m)) return `${prefix}Not enough memory. Lower the preview resolution in Settings.`
-  if (/no elevation data|failed to fetch|network|timed? ?out|\b(429|5\d\d)\b/i.test(m)) return `${prefix}No data from ${service}. Check the connection and press Preview again.`
-  return `${prefix}${m}`
-}
 
 /** The area being edited as a snapshot */
 const takeSnapshot = (): PreviewSnapshot => {
@@ -417,24 +403,6 @@ const cancel = () => {
   seabedError.value = before?.seabedError ?? ''
 }
 
-/** What differs between the last Preview and the current settings, in the order of the panels (Map tab, then Settings) */
-const changesBetween = (a: PreviewSnapshot, b: PreviewSnapshot) => {
-  const changes: string[] = []
-  if (a.lng !== b.lng || a.lat !== b.lat || a.sizeKm !== b.sizeKm || a.angle !== b.angle
-    || a.outputResolution !== b.outputResolution || a.gridType !== b.gridType || a.sampling !== b.sampling) changes.push('area')
-  if (a.sourceId !== b.sourceId) changes.push('terrain source')
-  if (a.bathymetry !== b.bathymetry) changes.push('bathymetry')
-  if (a.previewResolution !== b.previewResolution) changes.push('preview resolution')
-  if (JSON.stringify(a.oversampling) !== JSON.stringify(b.oversampling)) changes.push('oversampling')
-  return changes
-}
-
-/** "Area", "Area and oversampling", "Area, bathymetry and oversampling" */
-const listChanges = (changes: string[]) => {
-  const text = changes.length > 1 ? `${changes.slice(0, -1).join(', ')} and ${changes.at(-1)}` : changes[0] ?? ''
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 export const usePreviewSession = () => {
   const settings = appSettings ??= useAppSettings()
   bindDisplaySettings(() => settings.display)
@@ -449,7 +417,6 @@ export const usePreviewSession = () => {
   const previewOutdated = computed(() => changes.value.length > 0)
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
   const changesText = computed(() => previewOutdated.value ? `${listChanges(changes.value)} changed since the last preview` : '')
-
 
   return {
     snapshot: readonly(snapshot),
