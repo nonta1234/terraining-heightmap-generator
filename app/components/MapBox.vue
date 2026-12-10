@@ -2,13 +2,17 @@
 import * as turf from '@turf/turf'
 import type { Feature, LineString, Position, GeoJsonProperties } from 'geojson'
 import { NavigationControl } from 'mapbox-gl'
+import { HomeButton } from '~/composables/map/controls/home'
+import { ResetGridDirection } from '~/composables/map/controls/resetDirection'
+import { StyleButton } from '~/composables/map/controls/style'
+import { HillshadeButton } from '~/composables/map/controls/hillshade'
 
 // The area frame (blue frame, handle marks, dashed playable area: gridHandles.ts) over transparent hit areas
 const mapbox = useMapbox()
 const area = useArea()
 const hc = useHeightConversion()
 const mapView = useMapView()
-const { isMobile } = useDevice()
+const { isMobile, isIos } = useDevice()
 
 const mapCanvas = ref<HTMLElement>()
 
@@ -118,7 +122,7 @@ onMounted(() => {
 
   const addResetGridDirection = () => {
     mapbox.value.map?.addControl(
-      new ResetGridDirection(),
+      new ResetGridDirection({ isIos }),
       ctrlPosition,
     )
   }
