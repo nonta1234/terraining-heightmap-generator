@@ -66,7 +66,7 @@ export const mountMap = (device: MapDevice) => {
   })
 
   map.on('click', (e) => {
-    setGrid(mapbox, [e.lngLat.lng, e.lngLat.lat], true)
+    setGrid([e.lngLat.lng, e.lngLat.lat], true)
   })
 
   map.on('zoom', () => {

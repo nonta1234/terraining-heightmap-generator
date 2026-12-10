@@ -89,9 +89,13 @@ export const updateFrameSources = (map: MapboxMap | undefined, grid: Grid, s: Ar
   updateMoveArea(map, s)
 }
 
-/** Hillshade on / off (the Hillshade control, app settings map.hillshade) */
+/**
+ * Hillshade on / off (the Hillshade control, app settings map.hillshade). Nothing while a style is loading (no layer
+ * yet; setLayoutProperty would throw): the style load reads map.hillshade
+ */
 export const setHillshadeVisible = (map: MapboxMap | undefined, visible: boolean) => {
-  map?.setLayoutProperty(LAYER.hillshade, 'visibility', visible ? 'visible' : 'none')
+  if (!map?.getLayer(LAYER.hillshade)) return
+  map.setLayoutProperty(LAYER.hillshade, 'visibility', visible ? 'visible' : 'none')
 }
 
 export type StyleLayerOptions = {

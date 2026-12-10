@@ -76,14 +76,13 @@ export class ResetGridDirection implements IControl {
     this.div.addEventListener('click', () => {
       const startAngle = getGridAngle()
       if (startAngle === 0) { return }
-      const mapbox = useMapbox()
       const startTime = Date.now()
       const duration = 1000
 
       const rotateAnimation = () => {
         const progress = Math.min(1, (Date.now() - startTime) / duration)
         useArea().angle = startAngle * (1 - ease(progress))
-        setGrid(mapbox, [useArea().lng, useArea().lat], false)
+        setGrid([useArea().lng, useArea().lat], false)
         if (progress < 1) {
           requestAnimationFrame(rotateAnimation)
         }
@@ -91,7 +90,7 @@ export class ResetGridDirection implements IControl {
 
       rotateAnimation()
       useArea().angle = 0
-      setGrid(mapbox, [useArea().lng, useArea().lat], false)
+      setGrid([useArea().lng, useArea().lat], false)
     })
     return this.div
   }

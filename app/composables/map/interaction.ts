@@ -27,13 +27,13 @@ function onMove(e: PointerEvent) {
     cancelAnimationFrame(animationFrameId)
   }
   animationFrameId = requestAnimationFrame(() => {
-    setGrid(mapbox, [e.lngLat.lng, e.lngLat.lat], false)
+    setGrid([e.lngLat.lng, e.lngLat.lat], false)
     animationFrameId = null
   })
 }
 
 function onUp(e: PointerEvent) {
-  setGrid(mapbox, [e.lngLat.lng, e.lngLat.lat], false)
+  setGrid([e.lngLat.lng, e.lngLat.lat], false)
   map.off('mousemove', onMove)
   map.off('touchmove', onMove)
   gridState = 'none'
@@ -57,8 +57,8 @@ function onRotate(e: PointerEvent) {
     const currentAngle = turf.rhumbBearing(point1, point2)
     const delta = currentAngle - prevAngle
     area.angle = area.angle + delta
-    setGrid(mapbox, [area.lng, area.lat], false)
-    area.angle = getGridAngle(mapbox)
+    setGrid([area.lng, area.lat], false)
+    area.angle = getGridAngle()
     prevAngle = currentAngle
   }
   animationFrameId = requestAnimationFrame(() => {
@@ -68,8 +68,8 @@ function onRotate(e: PointerEvent) {
 }
 
 function onRotateEnd() {
-  setGrid(mapbox, [area.lng, area.lat], false)
-  area.angle = getGridAngle(mapbox)
+  setGrid([area.lng, area.lat], false)
+  area.angle = getGridAngle()
   canvas.style.cursor = ''
   map.off('mousemove', onRotate)
   map.off('touchmove', onRotate)
@@ -118,7 +118,7 @@ function onResize(e: PointerEvent) {
     if (distance > sizeRange.value.max) { distance = sizeRange.value.max }
     // No height ratio (user decision 2026-12-07): the height scale stays as set
     area.sizeKm = distance
-    setGrid(mapbox, [area.lng, area.lat], false)
+    setGrid([area.lng, area.lat], false)
   }
   animationFrameId = requestAnimationFrame(() => {
     resize()
@@ -127,7 +127,7 @@ function onResize(e: PointerEvent) {
 }
 
 function onResizeEnd() {
-  setGrid(mapbox, [area.lng, area.lat], false)
+  setGrid([area.lng, area.lat], false)
   canvas.style.cursor = ''
   map.off('mousemove', onResize)
   map.off('touchmove', onResize)
