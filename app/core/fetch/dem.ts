@@ -11,7 +11,7 @@ import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/gri
 import { resampleToGridWasm, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
 import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/grid/gbs'
 import { planTiles } from './plan'
-import { AuthError, CancelledError, sleep, type FetchOutcome, type SchedulerStats } from './scheduler'
+import { AuthError, sleep, type FetchOutcome, type SchedulerStats } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
 
 export interface PreviewDemRequest {
@@ -127,10 +127,12 @@ export const assembleDem = async (
 
   type PlannedTile = (typeof plan.tiles)[number]
   const transient: PlannedTile[] = []
+  /** Tiles with no data whose parent failed for now: the refetch asks for the parent only */
+  const noData = new Set<PlannedTile>()
 
   const loadOne = async (t: PlannedTile) => {
     const wasCached = ctx.cache.get(cacheKey(t.z, t.x, t.y)) !== undefined
-    const { tile, outcome } = await getTile(t.z, t.x, t.y)
+    const { tile, outcome } = noData.has(t) ? { tile: undefined, outcome: 'nodata' as const } : await getTile(t.z, t.x, t.y)
     if (tile) {
       writeTile(mosaic, tile, ts, t.col, t.row)
       if (wasCached) fromCache++
@@ -141,6 +143,11 @@ export const assembleDem = async (
         if (parent.tile) {
           writeFromParent(mosaic, parent.tile, ts, t.x, t.y, t.col, t.row)
           fromParent++
+        } else if (parent.outcome === 'transient') {
+          // The parent failed for now: refetched with the other transient failures
+          noData.add(t)
+          transient.push(t)
+          return
         }
       }
     } else {
@@ -192,7 +199,8 @@ export const assembleDem = async (
         onInterim(Comlink.transfer(interim, [interim.data.buffer]))
       }
       report('refetching')
-      await sleep(delay)
+      // Ends at once on a cancel (the scheduler's signal), not after the delay
+      await sleep(delay, ctx.scheduler.signal)
       check()
       const retry = transient.splice(0)
       await Promise.all(retry.map(loadOne))
@@ -203,9 +211,9 @@ export const assembleDem = async (
     report('done')
     return result
   } catch (error) {
-    if (error instanceof AuthError || error instanceof CancelledError) {
-      ctx.scheduler.cancel()
-    }
+    // Not on a CancelledError: whatever cancelled this build cancelled the scheduler already, and a cancel now could
+    // stop the requests of the build that replaced this one
+    if (error instanceof AuthError) ctx.scheduler.cancel()
     throw error
   }
 }

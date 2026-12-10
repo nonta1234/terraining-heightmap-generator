@@ -67,8 +67,17 @@ export const EROSION_LIMITS = {
 const REFERENCE_SPACING_M = 14
 /** Thermal erosion: iterations at REFERENCE_SPACING_M (THERMAL_ITERATIONS_AT_REFERENCE in erosion.rs, ADR 0021) */
 const THERMAL_ITERATIONS_AT_REFERENCE = 20
-/** Reach of the thermal stage (m): material moves at most one sample per iteration */
+/** Thermal erosion: fewest iterations on any grid (THERMAL_MIN_ITERATIONS in erosion.rs) */
+const THERMAL_MIN_ITERATIONS = 8
+/** Reach of the thermal stage (m) on grids at least as fine as the reference: material moves at most one sample per iteration */
 export const THERMAL_REACH_M = THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M
+
+/**
+ * Reach of the thermal stage (m) on a grid: its iterations (thermal_iterations in erosion.rs) times the spacing. At
+ * least THERMAL_REACH_M; more on coarse grids, where the minimum iterations cover more than that
+ */
+export const thermalReachM = (spacing: number) =>
+  Math.max(Math.ceil(THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M / spacing), THERMAL_MIN_ITERATIONS) * spacing
 
 export interface ErosionGrid {
   side: number

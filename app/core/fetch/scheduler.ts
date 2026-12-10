@@ -127,6 +127,11 @@ export class FetchScheduler {
     return promise
   }
 
+  /** Aborts on the next cancel() (a new controller follows each cancel) */
+  public get signal(): AbortSignal {
+    return this.controller.signal
+  }
+
   public cancel() {
     this.controller.abort()
     for (const lane of this.lanes.values()) {
@@ -177,7 +182,9 @@ export class FetchScheduler {
       if (signal.aborted) throw new CancelledError()
       if (attempt > 1) {
         this.stats.retries++
-        await sleep(BACKOFF_BASE_MS * 2 ** (attempt - 2) * (0.5 + Math.random()), signal)
+        // Backoff, or longer while the source is paused by a 429 (Retry-After), which new requests wait for too
+        const backoff = BACKOFF_BASE_MS * 2 ** (attempt - 2) * (0.5 + Math.random())
+        await sleep(Math.max(backoff, lane.pausedUntil - Date.now()), signal)
       }
       this.stats.requests++
       let response: Response

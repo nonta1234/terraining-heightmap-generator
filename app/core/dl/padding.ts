@@ -13,7 +13,7 @@
 import { SEAM_BLEND_M } from './plan'
 import type { ChunkEffects } from './stages'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
-import { THERMAL_REACH_M, type ErosionParams } from '~/core/effects/erosion'
+import { thermalReachM, type ErosionParams } from '~/core/effects/erosion'
 import { INTERPOLATION_MARGIN_M } from '~/core/grid/padding'
 import type { WaterProfile } from '~/core/water/profile'
 
@@ -23,13 +23,17 @@ interface PaddingStages {
   water: { ocean: WaterProfile, fresh: WaterProfile } | null
 }
 
-export const dlPaddingMeters = ({ effects, erosion, water }: PaddingStages) => {
+/**
+ * `spacing`: sample spacing (m) of the output grid; the thermal reach grows with it on coarse grids. The CS2 playable
+ * map is finer, and its reach is never longer than the world map's
+ */
+export const dlPaddingMeters = ({ effects, erosion, water }: PaddingStages, spacing: number) => {
   const reach = (p: { enabled: boolean, amount: number, radius: number }) =>
     p.enabled && p.amount > 0 ? Math.min(Math.max(p.radius, 0), EFFECT_MAX_RADIUS_M) : 0
   const n = effects.noise
   const noise = n.enabled && n.amplitude > 0 ? Math.max(n.shoreFade, 0) : 0
   const hydraulic = erosion?.hydraulic ? erosion.maxTravel + erosion.brushRadius : 0
-  const thermal = erosion?.thermal ? THERMAL_REACH_M : 0
+  const thermal = erosion?.thermal ? thermalReachM(spacing) : 0
   const eroding = hydraulic + thermal > 0
   const heights = hydraulic + thermal + (eroding ? SEAM_BLEND_M : 0) + Math.max(noise, reach(effects.blur) + reach(effects.sharpen))
   const bands = water

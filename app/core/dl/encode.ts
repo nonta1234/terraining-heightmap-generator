@@ -40,7 +40,11 @@ const FIT_TOLERANCE = 0.5
 export const encodeFit = (s: EncodeSettings, min: number, max: number): EncodeFit => {
   const t = encodeTransform(s, min, max)
   const fit: EncodeFit = {}
-  if (!Number.isFinite(t.factor) || t.factor <= 0) return fit
+  if (!Number.isFinite(t.factor) || t.factor <= 0) {
+    // Normalize with the base level at or above the highest point: no scale fits, every height is written as 0
+    if (max <= t.base && min < t.base) fit.under = { base: t.base }
+    return fit
+  }
   if ((max - t.base) * t.factor > 65535 + FIT_TOLERANCE) fit.over = { top: t.base + 65535 / t.factor }
   if ((min - t.base) * t.factor < -FIT_TOLERANCE) fit.under = { base: t.base }
   return fit
