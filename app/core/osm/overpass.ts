@@ -129,7 +129,6 @@ export const runQuery = async (
           body: new URLSearchParams({ data: query }),
           signal,
         })
-        if (res.status === 429 || res.status === 504) throw new OverpassError(`Overpass returned HTTP ${res.status}`, res.status)
         if (!res.ok) throw new OverpassError(`Overpass returned HTTP ${res.status}`, res.status)
         const json = await res.json() as { elements?: OsmJsonElement[], remark?: string }
         // A query that runs out of time or memory still answers 200, with a remark

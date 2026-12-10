@@ -80,13 +80,16 @@ const LOGO = {
   maptiler: { url: MAPTILER_LOGO_URL, w: 134, h: 40 },
 } as const
 
-const drawLogo = async (ctx: OffscreenCanvasRenderingContext2D, kind: keyof typeof LOGO, s: number) => {
+const drawLogo = async (ctx: OffscreenCanvasRenderingContext2D, kind: keyof typeof LOGO, s: number, signal: AbortSignal) => {
   const spec = LOGO[kind]
   const w = Math.round(spec.w * s)
   const h = Math.round(spec.h * s)
   const logo = new OffscreenCanvas(w, h)
   const logoCtx = logo.getContext('2d') as OffscreenCanvasRenderingContext2D
-  const res = await fetch(spec.url)
+  // A cancel aborts it as the tiles (by CancelledError, which the caller tells from a failure)
+  const res = await fetch(spec.url, { signal }).catch((e: unknown) => {
+    throw signal.aborted ? new CancelledError() : e
+  })
   if (!res.ok) throw new Error(`The ${kind === 'mapbox' ? 'Mapbox' : 'MapTiler'} logo could not be loaded (HTTP ${res.status})`)
   const svg = await res.text()
   const v = Canvg.fromString(logoCtx, svg, { DOMParser, ignoreDimensions: true })
@@ -170,7 +173,7 @@ const api = {
       ctx.resetTransform()
       // Small images get a smaller logo and text
       const s = Math.min(1, Math.max(0.5, plan.size / 2000))
-      if (job.logo) await drawLogo(ctx, job.logo, s)
+      if (job.logo) await drawLogo(ctx, job.logo, s, signal)
       drawAttribution(ctx, job.attribution, s)
 
       const pixels = ctx.getImageData(0, 0, plan.size, plan.size)
