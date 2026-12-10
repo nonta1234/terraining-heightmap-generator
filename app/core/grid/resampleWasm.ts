@@ -1,6 +1,11 @@
 /**
- * resampleToGrid with the Wasm port (wasm/pipeline_lib/src/resample.rs, bit-identical to resample.ts).
- * Call `await init()` of pipeline_lib before use.
+ * Resampling and GBS with the Wasm port (wasm/pipeline_lib/src/resample.rs, gbs.rs). Call `await init()` of
+ * pipeline_lib before use.
+ * Resampling: the mosaic sampled at the sample grid positions with bicubic interpolation (Mitchell-Netravali
+ * B = C = 1/3 for the DEM, same as Ver2 getHeightMapBicubic; cubic B-spline for the bathymetry). DEM pixel j is
+ * centered at world coordinate j + 0.5 (ADR 0008). When downscaling (source px per grid px > 1) the kernel is widened
+ * by the scale and normalized, so that every source pixel under a grid pixel contributes (anti-aliasing; user
+ * decision 2026-12-04). Indices outside the mosaic are clamped to the edge. No overshoot clamping (same as Ver2).
  */
 import { resample_to_grid, subdivide_mosaic } from '~~/wasm/pipeline_lib/pkg'
 import type { GbsParams } from './gbs'
@@ -22,7 +27,7 @@ export const seabedOnGrid = (mosaic: Mosaic, grid: SampleGrid): Float32Array => 
   return data
 }
 
-/** GBS Oversampling of a filled mosaic with the Wasm port (subdivideMosaic in gbs.ts) */
+/** GBS Oversampling of a filled mosaic with the Wasm port (steps as in the header of gbs.ts) */
 export const subdivideMosaicWasm = (m: Mosaic, steps: number, p: GbsParams): Mosaic => {
   if (steps <= 0) return m
   let { width, height, originX, originY } = m

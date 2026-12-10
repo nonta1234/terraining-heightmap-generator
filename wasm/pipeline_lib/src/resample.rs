@@ -1,6 +1,6 @@
-//! Resampling of the DEM mosaic to the sample grid (ADR 0008). Mirrors `resampleWidened` and
-//! `resampleBicubic` in `app/core/grid/resample.ts` operation by operation; the affine map (mosaicAffine) is computed
-//! in TS and passed in, so gridToWorld stays in one place.
+//! Resampling of the DEM mosaic to the sample grid (ADR 0008; method in `app/core/grid/resampleWasm.ts`). The affine
+//! map (mosaicAffine in `app/core/grid/resample.ts`) is computed in TS and passed in, so gridToWorld stays in one
+//! place.
 
 use wasm_bindgen::prelude::*;
 
@@ -64,7 +64,7 @@ fn clamp(v: i64, max: i64) -> i64 {
     }
 }
 
-/// kernelRadius in grid.ts
+/// kernelRadius in app/core/grid/sampleGrid.ts
 #[inline]
 fn kernel_radius(scale: f64) -> f64 {
     2.0 * if scale > 1.0 { scale } else { 1.0 }
@@ -199,7 +199,7 @@ fn bicubic(
     out
 }
 
-/// resampleToGrid in resample.ts. kernel 0: Mitchell-Netravali (DEM), 1: cubic B-spline (bathymetry)
+/// Mosaic sampled at the grid positions. kernel 0: Mitchell-Netravali (DEM), 1: cubic B-spline (bathymetry)
 pub fn resample(
     data: &[f32],
     width: usize,
