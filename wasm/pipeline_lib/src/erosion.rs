@@ -137,7 +137,11 @@ impl DropletEroder {
         }
         let brush_w: Vec<f32> = w.iter().map(|v| (v / sum) as f32).collect();
         let brush_w64 = brush_w.iter().map(|v| *v as f64).collect();
-        let brush_off = brush_dx.iter().zip(&brush_dy).map(|(x, y)| y * side as isize + x).collect();
+        let brush_off = brush_dx
+            .iter()
+            .zip(&brush_dy)
+            .map(|(x, y)| y * side as isize + x)
+            .collect();
         DropletEroder {
             heights: input.to_vec(),
             side,
@@ -266,7 +270,11 @@ impl DropletEroder {
                     let mut taken = 0.0;
                     let border = self.border;
                     let reach = self.brush_reach;
-                    if cx - reach >= border && cy - reach >= border && cx + reach <= maxi - border && cy + reach <= maxi - border {
+                    if cx - reach >= border
+                        && cy - reach >= border
+                        && cx + reach <= maxi - border
+                        && cy + reach <= maxi - border
+                    {
                         // The whole brush is inside the border: no bounds test per sample (same samples, same order)
                         let base = cy as usize * side + cx as usize;
                         for b in 0..self.brush_w.len() {
@@ -283,7 +291,11 @@ impl DropletEroder {
                         for b in 0..self.brush_w.len() {
                             let bx = cx + self.brush_dx[b];
                             let by = cy + self.brush_dy[b];
-                            if bx < border || by < border || bx > maxi - border || by > maxi - border {
+                            if bx < border
+                                || by < border
+                                || bx > maxi - border
+                                || by > maxi - border
+                            {
                                 continue;
                             }
                             let k = by as usize * side + bx as usize;
@@ -439,14 +451,30 @@ impl ThermalRelaxer {
         self.b.copy_from_slice(&self.a);
         self.active.fill(0);
         let first = self.first;
-        let (a, b, rf, ch, act) = (&self.a, &mut self.b, &self.reference, &self.changed, &mut self.active);
+        let (a, b, rf, ch, act) = (
+            &self.a,
+            &mut self.b,
+            &self.reference,
+            &self.changed,
+            &mut self.active,
+        );
         let mut excess = [0.0f64; 8];
         for y in 1..side - 1 {
             for x in 1..side - 1 {
                 let i = y * side + x;
                 if !first {
                     let (u, d) = (i - side, i + side);
-                    if ch[u - 1] | ch[u] | ch[u + 1] | ch[i - 1] | ch[i] | ch[i + 1] | ch[d - 1] | ch[d] | ch[d + 1] == 0 {
+                    if ch[u - 1]
+                        | ch[u]
+                        | ch[u + 1]
+                        | ch[i - 1]
+                        | ch[i]
+                        | ch[i + 1]
+                        | ch[d - 1]
+                        | ch[d]
+                        | ch[d + 1]
+                        == 0
+                    {
                         continue;
                     }
                 }

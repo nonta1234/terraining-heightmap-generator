@@ -1,6 +1,6 @@
-use serde::{Serialize, Deserialize};
-use wasm_bindgen::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::io::Cursor;
+use wasm_bindgen::prelude::*;
 // use web_sys::console;
 extern crate png;
 // extern crate console_error_panic_hook;
@@ -12,7 +12,14 @@ pub struct ImageData {
 }
 
 #[wasm_bindgen]
-pub fn encode_png(data: JsValue, width: u32, height: u32, color_type: &str, bit_depth: &str, compression_type: &str) -> Result<JsValue, JsValue> {
+pub fn encode_png(
+    data: JsValue,
+    width: u32,
+    height: u32,
+    color_type: &str,
+    bit_depth: &str,
+    compression_type: &str,
+) -> Result<JsValue, JsValue> {
     let image_data: ImageData = serde_wasm_bindgen::from_value(data)
         .map_err(|err| JsError::new(&format!("encode_png: Failed to deserialize data: {}", err)))?;
 
@@ -45,25 +52,41 @@ pub fn encode_png(data: JsValue, width: u32, height: u32, color_type: &str, bit_
         encoder.set_depth(depth);
         encoder.set_compression(compression);
 
-        let mut writer = encoder.write_header()
-            .map_err(|err| JsError::new(&format!("encode_png: Failed to write PNG header: {}", err)))?;
+        let mut writer = encoder.write_header().map_err(|err| {
+            JsError::new(&format!("encode_png: Failed to write PNG header: {}", err))
+        })?;
 
         let byte_data: Vec<u8> = if depth == png::BitDepth::Sixteen {
-            image_data.data.chunks(2)
+            image_data
+                .data
+                .chunks(2)
                 .flat_map(|chunk| {
                     let value: u16 = u16::from_be_bytes(chunk.try_into().unwrap_or([0, 0]));
                     value.to_be_bytes()
-                }).collect()
+                })
+                .collect()
         } else {
-            image_data.data.iter().flat_map(|&value| value.to_be_bytes()).collect()
+            image_data
+                .data
+                .iter()
+                .flat_map(|&value| value.to_be_bytes())
+                .collect()
         };
 
-        writer.write_image_data(&byte_data)
-            .map_err(|err| JsError::new(&format!("encode_png: Failed to write PNG image data: {}", err)))?;
+        writer.write_image_data(&byte_data).map_err(|err| {
+            JsError::new(&format!(
+                "encode_png: Failed to write PNG image data: {}",
+                err
+            ))
+        })?;
     }
 
-    Ok(serde_wasm_bindgen::to_value(&png_data)
-        .map_err(|err| JsError::new(&format!("encode_png: Failed to serialize png_data: {}", err)))?)
+    Ok(serde_wasm_bindgen::to_value(&png_data).map_err(|err| {
+        JsError::new(&format!(
+            "encode_png: Failed to serialize png_data: {}",
+            err
+        ))
+    })?)
 }
 
 #[wasm_bindgen]
@@ -73,16 +96,27 @@ pub fn decode_png(data: JsValue) -> Result<JsValue, JsValue> {
     let cursor = Cursor::new(image_data.data);
 
     let decoder = png::Decoder::new(cursor);
-    let mut reader = decoder.read_info()
-        .map_err(|err| JsError::new(&format!("decode_png: Failed to read PNG image data: {}", err)))?;
+    let mut reader = decoder.read_info().map_err(|err| {
+        JsError::new(&format!(
+            "decode_png: Failed to read PNG image data: {}",
+            err
+        ))
+    })?;
     let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf)
+    let info = reader
+        .next_frame(&mut buf)
         .map_err(|err| JsError::new(&format!("decode_png: Failed to decode PNG frame: {}", err)))?;
     let bytes = &buf[..info.buffer_size()];
-    let decoded_data = ImageData { data: bytes.to_vec() };
+    let decoded_data = ImageData {
+        data: bytes.to_vec(),
+    };
 
-    Ok(serde_wasm_bindgen::to_value(&decoded_data)
-        .map_err(|err| JsError::new(&format!("decode_png: Failed to serialize decoded data: {}", err)))?)
+    Ok(serde_wasm_bindgen::to_value(&decoded_data).map_err(|err| {
+        JsError::new(&format!(
+            "decode_png: Failed to serialize decoded data: {}",
+            err
+        ))
+    })?)
 }
 
 /// Bytes written by the encoder, drained by the caller after each push
@@ -125,7 +159,10 @@ impl PngStream {
             .write_header()
             .and_then(|w| w.into_stream_writer())
             .map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
-        Ok(PngStream { writer: Some(writer), out })
+        Ok(PngStream {
+            writer: Some(writer),
+            out,
+        })
     }
 
     fn drain(&self) -> Vec<u8> {
@@ -135,15 +172,23 @@ impl PngStream {
     /// Whole rows of 16-bit big-endian samples; returns the PNG bytes produced so far
     pub fn push(&mut self, rows: &[u8]) -> Result<Vec<u8>, JsValue> {
         use std::io::Write;
-        let w = self.writer.as_mut().ok_or_else(|| JsError::new("PngStream: finished"))?;
-        w.write_all(rows).map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
+        let w = self
+            .writer
+            .as_mut()
+            .ok_or_else(|| JsError::new("PngStream: finished"))?;
+        w.write_all(rows)
+            .map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
         Ok(self.drain())
     }
 
     /// Ends the image (all rows must have been pushed); returns the last bytes
     pub fn finish(&mut self) -> Result<Vec<u8>, JsValue> {
-        let w = self.writer.take().ok_or_else(|| JsError::new("PngStream: finished"))?;
-        w.finish().map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
+        let w = self
+            .writer
+            .take()
+            .ok_or_else(|| JsError::new("PngStream: finished"))?;
+        w.finish()
+            .map_err(|err| JsError::new(&format!("PngStream: {}", err)))?;
         Ok(self.drain())
     }
 }
