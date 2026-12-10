@@ -22,25 +22,9 @@ export const useAreaEdit = () => {
     changeSize(areaSizeOf(area.preset).default)
   }
 
-  /** The playable area layer exists only for the presets that have one (CS1 / CS2: mapSpec grid.play) */
-  const updatePlayLayer = () => {
-    const map = mapbox.value.map
-    if (!map) return
-    const hasPlay = mapSpec[area.preset].grid.play !== undefined
-    if (!hasPlay && map.getLayer('playArea')) {
-      map.removeLayer('playArea')
-      map.removeSource('play')
-    }
-    else if (hasPlay && !map.getLayer('playArea')) {
-      map.addSource('play', { type: 'geojson', data: mapbox.value.grid?.playArea })
-      addPlayLineLayer(map)
-    }
-  }
-
   /** After the preset changed: its defaults for resolution, elevation scale and size */
   const changePreset = () => {
     if (area.preset !== 'ue') area.worldPartition = false
-    updatePlayLayer()
     hc.elevationScale = mapSpec[area.preset].defaultEs
     area.resolution = mapSpec[area.preset].defaultRes
     resetSize()
@@ -59,7 +43,6 @@ export const useAreaEdit = () => {
   /** A whole area replaced (a loaded project): the map follows it (grid, playable area, center; the zoom stays) */
   const applyArea = () => {
     mapbox.value.map?.jumpTo({ center: [area.lng, area.lat] })
-    updatePlayLayer()
     if (mapbox.value.map) redraw(false)
   }
 
