@@ -1,4 +1,4 @@
-import type { Settings, StyleList, GridSpec, MapSpec, MapType } from '~/types/types'
+import type { Area, HeightConversion, StyleList, GridSpec, MapSpec, MapType } from '~/types/types'
 import type { SamplingMode } from '~/core/grid/sampleGrid'
 
 /** First map style; the style control changes it on the map only (not saved) */
@@ -108,28 +108,28 @@ export const mapSpec: Record<MapType, MapSpec> = {
 export const CUSTOM_RESOLUTION = { min: 16, max: 8193 } as const
 
 /** Pixel placement of the area: the Custom preset takes it from the settings, the others from mapSpec */
-export const samplingOf = (s: Pick<Settings, 'gridInfo' | 'customSampling'>): SamplingMode =>
-  s.gridInfo === 'custom' ? s.customSampling : mapSpec[s.gridInfo].sampling
+export const samplingOf = (a: Pick<Area, 'preset' | 'customSampling'>): SamplingMode =>
+  a.preset === 'custom' ? a.customSampling : mapSpec[a.preset].sampling
 
-export const initialValue: Settings = {
+/** Area of a first start: Central Park, the CS1 preset (Ver2's initial values) */
+export const defaultArea = (): Area => ({
   lng: -73.96530,
   lat: 40.78280,
-  zoom: 10,
-  size: 17.280,
-  resolution: 1081,
-  worldPartition: false,
-  wpCells: 1,
+  sizeKm: 17.280,
   angle: 0,
-  baseLevel: 0,
-  adjToMin: false,
-  vertScale: 1.00,
-  type: 'manual',
-  actualSeafloor: false,
+  preset: 'cs1',
+  resolution: 1081,
   customSampling: 'vertex',
-  gridInfo: 'cs1',
+  worldPartition: false,
+  worldPartitionCells: 1,
+  demSource: 'maptiler',
+  bathymetry: false,
+})
+
+export const defaultHeightConversion = (): HeightConversion => ({
   elevationScale: 1023.984375,
-  displayEffectArea: false,
-  useMapbox: false,
-  accessToken: '',
-  accessTokenMT: '',
-}
+  baseLevel: 0,
+  adjustToMin: false,
+  heightScale: 1,
+  scaleMode: 'trim',
+})

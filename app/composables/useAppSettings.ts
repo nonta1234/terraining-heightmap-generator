@@ -1,6 +1,7 @@
 // App settings (ADR 0014 §2, structure.md §3.1): preferences of this browser, not of a project. Saved in
 // localStorage under their own key, checked with zod and merged over the defaults, so a missing or unknown key never
-// breaks the start. The API keys are not here: they stay in the map settings (accessTokenMT / accessToken).
+// breaks the start (ADR 0022: loaded and auto-saved from plugins/storage.client.ts).
+// API keys: Mapbox and MapTiler, never written to a project file. Map: the zoom of the map and its hillshade.
 // Display: the land colors of the color mode (the toolbar's grayscale stays fixed) and the water color (ADR 0008).
 // OSM: the Overpass endpoint (empty: the public instances, ADR 0016)
 // Download: the PNG compression (lossless either way: Fast is several times quicker, Best makes smaller files)
@@ -8,6 +9,7 @@
 import { z } from 'zod'
 import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/grid/gbs'
 import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
+import { autoSave, readStored } from '~/core/storage/persist'
 
 const STORAGE_KEY = 'terraining-app'
 
@@ -55,6 +57,8 @@ const stopsSchema = z.array(z.object({ at: pct, color: hex })).min(MIN_STOPS).ma
 export const defaultLandStops = (): ColorStop[] => COLOR_PRESETS.hypsometric.map(([p, color]) => ({ at: Math.round(p * 100), color }))
 export const defaultWater = () => ({ color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100) })
 const schema = z.object({
+  apiKeys: z.object({ mapbox: z.string(), maptiler: z.string() }),
+  map: z.object({ zoom: z.number(), hillshade: z.boolean() }),
   /** undefined: the device default (phones and tablets 1024, desktop 2048); 4096 only where offered */
   previewResolution: z.union([z.literal(512), z.literal(1024), z.literal(2048), z.literal(4096)]).optional(),
   oversampling: z.object({
@@ -83,29 +87,43 @@ const defaultDisplay = (): AppSettings['display'] => {
   const w = defaultWater()
   return { landStops: defaultLandStops(), waterColor: w.color, waterOpacity: w.opacity }
 }
-const defaults = (): AppSettings => ({ previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' }, download: { pngCompression: 'best' } })
+const defaults = (): AppSettings => ({ apiKeys: { mapbox: '', maptiler: '' }, map: { zoom: 10, hillshade: false }, previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' }, download: { pngCompression: 'best' } })
 
-/** Saved values over the defaults; each top-level key is kept only if it is valid */
-const load = (): AppSettings => {
-  const base = defaults()
-  if (!import.meta.client) return base
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, unknown>
-    const shape = schema.shape
-    for (const key of Object.keys(shape) as (keyof AppSettings)[]) {
-      const r = shape[key].safeParse(raw[key])
-      if (r.success && r.data !== undefined) (base as Record<string, unknown>)[key] = r.data
-    }
-  } catch {
-    // Broken JSON: start from the defaults
+const state = reactive<AppSettings>(defaults())
+
+/** Ver2 `map-settings` keys of what is now an app setting (read once, ADR 0022 §5) */
+const ver2Schema = z.object({ accessToken: z.string(), accessTokenMT: z.string(), zoom: z.number(), displayEffectArea: z.boolean() }).partial()
+
+/**
+ * Saved values over the defaults (each top-level key kept only if it is valid), then saved after each change. Without
+ * saved API keys (a first start, or a value from before ADR 0022), the keys, the zoom and the hillshade come from Ver2
+ */
+export const initAppSettings = (ver2: unknown) => {
+  const raw = readStored(STORAGE_KEY)
+  const saved = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  const shape = schema.shape
+  for (const key of Object.keys(shape) as (keyof AppSettings)[]) {
+    const r = shape[key].safeParse(saved[key])
+    if (r.success && r.data !== undefined) (state as Record<string, unknown>)[key] = r.data
   }
-  return base
+  const carry = !('apiKeys' in saved)
+  if (carry) {
+    const v = ver2Schema.safeParse(ver2)
+    if (v.success) {
+      state.apiKeys.mapbox = v.data.accessToken ?? ''
+      state.apiKeys.maptiler = v.data.accessTokenMT ?? ''
+      if (v.data.zoom !== undefined) state.map.zoom = v.data.zoom
+      if (v.data.displayEffectArea !== undefined) state.map.hillshade = v.data.displayEffectArea
+    }
+  }
+  const { saveNow } = autoSave(STORAGE_KEY, () => state, state)
+  if (carry) saveNow()
 }
 
-const state = reactive<AppSettings>(load())
-if (import.meta.client) {
-  watch(state, v => localStorage.setItem(STORAGE_KEY, JSON.stringify(v)), { deep: true })
-}
+/** API keys of the tile services (Settings tab) */
+export const useApiKeys = () => state.apiKeys
+/** The map's zoom and hillshade (the Map tab) */
+export const useMapView = () => state.map
 
 export const useAppSettings = () => {
   const isMobileOrTablet = useMobileOrTablet()

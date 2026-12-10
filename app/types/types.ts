@@ -3,12 +3,6 @@ import type { Map, LngLatLike } from 'mapbox-gl'
 import type { FeatureCollection, Feature, Polygon, GeoJsonProperties, MultiLineString } from 'geojson'
 import type { SamplingMode } from '~/core/grid/sampleGrid'
 
-const heightCalcTypeSchema = z.union([
-  z.literal('manual'),
-  z.literal('limit'),
-  z.literal('maximize'),
-])
-
 const mapTypeSchema = z.union([
   z.literal('cs1'),
   z.literal('cs2'),
@@ -25,7 +19,6 @@ const samplingSchema = z.union([
 ])
 
 export type LngLat = Extract<LngLatLike, [number, number]>
-export type HeightCalcType = 'manual' | 'limit' | 'maximize'
 export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'custom'
 export type StyleType = Record<'label' | 'value' | 'before', string>
 
@@ -63,37 +56,45 @@ export interface Grid {
   sideLines: Feature<MultiLineString, GeoJsonProperties>
 }
 
-export const settingsSchema = z.object({
+/** The area of the project (ADR 0022): what the Map tab edits and the Preview fetches */
+export const areaSchema = z.object({
   lng: z.number(),
   lat: z.number(),
-  zoom: z.number(),
-  size: z.number(),
-  resolution: z.number(),
-  worldPartition: z.boolean(),
-  wpCells: z.number(),
+  sizeKm: z.number(),
   angle: z.number(),
-  baseLevel: z.number(),
-  adjToMin: z.boolean(),
-  vertScale: z.number(),
-  type: heightCalcTypeSchema,
-  actualSeafloor: z.boolean(),
-  gridInfo: mapTypeSchema,
-  /** Custom preset: where the pixels sit; the resolution is the resolution key */
+  preset: mapTypeSchema,
+  resolution: z.number(),
+  /** Custom preset: where the pixels sit (mapSpec sampling of the others) */
   customSampling: samplingSchema,
-  elevationScale: z.number(),
-  /** Hillshade on the map (HillshadeButton); the key keeps its Ver2 name so the saved choice stays */
-  displayEffectArea: z.boolean(),
-  useMapbox: z.boolean(),
-  accessToken: z.string().optional(),
-  accessTokenMT: z.string().optional(),
+  /** UE World Partition: the resolution follows the cells */
+  worldPartition: z.boolean(),
+  worldPartitionCells: z.number(),
+  demSource: z.enum(['mapbox', 'maptiler']),
+  bathymetry: z.boolean(),
 })
+export type Area = z.infer<typeof areaSchema>
+export type DemSource = Area['demSource']
 
-export type Settings = z.infer<typeof settingsSchema>
+/**
+ * Height conversion of the project (ADR 0015 §7, ADR 0022): how heights become the 16-bit values. Trim: the height
+ * scale as set, what goes over 65535 is cut off (Ver2 manual / limit). Normalize: the base level to the highest point
+ * fitted to the elevation scale (Ver2 maximize)
+ */
+export const SCALE_MODES = ['trim', 'normalize'] as const
+export type ScaleMode = typeof SCALE_MODES[number]
+export const heightConversionSchema = z.object({
+  elevationScale: z.number(),
+  baseLevel: z.number(),
+  adjustToMin: z.boolean(),
+  heightScale: z.number(),
+  scaleMode: z.enum(SCALE_MODES),
+})
+export type HeightConversion = z.infer<typeof heightConversionSchema>
 
+/** The map and its area frame; the area itself is in useArea */
 export interface Mapbox {
   map: Map | undefined
   grid: Grid | undefined
-  settings: Settings
   isUpdating: boolean
 }
 

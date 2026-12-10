@@ -10,12 +10,12 @@ defineProps<{ previewBlock: string }>()
 const session = usePreviewSession()
 const dl = useDownloadSession()
 const st = usePipelineStages()
-const mapbox = useMapbox()
+const hc = useHeightConversion()
 
 const PHASE_LABEL: Record<string, string> = { chunks: 'Processing chunks', assembling: 'Assembling', encoding: 'Encoding', done: 'Finishing' }
 const doneCount = computed(() => countDone(dl.progress.value?.chunks ?? []))
 /** Heights of the result that do not fit the 16-bit range, from the DL's exact range */
-const resultWarnings = computed(() => heightFitWarnings(mapbox.value.settings, dl.result.value))
+const resultWarnings = computed(() => heightFitWarnings(hc, dl.result.value))
 
 const onStart = async () => {
   if (await confirmReplaceFiles(dl.unsaved.value.map(f => f.name))) void dl.start()

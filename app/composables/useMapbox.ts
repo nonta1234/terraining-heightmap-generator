@@ -5,7 +5,8 @@ import type { Mapbox, Grid, LngLat, GridSpec } from '~/types/types'
 
 export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
   const _mapbox = mapbox || useMapbox()
-  const point1 = [_mapbox.value.settings.lng, _mapbox.value.settings.lat]
+  const area = useArea()
+  const point1 = [area.lng, area.lat]
   const point2 = _mapbox.value.grid?.gridArea.features[0]!.geometry.coordinates[0]![0] // default: -135
   return (turf.rhumbBearing(point1, point2!) + 315) % 360 - 180
 }
@@ -66,25 +67,26 @@ export const setGrid = (mapbox: Ref<Mapbox>, lnglat: LngLat, panTo: boolean) => 
     _lat = -85
   }
 
+  const area = useArea()
   mapbox.value.isUpdating = true
-  mapbox.value.settings.lng = _lng
-  mapbox.value.settings.lat = _lat
-  const gridSpec = mapSpec[mapbox.value.settings.gridInfo].grid
+  area.lng = _lng
+  area.lat = _lat
+  const gridSpec = mapSpec[area.preset].grid
 
-  mapbox.value.grid = getGrid(gridSpec, _lng, _lat, mapbox.value.settings.size, mapbox.value.settings.angle)
+  mapbox.value.grid = getGrid(gridSpec, _lng, _lat, area.sizeKm, area.angle)
 
   if (mapbox.value.grid.playArea) {
     (mapbox.value.map?.getSource('play') as GeoJSONSource).setData(mapbox.value.grid.playArea)
   }
   (mapbox.value.map?.getSource('center') as GeoJSONSource).setData(mapbox.value.grid.centerArea);
   (mapbox.value.map?.getSource('side') as GeoJSONSource).setData(mapbox.value.grid.sideLines)
-  updateGridHandles(mapbox.value.map, mapbox.value.grid, mapbox.value.settings)
+  updateGridHandles(mapbox.value.map, mapbox.value.grid, area)
 
-  mapbox.value.settings.zoom = mapbox.value.map!.getZoom()
+  useMapView().zoom = mapbox.value.map!.getZoom()
 
   mapbox.value.isUpdating = false
   if (panTo) {
-    mapbox.value.map?.panTo([mapbox.value.settings.lng, mapbox.value.settings.lat])
+    mapbox.value.map?.panTo([area.lng, area.lat])
   }
 }
 
@@ -92,6 +94,7 @@ export const createMapInstance = () => {
   const mapbox = useMapbox()
   const config = useRuntimeConfig()
 
+  const area = useArea()
   mapboxgl.workerCount = 4
 
   mapbox.value.map = new Map({
@@ -99,30 +102,26 @@ export const createMapInstance = () => {
     antialias: true,
     container: 'map',
     style: INITIAL_MAP_STYLE,
-    center: [mapbox.value.settings.lng, mapbox.value.settings.lat],
-    zoom: mapbox.value.settings.zoom,
+    center: [area.lng, area.lat],
+    zoom: useMapView().zoom,
   })
 
-  const gridSpec = mapSpec[mapbox.value.settings.gridInfo].grid
+  const gridSpec = mapSpec[area.preset].grid
 
   mapbox.value.grid = getGrid(
     gridSpec,
-    mapbox.value.settings.lng,
-    mapbox.value.settings.lat,
-    mapbox.value.settings.size,
-    mapbox.value.settings.angle,
+    area.lng,
+    area.lat,
+    area.sizeKm,
+    area.angle,
   )
 }
 
 export const useMapbox = () => {
   const mapbox = useState<Mapbox>('mapbox', () => {
-    const map = undefined
-    const grid = undefined
-    const settings = useDefineSettings().value
     return {
-      map,
-      grid,
-      settings,
+      map: undefined,
+      grid: undefined,
       isUpdating: false,
     }
   })

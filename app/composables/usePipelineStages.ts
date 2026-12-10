@@ -5,21 +5,21 @@
 // - pipeline/state.ts: the settings of every stage and the viewer binding
 // - pipeline/erosionRunner.ts: stage 4 in the worker, its cache and stale state
 // - pipeline/depthPoints.ts: editing the depth correction points and following the Preview range
-// - pipeline/persistence.ts: the pipeline as one value, the last project in localStorage (ADR 0014)
+// - pipeline/snapshot.ts: the pipeline as one value, for the project (ADR 0014)
 // This file pushes the settings to the viewer, resets the parameters and puts the pieces together.
 
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { correctionOnGrid } from '~/core/water/depthCorrection'
 import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M, type SeabedDetailWeights } from '~/core/water/seabedDetail'
-import { clone, correction, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoint, view, water, waterStage } from './pipeline/state'
+import { clone, correction, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, view, water, waterStage } from './pipeline/state'
 import { erosionActive, erosionError, erosionOnDem, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
-import { addPoint, movePoint, pointsNotice, removePoint, resetCorrection, selectedDepth } from './pipeline/depthPoints'
-import { applyPipeline, pipelineState, resetPipeline } from './pipeline/persistence'
+import { addPoint, movePoints, pointsNotice, removePoints, resetCorrection, selectedDepth, selectPoints } from './pipeline/depthPoints'
+import { applyPipeline, pipelineState, resetPipeline } from './pipeline/snapshot'
 
 export { bindStages, defaultWaterStage, type StageContext } from './pipeline/state'
 export { stagesOnPreviewStart, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './pipeline/depthPoints'
-export { defaultPipeline } from './pipeline/persistence'
+export { defaultPipeline } from './pipeline/snapshot'
 
 export type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
 /** Stage open on the Modify tab (the preview edits the depth points only on Seabed & Depth) */
@@ -134,11 +134,12 @@ export const usePipelineStages = () => ({
   resetProfile,
   resetWaterLines,
   currentStage,
-  selectedPoint,
+  selectedPoints,
   selectedDepth,
+  selectPoints,
   addPoint,
-  movePoint,
-  removePoint,
+  movePoints,
+  removePoints,
   pointsNotice,
   pipelineState,
   applyPipeline,
