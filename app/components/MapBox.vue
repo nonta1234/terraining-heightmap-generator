@@ -75,8 +75,8 @@ onMounted(() => {
   }
 
   function addTerrain() {
-    const hScale = (mapSpec[area.preset].defaultSize || area.sizeKm) / area.sizeKm
-    mapbox.value.map?.setTerrain({ source: 'terrain-dem', exaggeration: hc.heightScale / hScale })
+    // The height scale as set, no height ratio with the area size (user decision 2026-12-07)
+    mapbox.value.map?.setTerrain({ source: 'terrain-dem', exaggeration: hc.heightScale })
   }
 
   function addGridLayer() {

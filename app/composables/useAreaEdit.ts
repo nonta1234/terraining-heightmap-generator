@@ -22,11 +22,11 @@ export const useAreaEdit = () => {
     changeSize(areaSizeOf(area.preset).default)
   }
 
-  /** The playable area layer exists only for the presets that have one (CS1 / CS2) */
+  /** The playable area layer exists only for the presets that have one (CS1 / CS2: mapSpec grid.play) */
   const updatePlayLayer = () => {
     const map = mapbox.value.map
     if (!map) return
-    const hasPlay = area.preset === 'cs1' || area.preset === 'cs2' || area.preset === 'cs2play'
+    const hasPlay = mapSpec[area.preset].grid.play !== undefined
     if (!hasPlay && map.getLayer('playArea')) {
       map.removeLayer('playArea')
       map.removeSource('play')
