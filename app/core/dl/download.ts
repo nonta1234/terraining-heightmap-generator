@@ -29,8 +29,9 @@ export const runDownload = async (
   await clearDlDir()
   const outDir = await openOutDir()
   const aborted = pool.open()
-  const paddingMeters = dlPaddingMeters(job)
-  const world = createSampleGrid({ ...job.grid, previewResolution: job.grid.outputResolution, paddingMeters })
+  const worldInput = { ...job.grid, previewResolution: job.grid.outputResolution }
+  const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
+  const world = createSampleGrid({ ...worldInput, paddingMeters })
   ctx.scheduler.startTally()
   try {
     const dir = await openDlDir()

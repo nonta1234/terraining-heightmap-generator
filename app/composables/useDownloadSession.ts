@@ -85,7 +85,6 @@ export const useDownloadSession = () => {
   /** Output format, kept with the project */
   const format = toRef(useExportSettings().heightmap, 'format') as Ref<HeightmapFormat>
 
-  /** Download can start: a Preview was made and nothing else runs */
   /** Files of the result not saved yet: a new DL or leaving the page would lose them */
   const unsaved = computed(() => result.value?.files.filter(f => !f.saved) ?? [])
 

@@ -190,7 +190,10 @@ export const start = async () => {
       cancel()
       return
     }
-    // Failed: the last Preview comes back on the stage; the status bar keeps this error
+    // Failed: the water and the seabed of this run are stopped (their results would not be shown, and their statuses
+    // would overwrite the ones put back), the last Preview comes back on the stage; the status bar keeps this error
+    runIds.run++
+    void cancelFetch()
     putBack()
     const before = statusBefore
     demStatus.value = 'error'
