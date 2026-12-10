@@ -1,10 +1,11 @@
 // Project of the Settings tab (ADR 0014): export to `*.terraining.json`, import (project files and Ver2 settings files) and reset.
-// Import replaces the area, the pipeline settings and the Download tab choices and fetches nothing (ADR 0014 §3): Preview fetches. Import and
+// Import replaces the area, the height conversion, the pipeline settings and the Download tab choices and fetches nothing (ADR 0014 §3): Preview fetches. Import and
 // reset ask first, as there is no undo (user decision 2026-12-07). Reset puts the pipeline back to the defaults and
 // keeps the area (user decision 2026-12-07)
 
+import { parseProject, PROJECT_FILE_SUFFIX, serializeProject } from '~/core/project/projectFile'
 import { defaultPipeline } from '~/composables/usePipelineStages'
-import { parseProject, pickArea, PROJECT_FILE_SUFFIX, serializeProject } from '~/core/project/projectFile'
+import { applyProjectValue, projectValue } from '~/composables/project/lastProject'
 
 const message = ref<{ text: string, error: boolean }>()
 
@@ -12,14 +13,12 @@ const message = ref<{ text: string, error: boolean }>()
 const PROJECT_TYPE = { description: 'Terraining project', accept: { 'application/json': ['.json'] } }
 
 export const useProject = () => {
-  const mapbox = useMapbox()
   const st = usePipelineStages()
-  const area = useAreaEdit()
-  const ex = useExportSettings()
+  const areaEdit = useAreaEdit()
 
   const exportProject = async () => {
     message.value = undefined
-    const json = serializeProject(pickArea(mapbox.value.settings), st.pipelineState(), ex.exportsState())
+    const json = serializeProject(projectValue())
     try {
       if (await saveFile(`terraining${PROJECT_FILE_SUFFIX}`, new Blob([json], { type: 'application/json' }), PROJECT_TYPE)) {
         message.value = { text: 'Project exported.', error: false }
@@ -38,8 +37,8 @@ export const useProject = () => {
       message.value = { text: 'The file is not JSON.', error: true }
       return
     }
-    // Missing keys keep the current area and the default pipeline
-    const r = parseProject(raw, { area: pickArea(mapbox.value.settings), pipeline: defaultPipeline(), exports: ex.exportsState() })
+    // Missing keys keep the current area, height conversion and download choices, and the default pipeline
+    const r = parseProject(raw, { ...projectValue(), pipeline: defaultPipeline() })
     if (!r.ok) {
       message.value = { text: r.error, error: true }
       return
@@ -49,12 +48,8 @@ export const useProject = () => {
       message: 'The current area, Modify settings and download choices are replaced.',
       confirmLabel: 'Load',
     })) return
-    Object.assign(mapbox.value.settings, r.area)
-    // The points belong to the loaded area unless the file says otherwise
-    const pointsRange = r.pipeline.pointsRange ?? { lng: r.area.lng, lat: r.area.lat, sizeKm: r.area.size, angle: r.area.angle }
-    st.applyPipeline({ ...r.pipeline, pointsRange })
-    ex.applyExports(r.exports)
-    area.applyArea()
+    applyProjectValue(r)
+    areaEdit.applyArea()
     message.value = {
       text: r.from === 'ver2'
         ? 'Ver2 settings loaded: the area, the depth points and the water values. Press Preview to fetch.'

@@ -41,15 +41,14 @@ const describe = (e: Error) => {
 
 export const useMapImageSession = () => {
   const session = usePreviewSession()
-  const mapbox = useMapbox()
-  const s = computed(() => mapbox.value.settings)
+  const keys = useApiKeys()
   // Choices, kept with the project
   const { source, style, zoomMode, zoom, sizeMode, size, fullArea } = toRefs(useExportSettings().mapImage)
 
   const snap = computed(() => session.snapshot.value)
   const hasKey = computed<Record<MapImageSource, boolean>>(() => ({
-    mapbox: !!s.value.accessToken,
-    maptiler: !!s.value.accessTokenMT,
+    mapbox: !!keys.mapbox,
+    maptiler: !!keys.maptiler,
   }))
   const rotated = computed(() => !!snap.value && snap.value.angle !== 0)
   /** Sources with a key */
@@ -62,7 +61,7 @@ export const useMapImageSession = () => {
   const localRotation = computed(() => rotated.value && source.value === 'maptiler')
 
   const checkAccess = async () => {
-    const key = s.value.accessTokenMT
+    const key = keys.maptiler
     if (!key) return
     const id = ++mtCheck
     mtAccess.value = 'checking'
@@ -75,12 +74,12 @@ export const useMapImageSession = () => {
   }
   /** After a change of plan: forget the answer for the key and check again */
   const recheckAccess = async () => {
-    if (!s.value.accessTokenMT) return
-    await forgetMaptilerAccess(s.value.accessTokenMT)
+    if (!keys.maptiler) return
+    await forgetMaptilerAccess(keys.maptiler)
     await checkAccess()
   }
-  watch(() => [source.value === 'maptiler' && !!snap.value, s.value.accessTokenMT] as const, ([use], prev) => {
-    const keyChanged = prev && prev[1] !== s.value.accessTokenMT
+  watch(() => [source.value === 'maptiler' && !!snap.value, keys.maptiler] as const, ([use], prev) => {
+    const keyChanged = prev && prev[1] !== keys.maptiler
     if (keyChanged) mtAccess.value = undefined
     if (use && (mtAccess.value === undefined || keyChanged)) void checkAccess()
   }, { immediate: true })
@@ -148,7 +147,7 @@ export const useMapImageSession = () => {
       const r = await makeMapImage({
         source: src,
         style: st.id,
-        key: src === 'mapbox' ? s.value.accessToken! : s.value.accessTokenMT!,
+        key: src === 'mapbox' ? keys.mapbox : keys.maptiler,
         area: { ...a },
         plan: { ...pl },
         attribution: attributionOf(src, st),

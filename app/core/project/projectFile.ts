@@ -1,11 +1,12 @@
-// Project file (ADR 0014): the area, the pipeline settings and the Download tab choices, without any fetched data or
-// API key. Written as `*.terraining.json` and kept in localStorage as the last project. Reads the project file (schemaVersion) and the Ver2
-// `terraining-settings.json` (no schemaVersion).
+// Project file (ADR 0014, ADR 0022): the area, the height conversion, the pipeline settings and the Download tab
+// choices, without any fetched data or API key. Written as `*.terraining.json` and kept in localStorage as the last
+// project in the same shape. Reads schema 2, schema 1 (the area under the Ver2 names) and the Ver2
+// `terraining-settings.json` / localStorage `map-settings` (no schemaVersion).
 // Numbers are clamped into the input ranges of the panels instead of rejecting the file, and a missing key takes the
 // default, so a file from an older or newer build still loads.
 
 import { z } from 'zod'
-import { settingsSchema, type Settings } from '~/types/types'
+import { areaSchema, heightConversionSchema, type Area, type HeightConversion } from '~/types/types'
 import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
@@ -18,31 +19,8 @@ import { MAX_IMAGE, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
 import { MAP_IMAGE_STYLES, type MapImageSource } from '~/core/mapImage/styles'
 import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabedDetail'
 
-export const PROJECT_SCHEMA_VERSION = 1
+export const PROJECT_SCHEMA_VERSION = 2
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
-
-/** Area keys of the project, under their map settings names (the Map tab edits the map settings) */
-export const AREA_KEYS = [
-  'gridInfo',
-  'lng',
-  'lat',
-  'zoom',
-  'size',
-  'angle',
-  'resolution',
-  'customSampling',
-  'worldPartition',
-  'wpCells',
-  'useMapbox',
-  'actualSeafloor',
-  // Height conversion (the Download tab)
-  'elevationScale',
-  'baseLevel',
-  'adjToMin',
-  'vertScale',
-  'type',
-] as const satisfies readonly (keyof Settings)[]
-export type ProjectArea = Pick<Settings, typeof AREA_KEYS[number]>
 
 export interface ProjectPipeline {
   effects: EffectParams
@@ -75,13 +53,17 @@ export const defaultExports = (): ProjectExports => ({
   osm: { excludePaths: false },
 })
 
-export interface ProjectFile {
+/** The whole project as one value: the last project in localStorage and the file hold it as is */
+export interface ProjectValue {
+  area: Area
+  heightConversion: HeightConversion
+  pipeline: ProjectPipeline
+  exports: ProjectExports
+}
+
+export interface ProjectFile extends ProjectValue {
   app: 'terraining'
   schemaVersion: number
-  area: ProjectArea
-  pipeline: ProjectPipeline
-  /** Added in schema 1 without a version change: optional, missing in older files */
-  exports?: ProjectExports
 }
 
 // ---------- Schemas: clamped numbers, every key optional (merged over the defaults) ----------
@@ -181,20 +163,28 @@ const mergeExports = (base: ProjectExports, raw: unknown): ProjectExports => {
   return out
 }
 
-/** The exports part alone (localStorage), or the defaults */
-export const parseExports = (raw: unknown, defaults: ProjectExports = defaultExports()): ProjectExports => mergeExports(defaults, raw)
-
-
-const areaShape = Object.fromEntries(AREA_KEYS.map(k => [k, settingsSchema.shape[k]])) as {
-  [K in typeof AREA_KEYS[number]]: typeof settingsSchema.shape[K]
-}
-const areaSchema = z.object(areaShape).partial()
-
-const fileSchema = z.object({
-  schemaVersion: z.number().int().min(1),
-  area: areaSchema,
-  pipeline: pipelineSchema,
+/** Area and height conversion under the Ver2 names: Ver2 files, Ver2 localStorage `map-settings` and schema 1 files */
+const legacyAreaSchema = z.object({
+  gridInfo: areaSchema.shape.preset,
+  lng: z.number(),
+  lat: z.number(),
+  size: z.number(),
+  angle: z.number(),
+  resolution: z.number(),
+  customSampling: areaSchema.shape.customSampling,
+  worldPartition: z.boolean(),
+  wpCells: z.number(),
+  useMapbox: z.boolean(),
+  actualSeafloor: z.boolean(),
+  elevationScale: z.number(),
+  baseLevel: z.number(),
+  adjToMin: z.boolean(),
+  vertScale: z.number(),
+  type: z.enum(['manual', 'limit', 'maximize']),
 })
+const LEGACY_AREA_KEYS = Object.keys(legacyAreaSchema.shape) as (keyof typeof legacyAreaSchema.shape)[]
+const AREA_KEYS = Object.keys(areaSchema.shape) as (keyof Area)[]
+const HEIGHT_KEYS = Object.keys(heightConversionSchema.shape) as (keyof HeightConversion)[]
 
 // ---------- Merge over the defaults ----------
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
@@ -250,13 +240,53 @@ const pickValid = <T extends Record<string, z.ZodType>, K extends keyof T & stri
   return out
 }
 
+interface PartInput {
+  area: Partial<Area>
+  heightConversion: Partial<HeightConversion>
+}
+
+/** The Ver2 names to the current ones (ADR 0022 §2); Ver2's Limit runs as Trim */
+const fromLegacyArea = (raw: Record<string, unknown>): PartInput => {
+  const v = pickValid(legacyAreaSchema.shape, raw, LEGACY_AREA_KEYS)
+  return {
+    area: defined({
+      lng: v.lng,
+      lat: v.lat,
+      sizeKm: v.size,
+      angle: v.angle,
+      preset: v.gridInfo,
+      resolution: v.resolution,
+      customSampling: v.customSampling,
+      worldPartition: v.worldPartition,
+      worldPartitionCells: v.wpCells,
+      demSource: v.useMapbox === undefined ? undefined : v.useMapbox ? 'mapbox' : 'maptiler',
+      bathymetry: v.actualSeafloor,
+    }),
+    heightConversion: defined({
+      elevationScale: v.elevationScale,
+      baseLevel: v.baseLevel,
+      adjustToMin: v.adjToMin,
+      heightScale: v.vertScale,
+      scaleMode: v.type === undefined ? undefined : v.type === 'maximize' ? 'normalize' : 'trim',
+    }),
+  }
+}
+
+/** Schema 2: each key checked on its own */
+const fromCurrentArea = (raw: Record<string, unknown>): PartInput => ({
+  area: pickValid(areaSchema.shape, asRecord(raw.area), AREA_KEYS),
+  heightConversion: pickValid(heightConversionSchema.shape, asRecord(raw.heightConversion), HEIGHT_KEYS),
+})
+
+const asRecord = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
+
 /**
- * Ver2 settings to the project: the area, the depth points and the water values of the same meaning
- * (user decision 2026-12-07). Ver2 depth is for every water body, its littArray for both shore kinds; Blur / Sharpen /
- * Noise have other formulas now and are dropped
+ * Ver2 settings to the pipeline: the depth points and the water values of the same meaning (user decision
+ * 2026-12-07). Ver2 depth is for every water body, its littArray for both shore kinds; Blur / Sharpen / Noise have
+ * other formulas now and are dropped
  */
-const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, pipeline: PipelineInput } => {
-  const area = pickValid(settingsSchema.shape, raw, AREA_KEYS)
+const ver2Pipeline = (raw: Record<string, unknown>, area: Partial<Area>): PipelineInput => {
   const s = pickValid(ver2PipelineSchema.shape, raw, VER2_PIPELINE_KEYS)
   const shape = s.littArray ? fromLittArray(s.littArray) : undefined
   const candidate = {
@@ -276,64 +306,52 @@ const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, p
     if (p.success) Object.assign(pipeline, { [key]: p.data })
   }
   // The depth points belong to the Ver2 area
-  const { lng, lat, size, angle } = area
-  if (pipeline.correction?.points && lng !== undefined && lat !== undefined && size !== undefined && angle !== undefined) {
-    pipeline.pointsRange = { lng, lat, sizeKm: size, angle }
+  const { lng, lat, sizeKm, angle } = area
+  if (pipeline.correction?.points && lng !== undefined && lat !== undefined && sizeKm !== undefined && angle !== undefined) {
+    pipeline.pointsRange = { lng, lat, sizeKm, angle }
   }
-  return { area, pipeline }
+  return pipeline
 }
-
-/**
- * First start (no pipeline saved yet): the pipeline from the Ver2 settings in localStorage, by the
- * same conversion as a Ver2 file (user decision 2026-12-07)
- */
-export const pipelineFromVer2 = (raw: unknown, defaults: ProjectPipeline): ProjectPipeline =>
-  raw && typeof raw === 'object' && !Array.isArray(raw)
-    ? mergePipeline(defaults, fromVer2(raw as Record<string, unknown>).pipeline)
-    : clone(defaults)
 
 // ---------- Public ----------
 export type ParseResult =
-  | { ok: true, from: 'ver3' | 'ver2', area: ProjectArea, pipeline: ProjectPipeline, exports: ProjectExports }
+  | ({ ok: true, from: 'ver3' | 'ver2' } & ProjectValue)
   | { ok: false, error: string }
 
+const merged = (defaults: ProjectValue, from: 'ver3' | 'ver2', part: PartInput, pipeline: PipelineInput, exports: unknown): ParseResult => ({
+  ok: true,
+  from,
+  area: { ...defaults.area, ...part.area },
+  heightConversion: { ...defaults.heightConversion, ...part.heightConversion },
+  pipeline: mergePipeline(defaults.pipeline, pipeline),
+  // Checked part by part, so a bad choice does not reject the file
+  exports: mergeExports(defaults.exports, exports),
+})
+
 /**
- * A project from parsed JSON, merged over the given defaults (the area defaults are the current area for a file and the
- * Ver2 initial values for the last project). Project files have schemaVersion; files without it are read as Ver2
+ * A project from parsed JSON, merged over the given defaults (the current project for a file, the defaults for the
+ * last project). Files with schemaVersion are projects (1: the area under the Ver2 names); without it, Ver2 settings
  */
-export const parseProject = (raw: unknown, defaults: { area: ProjectArea, pipeline: ProjectPipeline, exports: ProjectExports }): ParseResult => {
+export const parseProject = (raw: unknown, defaults: ProjectValue): ParseResult => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Not a Terraining settings file.' }
   const obj = raw as Record<string, unknown>
   if (obj.schemaVersion === undefined) {
-    const v2 = fromVer2(obj)
     if (!('gridInfo' in obj || 'lng' in obj)) return { ok: false, error: 'Not a Terraining settings file.' }
-    // Ver2 has no Download tab choices: the current ones stay
-    return { ok: true, from: 'ver2', area: { ...defaults.area, ...v2.area }, pipeline: mergePipeline(defaults.pipeline, { ...v2.pipeline }), exports: clone(defaults.exports) }
+    const part = fromLegacyArea(obj)
+    // Ver2 has no Download tab choices: the given ones stay
+    return merged(defaults, 'ver2', part, ver2Pipeline(obj, part.area), undefined)
   }
-  if (typeof obj.schemaVersion === 'number' && obj.schemaVersion > PROJECT_SCHEMA_VERSION) {
+  if (typeof obj.schemaVersion !== 'number' || !Number.isInteger(obj.schemaVersion) || obj.schemaVersion < 1) {
+    return { ok: false, error: 'The project file is broken or not a Terraining project.' }
+  }
+  if (obj.schemaVersion > PROJECT_SCHEMA_VERSION) {
     return { ok: false, error: 'This file was written by a newer version of Terraining.' }
   }
-  // Migrations from older schema versions go here, in order
-  const r = fileSchema.safeParse(obj)
-  if (!r.success) return { ok: false, error: 'The project file is broken or not a Terraining project.' }
-  return {
-    ok: true,
-    from: 'ver3',
-    area: { ...defaults.area, ...defined(r.data.area) as Partial<ProjectArea> },
-    pipeline: mergePipeline(defaults.pipeline, r.data.pipeline),
-    // Checked part by part (not in fileSchema), so a bad choice does not reject the file
-    exports: mergeExports(defaults.exports, obj.exports),
-  }
+  const pipeline = pipelineSchema.safeParse(obj.pipeline ?? {})
+  if (!pipeline.success) return { ok: false, error: 'The project file is broken or not a Terraining project.' }
+  const part = obj.schemaVersion === 1 ? fromLegacyArea(asRecord(obj.area)) : fromCurrentArea(obj)
+  return merged(defaults, 'ver3', part, pipeline.data, obj.exports)
 }
 
-/** The pipeline part alone (the last project in localStorage; its area is in the map settings), or the defaults */
-export const parsePipeline = (raw: unknown, defaults: ProjectPipeline): ProjectPipeline => {
-  const r = pipelineSchema.safeParse(raw)
-  return r.success ? mergePipeline(defaults, r.data) : clone(defaults)
-}
-
-export const pickArea = (s: Settings): ProjectArea =>
-  Object.fromEntries(AREA_KEYS.map(k => [k, s[k]])) as ProjectArea
-
-export const serializeProject = (area: ProjectArea, pipeline: ProjectPipeline, exports: ProjectExports): string =>
-  JSON.stringify({ app: 'terraining', schemaVersion: PROJECT_SCHEMA_VERSION, area, pipeline, exports } satisfies ProjectFile, null, 2)
+export const serializeProject = ({ area, heightConversion, pipeline, exports }: ProjectValue, pretty = true): string =>
+  JSON.stringify({ app: 'terraining', schemaVersion: PROJECT_SCHEMA_VERSION, area, heightConversion, pipeline, exports } satisfies ProjectFile, null, pretty ? 2 : undefined)

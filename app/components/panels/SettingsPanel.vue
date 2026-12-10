@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Settings tab panel (the viewport keeps the view of the tab it was opened from; structure.md §2.6). Same sections as
-// the Modify panel. API keys live in the map settings (never exported); the preview
+// the Modify panel. API keys are app settings (never exported, ADR 0022); the preview
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
@@ -9,24 +9,23 @@ import { GBS_LIMITS } from '~/core/grid/gbs'
 import { isOverpassUrl } from '~/core/osm/overpass'
 import type { KeyCheck, KeyService } from '~/core/sources/keyCheck'
 
-const mapbox = useMapbox()
+const apiKeys = useApiKeys()
 const app = useAppSettings()
 const session = usePreviewSession()
 /** These two are used when the terrain is fetched: a change waits for the next Preview */
 const resolutionPending = computed(() => session.changes.value.includes('preview resolution'))
 const oversamplingPending = computed(() => session.changes.value.includes('oversampling'))
 
-// API keys: hidden by default, shown with the eye button. Saved with the map settings when the field is left
+// API keys: hidden by default, shown with the eye button. Saved as they are typed (app settings)
 const showMaptiler = ref(false)
 const showMapbox = ref(false)
-const saveKeys = () => saveSettings(mapbox.value.settings)
 
 // Key check (user decision 2026-12-10): when a key is pasted, or its field is left / Enter is pressed. Nothing at
 // start; a key already checked in this page is not asked again (checkKey keeps the answers)
 const keyCheck = useKeyCheck()
 const keyField: Record<KeyService, () => string> = {
-  maptiler: () => mapbox.value.settings.accessTokenMT ?? '',
-  mapbox: () => mapbox.value.settings.accessToken ?? '',
+  maptiler: () => apiKeys.maptiler,
+  mapbox: () => apiKeys.mapbox,
 }
 const KEY_NAME: Record<KeyService, string> = { maptiler: 'MapTiler key', mapbox: 'Mapbox token' }
 const SERVICE_NAME: Record<KeyService, string> = { maptiler: 'MapTiler', mapbox: 'Mapbox' }
@@ -45,7 +44,6 @@ const runKeyCheck = async (service: KeyService) => {
   if (keyField[service]().trim() === key) keyState[service] = { key, state }
 }
 const onKeyChange = (service: KeyService) => {
-  saveKeys()
   void runKeyCheck(service)
 }
 /** The pasted text is in the field once the paste's input event has run */
@@ -145,7 +143,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           <div class="control field key">
             <input
               id="key-maptiler"
-              v-model.trim="mapbox.settings.accessTokenMT"
+              v-model.trim="apiKeys.maptiler"
               :aria-describedby="keyMessage('maptiler') ? 'key-maptiler-check' : undefined"
               class="input"
               :type="showMaptiler ? 'text' : 'password'"
@@ -166,7 +164,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
           <div class="control field key">
             <input
               id="key-mapbox"
-              v-model.trim="mapbox.settings.accessToken"
+              v-model.trim="apiKeys.mapbox"
               :aria-describedby="keyMessage('mapbox') ? 'key-mapbox-check' : undefined"
               class="input"
               :type="showMapbox ? 'text' : 'password'"
@@ -313,7 +311,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Project (ADR 0014): the area and the pipeline settings -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="folderOpen" />Project<HelpTip label="Project">Export saves the area and every Modify setting to a .terraining.json file, without the API keys or any fetched data. Import also reads Ver2 settings files (the area, the depth points and the water values); it replaces the current area and settings, and nothing is fetched until Preview. Reset puts every Modify stage back to its defaults and keeps the area. The last project is kept in this browser.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="folderOpen" />Project<HelpTip label="Project">Export saves the area, the height conversion, every Modify setting and the download choices to a .terraining.json file, without the API keys or any fetched data. Import also reads Ver2 settings files (the area, the depth points and the water values); it replaces the current area and settings, and nothing is fetched until Preview. Reset puts every Modify stage back to its defaults and keeps the area. The last project is kept in this browser.</HelpTip></h2>
       </div>
       <div class="file-buttons">
         <button type="button" class="tonal-button" @click="project.exportProject()">

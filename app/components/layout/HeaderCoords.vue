@@ -7,20 +7,22 @@
 // of the zoom the highest and lowest final height of the area (padding excluded), with the water depths, the area
 // correction and the land offset applied (user decision 2026-12-07)
 const mapbox = useMapbox()
+const area = useArea()
+const mapView = useMapView()
 const { viewport } = useTab()
 const session = usePreviewSession()
 const onMap = computed(() => viewport.value === 'map')
 
 const onLngLatChange = () => {
-  setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], true)
+  setGrid(mapbox, [area.lng, area.lat], true)
 }
 
 const onAngleChange = () => {
-  setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
+  setGrid(mapbox, [area.lng, area.lat], false)
 }
 
 const onZoomChange = () => {
-  mapbox.value.map?.zoomTo(mapbox.value.settings.zoom)
+  mapbox.value.map?.zoomTo(mapView.zoom)
 }
 
 const NONE = '—'
@@ -43,7 +45,7 @@ const range = computed(() => {
     <label class="field">
       <span class="label">Lng</span>
       <NumberInput
-        v-model="mapbox.settings.lng"
+        v-model="area.lng"
         class="value coord"
         :max="180"
         :min="-180"
@@ -55,7 +57,7 @@ const range = computed(() => {
     <label class="field">
       <span class="label">Lat</span>
       <NumberInput
-        v-model="mapbox.settings.lat"
+        v-model="area.lat"
         class="value coord"
         :max="85"
         :min="-85"
@@ -69,7 +71,7 @@ const range = computed(() => {
     <label class="field">
       <span class="label">Rotation</span>
       <NumberInput
-        v-model="mapbox.settings.angle"
+        v-model="area.angle"
         class="value angle"
         :max="180"
         :min="-180"
@@ -82,7 +84,7 @@ const range = computed(() => {
     <label class="field">
       <span class="label">Zoom</span>
       <NumberInput
-        v-model="mapbox.settings.zoom"
+        v-model="mapView.zoom"
         class="value zoom"
         :max="22"
         :min="0"

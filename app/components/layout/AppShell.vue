@@ -41,7 +41,7 @@ watch(compact, (c) => {
 /** The coordinates button: the center and rotation the fields show (map) or the last Preview fetched */
 const coordsSummary = computed(() => {
   if (viewport.value === 'map') {
-    const s = mapbox.value.settings
+    const s = useArea()
     return `${s.lng.toFixed(4)}, ${s.lat.toFixed(4)} · ${s.angle.toFixed(1)}°`
   }
   const p = session.shownSnapshot.value

@@ -1,6 +1,6 @@
 // The last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
 // area on the Map tab does nothing until Preview is pressed again.
-// The area being edited comes from the map settings (useMapbox).
+// The area being edited comes from useArea.
 
 import { buildBathymetry, buildPreviewDem, buildSeabedDetail, buildWater, cancelFetch, type BathymetryResult, type PreviewDemProgress, type PreviewDemResult, type WaterResult } from '~/core/clients/fetchClient'
 import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
@@ -128,7 +128,6 @@ let statusBefore: {
   seabedError: string
 } | undefined
 // Nuxt composables taken in setup (usePreviewSession), not in click handlers
-let mapbox: ReturnType<typeof useMapbox> | undefined
 let appSettings: ReturnType<typeof useAppSettings> | undefined
 
 /** Water layers of the preview DEM's grid, or undefined */
@@ -141,7 +140,6 @@ bindStages({
   waterMask: () => waterOfDem()?.mask ?? null,
 })
 
-const settings = () => mapbox!.value.settings
 const toGridType = (t: MapType): GridType => t === 'cs2play' ? 'cs2' : t
 
 const isCancelled = (e: unknown) => (e as Error).name === 'CancelledError'
@@ -162,23 +160,22 @@ const describe = (e: unknown, service: string, part?: string) => {
   return `${prefix}${m}`
 }
 
-/** The area being edited (the map settings) as a snapshot */
+/** The area being edited as a snapshot */
 const takeSnapshot = (): PreviewSnapshot => {
-  const s = settings()
-  const gridType = toGridType(s.gridInfo)
+  const s = useArea()
   return {
     lng: s.lng,
     lat: s.lat,
-    sizeKm: s.size,
+    sizeKm: s.sizeKm,
     angle: s.angle,
     outputResolution: s.resolution,
-    gridType,
+    gridType: toGridType(s.preset),
     sampling: samplingOf(s),
     // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
     previewResolution: appSettings!.previewResolution.value,
-    // Map tab inputs, kept in the map settings keys (useMapbox / actualSeafloor)
-    sourceId: s.useMapbox ? 'mapbox' : 'maptiler',
-    bathymetry: s.actualSeafloor,
+    // Map tab inputs
+    sourceId: s.demSource,
+    bathymetry: s.bathymetry,
     oversampling: { ...appSettings!.oversampling },
     lineClasses: [...LINE_CLASSES],
   }
@@ -335,14 +332,14 @@ const requestSeabedDetail = (need: SeabedDetailNeed) => {
   if (!seabed || !p) return
   const id = run
   const grid = seabed.grid
-  const s = settings()
+  const keys = useApiKeys()
   const settle = () => {
     if (need.gullies) seabedDetailPending.gullies = false
     if (need.noise) seabedDetailPending.noise = false
   }
   if (need.gullies) seabedDetailPending.gullies = true
   if (need.noise) seabedDetailPending.noise = true
-  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken }, need })
+  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
     .then((r) => {
       if (id !== run) return
       settle()
@@ -380,8 +377,8 @@ const start = async () => {
   waterStatus.value = 'fetching'
   seabedStatus.value = p.bathymetry ? 'fetching' : 'idle'
 
-  const s = settings()
-  const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
+  const apiKeys = useApiKeys()
+  const keys = { maptiler: apiKeys.maptiler, mapbox: apiKeys.mapbox }
   const grid = gridInput(p)
 
   // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
@@ -499,7 +496,6 @@ const listChanges = (changes: string[]) => {
 }
 
 export const usePreviewSession = () => {
-  mapbox ??= useMapbox()
   appSettings ??= useAppSettings()
   if (!colorsWatched) {
     colorsWatched = true
@@ -511,8 +507,8 @@ export const usePreviewSession = () => {
    * tab): Modify and Download still show the last one */
   const changes = computed(() => {
     if (!snapshot.value) return []
-    const s = settings()
-    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.size, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.gridInfo), sampling: samplingOf(s), sourceId: s.useMapbox ? 'mapbox' : 'maptiler', bathymetry: s.actualSeafloor, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
+    const s = useArea()
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: toGridType(s.preset), sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
   })
   const previewOutdated = computed(() => changes.value.length > 0)
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */

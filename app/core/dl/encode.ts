@@ -1,26 +1,16 @@
 /**
- * 16-bit encoding of the output (Ver2 `encode` in getCitiesMapWorker.ts, with the upper end clamped too):
- * base = adjToMin ? min : baseLevel; scale by type (manual: vertScale; limit: vertScale unless the range would
- * exceed elevationScale; maximize: fill elevationScale); h = round((v − base) × scale / (elevationScale / 65535)),
- * clamped to 0..65535. Bytes are big-endian (RAW as is; the PNG encoder takes the same bytes).
+ * 16-bit encoding of the output (Ver2 `encode` in getCitiesMapWorker.ts, with the upper end clamped too), with the
+ * project's height conversion: base = adjustToMin ? min : baseLevel; scale by the mode (trim: heightScale; normalize:
+ * fill elevationScale); h = round((v − base) × scale / (elevationScale / 65535)), clamped to 0..65535. Bytes are
+ * big-endian (RAW as is; the PNG encoder takes the same bytes).
  */
-import type { HeightCalcType } from '~/types/types'
+import type { HeightConversion } from '~/types/types'
 
-export interface EncodeSettings {
-  type: HeightCalcType
-  baseLevel: number
-  adjToMin: boolean
-  vertScale: number
-  elevationScale: number
-}
+export type EncodeSettings = HeightConversion
 
 export const encodeTransform = (s: EncodeSettings, min: number, max: number) => {
-  const base = s.adjToMin ? min : s.baseLevel
-  const range = max - base
-  let scale: number
-  if (s.type === 'limit') scale = range * s.vertScale > s.elevationScale ? s.elevationScale / range : s.vertScale
-  else if (s.type === 'maximize') scale = s.elevationScale / range
-  else scale = s.vertScale
+  const base = s.adjustToMin ? min : s.baseLevel
+  const scale = s.scaleMode === 'normalize' ? s.elevationScale / (max - base) : s.heightScale
   const unit = s.elevationScale / 65535
   return { base, factor: scale / unit }
 }

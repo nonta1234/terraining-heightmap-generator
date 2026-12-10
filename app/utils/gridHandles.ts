@@ -5,7 +5,7 @@
 import * as turf from '@turf/turf'
 import type { Feature, FeatureCollection, Point, Position } from 'geojson'
 import type { GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
-import type { Grid, Settings } from '~/types/types'
+import type { Area, Grid } from '~/types/types'
 
 /** Frame color: a clear blue that reads on the light, dark and satellite styles */
 export const GRID_BLUE = '#2f6fed'
@@ -98,21 +98,21 @@ const MOVE_FRACTION = 1 / 5
 const MOVE_MIN_PX = 48
 const MOVE_MAX_FRACTION = 0.6
 
-const moveArea = (s: Settings, zoom: number) => {
-  const { side, point } = areaFrame(s.lng, s.lat, s.size, s.angle)
+const moveArea = (s: Area, zoom: number) => {
+  const { side, point } = areaFrame(s.lng, s.lat, s.sizeKm, s.angle)
   // Mapbox GL draws the world 512 px wide at zoom 0: z0 world px (256 a tile) × 2^(zoom + 1)
   const screenSide = side * 2 ** (zoom + 1)
   return centeredSquare(point, Math.min(Math.max(MOVE_FRACTION, MOVE_MIN_PX / screenSide), MOVE_MAX_FRACTION))
 }
 
 /** Move area for the current zoom: after every setGrid and zoom (replaces the Ver2 center cell of setGrid) */
-export const updateMoveArea = (map: MapboxMap | undefined, s: Settings) => {
+export const updateMoveArea = (map: MapboxMap | undefined, s: Area) => {
   if (!map?.getSource('handles')) return
   (map.getSource('center') as GeoJSONSource | undefined)?.setData(moveArea(s, map.getZoom()))
 }
 
 /** Follow the frame after setGrid; only the map with the frame has the handles source */
-export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, s: Settings) => {
+export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, s: Area) => {
   const source = map?.getSource('handles') as GeoJSONSource | undefined
   if (!source) return
   source.setData(gridHandles(grid, s.angle));
@@ -131,7 +131,7 @@ export const addPlayLineLayer = (map: MapboxMap) => {
 }
 
 /** Frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent) */
-export const addGridLayers = (map: MapboxMap, grid: Grid, s: Settings, hasPlay: boolean) => {
+export const addGridLayers = (map: MapboxMap, grid: Grid, s: Area, hasPlay: boolean) => {
   const angle = s.angle
   addGridHandleImages(map)
   if (!map.getSource('handles')) map.addSource('handles', { type: 'geojson', data: gridHandles(grid, angle) })

@@ -8,8 +8,8 @@
 
 import { cancelFetch, download, type DownloadProgress, type DownloadResult } from '~/core/clients/fetchClient'
 import { removeOutFile } from '~/core/dl/opfs'
-import { encodeFit, type EncodeSettings } from '~/core/dl/encode'
-import type { Settings } from '~/types/types'
+import { encodeFit } from '~/core/dl/encode'
+import type { HeightConversion } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
 
 export type HeightmapFormat = 'raw' | 'png'
@@ -37,26 +37,14 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>
   `${p.lng.toFixed(5)}_${p.lat.toFixed(5)}_${p.angle.toFixed(2)}`
 
-/**
- * Height conversion of the project for the DL (and for the panel's fit warning). The app offers Trim (manual) and
- * Normalize (maximize); Ver2's Limit runs as Trim, as the panel shows it
- */
-export const encodeSettingsOf = (s: Settings): EncodeSettings => ({
-  type: s.type === 'maximize' ? 'maximize' : 'manual',
-  baseLevel: s.baseLevel,
-  adjToMin: s.adjToMin,
-  vertScale: s.vertScale,
-  elevationScale: s.elevationScale,
-})
-
 const meters = (v: number) => `${v.toFixed(1)} m`
 /**
  * Heights that do not fit the 16-bit range with the project's height conversion (user decision 2026-12-07): what the
  * panel warns about, before the DL from the preview's final heights and after it from the DL's exact range
  */
-export const heightFitWarnings = (s: Settings, range: { min: number, max: number } | undefined | null): string[] => {
+export const heightFitWarnings = (hc: HeightConversion, range: { min: number, max: number } | undefined | null): string[] => {
   if (!range) return []
-  const fit = encodeFit(encodeSettingsOf(s), range.min, range.max)
+  const fit = encodeFit(hc, range.min, range.max)
   const out: string[] = []
   if (fit.over) out.push(`Heights above ${meters(fit.over.top)} are cut off (highest point ${meters(range.max)}). Lower the height scale, raise the elevation scale or use Normalize.`)
   if (fit.under) out.push(`Heights below the base level (${meters(fit.under.base)}) are written as 0 (lowest point ${meters(range.min)}). Lower the base level or turn on Adjust to min.`)
@@ -91,7 +79,6 @@ const describe = (e: Error) => {
 export const useDownloadSession = () => {
   const session = usePreviewSession()
   const st = usePipelineStages()
-  const mapbox = useMapbox()
   const isMobileOrTablet = useMobileOrTablet()
   const app = useAppSettings()
   /** Output format, kept with the project */
@@ -107,7 +94,7 @@ export const useDownloadSession = () => {
   const start = async () => {
     const p = session.snapshot.value
     if (!p || running.value) return
-    const s = mapbox.value.settings
+    const keys = useApiKeys()
     const cs2 = p.gridType === 'cs2'
     running.value = true
     error.value = ''
@@ -127,7 +114,7 @@ export const useDownloadSession = () => {
           paddingMeters: 0,
         },
         sourceId: p.sourceId,
-        keys: { maptiler: s.accessTokenMT, mapbox: s.accessToken },
+        keys: { maptiler: keys.maptiler, mapbox: keys.mapbox },
         lineClasses: [...p.lineClasses],
         // From the memory budget and the cores (the development panel keeps the manual values)
         maxChunk: 2048,
@@ -147,7 +134,7 @@ export const useDownloadSession = () => {
         },
         format: format.value,
         pngCompression: app.download.pngCompression,
-        encode: encodeSettingsOf(s),
+        encode: { ...useHeightConversion() },
         cs2,
         mobile: isMobileOrTablet(),
       }, (pr) => {

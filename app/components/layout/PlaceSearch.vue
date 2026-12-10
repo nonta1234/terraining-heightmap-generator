@@ -4,6 +4,7 @@
 import type { PlaceResult } from '~/utils/searchPlaces'
 
 const mapbox = useMapbox()
+const apiKeys = useApiKeys()
 // Like the coordinate fields: only while the viewport shows the map
 const { viewport } = useTab()
 const locked = computed(() => viewport.value !== 'map')
@@ -32,7 +33,7 @@ const search = async () => {
   open.value = true
   active.value = -1
   try {
-    results.value = await searchPlaces(q, mapbox.value.settings.accessTokenMT, controller.signal)
+    results.value = await searchPlaces(q, apiKeys.maptiler, controller.signal)
     status.value = results.value.length ? 'idle' : 'empty'
     active.value = results.value.length ? 0 : -1
   }

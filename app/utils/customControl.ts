@@ -16,9 +16,7 @@ export class HomeButton implements IControl {
       </button>`
     this.div.addEventListener('contextmenu', e => e.preventDefault())
     this.div.addEventListener('click', () => {
-      const mapbox = useMapbox()
-      map.panTo([mapbox.value.settings.lng, mapbox.value.settings.lat])
-      saveSettings(mapbox.value.settings)
+      map.panTo([useArea().lng, useArea().lat])
     })
     return this.div
   }
@@ -56,11 +54,10 @@ export class ResetGridDirection implements IControl {
   private longPress() {
     const mapbox = useMapbox()
     mapbox.value.map?.easeTo({
-      bearing: mapbox.value.settings.angle,
+      bearing: useArea().angle,
       easing: ease,
       duration: 1000,
     })
-    saveSettings(mapbox.value.settings)
   }
 
   constructor() {
@@ -113,17 +110,16 @@ export class ResetGridDirection implements IControl {
 
       const rotateAnimation = () => {
         const progress = Math.min(1, (Date.now() - startTime) / duration)
-        mapbox.value.settings.angle = startAngle * (1 - ease(progress))
-        setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
+        useArea().angle = startAngle * (1 - ease(progress))
+        setGrid(mapbox, [useArea().lng, useArea().lat], false)
         if (progress < 1) {
           requestAnimationFrame(rotateAnimation)
         }
       }
 
       rotateAnimation()
-      mapbox.value.settings.angle = 0
-      setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
-      saveSettings(mapbox.value.settings)
+      useArea().angle = 0
+      setGrid(mapbox, [useArea().lng, useArea().lat], false)
     })
     return this.div
   }
@@ -207,8 +203,6 @@ export class StyleButton implements IControl {
 
   private handleStyleUpdate(value: string | number) {
     this.map?.setStyle(getStyleUrl(value.toString()))
-    const mapbox = useMapbox()
-    saveSettings(mapbox.value.settings)
   }
 
   onAdd(map: Map) {
@@ -240,7 +234,7 @@ export class StyleButton implements IControl {
 }
 
 
-/** Hillshade on / off (settings displayEffectArea); the icon is dimmed while it is off */
+/** Hillshade on / off (app settings map.hillshade); the icon is dimmed while it is off */
 export class HillshadeButton implements IControl {
   private div: HTMLDivElement | undefined
   private _visibility: boolean
@@ -262,8 +256,7 @@ export class HillshadeButton implements IControl {
       const mapbox = useMapbox()
       document.getElementById('hillshade-svg')?.setAttribute('fill', this._visibility ? '#F1F3F4' : '#86888A')
       mapbox.value.map?.setLayoutProperty('hillshading', 'visibility', this._visibility ? 'visible' : 'none')
-      mapbox.value.settings.displayEffectArea = this._visibility
-      saveSettings(mapbox.value.settings)
+      useMapView().hillshade = this._visibility
     })
     return this.div
   }

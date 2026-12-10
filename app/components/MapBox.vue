@@ -5,6 +5,9 @@ import { NavigationControl } from 'mapbox-gl'
 
 // The area frame (blue frame, handle marks, dashed playable area: gridHandles.ts) over transparent hit areas
 const mapbox = useMapbox()
+const area = useArea()
+const hc = useHeightConversion()
+const mapView = useMapView()
 const { isMobile } = useDevice()
 
 const mapCanvas = ref<HTMLElement>()
@@ -14,8 +17,8 @@ let gridState: GridState = 'none'
 let prevAngle = 0
 let animationFrameId: number | null = null
 
-const maxSize = computed(() => (mapSpec[mapbox.value.settings.gridInfo].defaultSize || 50.000) * 4)
-const minSize = computed(() => (mapSpec[mapbox.value.settings.gridInfo].defaultSize || 1.000) / 2)
+const maxSize = computed(() => (mapSpec[area.preset].defaultSize || 50.000) * 4)
+const minSize = computed(() => (mapSpec[area.preset].defaultSize || 1.000) / 2)
 
 onMounted(() => {
   createMapInstance()
@@ -33,18 +36,14 @@ onMounted(() => {
     addGridLayer()
   })
 
-  mapbox.value.map?.on('idle', () => {
-    saveSettings(mapbox.value.settings)
-  })
-
   mapbox.value.map?.on('click', (e) => {
     setGrid(mapbox, [e.lngLat.lng, e.lngLat.lat], true)
   })
 
   mapbox.value.map?.on('zoom', () => {
-    mapbox.value.settings.zoom = mapbox.value.map!.getZoom()
+    mapView.zoom = mapbox.value.map!.getZoom()
     // The move area keeps a minimum size on screen
-    updateMoveArea(mapbox.value.map, mapbox.value.settings)
+    updateMoveArea(mapbox.value.map, area)
   })
 
   function addSource() {
@@ -77,13 +76,13 @@ onMounted(() => {
   }
 
   function addTerrain() {
-    const hScale = (mapSpec[mapbox.value.settings.gridInfo].defaultSize || mapbox.value.settings.size) / mapbox.value.settings.size
-    mapbox.value.map?.setTerrain({ source: 'terrain-dem', exaggeration: mapbox.value.settings.vertScale / hScale })
+    const hScale = (mapSpec[area.preset].defaultSize || area.sizeKm) / area.sizeKm
+    mapbox.value.map?.setTerrain({ source: 'terrain-dem', exaggeration: hc.heightScale / hScale })
   }
 
   function addGridLayer() {
     addHitLayers()
-    addGridLayers(mapbox.value.map!, mapbox.value.grid!, mapbox.value.settings, !!mapbox.value.grid?.playArea)
+    addGridLayers(mapbox.value.map!, mapbox.value.grid!, area, !!mapbox.value.grid?.playArea)
   }
 
   /** The move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle) */
@@ -98,7 +97,7 @@ onMounted(() => {
     })
   }
 
-  // Hillshade under the labels, switched by the Hillshade control (settings displayEffectArea)
+  // Hillshade under the labels, switched by the Hillshade control (app settings map.hillshade)
   function addHillshadeLayer(styleName: string) {
     mapbox.value.map?.addLayer(
       {
@@ -110,7 +109,7 @@ onMounted(() => {
       styleList[styleName]?.before,
     )
 
-    if (!mapbox.value.settings.displayEffectArea) {
+    if (!mapView.hillshade) {
       mapbox.value.map?.setLayoutProperty('hillshading', 'visibility', 'none')
     }
   }
@@ -150,7 +149,7 @@ onMounted(() => {
 
   const addHillshadeButton = () => {
     mapbox.value.map?.addControl(
-      new HillshadeButton(mapbox.value.settings.displayEffectArea),
+      new HillshadeButton(mapView.hillshade),
       ctrlPosition,
     )
   }
@@ -183,7 +182,7 @@ onMounted(() => {
   function onRotateStart(e: any) {
     gridState = 'isRotate'
     mapbox.value.map?.scrollZoom.disable()
-    const point1 = [mapbox.value.settings.lng, mapbox.value.settings.lat]
+    const point1 = [area.lng, area.lat]
     const point2 = [e.lngLat.lng, e.lngLat.lat]
     prevAngle = turf.rhumbBearing(point1, point2)
   }
@@ -193,13 +192,13 @@ onMounted(() => {
       cancelAnimationFrame(animationFrameId)
     }
     const rotate = () => {
-      const point1 = [mapbox.value.settings.lng, mapbox.value.settings.lat]
+      const point1 = [area.lng, area.lat]
       const point2 = [e.lngLat.lng, e.lngLat.lat]
       const currentAngle = turf.rhumbBearing(point1, point2)
       const delta = currentAngle - prevAngle
-      mapbox.value.settings.angle = mapbox.value.settings.angle + delta
-      setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
-      mapbox.value.settings.angle = getGridAngle(mapbox)
+      area.angle = area.angle + delta
+      setGrid(mapbox, [area.lng, area.lat], false)
+      area.angle = getGridAngle(mapbox)
       prevAngle = currentAngle
     }
     animationFrameId = requestAnimationFrame(() => {
@@ -209,8 +208,8 @@ onMounted(() => {
   }
 
   function onRotateEnd() {
-    setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
-    mapbox.value.settings.angle = getGridAngle(mapbox)
+    setGrid(mapbox, [area.lng, area.lat], false)
+    area.angle = getGridAngle(mapbox)
     mapCanvas.value!.style.cursor = ''
     mapbox.value.map?.off('mousemove', onRotate)
     mapbox.value.map?.off('touchmove', onRotate)
@@ -258,8 +257,8 @@ onMounted(() => {
       if (distance < minSize.value) { distance = minSize.value }
       if (distance > maxSize.value) { distance = maxSize.value }
       // No height ratio (user decision 2026-12-07): the height scale stays as set
-      mapbox.value.settings.size = distance
-      setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
+      area.sizeKm = distance
+      setGrid(mapbox, [area.lng, area.lat], false)
     }
     animationFrameId = requestAnimationFrame(() => {
       resize()
@@ -268,7 +267,7 @@ onMounted(() => {
   }
 
   function onResizeEnd() {
-    setGrid(mapbox, [mapbox.value.settings.lng, mapbox.value.settings.lat], false)
+    setGrid(mapbox, [area.lng, area.lat], false)
     mapCanvas.value!.style.cursor = ''
     mapbox.value.map?.off('mousemove', onResize)
     mapbox.value.map?.off('touchmove', onResize)
