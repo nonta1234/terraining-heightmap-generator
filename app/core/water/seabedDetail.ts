@@ -21,6 +21,7 @@ import { createSampleGrid, type SampleGrid, type SampleGridInput } from '~/core/
 import type { Mosaic } from '~/core/grid/resample'
 import { fbm } from '~/core/effects/noise'
 import { correctionFromCoarse } from './depthCorrection'
+import { smoothstep } from '~/utils/math'
 
 /** One choice per item, None included (user decision 2026-12-09: no separate on / off switch) */
 export const SEABED_DETAIL_LEVELS = ['none', 'low', 'medium', 'high'] as const
@@ -56,11 +57,6 @@ const NOISE = { scale: 1500, octaves: 5, seed: 11 }
 const NOISE_SHORE_FADE_DEPTH_M = 100
 /** Margin around the range so the streamlines near the edges have seabed to follow */
 const MARGIN_M = LIC_LENGTH_M + 2 * DETAIL_SPACING_M
-
-const smoothstep = (e0: number, e1: number, x: number) => {
-  const t = Math.min(Math.max((x - e0) / (e1 - e0), 0), 1)
-  return t * t * (3 - 2 * t)
-}
 
 /** Vertex grid of the detail field over the map range (nodes at k / (size − 1)), with a margin */
 export const detailGrid = (area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>): SampleGrid => {

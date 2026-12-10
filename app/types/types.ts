@@ -40,7 +40,6 @@ export type MapSpec = {
   defaultRes: number
   defaultEs: number
   resolutions: number[]
-  correction: 0 | 1
   /**
    * Where the heightmap pixels sit: 'vertex' puts the first and last pixels on the area edges (resolution - 1
    * intervals: CS1, Unity, UE); 'cell-center' samples the centers of resolution cells (CS2)

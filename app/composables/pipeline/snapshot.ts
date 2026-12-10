@@ -4,7 +4,8 @@
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import type { ProjectPipeline } from '~/core/project/projectFile'
-import { clone, correction, defaultCorrection, defaultWaterOptions, defaultWaterStage, effects, erosion, lastRange, pipelineVersion, selectedPoints, water, waterStage } from './state'
+import { correction, defaultCorrection, defaultWaterOptions, defaultWaterStage, effects, erosion, lastRange, pipelineVersion, selectedPoints, water, waterStage } from './state'
+import { clone } from '~/utils/clone'
 
 export const defaultPipeline = (): ProjectPipeline => ({
   effects: clone(EFFECT_DEFAULTS),

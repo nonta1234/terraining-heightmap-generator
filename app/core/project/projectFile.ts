@@ -7,7 +7,7 @@
 
 import { z } from 'zod'
 import { areaSchema, heightConversionSchema, type Area, type HeightConversion } from '~/types/types'
-import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/effects/params'
+import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS, type ErosionParams } from '~/core/effects/erosion'
@@ -18,6 +18,7 @@ import type { WaterStageParams } from '~/core/water/stage'
 import { MAX_IMAGE, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
 import { MAP_IMAGE_STYLES, type MapImageSource } from '~/core/mapImage/styles'
 import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabedDetail'
+import { clone } from '~/utils/clone'
 
 export const PROJECT_SCHEMA_VERSION = 2
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
@@ -116,7 +117,7 @@ const depthPoints = z.array(z.object({ x: unit, y: unit, depth: clamped(0, DEPTH
 const pointRange = z.object({ lng: z.number(), lat: z.number(), sizeKm: z.number(), angle: z.number() })
 
 const pipelineSchema = z.object({
-  effects: z.object({ blur: blurSharpen(100), sharpen: blurSharpen(200), noise }).partial(),
+  effects: z.object({ blur: blurSharpen(EFFECT_AMOUNT_LIMIT.blur), sharpen: blurSharpen(EFFECT_AMOUNT_LIMIT.sharpen), noise }).partial(),
   erosion,
   waterStage: z.object({
     depthOcean: clamped(0, 9999),
@@ -187,7 +188,6 @@ const AREA_KEYS = Object.keys(areaSchema.shape) as (keyof Area)[]
 const HEIGHT_KEYS = Object.keys(heightConversionSchema.shape) as (keyof HeightConversion)[]
 
 // ---------- Merge over the defaults ----------
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 const defined = <T extends object>(o: T): Partial<T> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>
 

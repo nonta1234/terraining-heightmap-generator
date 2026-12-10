@@ -1,14 +1,13 @@
 // Map tab: edits of the area (preset, world size, resolution, UE World Partition)
-import { mapSpec } from '~/utils/const'
+import { areaSizeOf, mapSpec } from '~/utils/const'
 
 export const useAreaEdit = () => {
   const mapbox = useMapbox()
   const area = useArea()
   const hc = useHeightConversion()
 
-  const defaultSize = () => mapSpec[area.preset].defaultSize || 10
-  const minSize = computed(() => (mapSpec[area.preset].defaultSize || 1) / 2)
-  const maxSize = computed(() => (mapSpec[area.preset].defaultSize || 25) * 4)
+  const minSize = computed(() => areaSizeOf(area.preset).min)
+  const maxSize = computed(() => areaSizeOf(area.preset).max)
   const resolutions = computed(() => mapSpec[area.preset].resolutions)
 
   const redraw = (panTo: boolean) => setGrid(mapbox, [area.lng, area.lat], panTo)
@@ -20,7 +19,7 @@ export const useAreaEdit = () => {
   }
 
   const resetSize = () => {
-    changeSize(defaultSize())
+    changeSize(areaSizeOf(area.preset).default)
   }
 
   /** The playable area layer exists only for the presets that have one (CS1 / CS2) */

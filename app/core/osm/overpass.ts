@@ -3,6 +3,7 @@
 // and change to the second instance when the first keeps failing. Settings can name another instance (a paid or
 // self-hosted one): then only that one is used. JSON for reading; the .osm is written by write.ts.
 // Tags and shape only (out body, user decision 2026-12-07)
+import { CancelledError, sleep } from '~/core/fetch/scheduler'
 
 /** Interpreter endpoints used when Settings names none, in order */
 const OVERPASS_DEFAULT_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'] as const
@@ -88,20 +89,6 @@ class OverpassError extends Error {
   }
 }
 
-const cancelled = () => {
-  const e = new Error('Cancelled')
-  e.name = 'CancelledError'
-  return e
-}
-
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  if (signal.aborted) return reject(cancelled())
-  const id = setTimeout(resolve, ms)
-  signal.addEventListener('abort', () => {
-    clearTimeout(id)
-    reject(cancelled())
-  }, { once: true })
-})
 
 const RETRY_LIMIT = 3
 const WAIT_DEFAULT_S = 15
@@ -118,7 +105,7 @@ const slotWait = async (endpoint: string, signal: AbortSignal) => {
     if (/slots? available now/i.test(text)) return 1
     if (waits.length) return Math.min(WAIT_MAX_S, Math.max(1, Math.min(...waits) + 1))
   } catch {
-    if (signal.aborted) throw cancelled()
+    if (signal.aborted) throw new CancelledError()
   }
   return WAIT_DEFAULT_S
 }
@@ -149,7 +136,7 @@ export const runQuery = async (
         if (json.remark && /error/i.test(json.remark)) throw new OverpassError(`Overpass: ${json.remark}`)
         return json.elements ?? []
       } catch (e) {
-        if (signal.aborted) throw cancelled()
+        if (signal.aborted) throw new CancelledError()
         last = e as Error
         // A bad request does not get better elsewhere
         if (e instanceof OverpassError && e.status === 400) throw e

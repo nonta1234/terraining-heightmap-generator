@@ -17,8 +17,7 @@ let gridState: GridState = 'none'
 let prevAngle = 0
 let animationFrameId: number | null = null
 
-const maxSize = computed(() => (mapSpec[area.preset].defaultSize || 50.000) * 4)
-const minSize = computed(() => (mapSpec[area.preset].defaultSize || 1.000) / 2)
+const sizeRange = computed(() => areaSizeOf(area.preset))
 
 onMounted(() => {
   createMapInstance()
@@ -254,8 +253,8 @@ onMounted(() => {
     }
     const resize = () => {
       let distance = turf.pointToLineDistance([e.lngLat.lng, e.lngLat.lat], lineString, { units: 'kilometers' })
-      if (distance < minSize.value) { distance = minSize.value }
-      if (distance > maxSize.value) { distance = maxSize.value }
+      if (distance < sizeRange.value.min) { distance = sizeRange.value.min }
+      if (distance > sizeRange.value.max) { distance = sizeRange.value.max }
       // No height ratio (user decision 2026-12-07): the height scale stays as set
       area.sizeKm = distance
       setGrid(mapbox, [area.lng, area.lat], false)

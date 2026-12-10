@@ -12,6 +12,7 @@ import type { TerrainView } from '~/core/preview/TerrainView'
 import type { ViewMode } from '~/core/preview/cameraRig'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnDem, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
+import { isCancelled } from '~/core/fetch/scheduler'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -141,8 +142,6 @@ bindStages({
 })
 
 const toGridType = (t: MapType): GridType => t === 'cs2play' ? 'cs2' : t
-
-const isCancelled = (e: unknown) => (e as Error).name === 'CancelledError'
 
 /**
  * User-facing text for a failed Preview step, short enough for the one-line status bar (the full text is its

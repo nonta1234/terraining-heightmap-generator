@@ -3,7 +3,9 @@
 // result, and a toggle back on reuses a matching result.
 
 import { cancelErosion, erode } from '~/core/clients/erosionClient'
-import { clone, effects, erosion, grid, view, waterMask } from './state'
+import { effects, erosion, grid, view, waterMask } from './state'
+import { isCancelled } from '~/core/fetch/scheduler'
+import { clone } from '~/utils/clone'
 
 /** Bumped when the input of the erosion changes outside this module (a new preview DEM or water mask) */
 const inputVersion = ref(0)
@@ -56,7 +58,7 @@ const runErosion = async () => {
     if (erosionActive.value) view()?.setErosionDelta(g.side, out.delta)
   } catch (error) {
     const e = error as Error
-    if (run === erosionRun && e.name !== 'CancelledError') erosionError.value = describeErosionError(e)
+    if (run === erosionRun && !isCancelled(e)) erosionError.value = describeErosionError(e)
   } finally {
     if (run === erosionRun) erosionRunning.value = false
   }

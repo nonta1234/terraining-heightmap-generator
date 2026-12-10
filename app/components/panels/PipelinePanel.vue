@@ -5,7 +5,7 @@
 // have no on / off switch: they always run (user decision 2026-12-06); thin water channels and water lines can be off.
 // The values live in usePipelineStages
 import type { ViewMode } from '~/core/preview/cameraRig'
-import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/effects/params'
+import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'
@@ -52,13 +52,13 @@ const f = (target: object, key: string, label: string, min: number, max: number,
   ({ target: target as Record<string, number>, key, label, min, max, unit })
 
 const blurFields = [
-  f(effects.blur, 'amount', 'Amount', 0, 100, '%'),
+  f(effects.blur, 'amount', 'Amount', 0, EFFECT_AMOUNT_LIMIT.blur, '%'),
   f(effects.blur, 'radius', 'Radius', 1, EFFECT_MAX_RADIUS_M, 'm'),
   f(effects.blur, 'threshold', 'Threshold', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
   f(effects.blur, 'fade', 'Fade', 0, EFFECT_FADE_LIMIT, 'm'),
 ]
 const sharpenFields = [
-  f(effects.sharpen, 'amount', 'Amount', 0, 200, '%'),
+  f(effects.sharpen, 'amount', 'Amount', 0, EFFECT_AMOUNT_LIMIT.sharpen, '%'),
   f(effects.sharpen, 'radius', 'Radius', 1, EFFECT_MAX_RADIUS_M, 'm'),
   f(effects.sharpen, 'threshold', 'Threshold', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
   f(effects.sharpen, 'fade', 'Fade', 0, EFFECT_FADE_LIMIT, 'm'),

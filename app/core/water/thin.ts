@@ -12,6 +12,7 @@
  * 3. Each centerline point is splatted onto the grid: every sample keeps the point with the largest weight
  *    k = 1 − smoothstep(core, core + 1 px, r), core = max(0.5 px, w / 2) (the same weight as the shader)
  */
+import { smoothstep } from '~/utils/math'
 
 /** Widths below this (px) are thin; the carving fades out from FADE_START_PX to here (shader) */
 export const THIN_MAX_WIDTH_PX = 2.5
@@ -30,11 +31,6 @@ interface ThinWaterFields {
   thinHalf: Float32Array
   /** Number of centerline points (stats) */
   points: number
-}
-
-const smoothstep = (a: number, b: number, x: number) => {
-  const t = Math.min(Math.max((x - a) / (b - a), 0), 1)
-  return t * t * (3 - 2 * t)
 }
 
 const thinWeight = (rPx: number, halfPx: number) => {

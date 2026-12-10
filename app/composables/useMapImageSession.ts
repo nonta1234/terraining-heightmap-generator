@@ -10,6 +10,7 @@ import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, planMapImage, type MapImageArea, type 
 import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/core/mapImage/maptilerAccess'
 import { attributionOf, MAP_IMAGE_STYLES, styleById, type MapImageSource } from '~/core/mapImage/styles'
 import { baseFileName } from '~/composables/useDownloadSession'
+import { isCancelled } from '~/core/fetch/scheduler'
 
 interface MapImageFile {
   name: string
@@ -160,7 +161,7 @@ export const useMapImageSession = () => {
       result.value = { name: `${baseFileName(p)}_${st.slug}.png`, ...r }
     } catch (e) {
       const err = e as Error
-      if (err.name !== 'CancelledError') error.value = describe(err)
+      if (!isCancelled(err)) error.value = describe(err)
     } finally {
       running.value = false
     }

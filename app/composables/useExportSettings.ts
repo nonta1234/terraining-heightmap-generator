@@ -3,10 +3,10 @@
 // sets them, its reset (Modify only) does not
 
 import { defaultExports, type ProjectExports } from '~/core/project/projectFile'
+import { clone } from '~/utils/clone'
 
 const state = reactive<ProjectExports>(defaultExports())
 
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
 export const useExportSettings = () => ({
   heightmap: state.heightmap,
