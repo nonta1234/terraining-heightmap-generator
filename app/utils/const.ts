@@ -115,6 +115,9 @@ export const defaultArea = (): Area => ({
   bathymetry: false,
 })
 
+/** Height scale (trim mode) input range, ×: the panel and a loaded project (user decision 2026-12-11) */
+export const HEIGHT_SCALE_MAX = 10
+
 export const defaultHeightConversion = (): HeightConversion => ({
   elevationScale: 1023.984375,
   baseLevel: 0,

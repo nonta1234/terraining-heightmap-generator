@@ -98,11 +98,20 @@ export const setHillshadeVisible = (map: MapboxMap | undefined, visible: boolean
   map.setLayoutProperty(LAYER.hillshade, 'visibility', visible ? 'visible' : 'none')
 }
 
+/**
+ * Terrain exaggeration: the height scale as set, no height ratio with the area size (user decision 2026-12-07). Follows
+ * the height scale as it changes; nothing while a style is loading (setTerrain would throw), the style load sets it
+ */
+export const setTerrainScale = (map: MapboxMap | undefined, heightScale: number) => {
+  if (!map?.getSource(SOURCE.terrain)) return
+  map.setTerrain({ source: SOURCE.terrain, exaggeration: heightScale })
+}
+
 export type StyleLayerOptions = {
   /** Name of the loaded style (styleList key): the hillshade goes under its labels */
   styleName: string
   hillshade: boolean
-  /** Terrain exaggeration: the height scale as set, no height ratio with the area size (user decision 2026-12-07) */
+  /** Terrain exaggeration (setTerrainScale) */
   heightScale: number
   isMobile: boolean
 }
@@ -123,7 +132,7 @@ export const buildStyleLayers = (map: MapboxMap, grid: Grid, s: Area, o: StyleLa
   for (const id of [SOURCE.terrain, SOURCE.hillshade]) {
     map.addSource(id, { type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1', tileSize: 512, maxzoom: 14 })
   }
-  map.setTerrain({ source: SOURCE.terrain, exaggeration: o.heightScale })
+  setTerrainScale(map, o.heightScale)
 
   // Under the labels; on top for a style outside the list
   map.addLayer({ id: LAYER.hillshade, source: SOURCE.hillshade, type: 'hillshade' }, styleList[o.styleName]?.before)
