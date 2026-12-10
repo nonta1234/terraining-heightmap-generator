@@ -317,15 +317,6 @@ impl DropletEroder {
             }
         }
     }
-
-    /// Change of height (m) per sample against the input
-    pub fn delta(&self, input: &[f32]) -> Vec<f32> {
-        self.heights
-            .iter()
-            .zip(input)
-            .map(|(h, i)| ((*h as f64) - (*i as f64)) as f32)
-            .collect()
-    }
 }
 
 impl DropletEroder {
