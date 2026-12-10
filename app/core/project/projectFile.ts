@@ -19,6 +19,7 @@ import { MAX_IMAGE, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
 import { MAP_IMAGE_STYLES, type MapImageSource } from '~/core/mapImage/styles'
 import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabedDetail'
 import { clone } from '~/utils/clone'
+import { HEIGHT_SCALE_MAX } from '~/utils/const'
 
 export const PROJECT_SCHEMA_VERSION = 2
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
@@ -318,11 +319,15 @@ type ParseResult =
   | ({ ok: true, from: 'ver3' | 'ver2' } & ProjectValue)
   | { ok: false, error: string }
 
+/** The height scale into the panel's range (Ver2 files and older Ver3 files allowed up to 100) */
+const heightScaleInRange = (hc: HeightConversion): HeightConversion =>
+  ({ ...hc, heightScale: Math.min(Math.max(hc.heightScale, 0), HEIGHT_SCALE_MAX) })
+
 const merged = (defaults: ProjectValue, from: 'ver3' | 'ver2', part: PartInput, pipeline: PipelineInput, exports: unknown): ParseResult => ({
   ok: true,
   from,
   area: { ...defaults.area, ...part.area },
-  heightConversion: { ...defaults.heightConversion, ...part.heightConversion },
+  heightConversion: heightScaleInRange({ ...defaults.heightConversion, ...part.heightConversion }),
   pipeline: mergePipeline(defaults.pipeline, pipeline),
   // Checked part by part, so a bad choice does not reject the file
   exports: mergeExports(defaults.exports, exports),

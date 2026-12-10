@@ -8,7 +8,7 @@ import { ResetGridDirection } from './controls/resetDirection'
 import { StyleButton } from './controls/style'
 import { frameGeometry } from './frame'
 import { bindFrameInteraction } from './interaction'
-import { buildStyleLayers, updateMoveArea } from './layers'
+import { buildStyleLayers, setTerrainScale, updateMoveArea } from './layers'
 import { useMapbox } from './state'
 import { setGrid } from './sync'
 
@@ -31,7 +31,10 @@ const addControls = (map: Map, { isIos }: MapDevice) => {
   }
 }
 
-/** Make the map in the #map element (MapBox.vue, once it is mounted) on the area of useArea */
+/**
+ * Make the map in the #map element on the area of useArea. Call from MapBox.vue onMounted: the height scale watch
+ * belongs to that component and stops with it
+ */
 export const mountMap = (device: MapDevice) => {
   const mapbox = useMapbox()
   const area = useArea()
@@ -64,6 +67,9 @@ export const mountMap = (device: MapDevice) => {
       isMobile: device.isMobile,
     })
   })
+
+  // The relief follows the height scale as it is edited (Map tab, a loaded project)
+  watch(() => hc.heightScale, s => setTerrainScale(map, s))
 
   map.on('click', (e) => {
     setGrid([e.lngLat.lng, e.lngLat.lat], true)

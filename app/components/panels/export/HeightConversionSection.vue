@@ -3,6 +3,7 @@
 // heights the preview shows that would not fit
 import { heightFitWarnings } from '~/composables/useDownloadSession'
 import type { ScaleMode } from '~/types/types'
+import { HEIGHT_SCALE_MAX } from '~/utils/const'
 
 const session = usePreviewSession()
 const area = useArea()
@@ -46,7 +47,7 @@ const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value)
       </label>
       <div class="row">
         <label class="label" for="vert-scale">Height scale</label>
-        <NumberInput v-model="hc.heightScale" input-id="vert-scale" class="control field" :min="0" :max="100" :step="0.001" unit="×" :disabled="hc.scaleMode === 'normalize'" />
+        <NumberInput v-model="hc.heightScale" input-id="vert-scale" class="control field" :min="0" :max="HEIGHT_SCALE_MAX" :step="0.001" unit="×" :disabled="hc.scaleMode === 'normalize'" />
       </div>
     </div>
     <div v-if="warnings.length" class="warnings notice-card" role="status">
