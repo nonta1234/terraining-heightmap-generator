@@ -15,14 +15,14 @@ export const createMapInstance = () => {
   const area = useArea()
   mapboxgl.workerCount = 4
 
-  mapbox.value.map = new Map({
+  mapbox.value.map = markRaw(new Map({
     accessToken: config.public.mapboxToken,
     antialias: true,
     container: 'map',
     style: INITIAL_MAP_STYLE,
     center: [area.lng, area.lat],
     zoom: useMapView().zoom,
-  })
+  }))
 
   const gridSpec = mapSpec[area.preset].grid
 
