@@ -7,7 +7,7 @@ import type { GbsParams } from './gbs'
 import { gridToWorld, type SampleGrid } from './sampleGrid'
 import { mosaicAffine, type Mosaic } from './resample'
 
-export type ResampleKernel = 'mitchell' | 'b-spline'
+type ResampleKernel = 'mitchell' | 'b-spline'
 
 export const resampleToGridWasm = (mosaic: Mosaic, grid: SampleGrid, kernel: ResampleKernel = 'mitchell'): Float32Array => {
   const { scale } = gridToWorld(grid, mosaic.zoom)

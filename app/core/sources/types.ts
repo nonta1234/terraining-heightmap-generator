@@ -3,7 +3,7 @@
 export type DemEncoding = 'terrain-rgb' | 'terrarium'
 export type ImageFormat = 'webp' | 'png'
 export type SourceAuth = 'maptiler' | 'mapbox' | 'none'
-export type SourceRole = 'terrain' | 'bathymetry'
+type SourceRole = 'terrain' | 'bathymetry'
 export type RasterDemSourceId = 'maptiler' | 'mapbox' | 'mapterhorn' | 'maptiler-ocean'
 
 export interface RasterDemSource {

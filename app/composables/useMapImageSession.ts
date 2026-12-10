@@ -11,7 +11,7 @@ import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/cor
 import { attributionOf, MAP_IMAGE_STYLES, styleById, type MapImageSource } from '~/core/mapImage/styles'
 import { baseFileName } from '~/composables/useDownloadSession'
 
-export interface MapImageFile {
+interface MapImageFile {
   name: string
   blob: Blob
   size: number

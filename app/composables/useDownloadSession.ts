@@ -12,9 +12,9 @@ import { encodeFit } from '~/core/dl/encode'
 import type { HeightConversion } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
 
-export type HeightmapFormat = 'raw' | 'png'
+type HeightmapFormat = 'raw' | 'png'
 
-export interface SavedFile {
+interface SavedFile {
   /** Output name from the DL: heightmap / worldmap */
   output: string
   /** Suggested file name */

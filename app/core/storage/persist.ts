@@ -4,7 +4,7 @@
 
 import { watch, type WatchSource } from 'vue'
 
-export const SAVE_DELAY_MS = 300
+const SAVE_DELAY_MS = 300
 
 /** The parsed value under a key; undefined when there is none or it is not JSON */
 export const readStored = (key: string): unknown => {

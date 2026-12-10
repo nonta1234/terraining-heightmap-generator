@@ -1,6 +1,6 @@
 /**
  * Pipeline stages 2 (Blur / Sharpen, ADR 0019) and 3 (Noise, ADR 0020) on the GPU (ADR 0015 §1 / §3).
- * Same formulas as the CPU references app/core/effects/blurSharpen.ts and noise.ts.
+ * Same formulas as wasm/pipeline_lib (blur.rs, noise.rs); parameters and shared helpers in app/core/effects.
  * Separable Gaussian passes into R32F render targets; the result replaces the height texture for the later stages.
  * - Blur:    B = mix(H, G_blur(H), amount)
  * - Sharpen: S = B + amount × (B − G_sharp(B))   (unsharp mask)
@@ -97,10 +97,10 @@ void main() {
 `
 
 /**
- * Stage 3: Noise (ADR 0020), same formulas as app/core/effects/noise.ts.
+ * Stage 3: Noise (ADR 0020), same formulas as wasm/pipeline_lib/src/noise.rs (fBm as in app/core/effects/noise.ts).
  * Added on land samples only (water mask 0), limited by elevation (above the threshold) and slope (steeper than
  * the slope threshold; slope from central differences of the stage input), and faded in from the shoreline over
- * Shore fade m (shoreWeight in noise.ts; signed distance of the water polygons).
+ * Shore fade m (smoothstep on the signed distance of the water polygons).
  */
 const noiseShader = /* glsl */ `
 precision highp float;

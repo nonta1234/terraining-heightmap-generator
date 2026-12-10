@@ -20,7 +20,7 @@ const samplingSchema = z.union([
 
 export type LngLat = Extract<LngLatLike, [number, number]>
 export type MapType = 'cs1' | 'cs2' | 'cs2play' | 'unity' | 'ue' | 'custom'
-export type StyleType = Record<'label' | 'value' | 'before', string>
+type StyleType = Record<'label' | 'value' | 'before', string>
 
 export type StyleList = {
   [index: string]: StyleType
@@ -80,7 +80,7 @@ export type DemSource = Area['demSource']
  * scale as set, what goes over 65535 is cut off (Ver2 manual / limit). Normalize: the base level to the highest point
  * fitted to the elevation scale (Ver2 maximize)
  */
-export const SCALE_MODES = ['trim', 'normalize'] as const
+const SCALE_MODES = ['trim', 'normalize'] as const
 export type ScaleMode = typeof SCALE_MODES[number]
 export const heightConversionSchema = z.object({
   elevationScale: z.number(),

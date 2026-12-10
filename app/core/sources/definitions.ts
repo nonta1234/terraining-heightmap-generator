@@ -47,7 +47,7 @@ const levelShiftFromSteps = (steps: Record<number, number>, maxZoom: number) => 
 
 const maptilerLevelShift = levelShiftFromSteps(MAPTILER_LEVEL_STEPS, 14)
 
-export const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, RasterDemSource> = {
+const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, RasterDemSource> = {
   'maptiler': {
     id: 'maptiler',
     role: 'terrain',

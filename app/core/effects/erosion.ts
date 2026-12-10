@@ -67,11 +67,11 @@ export const EROSION_LIMITS = {
 
 
 /** Grid spacing (m) where the constants below were calibrated; other grids are scaled to match it */
-export const REFERENCE_SPACING_M = 14
+const REFERENCE_SPACING_M = 14
 // Fixed constants at the reference spacing (Lague's defaults where they are dimensionless)
 const INERTIA = 0.05
 /** Sediment capacity (m of height on one reference cell) per unit of slope (m/m) × speed × water at Carry 100% */
-export const CAPACITY_M = 4
+const CAPACITY_M = 4
 /** Minimum capacity (m on one reference cell) */
 const MIN_CAPACITY = 0.01
 /** Erosion and deposition rates per reference step */
@@ -83,7 +83,7 @@ const GRAVITY = 4
 const EVAPORATION_PER_10M = 0.01
 
 /** Thermal erosion: iterations at REFERENCE_SPACING_M; other grids scale them by reference / spacing (ADR 0021) */
-export const THERMAL_ITERATIONS_AT_REFERENCE = 20
+const THERMAL_ITERATIONS_AT_REFERENCE = 20
 /** Fewest iterations on coarse grids (convergence) */
 const THERMAL_MIN_ITERATIONS = 8
 /** Share of the largest excess moved per iteration (Jacobi update, stable at 0.5) */
@@ -282,7 +282,7 @@ export class DropletEroder {
 const NEIGHBOR_DX = [1, -1, 0, 0, 1, -1, 1, -1]
 const NEIGHBOR_DY = [0, 0, 1, -1, 1, 1, -1, -1]
 
-export const thermalIterations = (spacing: number) =>
+const thermalIterations = (spacing: number) =>
   Math.max(Math.ceil(THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M / spacing), THERMAL_MIN_ITERATIONS)
 
 /**

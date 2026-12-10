@@ -1,6 +1,5 @@
 //! Water stages per sample ("Seabed & Depth" and "Water Area Slope"; ADR 0005 §22–§26, ADR 0006, ADR 0007).
-//! Mirrors `applyWaterStage` in `app/core/water/stage.ts` (and `stagedSample` in the preview shaders) operation by
-//! operation. The distance fields and the profile table are built in TS and passed in.
+//! Mirrors `stagedSample` in the preview shaders (`app/core/preview/shaders.ts`) operation by operation. The distance fields and the profile table are built in TS and passed in.
 
 use wasm_bindgen::prelude::*;
 
@@ -40,7 +39,7 @@ fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Profile row (0 ocean water, 1 ocean land, 2 fresh water, 3 fresh land) at t (profileAt in stage.ts)
+/// Profile row (0 ocean water, 1 ocean land, 2 fresh water, 3 fresh land) at t, linear between table entries
 #[inline]
 fn profile_at(table: &[f32], row: usize, t: f64) -> f64 {
     let x = fmin(fmax(t, 0.0), 1.0) * (PROFILE_LUT_SIZE - 1) as f64;

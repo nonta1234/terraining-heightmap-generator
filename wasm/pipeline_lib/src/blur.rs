@@ -1,5 +1,5 @@
-//! Pipeline stage 2: Blur / Sharpen (ADR 0019). Mirrors `app/core/effects/blurSharpen.ts` (`gaussianPass`,
-//! `combine`, `applyBlurSharpen`): f64 arithmetic in the same order, every pass stored as f32.
+//! Pipeline stage 2: Blur / Sharpen (ADR 0019). Same formulas as the preview shaders in
+//! `app/core/preview/effectPasses.ts` (header of `app/core/effects/blurSharpen.ts`): every pass stored as f32.
 
 use wasm_bindgen::prelude::*;
 

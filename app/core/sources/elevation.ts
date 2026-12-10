@@ -1,7 +1,7 @@
 import type { DemEncoding } from './types'
 
 /** Terrain-RGB (Mapbox / MapTiler): h = -10000 + (R * 65536 + G * 256 + B) * 0.1 */
-export const decodeTerrainRgb = (arr: Uint8ClampedArray): Float32Array => {
+const decodeTerrainRgb = (arr: Uint8ClampedArray): Float32Array => {
   const length = arr.length / 4
   const elevs = new Float32Array(length)
   let i4 = 0
@@ -13,7 +13,7 @@ export const decodeTerrainRgb = (arr: Uint8ClampedArray): Float32Array => {
 }
 
 /** Terrarium: h = R * 256 + G + B / 256 - 32768 */
-export const decodeTerrarium = (arr: Uint8ClampedArray): Float32Array => {
+const decodeTerrarium = (arr: Uint8ClampedArray): Float32Array => {
   const length = arr.length / 4
   const elevs = new Float32Array(length)
   let i4 = 0

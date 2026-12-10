@@ -108,7 +108,7 @@ export const gridToWorld = (grid: SampleGrid, zoom: number) => {
  * When the required zoom exceeds an integer by less than this, take the lower zoom and upsample slightly
  * (at most 2^0.05 ≈ 1.035x). Saves about 3/4 of the tiles for a negligible loss of detail (user decision 2026-12-04).
  */
-export const ZOOM_FLOOR_THRESHOLD = 0.05
+const ZOOM_FLOOR_THRESHOLD = 0.05
 
 /**
  * Zoom to fetch, capped by the source.

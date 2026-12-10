@@ -119,7 +119,7 @@ export const profileCurve = (interior: ProfilePoint[]) => {
 }
 
 /** Look-up table of one side with `size` entries at t = i / (size − 1) */
-export const profileLut = (interior: ProfilePoint[], size: number): Float32Array => {
+const profileLut = (interior: ProfilePoint[], size: number): Float32Array => {
   const f = profileCurve(interior)
   const out = new Float32Array(size)
   for (let i = 0; i < size; i++) out[i] = f(i / (size - 1))

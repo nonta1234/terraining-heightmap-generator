@@ -31,7 +31,7 @@ export interface PreviewSnapshot {
   lineClasses: WaterwayClass[]
 }
 
-export type GridType = Exclude<MapType, 'cs2play'>
+type GridType = Exclude<MapType, 'cs2play'>
 
 export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
 
@@ -59,7 +59,7 @@ const viewMode = ref<ViewMode>('3d')
 const viewTick = ref(0)
 /** The viewer exists (it is made with the first terrain of a Preview): until then the stage has nothing to show */
 const hasView = ref(false)
-export type ColorMode = 'grayscale' | 'hypsometric'
+type ColorMode = 'grayscale' | 'hypsometric'
 /** Display only (the output is not changed): colors of the heights and the vertical exaggeration of 3D */
 const colorMode = ref<ColorMode>('grayscale')
 const exaggeration = ref(1)

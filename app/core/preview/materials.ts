@@ -12,7 +12,7 @@ import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrai
 export const UNITS_PER_METER = 1 / 1000
 
 /** Textures the uniforms start with */
-export interface UniformTextures {
+interface UniformTextures {
   ramp: DataTexture
   emptyMask: DataTexture
   emptySdf: DataTexture
@@ -118,8 +118,8 @@ const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
 })
 
 /** Materials with their uniforms typed by name (ShaderMaterial types them as a string index) */
-export type TerrainMaterial = ShaderMaterial & { uniforms: TerrainUniforms }
-export type WaterMaterial = ShaderMaterial & { uniforms: ReturnType<typeof waterUniforms> }
+type TerrainMaterial = ShaderMaterial & { uniforms: TerrainUniforms }
+type WaterMaterial = ShaderMaterial & { uniforms: ReturnType<typeof waterUniforms> }
 
 export interface SceneMaterials {
   terrain2d: TerrainMaterial

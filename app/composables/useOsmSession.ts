@@ -9,7 +9,7 @@ import { CS2_PLAYABLE_OFFSET } from '~/core/mapImage/plan'
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { baseFileName } from '~/composables/useDownloadSession'
 
-export interface OsmFile {
+interface OsmFile {
   name: string
   blob: Blob
   ways: number

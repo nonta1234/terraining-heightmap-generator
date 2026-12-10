@@ -28,7 +28,7 @@ export interface PreviewDemProgress {
   total: number
 }
 
-export interface PreviewDemStats {
+interface PreviewDemStats {
   /** Fetched zoom */
   zoom: number
   /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */

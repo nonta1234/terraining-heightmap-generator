@@ -32,10 +32,10 @@ export interface WaterFields {
 }
 
 /** Range of the estuary distance (m): the estuary transition spans the ocean water-side band (ADR 0005 §24) */
-export const ESTUARY_LIMIT_M = PROFILE_LIMITS.ocean.water
+const ESTUARY_LIMIT_M = PROFILE_LIMITS.ocean.water
 
 /** Distance used when there is no shoreline at all (finite so that GPU interpolation stays finite) */
-export const NO_SHORE_M = 1e6
+const NO_SHORE_M = 1e6
 
 const WATER = WATER_OCEAN | WATER_FRESH
 const isLand = (m: number) => (m & (WATER | WATER_UNKNOWN)) === 0
@@ -91,7 +91,7 @@ export const buildWaterFields = (mask: Uint8Array, side: number, spacing: number
  * Dijkstra over 16 neighbors (steps 1, √2 and √5; at most about 2.7 % longer than Euclidean), so that the
  * fade contours are not octagonal.
  */
-export const estuaryDistance = (mask: Uint8Array, side: number, spacing: number, limitM: number): Float32Array => {
+const estuaryDistance = (mask: Uint8Array, side: number, spacing: number, limitM: number): Float32Array => {
   const n = side * side
   // Float64 like the heap keys: a Float32 copy would round and make the stale-entry check skip valid entries
   const dist = new Float64Array(n).fill(Infinity)
@@ -424,7 +424,7 @@ const INF = 1e20
  * Euclidean distance (px) from every sample to the nearest seed sample. Infinity when there is no seed.
  * Separable squared distance transform (Felzenszwalb & Huttenlocher): columns, then rows.
  */
-export const edt = (mask: Uint8Array, side: number, isSeed: (m: number) => boolean): Float32Array => {
+const edt = (mask: Uint8Array, side: number, isSeed: (m: number) => boolean): Float32Array => {
   const seeds = new Uint8Array(side * side)
   for (let i = 0; i < seeds.length; i++) seeds[i] = isSeed(mask[i]!) ? 1 : 0
   const { dist2 } = transform(seeds, side)
@@ -434,7 +434,7 @@ export const edt = (mask: Uint8Array, side: number, isSeed: (m: number) => boole
 }
 
 /** Index of the nearest seed of every sample (-1 when there is no seed) */
-export const edtNearest = (seeds: Uint8Array, side: number): Int32Array => transform(seeds, side).nearest
+const edtNearest = (seeds: Uint8Array, side: number): Int32Array => transform(seeds, side).nearest
 
 const transform = (seeds: Uint8Array, n: number) => {
   const colDist = new Float64Array(n * n)

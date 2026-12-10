@@ -17,7 +17,7 @@ export interface OsmFrame {
   angle: number
 }
 
-export interface OsmBounds {
+interface OsmBounds {
   west: number
   east: number
   north: number

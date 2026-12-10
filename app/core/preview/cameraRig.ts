@@ -31,7 +31,7 @@ const SWITCH_MS = 300
 /** Polar angle (rad) of "straight down": not 0, so that the camera keeps its bearing */
 const TOP_PHI = 1e-3
 
-export interface CameraRigHooks {
+interface CameraRigHooks {
   /** Draw on the next frame */
   requestRender: () => void
   /** Relief of the 3D scene during a switch: 1 normal, 0 flat */

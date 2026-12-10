@@ -1,5 +1,5 @@
-//! Pipeline stage 3: Noise (ADR 0020). Mirrors `app/core/effects/noise.ts` (`simplex2`, `fbm`, `shoreWeight`,
-//! `applyNoise`) and the preview shader in `app/core/preview/effectPasses.ts`.
+//! Pipeline stage 3: Noise (ADR 0020). Mirrors `simplex2` and `fbm` in `app/core/effects/noise.ts` and the whole
+//! stage of the preview shader in `app/core/preview/effectPasses.ts`.
 
 use wasm_bindgen::prelude::*;
 
@@ -106,7 +106,7 @@ pub struct NoiseParams {
 }
 
 /// Placement of the grid in the whole range: `padding` samples around the core, core index 0 at global core index
-/// (origin_i, origin_j), `n` samples per side of the whole grid (applyNoise in noise.ts)
+/// (origin_i, origin_j), `n` samples per side of the whole grid
 #[derive(Clone, Copy)]
 pub struct NoiseGrid {
     pub side: usize,
@@ -117,7 +117,7 @@ pub struct NoiseGrid {
     pub origin_j: f64,
 }
 
-/// The whole stage (applyNoise in noise.ts). `water` = (mask, signed distance to the shoreline) or None
+/// The whole stage (as the preview shader). `water` = (mask, signed distance to the shoreline) or None
 pub fn apply(
     input: &[f32],
     g: &NoiseGrid,

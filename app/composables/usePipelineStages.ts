@@ -21,7 +21,7 @@ export { bindStages, defaultWaterStage, type StageContext } from './pipeline/sta
 export { stagesOnPreviewStart, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './pipeline/depthPoints'
 export { defaultPipeline } from './pipeline/snapshot'
 
-export type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
+type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'
 /** Stage open on the Modify tab (the preview edits the depth points only on Seabed & Depth) */
 const currentStage = ref<StageId>('blurSharpen')
 

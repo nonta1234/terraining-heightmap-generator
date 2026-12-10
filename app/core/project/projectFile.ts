@@ -61,7 +61,7 @@ export interface ProjectValue {
   exports: ProjectExports
 }
 
-export interface ProjectFile extends ProjectValue {
+interface ProjectFile extends ProjectValue {
   app: 'terraining'
   schemaVersion: number
 }
@@ -314,7 +314,7 @@ const ver2Pipeline = (raw: Record<string, unknown>, area: Partial<Area>): Pipeli
 }
 
 // ---------- Public ----------
-export type ParseResult =
+type ParseResult =
   | ({ ok: true, from: 'ver3' | 'ver2' } & ProjectValue)
   | { ok: false, error: string }
 

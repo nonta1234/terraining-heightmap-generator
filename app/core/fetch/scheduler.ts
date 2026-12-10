@@ -8,7 +8,7 @@ import { maskUrl } from '~/core/sources/definitions'
  * - cancel() drops the queue and aborts running requests
  */
 
-export const MAX_CONCURRENCY = 16
+const MAX_CONCURRENCY = 16
 const MAX_ATTEMPTS = 3
 const TIMEOUT_MS = 15_000
 const BACKOFF_BASE_MS = 500

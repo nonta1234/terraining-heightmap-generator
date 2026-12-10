@@ -17,7 +17,7 @@ import { THERMAL_REACH_M, type ErosionParams } from '~/core/effects/erosion'
 import { INTERPOLATION_MARGIN_M } from '~/core/grid/padding'
 import type { WaterProfile } from '~/core/water/profile'
 
-export interface PaddingStages {
+interface PaddingStages {
   effects: ChunkEffects
   erosion: ErosionParams | null
   water: { ocean: WaterProfile, fresh: WaterProfile } | null
