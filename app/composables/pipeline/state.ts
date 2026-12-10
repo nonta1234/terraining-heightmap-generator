@@ -36,8 +36,8 @@ export const waterStage = reactive<WaterStageParams>(defaultWaterStage())
 export const water = reactive<ProjectPipeline['water']>(defaultWaterOptions())
 /** Area depth correction (ADR 0007); the points are edited on the 2D preview (DepthPoints.vue) */
 export const correction = reactive(defaultCorrection())
-/** Index of the selected point, −1 for none */
-export const selectedPoint = ref(-1)
+/** Indices of the selected points in the order they were selected (the last one is shown in the depth field); empty for none */
+export const selectedPoints = ref<number[]>([])
 /** Range the depth points belong to: points follow the range only when Preview is pressed (ADR 0007 §4) */
 export const lastRange = shallowRef<PointRange>()
 /** Bumped when a project is loaded or reset: points kept before that are not put back over the new ones */

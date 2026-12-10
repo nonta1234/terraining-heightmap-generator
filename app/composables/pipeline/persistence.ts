@@ -4,7 +4,7 @@
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { parsePipeline, pipelineFromVer2, type ProjectPipeline } from '~/core/project/projectFile'
-import { clone, correction, defaultCorrection, defaultWaterOptions, defaultWaterStage, effects, erosion, lastRange, pipelineVersion, selectedPoint, water, waterStage } from './state'
+import { clone, correction, defaultCorrection, defaultWaterOptions, defaultWaterStage, effects, erosion, lastRange, pipelineVersion, selectedPoints, water, waterStage } from './state'
 
 const PIPELINE_STORAGE_KEY = 'terraining-project'
 const SAVE_DELAY_MS = 300
@@ -36,7 +36,7 @@ export const applyPipeline = (p: ProjectPipeline) => {
   Object.assign(water, v.water)
   Object.assign(correction, v.correction)
   lastRange.value = v.pointsRange
-  selectedPoint.value = -1
+  selectedPoints.value = []
   pipelineVersion.value++
 }
 /** Project reset (user decision 2026-12-07): every stage back to the defaults, switches included; the area stays */

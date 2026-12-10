@@ -156,7 +156,9 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
 
 /** The points can be edited: a Preview with its water layers (the 2D switch is automatic on this stage) */
 const canEditPoints = computed(() => session.waterStatus.value === 'ready')
-const hasSelection = computed(() => st.selectedPoint.value >= 0)
+const hasSelection = computed(() => st.selectedPoints.value.length > 0)
+/** Selected points that can be deleted (not the corners) */
+const deletablePoints = computed(() => st.selectedPoints.value.filter(i => i >= CORNER_COUNT))
 
 const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 </script>
@@ -347,7 +349,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
           </div>
           <div class="rows">
             <div class="row">
-              <label class="label" for="point-depth">Point</label>
+              <label class="label" for="point-depth">{{ st.selectedPoints.value.length > 1 ? `Points (${st.selectedPoints.value.length})` : 'Point' }}</label>
               <div class="control with-action">
                 <NumberInput
                   v-model="st.selectedDepth.value"
@@ -361,10 +363,10 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
                 <button
                   type="button"
                   class="icon-button"
-                  title="Delete the selected point"
-                  aria-label="Delete point"
-                  :disabled="st.selectedPoint.value < CORNER_COUNT || !correction.enabled"
-                  @click="st.removePoint(st.selectedPoint.value)"
+                  title="Delete the selected points"
+                  aria-label="Delete points"
+                  :disabled="!deletablePoints.length || !correction.enabled"
+                  @click="st.removePoints(deletablePoints)"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
                 </button>
@@ -378,7 +380,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
           <p class="hint notice-card">
             {{ !canEditPoints ? 'Press Preview on the Map tab to edit the points.'
               : !correction.enabled ? 'Turn the correction on to edit the points.'
-                : 'On the preview: double-click to add a point, drag to move it, right-click to delete it. Corners stay at the corners. Contours every 10 m.' }}
+                : 'On the preview: double-click to add a point, drag to move, right-click or Delete to delete. Shift+click or Shift+drag selects several points; the depth then sets them all. Esc or a click elsewhere clears the selection. Corners stay at the corners. Contours every 10 m.' }}
           </p>
         </div>
       </template>

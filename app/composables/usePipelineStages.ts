@@ -12,9 +12,9 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { correctionOnGrid } from '~/core/water/depthCorrection'
 import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M, type SeabedDetailWeights } from '~/core/water/seabedDetail'
-import { clone, correction, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoint, view, water, waterStage } from './pipeline/state'
+import { clone, correction, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, view, water, waterStage } from './pipeline/state'
 import { erosionActive, erosionError, erosionOnDem, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
-import { addPoint, movePoint, pointsNotice, removePoint, resetCorrection, selectedDepth } from './pipeline/depthPoints'
+import { addPoint, movePoints, pointsNotice, removePoints, resetCorrection, selectedDepth, selectPoints } from './pipeline/depthPoints'
 import { applyPipeline, pipelineState, resetPipeline } from './pipeline/persistence'
 
 export { bindStages, defaultWaterStage, type StageContext } from './pipeline/state'
@@ -134,11 +134,12 @@ export const usePipelineStages = () => ({
   resetProfile,
   resetWaterLines,
   currentStage,
-  selectedPoint,
+  selectedPoints,
   selectedDepth,
+  selectPoints,
   addPoint,
-  movePoint,
-  removePoint,
+  movePoints,
+  removePoints,
   pointsNotice,
   pipelineState,
   applyPipeline,
