@@ -11,8 +11,6 @@ import type { TerrainView } from '~/core/preview/TerrainView'
 import type { WaterStageParams } from '~/core/water/stage'
 import type { ProjectPipeline } from '~/core/project/projectFile'
 
-export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
-
 /** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
 export const defaultWaterStage = (): WaterStageParams => ({
   depthOcean: 40,

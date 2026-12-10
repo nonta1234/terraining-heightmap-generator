@@ -10,8 +10,6 @@ import type { BlurSharpenParams } from '~/core/effects/blurSharpen'
  * threshold / fade (m) limit the stage by elevation, as Ver2 (smthThres / smthFade, shrpThres / shrpFade):
  * Blur applies below the threshold (full at threshold − fade or lower, none at the threshold or higher),
  * Sharpen above it (none at the threshold or lower, full at threshold + fade or higher).
- * The defaults (−10000 / +10000 m) are impossible elevations, so the stage acts nowhere until a threshold is set
- * (user's design, confirmed 2026-12-05).
  */
 export interface EffectParams {
   blur: BlurSharpenParams
@@ -29,3 +27,5 @@ export const EFFECT_DEFAULTS: EffectParams = {
 /** Input ranges (m), as Ver2 */
 export const EFFECT_THRESHOLD_LIMIT = 10000
 export const EFFECT_FADE_LIMIT = 1000
+/** Upper limit of Amount (%) */
+export const EFFECT_AMOUNT_LIMIT = { blur: 100, sharpen: 200 } as const

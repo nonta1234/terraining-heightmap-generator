@@ -34,6 +34,9 @@ export class CancelledError extends Error {
   }
 }
 
+/** By name: an error that came through Comlink is a plain Error with the name kept */
+export const isCancelled = (e: unknown) => (e as Error | undefined)?.name === 'CancelledError'
+
 interface Job {
   url: string
   resolve: (o: FetchOutcome) => void

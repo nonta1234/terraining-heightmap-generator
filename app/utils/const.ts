@@ -36,8 +36,7 @@ const gridEngine: GridSpec = {
 /**
  * Only CS2 has special handling.
  * CS2 needs to generate two heightmaps (heightmap, worldmap) and uses options for that.
- * Also, the origin of the elevation data is probably centered (others are top-left).
- * For that purpose, we use correction values.
+ * Where the pixels sit differs too: see sampling (cell centers for CS2, vertices for the others, Custom chooses).
  * This variable can be extended once the map specification is known.
  */
 export const mapSpec: Record<MapType, MapSpec> = {
@@ -47,7 +46,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultRes: 1081,
     defaultEs: 1023.984375,
     resolutions: [1081],
-    correction: 1,
     sampling: 'vertex',
     grid: gridCs1,
   },
@@ -57,7 +55,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultRes: 4096,
     defaultEs: 4096,
     resolutions: [4096],
-    correction: 0,
     sampling: 'cell-center',
     grid: gridCs2,
   },
@@ -67,7 +64,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultRes: 4096,
     defaultEs: 4096,
     resolutions: [4096],
-    correction: 0,
     sampling: 'cell-center',
     grid: gridCs2,
   },
@@ -77,7 +73,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultRes: 513,
     defaultEs: 512,
     resolutions: [33, 65, 129, 257, 513, 1025, 2049, 4097],
-    correction: 1,
     sampling: 'vertex',
     grid: gridEngine,
   },
@@ -87,7 +82,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultRes: 505,
     defaultEs: 512,
     resolutions: [127, 253, 505, 1009, 2017, 4033, 8129],
-    correction: 1,
     sampling: 'vertex',
     grid: gridEngine,
   },
@@ -98,10 +92,18 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultRes: 1025,
     defaultEs: 512,
     resolutions: [],
-    correction: 1,
     sampling: 'vertex',
     grid: gridEngine,
   },
+}
+
+/**
+ * Area side (km) of a preset: the game's size by default, from half of it to 4 times it. The presets without a fixed
+ * size (Unity, UE, Custom): 10 km by default, 0.5 to 100 km
+ */
+export const areaSizeOf = (preset: MapType) => {
+  const size = mapSpec[preset].defaultSize
+  return { default: size ?? 10, min: (size ?? 1) / 2, max: (size ?? 25) * 4 }
 }
 
 /** Resolution range of the Custom preset (px) */

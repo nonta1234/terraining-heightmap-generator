@@ -11,6 +11,8 @@ import { removeOutFile } from '~/core/dl/opfs'
 import { encodeFit } from '~/core/dl/encode'
 import type { HeightConversion } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
+import { isCancelled } from '~/core/fetch/scheduler'
+import { clone } from '~/utils/clone'
 
 type HeightmapFormat = 'raw' | 'png'
 
@@ -31,7 +33,6 @@ const progress = ref<DownloadProgress>()
 const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
 const error = ref('')
 
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
 /** `139.76710_35.68120_15.00`: the center (5 decimals, about 1 m) and the rotation of the Preview */
 export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>
@@ -151,7 +152,7 @@ export const useDownloadSession = () => {
       }
     } catch (e) {
       const err = e as Error
-      if (err.name !== 'CancelledError') error.value = describe(err)
+      if (!isCancelled(err)) error.value = describe(err)
     } finally {
       running.value = false
       releaseScreen()

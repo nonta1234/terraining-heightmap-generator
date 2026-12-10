@@ -9,11 +9,11 @@ import { PROJECT_SCHEMA_VERSION, parseProject, serializeProject, type ProjectVal
 import { autoSave, readStored } from '~/core/storage/persist'
 import { applyPipeline, defaultPipeline, pipelineSources, pipelineState } from '~/composables/pipeline/snapshot'
 import { defaultArea, defaultHeightConversion } from '~/utils/const'
+import { clone } from '~/utils/clone'
 
 const STORAGE_KEY = 'terraining-project'
 const OLD_EXPORT_KEY = 'terraining-export'
 
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
 /** The current project as one value */
 export const projectValue = (): ProjectValue => ({

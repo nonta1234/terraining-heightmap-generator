@@ -8,6 +8,7 @@ import { overpassEndpoints } from '~/core/osm/overpass'
 import { CS2_PLAYABLE_OFFSET } from '~/core/mapImage/plan'
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { baseFileName } from '~/composables/useDownloadSession'
+import { isCancelled } from '~/core/fetch/scheduler'
 
 interface OsmFile {
   name: string
@@ -66,7 +67,7 @@ export const useOsmSession = () => {
       result.value = { name: `${baseFileName(p)}${cs2.value ? '_playable' : ''}.osm`, ...r }
     } catch (e) {
       const err = e as Error
-      if (err.name !== 'CancelledError') error.value = describe(err, !!app.osm.overpassUrl.trim())
+      if (!isCancelled(err)) error.value = describe(err, !!app.osm.overpassUrl.trim())
     } finally {
       running.value = false
     }

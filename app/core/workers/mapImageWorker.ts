@@ -10,6 +10,7 @@ import logoUrl from '~/assets/svg/mapboxgl-ctrl-logo.svg'
 import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
 import { bearingOf, TILE_REQUEST, tileLayout, type MapImageArea, type MapImagePlan, type TileRequest } from '~/core/mapImage/plan'
 import type { MapImageSource } from '~/core/mapImage/styles'
+import { CancelledError, sleep } from '~/core/fetch/scheduler'
 
 export interface MapImageJob {
   source: MapImageSource
@@ -52,11 +53,6 @@ class HttpError extends Error {
   }
 }
 
-const cancelledError = () => {
-  const e = new Error('Cancelled')
-  e.name = 'CancelledError'
-  return e
-}
 
 const coord = (v: number) => v.toFixed(7)
 
@@ -73,13 +69,6 @@ const urlOf = (job: MapImageJob, t: TileRequest) => {
 
 const retryable = (e: unknown) => e instanceof HttpError ? e.status === 429 || e.status >= 500 : (e as Error).name !== 'AbortError'
 
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  const id = setTimeout(resolve, ms)
-  signal.addEventListener('abort', () => {
-    clearTimeout(id)
-    reject(cancelledError())
-  }, { once: true })
-})
 
 let controller: AbortController | undefined
 
@@ -154,7 +143,7 @@ const api = {
           report('fetching')
           return
         } catch (e) {
-          if (signal.aborted) throw cancelledError()
+          if (signal.aborted) throw new CancelledError()
           if (attempt >= RETRY_DELAYS_MS.length || !retryable(e)) throw e
           retries++
           states[t.index] = 'retrying'
@@ -175,7 +164,7 @@ const api = {
         ctl.abort()
         throw e
       })
-      if (signal.aborted) throw cancelledError()
+      if (signal.aborted) throw new CancelledError()
 
       report('encoding')
       ctx.resetTransform()
@@ -194,7 +183,7 @@ const api = {
         'Eight',
         plan.size > 4096 ? 'Best' : 'Default',
       ) as { data: Uint8Array }
-      if (signal.aborted) throw cancelledError()
+      if (signal.aborted) throw new CancelledError()
       return { blob: new Blob([png.data as BlobPart], { type: 'image/png' }), size: plan.size, ms: performance.now() - t0, retries }
     } finally {
       // Free the canvas memory now (16384² is 1 GiB)
