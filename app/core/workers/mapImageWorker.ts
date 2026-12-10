@@ -10,7 +10,7 @@ import logoUrl from '~/assets/svg/mapboxgl-ctrl-logo.svg'
 import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
 import { bearingOf, TILE_REQUEST, tileLayout, type MapImageArea, type MapImagePlan, type TileRequest } from '~/core/mapImage/plan'
 import type { MapImageSource } from '~/core/mapImage/styles'
-import { CancelledError, sleep } from '~/core/fetch/scheduler'
+import { CancelledError, sleep, withTimeout } from '~/core/fetch/scheduler'
 
 export interface MapImageJob {
   source: MapImageSource
@@ -44,6 +44,8 @@ export interface MapImageResult {
 
 const CONCURRENCY = 4
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
+/** One tile request, body included: a stalled one is given up and retried like a network error (user decision 2026-12-11) */
+const TILE_TIMEOUT_MS = 30_000
 const SOURCE_NAME: Record<MapImageSource, string> = { mapbox: 'Mapbox', maptiler: 'MapTiler' }
 
 class HttpError extends Error {
@@ -136,10 +138,21 @@ const api = {
       for (let attempt = 0; ; attempt++) {
         states[t.index] = attempt ? 'retrying' : 'fetching'
         report('fetching')
+        const request = withTimeout(signal, TILE_TIMEOUT_MS)
         try {
-          const res = await fetch(urlOf(job, t), { signal })
-          if (!res.ok) throw new HttpError(res.status, job.source)
-          const image = await createImageBitmap(await res.blob())
+          let blob: Blob
+          try {
+            const res = await fetch(urlOf(job, t), { signal: request.signal })
+            if (!res.ok) throw new HttpError(res.status, job.source)
+            blob = await res.blob()
+          } catch (e) {
+            // The timeout aborts the request too: retried as a network error (only a cancel is not retried)
+            if (request.timedOut() && !signal.aborted) throw new Error(`${SOURCE_NAME[job.source]} did not answer in ${TILE_TIMEOUT_MS / 1000} s`, { cause: e })
+            throw e
+          } finally {
+            request.dispose()
+          }
+          const image = await createImageBitmap(blob)
           ctx.drawImage(image, t.x, t.y, drawSide, drawSide)
           image.close()
           states[t.index] = attempt ? 'retried' : 'done'
