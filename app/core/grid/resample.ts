@@ -1,4 +1,4 @@
-import { gridToWorld, kernelRadius, type SampleGrid } from './sampleGrid'
+import { gridToWorld, type SampleGrid } from './sampleGrid'
 
 type CubicKernel = (x: number) => number
 
@@ -19,8 +19,6 @@ const bcCubic = (B: number, C: number): CubicKernel => {
   }
 }
 
-/** Mitchell-Netravali (B = C = 1/3), same as Ver2 getHeightMapBicubic. Terrain DEM */
-const MITCHELL = bcCubic(1 / 3, 1 / 3)
 /** Cubic B-spline (B = 1, C = 0): C2-continuous, no ringing. Bathymetry upsampling (ADR 0006 §2) */
 export const B_SPLINE = bcCubic(1, 0)
 
@@ -37,20 +35,6 @@ export interface Mosaic {
    * (the source's levelShift; doubled by each GBS step). Absent: 0
    */
   shift?: number
-}
-
-/**
- * Reference implementation on the CPU; wasm/pipeline_lib/src/resample.rs follows it operation by operation
- * (resampleWasm.ts calls it). Keep the two in step.
- * Sample the mosaic at the sample grid positions with bicubic interpolation.
- * DEM pixel j is centered at world coordinate j + 0.5 (ADR 0008).
- * When downscaling (source px per grid px > 1) the kernel is widened by the scale and normalized,
- * so that every source pixel under a grid pixel contributes (anti-aliasing; user decision 2026-12-04).
- * Indices outside the mosaic are clamped to the edge. No overshoot clamping (same as Ver2).
- */
-export const resampleToGrid = (mosaic: Mosaic, grid: SampleGrid, cubic: CubicKernel = MITCHELL): Float32Array => {
-  const { scale } = gridToWorld(grid, mosaic.zoom)
-  return scale > 1 ? resampleWidened(mosaic, grid, scale, cubic) : resampleBicubic(mosaic, grid, cubic)
 }
 
 /**
@@ -71,125 +55,6 @@ export const mosaicAffine = (mosaic: Mosaic, grid: SampleGrid) => {
     dxj: b.x - o.x,
     dyj: b.y - o.y,
   }
-}
-
-/** Bicubic with the kernel widened by `scale` (> 1) in source pixels, weights normalized per axis */
-const resampleWidened = (mosaic: Mosaic, grid: SampleGrid, scale: number, cubic: CubicKernel): Float32Array => {
-  const { data, width, height } = mosaic
-  const side = grid.side
-  const out = new Float32Array(side * side)
-  const { x0, y0, dxi, dyi, dxj, dyj } = mosaicAffine(mosaic, grid)
-  const maxX = width - 1
-  const maxY = height - 1
-  const radius = kernelRadius(scale)
-  const inv = 1 / scale
-  const maxTaps = Math.ceil(2 * radius) + 1
-  const wx = new Float64Array(maxTaps)
-  const ix = new Int32Array(maxTaps)
-  const wy = new Float64Array(maxTaps)
-  const iy = new Int32Array(maxTaps)
-
-  for (let j = 0; j < side; j++) {
-    const rowX = x0 + j * dxj
-    const rowY = y0 + j * dyj
-    for (let i = 0; i < side; i++) {
-      const sx = rowX + i * dxi
-      const sy = rowY + i * dyi
-
-      // Taps strictly inside the kernel support (weights at |t| = 2 are zero)
-      const xa = Math.floor(sx - radius) + 1
-      const xb = Math.ceil(sx + radius) - 1
-      const ya = Math.floor(sy - radius) + 1
-      const yb = Math.ceil(sy + radius) - 1
-      const nx = xb - xa + 1
-      const ny = yb - ya + 1
-
-      let sumWx = 0
-      for (let a = 0; a < nx; a++) {
-        const w = cubic((xa + a - sx) * inv)
-        wx[a] = w
-        sumWx += w
-      }
-      let sumWy = 0
-      for (let b = 0; b < ny; b++) {
-        const w = cubic((ya + b - sy) * inv)
-        wy[b] = w
-        sumWy += w
-      }
-
-      let sum = 0
-      if (xa >= 0 && xb <= maxX && ya >= 0 && yb <= maxY) {
-        // Interior: no clamping
-        let row = ya * width + xa
-        for (let b = 0; b < ny; b++, row += width) {
-          let v = 0
-          for (let a = 0; a < nx; a++) v += wx[a]! * data[row + a]!
-          sum += wy[b]! * v
-        }
-      } else {
-        for (let a = 0; a < nx; a++) ix[a] = clamp(xa + a, maxX)
-        for (let b = 0; b < ny; b++) iy[b] = clamp(ya + b, maxY) * width
-        for (let b = 0; b < ny; b++) {
-          const row = iy[b]!
-          let v = 0
-          for (let a = 0; a < nx; a++) v += wx[a]! * data[row + ix[a]!]!
-          sum += wy[b]! * v
-        }
-      }
-      out[j * side + i] = sum / (sumWx * sumWy)
-    }
-  }
-  return out
-}
-
-/** Plain 4 x 4 bicubic (upscaling or equal scale) */
-const resampleBicubic = (mosaic: Mosaic, grid: SampleGrid, cubic: CubicKernel): Float32Array => {
-  const { data, width, height } = mosaic
-  const side = grid.side
-  const out = new Float32Array(side * side)
-  const { x0, y0, dxi, dyi, dxj, dyj } = mosaicAffine(mosaic, grid)
-  const maxX = width - 1
-  const maxY = height - 1
-
-  for (let j = 0; j < side; j++) {
-    const rowX = x0 + j * dxj
-    const rowY = y0 + j * dyj
-    for (let i = 0; i < side; i++) {
-      const sx = rowX + i * dxi
-      const sy = rowY + i * dyi
-      const fx = Math.floor(sx)
-      const fy = Math.floor(sy)
-      const tx = sx - fx
-      const ty = sy - fy
-
-      const wx0 = cubic(1 + tx)
-      const wx1 = cubic(tx)
-      const wx2 = cubic(1 - tx)
-      const wx3 = cubic(2 - tx)
-
-      let sum = 0
-      if (fx >= 1 && fx + 2 <= maxX && fy >= 1 && fy + 2 <= maxY) {
-        // Interior: no clamping
-        let row = (fy - 1) * width + fx - 1
-        for (let k = 0; k < 4; k++, row += width) {
-          const v = wx0 * data[row]! + wx1 * data[row + 1]! + wx2 * data[row + 2]! + wx3 * data[row + 3]!
-          sum += cubic(k - 1 - ty) * v
-        }
-      } else {
-        const xa = clamp(fx - 1, maxX)
-        const xb = clamp(fx, maxX)
-        const xc = clamp(fx + 1, maxX)
-        const xd = clamp(fx + 2, maxX)
-        for (let k = 0; k < 4; k++) {
-          const row = clamp(fy - 1 + k, maxY) * width
-          const v = wx0 * data[row + xa]! + wx1 * data[row + xb]! + wx2 * data[row + xc]! + wx3 * data[row + xd]!
-          sum += cubic(k - 1 - ty) * v
-        }
-      }
-      out[j * side + i] = sum
-    }
-  }
-  return out
 }
 
 const clamp = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v)

@@ -1,6 +1,6 @@
 /**
  * Erosion worker (ADR 0021, ADR 0015 §3): runs the hydraulic (droplets) and thermal erosion off the main thread,
- * with the Wasm port (wasm/pipeline_lib, bit-identical to the TS reference in app/core/effects/erosion.ts).
+ * with the Wasm port (wasm/pipeline_lib/src/erosion.rs).
  * Work is split into batches; between batches the worker yields so that cancel() and progress messages get through.
  */
 import * as Comlink from 'comlink'

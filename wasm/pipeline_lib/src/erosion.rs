@@ -1,7 +1,6 @@
 //! Pipeline stage 4: hydraulic erosion with droplets, then thermal erosion (ADR 0021).
-//! Mirrors `DropletEroder` and `ThermalRelaxer` in `app/core/effects/erosion.ts` operation by operation: f64
-//! arithmetic in the same order, heights stored as f32, brush weights stored as f32, sqrt instead of hypot.
-//! Keep the two in step; the parity test compares them bit for bit.
+//! Parameters and method in `app/core/effects/erosion.ts`. f64 arithmetic, heights stored as f32, brush weights
+//! stored as f32, sqrt instead of hypot; THERMAL_REACH_M there follows the thermal constants here.
 //! Two shortcuts that do not change a bit: the droplet brush skips its bounds test when it is wholly inside, and
 //! the thermal step skips cells whose neighborhood did not change (see `ThermalRelaxer::changed`).
 
@@ -90,7 +89,7 @@ pub struct DropletEroder {
 
 #[wasm_bindgen]
 impl DropletEroder {
-    /// Parameters as ErosionParams in erosion.ts (rain, maxTravel, brushRadius, strength, carry in their units)
+    /// Parameters as ErosionParams in app/core/effects/erosion.ts (rain, maxTravel, brushRadius, strength, carry in their units)
     #[wasm_bindgen(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -356,13 +355,13 @@ impl DropletEroder {
 const NEIGHBOR_DX: [isize; 8] = [1, -1, 0, 0, 1, -1, 1, -1];
 const NEIGHBOR_DY: [isize; 8] = [0, 0, 1, -1, 1, 1, -1, -1];
 
-/// Thermal iterations for a grid spacing (thermalIterations in erosion.ts)
+/// Thermal iterations for a grid spacing
 pub fn thermal_iterations(spacing: f64) -> u32 {
     ((THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M / spacing).ceil() as u32)
         .max(THERMAL_MIN_ITERATIONS)
 }
 
-/// Talus relaxation (ThermalRelaxer in erosion.ts): Jacobi update, allowed difference
+/// Talus relaxation: Jacobi update, allowed difference
 /// max(tan(talus) × distance, the pair's difference in the reference DEM); water neither gives nor receives
 #[wasm_bindgen]
 pub struct ThermalRelaxer {
@@ -376,7 +375,7 @@ pub struct ThermalRelaxer {
     dist: [f64; 8],
     /// Cells whose height changed in the last step or that had excess in it (all before the first step). A cell with
     /// none of these in its 3 × 3 neighborhood has the same excess as in the last step, which was none, so the step
-    /// skips it: the result is the same bit for bit as visiting every cell (erosion.ts visits every cell)
+    /// skips it: the result is the same bit for bit as visiting every cell
     changed: Vec<u8>,
     /// Cells with excess in the current step (they may move less than one f32 step and still feed their neighbors)
     active: Vec<u8>,

@@ -1,7 +1,6 @@
-//! Water distance fields (ADR 0005 §16 / §18 / §19 / §21 / §22). Mirrors `buildWaterFields` in
-//! `app/core/water/distance.ts` operation by operation (f64 arithmetic, f32 storage, the same loop orders and tie
-//! breaks), so that the results are bit-identical. The TS version stays as the reference for the parity test.
-//! Index loops are kept on purpose: they follow the TS loops one to one.
+//! Water distance fields (ADR 0005 §16 / §18 / §19 / §21 / §22; method and result type in
+//! `app/core/water/distance.ts`). f64 arithmetic, f32 storage, fixed loop orders and tie breaks.
+//! Index loops are kept on purpose (the grid indices are the algorithm's).
 #![allow(clippy::needless_range_loop)]
 
 use wasm_bindgen::prelude::*;
@@ -38,7 +37,7 @@ fn js_round(x: f64) -> f64 {
     }
 }
 
-/// 1D squared distance transform with the argmin (edt1d in distance.ts)
+/// 1D squared distance transform with the argmin
 fn edt1d(f: &[f64], d: &mut [f64], arg: &mut [i32], v: &mut [usize], z: &mut [f64], n: usize) {
     let mut start = 0;
     while start < n && f[start] >= INF {
@@ -81,7 +80,7 @@ fn edt1d(f: &[f64], d: &mut [f64], arg: &mut [i32], v: &mut [usize], z: &mut [f6
     }
 }
 
-/// Squared distance to the nearest seed and its index (transform in distance.ts)
+/// Squared distance to the nearest seed and its index
 fn transform(seeds: &[u8], n: usize) -> (Vec<f64>, Vec<i32>) {
     let mut col_dist = vec![0f64; n * n];
     let mut col_row = vec![0i32; n * n];
@@ -119,7 +118,7 @@ fn transform(seeds: &[u8], n: usize) -> (Vec<f64>, Vec<i32>) {
     (dist2, nearest)
 }
 
-/// Euclidean distance (px) to the nearest sample where `is_seed`; ∞ without seeds (edt in distance.ts)
+/// Euclidean distance (px) to the nearest sample where `is_seed`; ∞ without seeds
 fn edt(mask: &[u8], side: usize, is_seed: impl Fn(u8) -> bool) -> Vec<f32> {
     let seeds: Vec<u8> = mask.iter().map(|&m| is_seed(m) as u8).collect();
     let (dist2, _) = transform(&seeds, side);
@@ -135,7 +134,7 @@ fn edt(mask: &[u8], side: usize, is_seed: impl Fn(u8) -> bool) -> Vec<f32> {
         .collect()
 }
 
-/// Half a sample to meters (toMeters in distance.ts)
+/// Half a sample to meters
 fn to_meters(edt_px: &[f32], spacing: f64) -> Vec<f32> {
     edt_px
         .iter()
@@ -151,7 +150,7 @@ fn to_meters(edt_px: &[f32], spacing: f64) -> Vec<f32> {
         .collect()
 }
 
-/// Binary min-heap of (key, index) with lazy deletion (MinHeap in distance.ts)
+/// Binary min-heap of (key, index) with lazy deletion
 struct MinHeap {
     keys: Vec<f64>,
     vals: Vec<usize>,
@@ -225,7 +224,7 @@ const STEP_XY: [(i32, i32); 16] = [
     (-1, -2),
 ];
 
-/// Distance within water to the ocean / fresh boundary (estuaryDistance in distance.ts)
+/// Distance within water to the ocean / fresh boundary
 fn estuary_distance(mask: &[u8], side: usize, spacing: f64, limit_m: f64) -> Vec<f32> {
     let n = side * side;
     let mut dist = vec![f64::INFINITY; n];
@@ -320,7 +319,7 @@ struct Segments<'a> {
     count: usize,
 }
 
-/// Edges with water on one side and land on the other (classifySegments in distance.ts)
+/// Edges with water on one side and land on the other
 fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a> {
     let count = xy.len() / 4;
     let mut ty = vec![0u8; count];
@@ -370,7 +369,7 @@ fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a
     Segments { xy, ty, count }
 }
 
-/// Squared distance from (x, y) to segment s (pointSegment2 in distance.ts)
+/// Squared distance from (x, y) to segment s
 #[inline]
 fn point_segment2(xy: &[f32], s: usize, x: f64, y: f64) -> f64 {
     let x0 = xy[s * 4] as f64;
@@ -389,7 +388,7 @@ fn point_segment2(xy: &[f32], s: usize, x: f64, y: f64) -> f64 {
     ex * ex + ey * ey
 }
 
-/// Uniform grid of shoreline segments (SegmentIndex in distance.ts)
+/// Uniform grid of shoreline segments
 struct SegmentIndex {
     cols: i64,
     start: Vec<i32>,
@@ -493,7 +492,7 @@ impl SegmentIndex {
     }
 }
 
-/// Segment assigned to every sample for the exact distance (exactDistance in distance.ts, without the writes):
+/// Segment assigned to every sample for the exact distance (as the exact distance, without the writes):
 /// the caller writes sqrt(point_segment2) for active samples with a segment
 fn exact_assign(
     mask: &[u8],
@@ -616,7 +615,7 @@ fn exact_px(assigned: &[i32], active: &[u8], xy: &[f32], n: usize, i: usize) -> 
     }
 }
 
-/// sdf, toOcean, toFresh, estuary (buildWaterFields in distance.ts)
+/// sdf, toOcean, toFresh, estuary
 pub fn build(mask: &[u8], side: usize, spacing: f64, segments: Option<&[f32]>) -> [Vec<f32>; 4] {
     let mut to_ocean = to_meters(&edt(mask, side, |m| m & WATER_OCEAN != 0), spacing);
     let mut to_fresh = to_meters(&edt(mask, side, |m| m & WATER_FRESH != 0), spacing);

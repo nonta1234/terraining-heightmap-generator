@@ -1,6 +1,6 @@
 /**
- * buildWaterFields with the Wasm port (wasm/pipeline_lib/src/water_fields.rs, bit-identical to distance.ts; about
- * 2.3 × faster on a DL chunk). Call `await init()` of pipeline_lib before use.
+ * Water distance fields with the Wasm port (wasm/pipeline_lib/src/water_fields.rs; the method is in the header of
+ * distance.ts). Call `await init()` of pipeline_lib before use.
  */
 import { build_water_fields } from '~~/wasm/pipeline_lib/pkg'
 import type { WaterFields } from './distance'

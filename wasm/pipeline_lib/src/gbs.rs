@@ -1,5 +1,5 @@
-//! Oversampling by Gradient-Based Subdivision (ADR 0011). Mirrors `gbsStep` / `cornerNoise` in
-//! `app/core/grid/gbs.ts` operation by operation.
+//! Oversampling by Gradient-Based Subdivision (ADR 0011). The method and the parameters are in
+//! `app/core/grid/gbs.ts`.
 
 use wasm_bindgen::prelude::*;
 
@@ -132,7 +132,7 @@ pub fn step(m: &Grid, margin: f64, noise: f64) -> Grid {
     }
 }
 
-/// Wasm entry: `steps` x2 steps of a filled mosaic (subdivideMosaic). Returns the data; the new size is
+/// Wasm entry: `steps` x2 steps of a filled mosaic Returns the data; the new size is
 /// (w − 4) × 2 per step and the origin (o + 2) × 2 per step (computed in TS)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
