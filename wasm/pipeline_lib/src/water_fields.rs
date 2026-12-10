@@ -319,7 +319,31 @@ struct Segments<'a> {
     count: usize,
 }
 
-/// Edges with water on one side and land on the other
+/// Part [t0, t1] of the segment (x0, y0) + t (dx, dy), t in [0, 1], inside the square [lo, hi]² (Liang-Barsky);
+/// None when it misses the square
+fn clip_to_square(x0: f64, y0: f64, dx: f64, dy: f64, lo: f64, hi: f64) -> Option<(f64, f64)> {
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    for (p, q) in [(-dx, x0 - lo), (dx, hi - x0), (-dy, y0 - lo), (dy, hi - y0)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    (t0 <= t1).then_some((t0, t1))
+}
+
+/// Edges with water on one side and land on the other, probed on both sides of the edge's middle. The edges are
+/// clipped to their tiles only, so a long edge that enters the grid may have its middle outside it: it is probed at
+/// the middle of its part inside instead, as it must still count where it runs inside (the distance uses the whole edge)
 fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a> {
     let count = xy.len() / 4;
     let mut ty = vec![0u8; count];
@@ -342,8 +366,19 @@ fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a
         }
         let nx = -(y1 - y0) / len * 0.75;
         let ny = (x1 - x0) / len * 0.75;
-        let mx = (x0 + x1) / 2.0;
-        let my = (y0 + y1) / 2.0;
+        // The square `at` reads (samples round to 0 … side − 1). An edge whose middle is inside is probed there as
+        // before; otherwise at the middle of its part inside
+        let hi = side as f64 - 0.5;
+        let inside = |x: f64, y: f64| x >= -0.5 && y >= -0.5 && x < hi && y < hi;
+        let (mut mx, mut my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        if !inside(mx, my) {
+            let Some((t0, t1)) = clip_to_square(x0, y0, x1 - x0, y1 - y0, -0.5, hi) else {
+                continue;
+            };
+            let tm = (t0 + t1) / 2.0;
+            mx = x0 + tm * (x1 - x0);
+            my = y0 + tm * (y1 - y0);
+        }
         let a = at(mx + nx, my + ny);
         let b = at(mx - nx, my - ny);
         if a < 0 || b < 0 || (a | b) & WATER_UNKNOWN as i32 != 0 {
