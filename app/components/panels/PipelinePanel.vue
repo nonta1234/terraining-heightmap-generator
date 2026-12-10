@@ -25,7 +25,7 @@ const stages = computed(() => [
   { id: 'seabedDepth' as const, label: 'Seabed & Depth' },
   { id: 'waterSlope' as const, label: 'Water Area Slope' },
 ])
-// Shared with the preview stage, which edits the depth points only on Seabed & Depth
+// Shared with the preview viewport, which edits the depth points only on Seabed & Depth
 const current = st.currentStage
 
 // Phones: the stage tabs are one row that scrolls sideways (mobile layout, user decision 2026-12-08); the selected one
@@ -87,7 +87,7 @@ const thermalFields = [
   f(erosion, 'talusAngle', 'Talus angle', EROSION_LIMITS.talusAngleMin, EROSION_LIMITS.talusAngleMax, '°'),
 ]
 
-/** With the seabed of the Preview on the stage the ocean depth comes from it; the field is not used (ADR 0006 §4) */
+/** With the seabed of the Preview in the viewport the ocean depth comes from it; the field is not used (ADR 0006 §4) */
 const oceanDepthUnused = computed(() => !!session.shownSnapshot.value?.bathymetry && session.seabedStatus.value === 'ready')
 /** Seabed detail works on the bathymetry only (Map tab) */
 const noBathymetry = computed(() => !session.shownSnapshot.value?.bathymetry)
@@ -498,7 +498,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
     outline: 2px solid var(--md-sys-color-primary);
   }
 
-  // Same selected colors as the phase tabs
+  // Same selected colors as the tab bar
   &.active {
     color: var(--md-sys-color-on-secondary-container);
     background-color: var(--md-sys-color-secondary-container);

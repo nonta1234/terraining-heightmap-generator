@@ -1,5 +1,5 @@
-//! Resampling of the DEM mosaic to the proxy / chunk grid (ADR 0008). Mirrors `resampleWidened` and
-//! `resampleBicubic` in `app/core/proxy/resample.ts` operation by operation; the affine map (mosaicAffine) is computed
+//! Resampling of the DEM mosaic to the sample grid (ADR 0008). Mirrors `resampleWidened` and
+//! `resampleBicubic` in `app/core/grid/resample.ts` operation by operation; the affine map (mosaicAffine) is computed
 //! in TS and passed in, so gridToWorld stays in one place.
 
 use wasm_bindgen::prelude::*;

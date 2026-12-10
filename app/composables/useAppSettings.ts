@@ -1,13 +1,12 @@
-// Ver3 app settings (ADR 0014 §2, structure.md §3.1): preferences of this browser, not of a project. Saved in
+// App settings (ADR 0014 §2, structure.md §3.1): preferences of this browser, not of a project. Saved in
 // localStorage under their own key, checked with zod and merged over the defaults, so a missing or unknown key never
-// breaks the start. The API keys are not here: they stay in the Ver2 settings (accessTokenMT / accessToken), which both
-// UIs share.
+// breaks the start. The API keys are not here: they stay in the map settings (accessTokenMT / accessToken).
 // Display: the land colors of the color mode (the toolbar's grayscale stays fixed) and the water color (ADR 0008).
 // OSM: the Overpass endpoint (empty: the public instances, ADR 0016)
 // Download: the PNG compression (lossless either way: Fast is several times quicker, Best makes smaller files)
 
 import { z } from 'zod'
-import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/proxy/gbs'
+import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/grid/gbs'
 import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 
 const STORAGE_KEY = 'terraining-app'

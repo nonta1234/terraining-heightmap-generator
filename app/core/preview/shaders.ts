@@ -15,7 +15,7 @@ precision highp int;
 precision highp sampler2D;
 
 uniform sampler2D uHeight;
-/** Full side of the proxy (n + 2 * padding) */
+/** Full side of the grid (n + 2 * padding) */
 uniform float uSide;
 /** Padding (px) on each side */
 uniform float uPadding;
@@ -61,7 +61,7 @@ uniform sampler2D uSdf;
 uniform sampler2D uToOcean;
 uniform sampler2D uToFresh;
 uniform bool uWaterStage;
-/** Seabed B (m, ≤ 0) on the proxy grid (ADR 0006); used for the ocean target depth when uUseBathymetry */
+/** Seabed B (m, ≤ 0) on the sample grid (ADR 0006); used for the ocean target depth when uUseBathymetry */
 uniform sampler2D uBathymetry;
 uniform bool uUseBathymetry;
 uniform float uDepthOcean;
@@ -72,7 +72,7 @@ uniform float uWidthFresh;
 uniform float uLandWidthOcean;
 uniform float uLandWidthFresh;
 uniform float uLandOffset;
-/** Area depth correction C (m, positive = deeper) on the proxy grid (ADR 0007) */
+/** Area depth correction C (m, positive = deeper) on the sample grid (ADR 0007) */
 uniform sampler2D uCorrection;
 uniform bool uUseCorrection;
 /** Estuary distance d_m (m; ADR 0005 §19 / §24) */
@@ -264,7 +264,7 @@ void main() {
   vec2 g = uvToSample(vUv);
   float h = finalHeightAt(g);
 
-  // Hillshade from central differences at the proxy resolution. x = grid i (right), y = grid j (down)
+  // Hillshade from central differences at the grid resolution. x = grid i (right), y = grid j (down)
   float dzdx = (finalHeightAt(g + vec2(1.0, 0.0)) - finalHeightAt(g - vec2(1.0, 0.0))) / (2.0 * uSpacing) * uExaggeration;
   float dzdy = (finalHeightAt(g + vec2(0.0, 1.0)) - finalHeightAt(g - vec2(0.0, 1.0))) / (2.0 * uSpacing) * uExaggeration;
   vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
@@ -310,7 +310,7 @@ void main() {
 
 /**
  * Water surface height (m) at continuous sample index g: the sea at 0 m (ocean base, user decision 2026-12-04); fresh
- * water at the proxy height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary over the ocean
+ * water at the preview DEM height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary over the ocean
  * band width like the carving base (user decision 2026-12-05)
  */
 const waterSurface = /* glsl */ `

@@ -5,7 +5,7 @@
  * - Blur:    B = mix(H, G_blur(H), amount)
  * - Sharpen: S = B + amount × (B − G_sharp(B))   (unsharp mask)
  * Radius R (m) is the reach of the kernel, truncated at 3σ: σ = R / 3 (user decision 2026-12-05, max 200 m).
- * Samples outside the proxy are clamped to the edge (the padding keeps the inner range exact).
+ * Samples outside the grid are clamped to the edge (the padding keeps the inner range exact).
  */
 import {
   FloatType,

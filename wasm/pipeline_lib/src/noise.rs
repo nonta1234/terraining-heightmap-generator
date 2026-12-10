@@ -1,5 +1,5 @@
 //! Pipeline stage 3: Noise (ADR 0020). Mirrors `app/core/effects/noise.ts` (`simplex2`, `fbm`, `shoreWeight`,
-//! `applyNoise`) and the preview shader in `app/core/preview/effects.ts`.
+//! `applyNoise`) and the preview shader in `app/core/preview/effectPasses.ts`.
 
 use wasm_bindgen::prelude::*;
 

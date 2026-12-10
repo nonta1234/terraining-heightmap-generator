@@ -10,7 +10,7 @@ const stages = usePipelineStages()
 const pointsNotice = computed(() => session.snapshot.value
   ? stages.pointsNotice({ lng: s.value.lng, lat: s.value.lat, sizeKm: s.value.size, angle: s.value.angle })
   : undefined)
-const { setPhase } = usePhase()
+const { setTab } = useTab()
 const download = useDownloadSession()
 const area = useAreaEdit()
 /** Resolutions of the preset (the unit is drawn by SelectMenu, dimmed) */
@@ -71,7 +71,7 @@ const refusedKey = computed(() => {
   return ''
 })
 const openKeySettings = async () => {
-  setPhase('settings')
+  setTab('settings')
   await nextTick()
   document.getElementById('key-maptiler')?.focus()
 }
@@ -81,7 +81,7 @@ const onPreview = () => {
     return
   }
   // The preview opens on the Modify tab (ADR 0008)
-  setPhase('modify')
+  setTab('modify')
   void session.start()
 }
 </script>

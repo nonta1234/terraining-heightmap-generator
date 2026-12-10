@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// Map tab stage: the Ver2 map in its Ver3 look (blue frame and handle marks, gridHandles.ts) on the Ver2 settings
+// Map tab viewport: the map with the area frame (blue frame and handle marks, gridHandles.ts) on the map settings
 const props = defineProps<{ visible: boolean }>()
 
 const mapbox = useMapbox()
 
-// A map hidden with display: none has no size: fit it to the stage again when it comes back
+// A map hidden with display: none has no size: fit it to the viewport again when it comes back
 watch(() => props.visible, async (v) => {
   if (!v) return
   await nextTick()
@@ -13,13 +13,13 @@ watch(() => props.visible, async (v) => {
 </script>
 
 <template>
-  <div class="map-stage">
+  <div class="map-viewport">
     <MapBox />
   </div>
 </template>
 
 <style lang="scss" scoped>
-.map-stage {
+.map-viewport {
   position: absolute;
   inset: 0;
 }

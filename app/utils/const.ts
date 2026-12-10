@@ -1,5 +1,5 @@
 import type { Settings, StyleList, GridSpec, MapSpec, MapType } from '~/types/types'
-import type { SamplingMode } from '~/core/proxy/grid'
+import type { SamplingMode } from '~/core/grid/sampleGrid'
 
 /** First map style; the style control changes it on the map only (not saved) */
 export const INITIAL_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12?optimize=true'

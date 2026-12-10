@@ -1,5 +1,5 @@
 /**
- * Padding distance H (m) of the proxy (ADR 0017 §3; the DL uses dlPaddingMeters in core/dl/padding.ts):
+ * Padding distance H (m) of the preview grid (ADR 0017 §3; the DL uses dlPaddingMeters in core/dl/padding.ts):
  * the sum of the maximum influence radii declared by the pipeline stages, plus a margin for interpolation.
  * Stages that are not implemented yet are listed with their planned upper limits.
  */
@@ -16,5 +16,5 @@ export const STAGE_MAX_RADIUS_M: Record<'erosion' | 'waterAreaSlope' | 'blur', n
 
 export const INTERPOLATION_MARGIN_M = 70
 
-export const proxyPaddingMeters = () =>
+export const previewPaddingMeters = () =>
   Object.values(STAGE_MAX_RADIUS_M).reduce((sum, r) => sum + r, 0) + INTERPOLATION_MARGIN_M

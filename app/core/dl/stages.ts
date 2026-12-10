@@ -8,7 +8,7 @@ import { apply_blur_sharpen, apply_noise, apply_water_stage, DropletEroder, Ther
 import type { BlurSharpenParams } from '~/core/effects/blurSharpen'
 import type { NoiseParams } from '~/core/effects/noise'
 import type { ErosionParams } from '~/core/effects/erosion'
-import type { ProxyGrid } from '~/core/proxy/grid'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
 import type { WaterStageFields, WaterStageSettings } from '~/core/water/stage'
 
 export interface ChunkEffects {
@@ -42,7 +42,7 @@ const blurSharpen = (h: Float32Array, side: number, spacing: number, e: ChunkEff
     e.sharpen.fade,
   )
 
-const noise = (h: Float32Array, g: ProxyGrid, p: NoiseParams, mask: Uint8Array, sdf: Float32Array) =>
+const noise = (h: Float32Array, g: SampleGrid, p: NoiseParams, mask: Uint8Array, sdf: Float32Array) =>
   apply_noise(
     h,
     g.side,
@@ -72,7 +72,7 @@ const chunkSeed = (seed: number, chunkIndex: number) => (chunkIndex === 0 ? seed
 
 export const runChunkStages = (
   dem: Float32Array,
-  g: ProxyGrid,
+  g: SampleGrid,
   chunkIndex: number,
   effects: ChunkEffects,
   erosion: ErosionParams | null,

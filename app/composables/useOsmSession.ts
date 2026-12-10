@@ -1,8 +1,8 @@
-// Ver3 UI: OSM data of the Download tab (ADR 0016). Roads and railways of the last Preview's area, fitted to the
+// OSM data of the Download tab (ADR 0016). Roads and railways of the last Preview's area, fitted to the
 // heightmap's square (frame.ts). CS2: the playable area only, as Ver2 (user decision 2026-12-07). The file is kept in
 // memory until the next one, Save or Discard, and named as the heightmap (`lng_lat_angle`, CS2 `_playable`) .osm
 
-import { cancelOsm, makeOsm, type OsmProgress } from '~/core/osmClient'
+import { cancelOsm, makeOsm, type OsmProgress } from '~/core/clients/osmClient'
 import type { OsmFrame } from '~/core/osm/frame'
 import { overpassEndpoints } from '~/core/osm/overpass'
 import { CS2_PLAYABLE_OFFSET } from '~/core/mapImage/plan'
@@ -40,7 +40,7 @@ export const useOsmSession = () => {
   const snap = computed(() => session.snapshot.value)
   const cs2 = computed(() => snap.value?.gridType === 'cs2')
 
-  /** The heightmap's square: the same extent as the DL grid (createProxyGrid), in world units */
+  /** The heightmap's square: the same extent as the DL grid (createSampleGrid), in world units */
   const frame = computed<OsmFrame | undefined>(() => {
     const p = snap.value
     if (!p) return undefined
@@ -48,7 +48,7 @@ export const useOsmSession = () => {
     return { cx: e.centerX, cy: e.centerY, half: (e.topright.x - e.topleft.x) / 2, angle: p.angle }
   })
 
-  // Only from a Preview that came to the end: the area is then the one the stage shows
+  // Only from a Preview that came to the end: the area is then the one the viewport shows
   const canStart = computed(() => session.previewDone.value && !!frame.value && !running.value)
 
   const start = async () => {

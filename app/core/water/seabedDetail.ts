@@ -17,8 +17,8 @@
  * - slope weight: smoothstep(SLOPE_FROM_DEG, SLOPE_TO_DEG, slope), so flat basins stay smooth
  * Noise at a node = fBm (the Noise stage's, NOISE wavelengths) × smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth)
  */
-import { createProxyGrid, type ProxyGrid, type ProxyGridInput } from '~/core/proxy/grid'
-import type { Mosaic } from '~/core/proxy/resample'
+import { createSampleGrid, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
+import type { Mosaic } from '~/core/grid/resample'
 import { fbm } from '~/core/effects/noise'
 import { correctionFromCoarse } from './depthCorrection'
 
@@ -63,9 +63,9 @@ const smoothstep = (e0: number, e1: number, x: number) => {
 }
 
 /** Vertex grid of the detail field over the map range (nodes at k / (size − 1)), with a margin */
-export const detailGrid = (area: Pick<ProxyGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>): ProxyGrid => {
+export const detailGrid = (area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>): SampleGrid => {
   const size = Math.min(DETAIL_MAX_SIZE, Math.max(2, Math.round(area.sizeKm * 1000 / DETAIL_SPACING_M) + 1))
-  return createProxyGrid({ ...area, sampling: 'vertex', previewResolution: size, outputResolution: size, paddingMeters: MARGIN_M })
+  return createSampleGrid({ ...area, sampling: 'vertex', previewResolution: size, outputResolution: size, paddingMeters: MARGIN_M })
 }
 
 /** max − min over the 3 × 3 neighborhood of each mosaic pixel (edges clamped) */
@@ -101,13 +101,13 @@ export interface SeabedDetailNeed {
  * B-spline upsampled by the caller); `relief` (same grid) is needed for the gullies only. Fields not asked for are
  * null. Deterministic: the same range gives the same fields
  */
-export const buildSeabedDetail = (base: Float32Array, relief: Float32Array | null, grid: ProxyGrid, need: SeabedDetailNeed): SeabedDetailFields => ({
+export const buildSeabedDetail = (base: Float32Array, relief: Float32Array | null, grid: SampleGrid, need: SeabedDetailNeed): SeabedDetailFields => ({
   gullies: need.gullies && relief ? gulliesField(base, relief, grid) : null,
   noise: need.noise ? noiseField(base, grid) : null,
 })
 
 /** Gullies D on the core: LIC × relief × shore fade × slope weight (see the header) */
-const gulliesField = (base: Float32Array, relief: Float32Array, grid: ProxyGrid): Float32Array => {
+const gulliesField = (base: Float32Array, relief: Float32Array, grid: SampleGrid): Float32Array => {
   const side = grid.side
   const sp = grid.spacing
   const h = (k: number) => Math.min(base[k]!, 0)
@@ -185,7 +185,7 @@ const gulliesField = (base: Float32Array, relief: Float32Array, grid: ProxyGrid)
 }
 
 /** Noise on the core: the Noise stage's fBm × smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth) */
-const noiseField = (base: Float32Array, grid: ProxyGrid): Float32Array => {
+const noiseField = (base: Float32Array, grid: SampleGrid): Float32Array => {
   const { side, spacing: sp, n, padding: p } = grid
   const c = p + (n - 1) / 2
   const out = new Float32Array(n * n)
@@ -199,7 +199,7 @@ const noiseField = (base: Float32Array, grid: ProxyGrid): Float32Array => {
 }
 
 /** The detail fields (size² over the map range) on a preview or DL chunk grid; null fields stay null */
-export const seabedDetailOnGrid = (fields: SeabedDetailFields, size: number, grid: ProxyGrid): SeabedDetailFields => ({
+export const seabedDetailOnGrid = (fields: SeabedDetailFields, size: number, grid: SampleGrid): SeabedDetailFields => ({
   gullies: fields.gullies && correctionFromCoarse(fields.gullies, grid, undefined, size),
   noise: fields.noise && correctionFromCoarse(fields.noise, grid, undefined, size),
 })

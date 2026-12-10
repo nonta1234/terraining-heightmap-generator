@@ -1,15 +1,15 @@
-// Ver3 UI: the last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
+// The last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
 // area on the Map tab does nothing until Preview is pressed again.
-// Skeleton: the area being edited still comes from the Ver2 map settings (the map and its handles are Ver2's).
+// The area being edited comes from the map settings (useMapbox).
 
-import { buildBathymetry, buildProxy, buildSeabedDetail, buildWater, cancelProxy, type BathymetryResult, type ProxyProgress, type ProxyResult, type WaterResult } from '~/core/fetchClient'
+import { buildBathymetry, buildPreviewDem, buildSeabedDetail, buildWater, cancelFetch, type BathymetryResult, type PreviewDemProgress, type PreviewDemResult, type WaterResult } from '~/core/clients/fetchClient'
 import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
-import { proxyPaddingMeters } from '~/core/proxy/padding'
-import type { GbsParams } from '~/core/proxy/gbs'
+import { previewPaddingMeters } from '~/core/grid/padding'
+import type { GbsParams } from '~/core/grid/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
-import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnProxy, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
+import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnDem, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -18,7 +18,7 @@ export interface PreviewSnapshot {
   sizeKm: number
   angle: number
   outputResolution: number
-  /** Ver2 map type of the area (preset); the CS2 playable variant counts as CS2 */
+  /** Map type of the area (preset); the CS2 playable variant counts as CS2 */
   gridType: GridType
   sampling: 'vertex' | 'cell-center'
   previewResolution: number
@@ -44,10 +44,10 @@ const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']
 const snapshot = shallowRef<PreviewSnapshot>()
 const shownSnapshot = shallowRef<PreviewSnapshot>()
 const runSnapshot = shallowRef<PreviewSnapshot>()
-const proxyStatus = ref<LoadStatus>('idle')
+const demStatus = ref<LoadStatus>('idle')
 const waterStatus = ref<LoadStatus>('idle')
 const seabedStatus = ref<LoadStatus>('idle')
-const progress = ref<ProxyProgress>()
+const progress = ref<PreviewDemProgress>()
 const errorMessage = ref('')
 /** Why the water / seabed layer failed (shown in the status bar) */
 const waterError = ref('')
@@ -85,7 +85,7 @@ let colorPresets: typeof import('~/core/preview/TerrainView').COLOR_PRESETS | un
 let correctionShade = false
 
 // Large arrays stay out of Vue's reactivity
-let proxy: ProxyResult | undefined
+let dem: PreviewDemResult | undefined
 let water: WaterResult | undefined
 let seabed: BathymetryResult | undefined
 /**
@@ -111,7 +111,7 @@ let nextSeabed: BathymetryResult | undefined
 let backup: {
   run: number
   snapshot: PreviewSnapshot | undefined
-  proxy: ProxyResult | undefined
+  dem: PreviewDemResult | undefined
   water: WaterResult | undefined
   seabed: BathymetryResult | undefined
   seabedDetail: SeabedDetailFields
@@ -119,7 +119,7 @@ let backup: {
 } | undefined
 /** The status bar's states before the run, put back when it is cancelled (a failure keeps its error) */
 let statusBefore: {
-  proxy: LoadStatus
+  dem: LoadStatus
   water: LoadStatus
   seabed: LoadStatus
   error: string
@@ -130,14 +130,14 @@ let statusBefore: {
 let mapbox: ReturnType<typeof useMapbox> | undefined
 let appSettings: ReturnType<typeof useAppSettings> | undefined
 
-/** Water layers of the proxy's grid, or undefined */
-const waterOfProxy = () => (proxy && water && water.grid.side === proxy.grid.side ? water : undefined)
+/** Water layers of the preview DEM's grid, or undefined */
+const waterOfDem = () => (dem && water && water.grid.side === dem.grid.side ? water : undefined)
 
 // The Modify tab's stage settings reach the viewer through these
 bindStages({
   view: () => view,
-  grid: () => proxy?.grid,
-  waterMask: () => waterOfProxy()?.mask ?? null,
+  grid: () => dem?.grid,
+  waterMask: () => waterOfDem()?.mask ?? null,
 })
 
 const settings = () => mapbox!.value.settings
@@ -161,7 +161,7 @@ const describe = (e: unknown, service: string, part?: string) => {
   return `${prefix}${m}`
 }
 
-/** The area being edited (Ver2 settings for now) as a snapshot */
+/** The area being edited (the map settings) as a snapshot */
 const takeSnapshot = (): PreviewSnapshot => {
   const s = settings()
   const gridType = toGridType(s.gridInfo)
@@ -175,7 +175,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     sampling: samplingOf(s),
     // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
     previewResolution: appSettings!.previewResolution.value,
-    // Map tab inputs, kept in the Ver2 settings keys of the same meaning (useMapbox / actualSeafloor)
+    // Map tab inputs, kept in the map settings keys (useMapbox / actualSeafloor)
     sourceId: s.useMapbox ? 'mapbox' : 'maptiler',
     bathymetry: s.actualSeafloor,
     oversampling: { ...appSettings!.oversampling },
@@ -191,7 +191,7 @@ const gridInput = (p: PreviewSnapshot) => ({
   outputResolution: p.outputResolution,
   previewResolution: p.previewResolution,
   sampling: p.sampling,
-  paddingMeters: proxyPaddingMeters(),
+  paddingMeters: previewPaddingMeters(),
 })
 
 /** Land colors of the color mode (grayscale fixed, the color mode from Settings > Display) and the water color */
@@ -223,12 +223,12 @@ const ensureView = async (wanted: () => boolean = () => true) => {
   return view
 }
 
-const showProxy = async (r: ProxyResult, id: number) => {
+const showDem = async (r: PreviewDemResult, id: number) => {
   const v = await ensureView(() => id === run)
   if (!v || id !== run) return
-  proxy = r
-  v.setProxy(r.grid, r.data)
-  stagesOnProxy()
+  dem = r
+  v.setDem(r.grid, r.data)
+  stagesOnDem()
   applyWater()
   applySeabed()
 }
@@ -245,20 +245,20 @@ const clearLayers = () => {
  * kept to put back, the depth points move to the new range (and are kept too), and the water / seabed that came early
  * join it
  */
-const showRunProxy = async (r: ProxyResult, id: number, p: PreviewSnapshot) => {
+const showRunDem = async (r: PreviewDemResult, id: number, p: PreviewSnapshot) => {
   if (shownRun !== id) {
     backup = {
       run: shownRun,
       snapshot: shownSnapshot.value,
-      proxy,
+      dem,
       water,
       seabed,
       seabedDetail,
       stages: stagesSaveRange(),
     }
     stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
-    // No terrain until showProxy sets this run's: the new water / seabed never meet the last terrain meanwhile
-    proxy = undefined
+    // No terrain until showDem sets this run's: the new water / seabed never meet the last terrain meanwhile
+    dem = undefined
     water = nextWater
     seabed = nextSeabed
     nextWater = nextSeabed = undefined
@@ -269,7 +269,7 @@ const showRunProxy = async (r: ProxyResult, id: number, p: PreviewSnapshot) => {
     shownSnapshot.value = p
     shownRun = id
   }
-  await showProxy(r, id)
+  await showDem(r, id)
 }
 
 /** The running Preview did not finish: the viewer goes back to what it showed before (or to nothing on a first one) */
@@ -282,30 +282,30 @@ const putBack = () => {
   stagesRestoreRange(b.stages)
   shownSnapshot.value = b.snapshot
   shownRun = b.run
-  proxy = b.proxy
+  dem = b.dem
   water = b.water
   seabed = b.seabed
   seabedDetail = b.seabedDetail
   seabedDetailPending = { gullies: false, noise: false }
   seabedShown = undefined
   clearLayers()
-  if (!proxy) {
-    // A first Preview: nothing to go back to, the stage shows its notice again
+  if (!dem) {
+    // A first Preview: nothing to go back to, the viewport shows its notice again
     view?.dispose()
     view = undefined
     hasView.value = false
     heightRange.value = undefined
     return
   }
-  view?.setProxy(proxy.grid, proxy.data)
-  stagesOnProxy()
+  view?.setDem(dem.grid, dem.data)
+  stagesOnDem()
   applyWater()
   applySeabed()
 }
 
-/** Water layers need the proxy of the same grid */
+/** Water layers need the preview DEM of the same grid */
 const applyWater = () => {
-  const w = waterOfProxy()
+  const w = waterOfDem()
   if (!view || !w) return
   view.setWater(w.grid.side, w)
   view.setWaterDisplay(showWater.value, false)
@@ -313,7 +313,7 @@ const applyWater = () => {
 }
 
 const applySeabed = () => {
-  if (!view || !proxy || !seabed || seabed.grid.side !== proxy.grid.side) return
+  if (!view || !dem || !seabed || seabed.grid.side !== dem.grid.side) return
   const weights = seabedDetailWeights.value
   const need = seabedDetailNeed(weights)
   const missing = {
@@ -365,7 +365,7 @@ const start = async () => {
   nextWater = nextSeabed = undefined
   backup = undefined
   statusBefore = {
-    proxy: proxyStatus.value,
+    dem: demStatus.value,
     water: waterStatus.value,
     seabed: seabedStatus.value,
     error: errorMessage.value,
@@ -376,7 +376,7 @@ const start = async () => {
   waterError.value = ''
   seabedError.value = ''
   progress.value = undefined
-  proxyStatus.value = 'fetching'
+  demStatus.value = 'fetching'
   waterStatus.value = 'fetching'
   seabedStatus.value = p.bathymetry ? 'fetching' : 'idle'
 
@@ -384,17 +384,17 @@ const start = async () => {
   const keys = { maptiler: s.accessTokenMT, mapbox: s.accessToken }
   const grid = gridInput(p)
 
-  // The proxy first: buildProxy cancels every request already in flight (a new area), so the water and the seabed
+  // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
   // must be asked after it, or they are cancelled
-  const proxyPromise = buildProxy(
+  const demPromise = buildPreviewDem(
     { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling },
     (pr) => {
       if (id === run) progress.value = pr
     },
     (interim) => {
       if (id !== run) return
-      proxyStatus.value = 'interim'
-      void showRunProxy(interim, id, p)
+      demStatus.value = 'interim'
+      void showRunDem(interim, id, p)
     },
   )
   // Water polygons come from MapTiler regardless of the terrain source (ADR 0005). Before this run's terrain is shown
@@ -436,15 +436,15 @@ const start = async () => {
   }
 
   try {
-    const r = await proxyPromise
+    const r = await demPromise
     if (id !== run) return
-    await showRunProxy(r, id, p)
+    await showRunDem(r, id, p)
     if (id !== run) return
     // Came to the end: this is now the last Preview
     snapshot.value = p
     runSnapshot.value = undefined
     backup = undefined
-    proxyStatus.value = 'ready'
+    demStatus.value = 'ready'
   } catch (e) {
     if (id !== run) return
     if (isCancelled(e)) {
@@ -454,7 +454,7 @@ const start = async () => {
     // Failed: the last Preview comes back on the stage; the status bar keeps this error
     putBack()
     const before = statusBefore
-    proxyStatus.value = 'error'
+    demStatus.value = 'error'
     errorMessage.value = describe(e, p.sourceId === 'mapbox' ? 'Mapbox' : 'MapTiler')
     waterStatus.value = before?.water ?? 'idle'
     seabedStatus.value = before?.seabed ?? 'idle'
@@ -467,12 +467,12 @@ const start = async () => {
 const cancel = () => {
   if (!runSnapshot.value) return
   run++
-  void cancelProxy()
+  void cancelFetch()
   putBack()
   const before = statusBefore
   statusBefore = undefined
   progress.value = undefined
-  proxyStatus.value = before?.proxy ?? 'idle'
+  demStatus.value = before?.dem ?? 'idle'
   waterStatus.value = before?.water ?? 'idle'
   seabedStatus.value = before?.seabed ?? 'idle'
   errorMessage.value = before?.error ?? ''
@@ -506,7 +506,7 @@ export const usePreviewSession = () => {
     // Detached: lives with the module, not with the first component that called this
     effectScope(true).run(() => watch(() => appSettings!.display, applyColors, { deep: true }))
   }
-  const busy = computed(() => proxyStatus.value === 'fetching' || proxyStatus.value === 'interim')
+  const busy = computed(() => demStatus.value === 'fetching' || demStatus.value === 'interim')
   /** What was changed since the last Preview (the area, the source, Bathymetry, or the fetch settings of the Settings
    * tab): Modify and Download still show the last one */
   const changes = computed(() => {
@@ -518,7 +518,7 @@ export const usePreviewSession = () => {
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
   const changesText = computed(() => previewOutdated.value ? `${listChanges(changes.value)} changed since the last preview` : '')
 
-  /** Called by the preview stage with its element; the viewer lives as long as the element */
+  /** Called by the preview viewport with its element; the viewer lives as long as the element */
   const attach = (el: HTMLElement) => {
     container = el
   }
@@ -560,7 +560,7 @@ export const usePreviewSession = () => {
     snapshot: readonly(snapshot),
     shownSnapshot: readonly(shownSnapshot),
     runSnapshot: readonly(runSnapshot),
-    proxyStatus: readonly(proxyStatus),
+    demStatus: readonly(demStatus),
     waterStatus: readonly(waterStatus),
     seabedStatus: readonly(seabedStatus),
     progress: readonly(progress),
@@ -574,7 +574,7 @@ export const usePreviewSession = () => {
     showWater: readonly(showWater),
     heightRange: readonly(heightRange),
     busy,
-    /** A Preview came to the end and none runs: the stage shows its terrain, so the downloads can be made of it */
+    /** A Preview came to the end and none runs: the viewport shows its terrain, so the downloads can be made of it */
     previewDone: computed(() => !!snapshot.value && !busy.value),
     hasView: readonly(hasView),
     changes,

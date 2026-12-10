@@ -1,5 +1,5 @@
 /**
- * Rasterize water polygons of vector tiles onto the proxy grid (ADR 0005 §18 / §20).
+ * Rasterize water polygons of vector tiles onto the sample grid (ADR 0005 §18 / §20).
  * A sample is water when its position (the grid point itself) is inside a polygon (even-odd rule).
  * No anti-aliasing, so the result does not depend on the browser.
  *
@@ -7,8 +7,8 @@
  * an edge from y0 to y1 crosses row j when min(y0, y1) <= j < max(y0, y1),
  * and a span [xa, xb) covers columns ceil(xa) .. ceil(xb) - 1.
  */
-import type { ProxyGrid } from '~/core/proxy/grid'
-import { WORLD_TILE_SIZE } from '~/core/proxy/grid'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
+import { WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 
 /** Bit flags of the water type mask (ADR 0005 §20) */
 export const WATER_OCEAN = 1
@@ -66,7 +66,7 @@ export class WaterRasterizer {
   /** World pixels at the rasterizer's zoom -> grid indices */
   public readonly toGrid: (x: number, y: number) => Pt
 
-  constructor(private grid: ProxyGrid, private zoom: number) {
+  constructor(private grid: SampleGrid, private zoom: number) {
     this.side = grid.side
     this.mask = new Uint8Array(grid.side * grid.side)
     this.zoomScale = 2 ** zoom

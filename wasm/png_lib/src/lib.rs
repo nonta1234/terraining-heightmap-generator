@@ -99,7 +99,7 @@ impl std::io::Write for SharedBuf {
     }
 }
 
-/// Row-streaming encoder for 16-bit grayscale PNG (Terraining Ver3 DL, ADR 0013): push big-endian rows in order,
+/// Row-streaming encoder for 16-bit grayscale PNG (Terraining DL, ADR 0013): push big-endian rows in order,
 /// write each returned piece to the file, then finish. Memory stays at the deflate window plus one push
 #[wasm_bindgen]
 pub struct PngStream {

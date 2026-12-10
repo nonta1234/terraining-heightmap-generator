@@ -1,4 +1,4 @@
-import { gridToWorld, kernelRadius, type ProxyGrid } from './grid'
+import { gridToWorld, kernelRadius, type SampleGrid } from './sampleGrid'
 
 export type CubicKernel = (x: number) => number
 
@@ -42,13 +42,13 @@ export interface Mosaic {
 /**
  * Reference implementation on the CPU; wasm/pipeline_lib/src/resample.rs follows it operation by operation
  * (resampleWasm.ts calls it). Keep the two in step.
- * Sample the mosaic at the proxy grid positions with bicubic interpolation.
+ * Sample the mosaic at the sample grid positions with bicubic interpolation.
  * DEM pixel j is centered at world coordinate j + 0.5 (ADR 0008).
- * When downscaling (source px per proxy px > 1) the kernel is widened by the scale and normalized,
- * so that every source pixel under a proxy pixel contributes (anti-aliasing; user decision 2026-12-04).
+ * When downscaling (source px per grid px > 1) the kernel is widened by the scale and normalized,
+ * so that every source pixel under a grid pixel contributes (anti-aliasing; user decision 2026-12-04).
  * Indices outside the mosaic are clamped to the edge. No overshoot clamping (same as Ver2).
  */
-export const resampleToGrid = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKernel = MITCHELL): Float32Array => {
+export const resampleToGrid = (mosaic: Mosaic, grid: SampleGrid, cubic: CubicKernel = MITCHELL): Float32Array => {
   const { scale } = gridToWorld(grid, mosaic.zoom)
   return scale > 1 ? resampleWidened(mosaic, grid, scale, cubic) : resampleBicubic(mosaic, grid, cubic)
 }
@@ -57,7 +57,7 @@ export const resampleToGrid = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKern
  * Affine coefficients of gridToWorld in mosaic pixel coordinates centered on pixel centers:
  * (sx, sy) = (x0 + i * dxi + j * dxj, y0 + i * dyi + j * dyj). Avoids an object per sample.
  */
-export const mosaicAffine = (mosaic: Mosaic, grid: ProxyGrid) => {
+export const mosaicAffine = (mosaic: Mosaic, grid: SampleGrid) => {
   const { map } = gridToWorld(grid, mosaic.zoom)
   const o = map(0, 0)
   const a = map(1, 0)
@@ -74,7 +74,7 @@ export const mosaicAffine = (mosaic: Mosaic, grid: ProxyGrid) => {
 }
 
 /** Bicubic with the kernel widened by `scale` (> 1) in source pixels, weights normalized per axis */
-const resampleWidened = (mosaic: Mosaic, grid: ProxyGrid, scale: number, cubic: CubicKernel): Float32Array => {
+const resampleWidened = (mosaic: Mosaic, grid: SampleGrid, scale: number, cubic: CubicKernel): Float32Array => {
   const { data, width, height } = mosaic
   const side = grid.side
   const out = new Float32Array(side * side)
@@ -143,7 +143,7 @@ const resampleWidened = (mosaic: Mosaic, grid: ProxyGrid, scale: number, cubic: 
 }
 
 /** Plain 4 x 4 bicubic (upscaling or equal scale) */
-const resampleBicubic = (mosaic: Mosaic, grid: ProxyGrid, cubic: CubicKernel): Float32Array => {
+const resampleBicubic = (mosaic: Mosaic, grid: SampleGrid, cubic: CubicKernel): Float32Array => {
   const { data, width, height } = mosaic
   const side = grid.side
   const out = new Float32Array(side * side)

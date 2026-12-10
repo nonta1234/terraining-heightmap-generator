@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Map, LngLatLike } from 'mapbox-gl'
 import type { FeatureCollection, Feature, Polygon, GeoJsonProperties, MultiLineString } from 'geojson'
-import type { SamplingMode } from '~/core/proxy/grid'
+import type { SamplingMode } from '~/core/grid/sampleGrid'
 
 const heightCalcTypeSchema = z.union([
   z.literal('manual'),
@@ -78,7 +78,7 @@ export const settingsSchema = z.object({
   type: heightCalcTypeSchema,
   actualSeafloor: z.boolean(),
   gridInfo: mapTypeSchema,
-  /** Custom preset (Ver3): where the pixels sit; the resolution is the resolution key */
+  /** Custom preset: where the pixels sit; the resolution is the resolution key */
   customSampling: samplingSchema,
   elevationScale: z.number(),
   /** Hillshade on the map (HillshadeButton); the key keeps its Ver2 name so the saved choice stays */

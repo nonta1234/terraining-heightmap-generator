@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// Settings tab panel (the stage keeps the view of the tab it was opened from; structure.md §2.6). Same sections as
-// the Modify panel. API keys live in the Ver2 settings (shared with the Ver2 UI, never exported); the preview
+// Settings tab panel (the viewport keeps the view of the tab it was opened from; structure.md §2.6). Same sections as
+// the Modify panel. API keys live in the map settings (never exported); the preview
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
 // PNG option: the PNG compression of the heightmap (app setting)
-import { GBS_LIMITS } from '~/core/proxy/gbs'
+import { GBS_LIMITS } from '~/core/grid/gbs'
 import { isOverpassUrl } from '~/core/osm/overpass'
 import type { KeyCheck, KeyService } from '~/core/sources/keyCheck'
 
@@ -16,7 +16,7 @@ const session = usePreviewSession()
 const resolutionPending = computed(() => session.changes.value.includes('preview resolution'))
 const oversamplingPending = computed(() => session.changes.value.includes('oversampling'))
 
-// API keys: hidden by default, shown with the eye button. Saved with the Ver2 settings when the field is left
+// API keys: hidden by default, shown with the eye button. Saved with the map settings when the field is left
 const showMaptiler = ref(false)
 const showMapbox = ref(false)
 const saveKeys = () => saveSettings(mapbox.value.settings)

@@ -1,16 +1,16 @@
-// Ver3 UI: settings of the fixed-order pipeline stages (ADR 0015) edited on the Modify tab. The state lives here, out
+// Settings of the fixed-order pipeline stages (ADR 0015) edited on the Modify tab. The state lives here, out
 // of any component, so it survives tab switches; usePreviewSession hands over the viewer and the data of the last
 // Preview (bindStages) and calls the hooks below when they change. One direction only: this module never imports the
 // session.
-// Saved as the pipeline part of the last project (ADR 0014; the area is in the Ver2 settings), and exported / imported
+// Saved as the pipeline part of the last project (ADR 0014; the area is in the map settings), and exported / imported
 // with the project file (useProject)
 
 import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
 import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
-import { cancelErosion, erode } from '~/core/erosionClient'
+import { cancelErosion, erode } from '~/core/clients/erosionClient'
 import { PROFILE_PRESETS } from '~/core/water/profile'
 import { CORNER_COUNT, correctionOnGrid, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
-import type { ProxyGrid } from '~/core/proxy/grid'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
 import type { TerrainView, WaterStageParams } from '~/core/preview/TerrainView'
 import { parsePipeline, pipelineFromVer2, type ProjectPipeline } from '~/core/project/projectFile'
 import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M, type SeabedDetailWeights } from '~/core/water/seabedDetail'
@@ -18,7 +18,7 @@ import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M, type SeabedDetailWeights } fr
 /** What the session gives this module: the viewer and the last Preview's grid and water mask, when there */
 export interface StageContext {
   view: () => TerrainView | undefined
-  grid: () => ProxyGrid | undefined
+  grid: () => SampleGrid | undefined
   /** Water mask of the same grid (erosion leaves water alone) */
   waterMask: () => Uint8Array | null
 }
@@ -96,7 +96,7 @@ watch(() => [correction.enabled, correction.points], pushCorrection, { deep: tru
 watch(() => correction.contours, v => view()?.setShowCorrection(v))
 
 // ---------- Erosion (ADR 0015 §3): the toggles start it, Update recomputes a stale result ----------
-/** Bumped when the input of the erosion changes outside this module (a new proxy or water mask) */
+/** Bumped when the input of the erosion changes outside this module (a new preview DEM or water mask) */
 const inputVersion = ref(0)
 const erosionActive = computed(() => erosion.hydraulic || erosion.thermal)
 /** Identifies a result: the input and the settings of the kinds that are on */
@@ -180,8 +180,8 @@ export const stagesOnView = () => {
   pushEffects()
   pushWater()
 }
-/** A new proxy (also the interim one): the erosion result belongs to the old input */
-export const stagesOnProxy = () => {
+/** A new preview DEM (also the interim one): the erosion result belongs to the old input */
+export const stagesOnDem = () => {
   stopErosion()
   erosionCache = undefined
   erosionCacheKey.value = ''
@@ -190,7 +190,7 @@ export const stagesOnProxy = () => {
   pushEffects()
   pushCorrection()
 }
-/** Water layers of the proxy's grid are there: the water stages and the erosion mask */
+/** Water layers of the preview DEM's grid are there: the water stages and the erosion mask */
 export const stagesOnWater = () => {
   inputVersion.value++
   pushWater()
@@ -350,7 +350,7 @@ if (import.meta.client) {
     if (raw) {
       applyPipeline(parsePipeline(JSON.parse(raw), defaultPipeline()))
     } else {
-      // First start of the Ver3 UI: carry over the Ver2 water values and depth points, saved at once so it happens once
+      // First start: carry over the Ver2 water values and depth points, saved at once so it happens once
       const ver2 = localStorage.getItem('map-settings')
       if (ver2) {
         applyPipeline(pipelineFromVer2(JSON.parse(ver2), defaultPipeline()))

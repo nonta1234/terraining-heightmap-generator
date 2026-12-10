@@ -3,7 +3,7 @@ import { getExtentInWorldCoords } from '~/utils/getExtent'
 /** Sample positions of the output grid (ADR 0008) */
 export type SamplingMode = 'vertex' | 'cell-center'
 
-export interface ProxyGridInput {
+export interface SampleGridInput {
   lng: number
   lat: number
   /** World side length of the output range (km) */
@@ -18,10 +18,10 @@ export interface ProxyGridInput {
 }
 
 /**
- * Definition of the proxy grid (ADR 0017 §2).
+ * Definition of the sample grid (ADR 0017 §2).
  * Shared by every later stage (distance field, water mask, depth correction).
  */
-export interface ProxyGrid {
+export interface SampleGrid {
   lng: number
   lat: number
   sizeKm: number
@@ -50,7 +50,7 @@ export interface ProxyGrid {
 
 export const WORLD_TILE_SIZE = 512
 
-export const createProxyGrid = (input: ProxyGridInput): ProxyGrid => {
+export const createSampleGrid = (input: SampleGridInput): SampleGrid => {
   const n = Math.min(input.previewResolution, input.outputResolution)
   const lengthM = input.sizeKm * 1000
   const spacing = input.sampling === 'vertex' ? lengthM / (n - 1) : lengthM / n
@@ -77,13 +77,13 @@ export const createProxyGrid = (input: ProxyGridInput): ProxyGrid => {
 }
 
 /**
- * Affine map from proxy grid indices (i, j) to world pixels at zoom z.
+ * Affine map from sample grid indices (i, j) to world pixels at zoom z.
  * The offset of index i from the center is (i - padding - (n - 1) / 2) * spacing for both sampling modes:
  * vertex x_i = i * L / (n - 1) - L / 2, cell-center x_i = (i + 0.5) * L / n - L / 2.
  * Rotation is clockwise-positive and sampled with -angle (same convention as Ver2).
  */
-export const gridToWorld = (grid: ProxyGrid, zoom: number) => {
-  const scale = grid.spacing * grid.worldPxPerMeter * 2 ** zoom // world px (zoom z) per proxy px
+export const gridToWorld = (grid: SampleGrid, zoom: number) => {
+  const scale = grid.spacing * grid.worldPxPerMeter * 2 ** zoom // world px (zoom z) per grid px
   const theta = -grid.angle * Math.PI / 180
   const cos = Math.cos(theta)
   const sin = Math.sin(theta)
@@ -112,10 +112,10 @@ export const ZOOM_FLOOR_THRESHOLD = 0.05
 
 /**
  * Zoom to fetch, capped by the source.
- * Normally the smallest zoom whose source pixels are at least as fine as the proxy pixels (the required zoom rounded up);
+ * Normally the smallest zoom whose source pixels are at least as fine as the grid pixels (the required zoom rounded up);
  * the lower zoom is used when the fractional part is below ZOOM_FLOOR_THRESHOLD.
  */
-export const requiredZoom = (grid: ProxyGrid, maxZoom: number, minZoom = 0) => {
+export const requiredZoom = (grid: SampleGrid, maxZoom: number, minZoom = 0) => {
   const exact = Math.log2(1 / (grid.spacing * grid.worldPxPerMeter))
   const floor = Math.floor(exact)
   const z = exact - floor < ZOOM_FLOOR_THRESHOLD ? floor : Math.ceil(exact)
@@ -123,7 +123,7 @@ export const requiredZoom = (grid: ProxyGrid, maxZoom: number, minZoom = 0) => {
 }
 
 /**
- * Bicubic kernel radius in source pixels for a given scale (source px per proxy px).
+ * Bicubic kernel radius in source pixels for a given scale (source px per grid px).
  * When downscaling (scale > 1) the kernel is widened by the scale to avoid aliasing.
  */
 export const kernelRadius = (scale: number) => 2 * Math.max(scale, 1)
@@ -132,19 +132,19 @@ export const kernelRadius = (scale: number) => 2 * Math.max(scale, 1)
  * Index of local sample i (axis x or y) in the whole output grid's core, and the whole grid's n.
  * Integer arithmetic, so chunks and the undivided grid agree exactly
  */
-export const globalIndex = (grid: ProxyGrid, i: number, axis: 'x' | 'y') => {
+export const globalIndex = (grid: SampleGrid, i: number, axis: 'x' | 'y') => {
   const shift = grid.origin ? (axis === 'x' ? grid.origin.i : grid.origin.j) : 0
   return i - grid.padding + shift
 }
 
-export const globalN = (grid: ProxyGrid) => grid.origin?.n ?? grid.n
+export const globalN = (grid: SampleGrid) => grid.origin?.n ?? grid.n
 
 /**
  * Grid of one DL chunk (ADR 0009): `core` samples per side starting at core index (i0, j0) of `whole`, with the
  * whole grid's spacing, rotation, scale and padding. The center moves along the rotated axes, so the chunk samples
  * the same world positions as the undivided grid
  */
-export const chunkGrid = (whole: ProxyGrid, i0: number, j0: number, core: number): ProxyGrid => {
+export const chunkGrid = (whole: SampleGrid, i0: number, j0: number, core: number): SampleGrid => {
   const toWorld = gridToWorld(whole, 0)
   const c = toWorld.map(whole.padding + i0 + (core - 1) / 2, whole.padding + j0 + (core - 1) / 2)
   return {

@@ -6,13 +6,13 @@
  * playable map inside the playable area and crossfades to its own values over CS2_RING_M outside it, so the edge the
  * game shows has no step.
  */
-import type { ProxyGrid } from '~/core/proxy/grid'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
 
 /** Width of the crossfade outside the playable area (m) */
 export const CS2_RING_M = 500
 
 /** Playable grid: the central quarter of the world grid at 4 × the resolution, same center, rotation and scale */
-export const playableGrid = (world: ProxyGrid, paddingMeters: number): ProxyGrid => {
+export const playableGrid = (world: SampleGrid, paddingMeters: number): SampleGrid => {
   if (world.sampling !== 'cell-center') throw new Error('CS2 grids are cell-centered')
   const spacing = world.spacing / 4
   const padding = Math.ceil(paddingMeters / spacing)
@@ -20,7 +20,7 @@ export const playableGrid = (world: ProxyGrid, paddingMeters: number): ProxyGrid
 }
 
 /** Ring width in world pixels: CS2_RING_M, within the playable map's padding (4 playable pixels per world pixel) */
-export const ringWorldPixels = (world: ProxyGrid, playable: ProxyGrid) =>
+export const ringWorldPixels = (world: SampleGrid, playable: SampleGrid) =>
   Math.max(Math.min(Math.round(CS2_RING_M / world.spacing), Math.floor(playable.padding / 4)), 0)
 
 /**

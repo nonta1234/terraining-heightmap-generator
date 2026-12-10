@@ -10,7 +10,7 @@ type Side = 'water' | 'land'
 const props = withDefaults(defineProps<{
   water: ProfilePoint[]
   land: ProfilePoint[]
-  /** Show the preset selects under the graph (the Ver3 panel puts its own in its rows) */
+  /** Show the preset selects under the graph (the side panel puts its own in its rows) */
   presets?: boolean
 }>(), { presets: true })
 const emit = defineEmits<{
@@ -214,7 +214,7 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
 
 .label {
   fill: #fff;
-  /* SVG units: the graph is scaled to its box (about 2/3 in the Ver3 side panel) */
+  /* SVG units: the graph is scaled to its box (about 2/3 in the side panel) */
   font-size: 16px;
 }
 

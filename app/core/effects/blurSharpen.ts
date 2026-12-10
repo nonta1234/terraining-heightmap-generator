@@ -1,6 +1,6 @@
 /**
  * Pipeline stage 2: Blur / Sharpen (ADR 0019). Reference implementation on the CPU; the preview shaders in
- * app/core/preview/effects.ts and wasm/pipeline_lib/src/blur.rs follow the same formulas.
+ * app/core/preview/effectPasses.ts and wasm/pipeline_lib/src/blur.rs follow the same formulas.
  * - Blur:    B = mix(H, G_blur(H), amount × α_below(H))
  * - Sharpen: S = B + amount × α_above(B) × (B − G_sharp(B))   (unsharp mask)
  * G is a separable Gaussian (horizontal pass, then vertical), σ = R / 3 with R the reach (m), taps on each side

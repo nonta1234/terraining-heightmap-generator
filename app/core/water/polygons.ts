@@ -5,7 +5,7 @@
  * Each tile's polygons are clipped to the tile's own square so that tile buffers do not overlap.
  */
 import earcut from 'earcut'
-import { WORLD_TILE_SIZE } from '~/core/proxy/grid'
+import { WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 
 type Pt = { x: number, y: number }
 

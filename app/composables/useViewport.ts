@@ -1,4 +1,4 @@
-// Ver3 UI: the window classes the layout changes at (mobile layout, user decision 2026-12-08). Module-level, one
+// The window classes the layout changes at (mobile layout, user decision 2026-12-08). Module-level, one
 // listener per query for the whole app. The CSS media queries of AppShell and PipelinePanel use the same conditions:
 //   compact — phones (narrow, or short in landscape): the header shrinks to one row of buttons, the fields open below
 //   stacked — narrow portrait: the side panel goes under the stage, with a draggable boundary

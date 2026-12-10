@@ -1,4 +1,4 @@
-// Ver3 map: marks on the area frame (user decision 2026-12-06: type C). Rotate: a knob on a stem above the middle of
+// Map: marks on the area frame (user decision 2026-12-06: type C). Rotate: a knob on a stem above the middle of
 // the top edge (it also shows which way is up in the heightmap); its symbol layer is the 'rotateArea' hit layer of
 // MapBox.vue. Resize: white squares on the other edge midpoints and white circles on the corners (the hit area is the
 // whole edge, sideLines). Move: a centered square (centerArea, see moveArea), no mark
@@ -91,7 +91,7 @@ const addGridHandleImages = (map: MapboxMap) => {
   }
 }
 
-/** Move area of the Ver3 map (user decision 2026-12-07): 1/5 of the area side for every preset, and at least this
+/** Move area of the map (user decision 2026-12-07): 1/5 of the area side for every preset, and at least this
  * many screen px a side so that it stays easy to grab when zoomed out; at most 0.6 of the side, leaving the edges
  * for resizing */
 const MOVE_FRACTION = 1 / 5
@@ -105,13 +105,13 @@ const moveArea = (s: Settings, zoom: number) => {
   return centeredSquare(point, Math.min(Math.max(MOVE_FRACTION, MOVE_MIN_PX / screenSide), MOVE_MAX_FRACTION))
 }
 
-/** Ver3 move area for the current zoom: after every setGrid and zoom (replaces the Ver2 center cell of setGrid) */
+/** Move area for the current zoom: after every setGrid and zoom (replaces the Ver2 center cell of setGrid) */
 export const updateMoveArea = (map: MapboxMap | undefined, s: Settings) => {
   if (!map?.getSource('handles')) return
   (map.getSource('center') as GeoJSONSource | undefined)?.setData(moveArea(s, map.getZoom()))
 }
 
-/** Follow the frame after setGrid; only the Ver3 map has the handles source */
+/** Follow the frame after setGrid; only the map with the frame has the handles source */
 export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, s: Settings) => {
   const source = map?.getSource('handles') as GeoJSONSource | undefined
   if (!source) return
@@ -120,7 +120,7 @@ export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, s: Set
   updateMoveArea(map, s)
 }
 
-/** Playable area (CS1 / CS2) of the Ver3 map: a dashed line, no fill */
+/** Playable area (CS1 / CS2) on the map: a dashed line, no fill */
 export const addPlayLineLayer = (map: MapboxMap) => {
   map.addLayer({
     id: 'playArea',
@@ -130,7 +130,7 @@ export const addPlayLineLayer = (map: MapboxMap) => {
   }, map.getLayer('gridHandles') ? 'gridHandles' : undefined)
 }
 
-/** Ver3 frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent) */
+/** Frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent) */
 export const addGridLayers = (map: MapboxMap, grid: Grid, s: Settings, hasPlay: boolean) => {
   const angle = s.angle
   addGridHandleImages(map)

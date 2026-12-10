@@ -1,5 +1,5 @@
 // Project file (ADR 0014): the area, the pipeline settings and the Download tab choices, without any fetched data or
-// API key. Written as `*.terraining.json` and kept in localStorage as the last project. Reads the Ver3 file (schemaVersion) and the Ver2
+// API key. Written as `*.terraining.json` and kept in localStorage as the last project. Reads the project file (schemaVersion) and the Ver2
 // `terraining-settings.json` (no schemaVersion).
 // Numbers are clamped into the input ranges of the panels instead of rejecting the file, and a missing key takes the
 // default, so a file from an older or newer build still loads.
@@ -21,7 +21,7 @@ import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabe
 export const PROJECT_SCHEMA_VERSION = 1
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
 
-/** Area keys of the project, under their Ver2 settings names (the Map tab edits the Ver2 settings) */
+/** Area keys of the project, under their map settings names (the Map tab edits the map settings) */
 export const AREA_KEYS = [
   'gridInfo',
   'lng',
@@ -228,7 +228,7 @@ const mergePipeline = (base: ProjectPipeline, p: PipelineInput): ProjectPipeline
 const fromLittArray = (ys: number[]): ProfilePoint[] | undefined =>
   ys.length === 9 && ys.every(Number.isFinite) ? ys.map((y, i) => ({ x: (i + 1) / 10, y: Math.min(Math.max(y, 0), 1) })) : undefined
 
-/** Ver2 settings of the water and the depth points (no Ver3 settings key: read only from Ver2 files and localStorage) */
+/** Ver2 settings of the water and the depth points (no project key: read only from Ver2 files and localStorage) */
 const ver2PipelineSchema = z.object({
   depth: z.number(),
   littoral: z.number(),
@@ -251,9 +251,9 @@ const pickValid = <T extends Record<string, z.ZodType>, K extends keyof T & stri
 }
 
 /**
- * Ver2 settings to the Ver3 project: the area, the depth points and the water values of the same meaning
+ * Ver2 settings to the project: the area, the depth points and the water values of the same meaning
  * (user decision 2026-12-07). Ver2 depth is for every water body, its littArray for both shore kinds; Blur / Sharpen /
- * Noise have other formulas in Ver3 and are dropped
+ * Noise have other formulas now and are dropped
  */
 const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, pipeline: PipelineInput } => {
   const area = pickValid(settingsSchema.shape, raw, AREA_KEYS)
@@ -269,7 +269,7 @@ const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, p
     water: { lineWidth: s.streamWidth },
     correction: { points: s.depthPoints },
   }
-  // Same clamping as a Ver3 file; a broken part is left out
+  // Same clamping as a project file; a broken part is left out
   const pipeline: PipelineInput = {}
   for (const key of ['waterStage', 'water', 'correction'] as const) {
     const p = pipelineSchema.shape[key].safeParse(JSON.parse(JSON.stringify(candidate[key])))
@@ -284,7 +284,7 @@ const fromVer2 = (raw: Record<string, unknown>): { area: Partial<ProjectArea>, p
 }
 
 /**
- * First start of the Ver3 UI (no Ver3 pipeline saved yet): the pipeline from the Ver2 settings in localStorage, by the
+ * First start (no pipeline saved yet): the pipeline from the Ver2 settings in localStorage, by the
  * same conversion as a Ver2 file (user decision 2026-12-07)
  */
 export const pipelineFromVer2 = (raw: unknown, defaults: ProjectPipeline): ProjectPipeline =>
@@ -299,7 +299,7 @@ export type ParseResult =
 
 /**
  * A project from parsed JSON, merged over the given defaults (the area defaults are the current area for a file and the
- * Ver2 initial values for the last project). Ver3 files have schemaVersion; files without it are read as Ver2
+ * Ver2 initial values for the last project). Project files have schemaVersion; files without it are read as Ver2
  */
 export const parseProject = (raw: unknown, defaults: { area: ProjectArea, pipeline: ProjectPipeline, exports: ProjectExports }): ParseResult => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Not a Terraining settings file.' }
@@ -326,7 +326,7 @@ export const parseProject = (raw: unknown, defaults: { area: ProjectArea, pipeli
   }
 }
 
-/** The pipeline part alone (the last project in localStorage; its area is in the Ver2 settings), or the defaults */
+/** The pipeline part alone (the last project in localStorage; its area is in the map settings), or the defaults */
 export const parsePipeline = (raw: unknown, defaults: ProjectPipeline): ProjectPipeline => {
   const r = pipelineSchema.safeParse(raw)
   return r.success ? mergePipeline(defaults, r.data) : clone(defaults)

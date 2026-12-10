@@ -1,4 +1,4 @@
-// Place search for the Ver3 header: MapTiler Geocoding API with the user's MapTiler key (user decision 2026-12-06).
+// Place search for the header: MapTiler Geocoding API with the user's MapTiler key (user decision 2026-12-06).
 // One request per search (the UI searches on Enter, not on each keystroke), so it barely touches the free quota.
 // Never log the request URL: it carries the key
 

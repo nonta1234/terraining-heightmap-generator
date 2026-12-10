@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Ver3 UI shell. Colors are Material 3 roles (--md-sys-color-*, m3-theme.css): surfaces are told apart by tone,
+// App shell. Colors are Material 3 roles (--md-sys-color-*, m3-theme.css): surfaces are told apart by tone,
 // not by borders or shadows. The side panel width follows the 2026-12-01 wireframe.
-const { phase, stage, setPhase } = usePhase()
+const { tab, viewport, setTab } = useTab()
 const { compact, stacked } = useViewport()
 const mapbox = useMapbox()
 const session = usePreviewSession()
@@ -30,8 +30,8 @@ const toggleSearch = async () => {
   await nextTick()
   document.querySelector<HTMLInputElement>('.shell-drawer .place-search input')?.focus()
 }
-// No search on the preview stage (as on wide windows)
-watch(stage, (s) => {
+// No search on the preview viewport (as on wide windows)
+watch(viewport, (s) => {
   if (s !== 'map') searchOpen.value = false
 })
 watch(compact, (c) => {
@@ -40,7 +40,7 @@ watch(compact, (c) => {
 
 /** The coordinates button: the center and rotation the fields show (map) or the last Preview fetched */
 const coordsSummary = computed(() => {
-  if (stage.value === 'map') {
+  if (viewport.value === 'map') {
     const s = mapbox.value.settings
     return `${s.lng.toFixed(4)}, ${s.lat.toFixed(4)} · ${s.angle.toFixed(1)}°`
   }
@@ -48,22 +48,22 @@ const coordsSummary = computed(() => {
   return p ? `${p.lng.toFixed(4)}, ${p.lat.toFixed(4)} · ${p.angle.toFixed(1)}°` : 'No preview'
 })
 
-// Narrow portrait (stacked): the boundary between the stage and the side panel is dragged; the panel's share of the
-// height is kept per browser, and gives way to the stage's minimum height
+// Narrow portrait (stacked): the boundary between the viewport and the side panel is dragged; the panel's share of the
+// height is kept per browser, and gives way to the viewport's minimum height
 const SPLIT_KEY = 'terraining-split'
 const SPLIT_MIN = 0.2
 const SPLIT_MAX = 0.8
-/** The stage keeps at least this height (the map toolbar and the attribution fit, user decision 2026-12-08); the same
- * value is the stage row's minimum in the CSS */
-const STAGE_MIN_PX = 304
+/** The viewport keeps at least this height (the map toolbar and the attribution fit, user decision 2026-12-08); the same
+ * value is the viewport row's minimum in the CSS */
+const VIEWPORT_MIN_PX = 304
 const clampSplit = (v: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v))
-/** Largest share the panel can take now without the stage going under STAGE_MIN_PX */
+/** Largest share the panel can take now without the viewport going under VIEWPORT_MIN_PX */
 const splitLimit = () => {
   const m = main.value
-  const stageEl = m?.querySelector('.shell-stage')
+  const viewportEl = m?.querySelector('.shell-viewport')
   const sideEl = m?.querySelector('.shell-side')
-  if (!m || !stageEl || !sideEl) return SPLIT_MAX
-  const free = stageEl.getBoundingClientRect().height + sideEl.getBoundingClientRect().height - STAGE_MIN_PX
+  if (!m || !viewportEl || !sideEl) return SPLIT_MAX
+  const free = viewportEl.getBoundingClientRect().height + sideEl.getBoundingClientRect().height - VIEWPORT_MIN_PX
   return Math.max(SPLIT_MIN, free / m.getBoundingClientRect().height)
 }
 const split = ref(0.4)
@@ -93,20 +93,20 @@ const onSplitKey = (e: KeyboardEvent) => {
 
 // Mark the page for the M3 look of the shared components (assets/scss/m3-components.scss): their menus are
 // teleported to <body> and the map style menu is a separate app, so a class on <html> reaches them all
-// mapbox-gl redraws only on window resizes: the stage also changes size with the split handle and the header strip,
-// so the map is resized whenever the stage is (once per frame)
-const stageBox = ref<HTMLElement>()
-let stageObserver: ResizeObserver | undefined
+// mapbox-gl redraws only on window resizes: the viewport also changes size with the split handle and the header strip,
+// so the map is resized whenever the viewport is (once per frame)
+const viewportBox = ref<HTMLElement>()
+let viewportObserver: ResizeObserver | undefined
 let resizeFrame = 0
 onMounted(() => {
-  stageObserver = new ResizeObserver(() => {
+  viewportObserver = new ResizeObserver(() => {
     cancelAnimationFrame(resizeFrame)
     resizeFrame = requestAnimationFrame(() => mapbox.value.map?.resize())
   })
-  if (stageBox.value) stageObserver.observe(stageBox.value)
+  if (viewportBox.value) viewportObserver.observe(viewportBox.value)
 })
 onBeforeUnmount(() => {
-  stageObserver?.disconnect()
+  viewportObserver?.disconnect()
   cancelAnimationFrame(resizeFrame)
 })
 
@@ -122,7 +122,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   <div class="shell">
     <header class="shell-header" :class="{ compact }">
       <!-- The brand goes back to the Map tab, like a home link -->
-      <button type="button" class="shell-brand" title="Go to Map" @click="setPhase('map')">
+      <button type="button" class="shell-brand" title="Go to Map" @click="setTab('map')">
         <BrandIcon class="shell-brand-icon" />
         <span class="shell-brand-name">Terraining</span>
       </button>
@@ -131,7 +131,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
         <template v-if="!compact">
           <HeaderCoords />
           <!-- The preview tabs show the fetched area: no search there (user decision 2026-12-07) -->
-          <PlaceSearch v-if="stage === 'map'" />
+          <PlaceSearch v-if="viewport === 'map'" />
         </template>
         <template v-else>
           <button
@@ -147,7 +147,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
             <svg class="shell-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
           <button
-            v-if="stage === 'map'"
+            v-if="viewport === 'map'"
             type="button"
             class="shell-icon-button"
             :class="{ open: searchOpen }"
@@ -159,23 +159,23 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
           </button>
         </template>
-        <PhaseTabs class="shell-tabs" />
+        <TabBar class="shell-tabs" />
       </div>
     </header>
     <!-- Phones: the fields of the header buttons -->
     <div v-if="compact && (coordsOpen || searchOpen)" id="shell-drawer" class="shell-drawer">
       <HeaderCoords v-if="coordsOpen" />
-      <PlaceSearch v-else-if="searchOpen && stage === 'map'" class="shell-drawer-search" />
+      <PlaceSearch v-else-if="searchOpen && viewport === 'map'" class="shell-drawer-search" />
     </div>
     <main ref="main" class="shell-main" :style="{ '--shell-split': split }">
-      <section ref="stageBox" class="shell-stage" aria-label="Stage">
-        <!-- Both stages stay mounted: the map and the 3D viewer keep their state across tabs -->
-        <MapStage v-show="stage === 'map'" :visible="stage === 'map'" />
-        <PreviewStage v-show="stage === 'preview'" />
+      <section ref="viewportBox" class="shell-viewport" aria-label="Viewport">
+        <!-- Both viewports stay mounted: the map and the 3D viewer keep their state across tabs -->
+        <MapViewport v-show="viewport === 'map'" :visible="viewport === 'map'" />
+        <PreviewViewport v-show="viewport === 'preview'" />
       </section>
-      <!-- Focus order follows the narrow portrait layout (stage, boundary, status, panel); the grid areas place them, so
-           on wide windows the status bar still comes right after the stage it is under -->
-      <!-- Narrow portrait: drag (or arrow keys) to share the height between the stage and the panel -->
+      <!-- Focus order follows the narrow portrait layout (viewport, boundary, status, panel); the grid areas place them, so
+           on wide windows the status bar still comes right after the viewport it is under -->
+      <!-- Narrow portrait: drag (or arrow keys) to share the height between the viewport and the panel -->
       <div
         v-if="stacked"
         class="shell-split"
@@ -196,9 +196,9 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
       </div>
       <StatusBar class="shell-status" />
       <aside class="shell-side" aria-label="Side panel">
-        <AreaPanel v-if="phase === 'map'" />
-        <PipelinePanel v-else-if="phase === 'modify'" />
-        <ExportPanel v-else-if="phase === 'download'" />
+        <AreaPanel v-if="tab === 'map'" />
+        <PipelinePanel v-else-if="tab === 'modify'" />
+        <ExportPanel v-else-if="tab === 'download'" />
         <SettingsPanel v-else />
       </aside>
     </main>
@@ -213,7 +213,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   height: 100dvh;
   overflow: hidden;
   color: var(--md-sys-color-on-surface);
-  // Inter at 14px is the base of the whole Ver3 UI (numbers use tabular-nums where they line up)
+  // Inter at 14px is the base of the whole UI (numbers use tabular-nums where they line up)
   font-family: 'Inter', sans-serif;
   font-size: 14px;
 }
@@ -225,11 +225,11 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   flex: 0 0 auto;
   padding: .375rem 1rem;
   min-height: 3.25rem;
-  // Same surface as the side panel and the status bar (user decision 2026-12-06): the stage is the only darker area
+  // Same surface as the side panel and the status bar (user decision 2026-12-06): the viewport is the only darker area
   background: var(--md-sys-color-surface-container);
 }
 
-// The coordinates on the left, the phase tabs on the right. When the window is too narrow for one row, the tabs wrap
+// The coordinates on the left, the tab bar on the right. When the window is too narrow for one row, the tabs wrap
 // under the coordinates (still right-aligned by their auto margin); narrower still, the rotation / zoom pair wraps too
 // (HeaderCoords has one root per pair), then each field. All of it stays right of the brand
 .shell-header-main {
@@ -288,12 +288,12 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   grid-template-columns: minmax(0, 1fr) 22rem;
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas:
-    "stage side"
+    "viewport side"
     "status side";
 }
 
-.shell-stage {
-  grid-area: stage;
+.shell-viewport {
+  grid-area: viewport;
   position: relative;
   overflow: hidden;
 }
@@ -310,22 +310,22 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   grid-area: status;
 }
 
-// Narrow portrait (STACKED_QUERY): the side panel goes under the stage (landscape keeps it on the right), its height
+// Narrow portrait (STACKED_QUERY): the side panel goes under the viewport (landscape keeps it on the right), its height
 // share set by the boundary handle
 @media (orientation: portrait) and (max-width: 767px) {
   .shell-main {
     grid-template-columns: minmax(0, 1fr);
-    // The stage at least STAGE_MIN_PX (70% of the height on very short windows); the panel gives way
+    // The viewport at least VIEWPORT_MIN_PX (70% of the height on very short windows); the panel gives way
     grid-template-rows: minmax(min(304px, 70%), 1fr) auto auto minmax(0, calc(var(--shell-split, .4) * 100%));
     grid-template-areas:
-      "stage"
+      "viewport"
       "split"
       "status"
       "side";
   }
 }
 
-// Short landscape phones: a narrower panel, so the stage keeps more than half the width
+// Short landscape phones: a narrower panel, so the viewport keeps more than half the width
 @media (max-height: 499px) and (orientation: landscape) {
   .shell-main {
     grid-template-columns: minmax(0, 1fr) 18rem;
@@ -380,7 +380,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
     flex: 1 1 100%;
     margin-left: 0;
 
-    :deep(.phase-tab) {
+    :deep(.tab) {
       flex: 1 1 0;
     }
   }

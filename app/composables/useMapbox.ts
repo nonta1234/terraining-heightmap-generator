@@ -11,7 +11,7 @@ export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
 }
 
 /**
- * The area frame without grid cells (Ver3 2026-12-07). Same steps as the DEM sampling (core/proxy/grid.ts gridToWorld):
+ * The area frame without grid cells (2026-12-07). Same steps as the DEM sampling (core/grid/sampleGrid.ts gridToWorld):
  * buffer the center to get the N / S / E / W distances, take them in world pixels and make the pixel-exact square
  * (Web Mercator stretches north-south, the DEM is a raster), then turn it with a rotation matrix about the center
  * (clockwise-positive) and convert back to lng / lat. Every shape is a square given as fractions of that square
