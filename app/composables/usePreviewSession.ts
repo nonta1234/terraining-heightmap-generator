@@ -1,6 +1,6 @@
 // The last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
 // area on the Map tab does nothing until Preview is pressed again.
-// The area being edited comes from useArea.
+// The area being edited comes from useArea. The viewer is held by preview/view.ts, its display by preview/display.ts.
 
 import { buildBathymetry, buildPreviewDem, buildSeabedDetail, buildWater, cancelFetch, type BathymetryResult, type PreviewDemProgress, type PreviewDemResult, type WaterResult } from '~/core/clients/fetchClient'
 import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
@@ -8,11 +8,12 @@ import { previewPaddingMeters } from '~/core/grid/padding'
 import type { GbsParams } from '~/core/grid/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
-import type { TerrainView } from '~/core/preview/TerrainView'
-import type { ViewMode } from '~/core/preview/cameraRig'
-import { COLOR_PRESETS } from '~/core/preview/colors'
 import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnDem, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
 import { isCancelled } from '~/core/fetch/scheduler'
+import { attachView, detachView, disposeView, ensureView, getView, hasView } from './preview/view'
+import { bindDisplaySettings, clearHeightRange, colorMode, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setupDisplay, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
+
+export { EXAGGERATION } from './preview/display'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -53,36 +54,6 @@ const errorMessage = ref('')
 /** Why the water / seabed layer failed (shown in the status bar) */
 const waterError = ref('')
 const seabedError = ref('')
-const viewMode = ref<ViewMode>('3d')
-/** Bumped on every frame the viewer draws: overlays in screen coordinates (depth points) follow the camera with it */
-const viewTick = ref(0)
-/** The viewer exists (it is made with the first terrain of a Preview): until then the stage has nothing to show */
-const hasView = ref(false)
-type ColorMode = 'grayscale' | 'hypsometric'
-/** Display only (the output is not changed): colors of the heights and the vertical exaggeration of 3D */
-const colorMode = ref<ColorMode>('grayscale')
-const exaggeration = ref(1)
-/** Water surface shown (the view controls); display only, the water stages still shape the heights */
-const showWater = ref(true)
-/** Range of the height exaggeration slider */
-export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
-const HEIGHT_RANGE_DELAY_MS = 300
-/** Lowest / highest final height inside the area of the last Preview (header of the preview tabs) */
-const heightRange = shallowRef<{ min: number, max: number }>()
-let rangeTimer: ReturnType<typeof setTimeout> | undefined
-/** Read the range back a moment after the last change (a full-grid GPU read-back) */
-const scheduleHeightRange = () => {
-  clearTimeout(rangeTimer)
-  rangeTimer = setTimeout(() => {
-    try {
-      heightRange.value = view?.finalHeightRange() ?? undefined
-    } catch {
-      heightRange.value = undefined
-    }
-  }, HEIGHT_RANGE_DELAY_MS)
-}
-/** The correction editing screen is open: the water is shaded by the correction */
-let correctionShade = false
 
 // Large arrays stay out of Vue's reactivity
 let dem: PreviewDemResult | undefined
@@ -97,8 +68,6 @@ let seabedDetail = noDetail()
 let seabedDetailPending: SeabedDetailNeed = { gullies: false, noise: false }
 /** The seabed with the detail, rewritten when the strength changes */
 let seabedShown: Float32Array | undefined
-let view: TerrainView | undefined
-let container: HTMLElement | undefined
 /** Bumped by every run: results of an older run are dropped */
 let run = 0
 /** The run whose data is in the viewer (0: none) */
@@ -134,7 +103,7 @@ const waterOfDem = () => (dem && water && water.grid.side === dem.grid.side ? wa
 
 // The Modify tab's stage settings reach the viewer through these
 bindStages({
-  view: () => view,
+  view: getView,
   grid: () => dem?.grid,
   waterMask: () => waterOfDem()?.mask ?? null,
 })
@@ -187,36 +156,11 @@ const gridInput = (p: PreviewSnapshot) => ({
   paddingMeters: previewPaddingMeters(),
 })
 
-/** Land colors of the color mode (grayscale fixed, the color mode from Settings > Display) and the water color */
-const applyColors = () => {
-  if (!view || !appSettings) return
-  const d = appSettings.display
-  if (colorMode.value === 'grayscale') view.setColorStops(COLOR_PRESETS.grayscale)
-  else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
-  view.setWaterColor(d.waterColor, d.waterOpacity / 100)
-}
-let colorsWatched = false
-
-/** The viewer is created on the first result (Three.js is loaded only then, ADR 0008); `wanted` is asked again after
- * the load, so a run cancelled meanwhile does not leave an empty viewer */
-const ensureView = async (wanted: () => boolean = () => true) => {
-  if (view || !container) return view
-  const mod = await import('~/core/preview/TerrainView')
-  if (view || !container || !wanted()) return view
-  view = new mod.TerrainView(container)
-  hasView.value = true
-  view.setMode(viewMode.value)
-  view.onRender = () => { viewTick.value++ }
-  view.onHeightsChange = scheduleHeightRange
-  view.setCorrectionShade(correctionShade)
-  applyColors()
-  view.setExaggeration(exaggeration.value)
-  stagesOnView()
-  return view
-}
-
 const showDem = async (r: PreviewDemResult, id: number) => {
-  const v = await ensureView(() => id === run)
+  const v = await ensureView(() => id === run, (v) => {
+    setupDisplay(v)
+    stagesOnView()
+  })
   if (!v || id !== run) return
   dem = r
   v.setDem(r.grid, r.data)
@@ -227,6 +171,7 @@ const showDem = async (r: PreviewDemResult, id: number) => {
 
 /** Clear the water and the seabed layers of the viewer (a new grid is coming) */
 const clearLayers = () => {
+  const view = getView()
   view?.clearWater()
   view?.setBathymetry(1, null)
   view?.setUseBathymetry(false)
@@ -283,13 +228,11 @@ const putBack = () => {
   clearLayers()
   if (!dem) {
     // A first Preview: nothing to go back to, the viewport shows its notice again
-    view?.dispose()
-    view = undefined
-    hasView.value = false
-    heightRange.value = undefined
+    disposeView()
+    clearHeightRange()
     return
   }
-  view?.setDem(dem.grid, dem.data)
+  getView()?.setDem(dem.grid, dem.data)
   stagesOnDem()
   applyWater()
   applySeabed()
@@ -297,6 +240,7 @@ const putBack = () => {
 
 /** Water layers need the preview DEM of the same grid */
 const applyWater = () => {
+  const view = getView()
   const w = waterOfDem()
   if (!view || !w) return
   view.setWater(w.grid.side, w)
@@ -305,6 +249,7 @@ const applyWater = () => {
 }
 
 const applySeabed = () => {
+  const view = getView()
   if (!view || !dem || !seabed || seabed.grid.side !== dem.grid.side) return
   const weights = seabedDetailWeights.value
   const need = seabedDetailNeed(weights)
@@ -491,12 +436,8 @@ const listChanges = (changes: string[]) => {
 }
 
 export const usePreviewSession = () => {
-  appSettings ??= useAppSettings()
-  if (!colorsWatched) {
-    colorsWatched = true
-    // Detached: lives with the module, not with the first component that called this
-    effectScope(true).run(() => watch(() => appSettings!.display, applyColors, { deep: true }))
-  }
+  const settings = appSettings ??= useAppSettings()
+  bindDisplaySettings(() => settings.display)
   const busy = computed(() => demStatus.value === 'fetching' || demStatus.value === 'interim')
   /** What was changed since the last Preview (the area, the source, Bathymetry, or the fetch settings of the Settings
    * tab): Modify and Download still show the last one */
@@ -509,43 +450,6 @@ export const usePreviewSession = () => {
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
   const changesText = computed(() => previewOutdated.value ? `${listChanges(changes.value)} changed since the last preview` : '')
 
-  /** Called by the preview viewport with its element; the viewer lives as long as the element */
-  const attach = (el: HTMLElement) => {
-    container = el
-  }
-  const detach = () => {
-    view?.dispose()
-    view = undefined
-    hasView.value = false
-    container = undefined
-  }
-
-  const setViewMode = (m: ViewMode) => {
-    viewMode.value = m
-    view?.setMode(m)
-  }
-  /** The reset button: the camera eases back */
-  const resetCamera = () => view?.resetCamera(true)
-  /** 2D view: normalized area coordinates (x right, y down, 0..1) <-> CSS pixels in the stage */
-  const setColorMode = (m: ColorMode) => {
-    colorMode.value = m
-    applyColors()
-  }
-  const setExaggeration = (v: number) => {
-    const x = Math.min(Math.max(Math.round(v / EXAGGERATION.step) * EXAGGERATION.step, EXAGGERATION.min), EXAGGERATION.max)
-    exaggeration.value = x
-    view?.setExaggeration(x)
-  }
-  const setShowWater = (on: boolean) => {
-    showWater.value = on
-    view?.setWaterDisplay(on, false)
-  }
-  const setCorrectionShade = (on: boolean) => {
-    correctionShade = on
-    view?.setCorrectionShade(on)
-  }
-  const toScreen = (x: number, y: number) => view?.normalizedToScreen(x, y)
-  const toNormalized = (px: number, py: number) => view?.screenToNormalized(px, py)
 
   return {
     snapshot: readonly(snapshot),
@@ -573,8 +477,8 @@ export const usePreviewSession = () => {
     changesText,
     start,
     cancel,
-    attach,
-    detach,
+    attach: attachView,
+    detach: detachView,
     setViewMode,
     resetCamera,
     toScreen,
