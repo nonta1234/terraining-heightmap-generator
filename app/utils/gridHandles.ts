@@ -2,10 +2,9 @@
 // the top edge (it also shows which way is up in the heightmap); its symbol layer is the 'rotateArea' hit layer of
 // MapBox.vue. Resize: white squares on the other edge midpoints and white circles on the corners (the hit area is the
 // whole edge, sideLines). Move: a centered square (centerArea, see moveArea), no mark
-import * as turf from '@turf/turf'
-import type { Feature, FeatureCollection, Point, Position } from 'geojson'
 import type { GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
 import type { Area, Grid } from '~/types/types'
+import { frameArea, gridHandles, moveArea, type HandleKind } from '~/composables/map/frame'
 
 /** Frame color: a clear blue that reads on the light, dark and satellite styles */
 export const GRID_BLUE = '#2f6fed'
@@ -14,28 +13,6 @@ const PIXEL_RATIO = 2
 /** Rotate handle: knob radius and stem length from the top edge (px) */
 const KNOB = 6
 const STEM = 18
-
-type HandleKind = 'rotate' | 'resize' | 'corner'
-
-/** Handle points: kind, and the icon rotation (deg, clockwise, map aligned) */
-export const gridHandles = (grid: Grid, angle: number): FeatureCollection<Point> => {
-  const features: Feature<Point>[] = []
-  const add = (p: Position, kind: HandleKind) => features.push(turf.point(p, { kind, rotate: angle }))
-  // Side lines: 0 left (bl → tl), 1 top, 2 right, 3 bottom
-  const sides = grid.sideLines.geometry.coordinates
-  const mid = (i: number) => turf.midpoint(sides[i]![0]!, sides[i]![1]!).geometry.coordinates
-  add(mid(1), 'rotate')
-  for (const i of [0, 2, 3]) add(mid(i), 'resize')
-  // Corners bl, tl, tr, br: resize too (they are the ends of the edges)
-  for (const l of sides) add(l[0]!, 'corner')
-  return turf.featureCollection(features)
-}
-
-/** The area as one polygon: the shade is one feature instead of one per grid cell (CS2: 576) */
-const frameArea = (grid: Grid) => {
-  const corners = grid.sideLines.geometry.coordinates.map(l => l[0]!)
-  return turf.polygon([[...corners, corners[0]!]])
-}
 
 /** Rotate cursor on the rotate handle (no standard CSS rotate cursor): a circular arrow with a white outline */
 const rotateIcon = (stroke: string, width: number) => `<path d='M18 9a7 7 0 1 0 1.2 6' fill='none' stroke='${stroke}' stroke-width='${width}' stroke-linecap='round'/><path d='M19.5 4v5.5H14' fill='none' stroke='${stroke}' stroke-width='${width}' stroke-linecap='round' stroke-linejoin='round'/>`
@@ -89,20 +66,6 @@ const addGridHandleImages = (map: MapboxMap) => {
     icon.paint(ctx)
     map.addImage(name, ctx.getImageData(0, 0, c.width, c.height), { pixelRatio: PIXEL_RATIO })
   }
-}
-
-/** Move area of the map (user decision 2026-12-07): 1/5 of the area side for every preset, and at least this
- * many screen px a side so that it stays easy to grab when zoomed out; at most 0.6 of the side, leaving the edges
- * for resizing */
-const MOVE_FRACTION = 1 / 5
-const MOVE_MIN_PX = 48
-const MOVE_MAX_FRACTION = 0.6
-
-const moveArea = (s: Area, zoom: number) => {
-  const { side, point } = areaFrame(s.lng, s.lat, s.sizeKm, s.angle)
-  // Mapbox GL draws the world 512 px wide at zoom 0: z0 world px (256 a tile) × 2^(zoom + 1)
-  const screenSide = side * 2 ** (zoom + 1)
-  return centeredSquare(point, Math.min(Math.max(MOVE_FRACTION, MOVE_MIN_PX / screenSide), MOVE_MAX_FRACTION))
 }
 
 /** Move area for the current zoom: after every setGrid and zoom (replaces the Ver2 center cell of setGrid) */
