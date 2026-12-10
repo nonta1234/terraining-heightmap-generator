@@ -1,18 +1,16 @@
 <script setup lang="ts">
-// Shoreline profile editor (ADR 0005 §14 / §22), temporary developer version.
+// Shoreline profile editor of the water stages (ADR 0005 §14 / §22), in the Modify tab panel.
 // One graph: left = water side (S from −1 to 0), right = land side (0 to 1), center = shoreline (S = 0, fixed).
 // Drag points to move them (the array is re-sorted by x on every move), double-click to add,
-// right-click or drag outside the graph to remove.
-import { MIN_GAP, PROFILE_PRESETS, profileCurve, type ProfilePoint, type ProfilePreset } from '~/core/water/profile'
+// right-click or drag outside the graph to remove. The presets are in the panel's rows.
+import { MIN_GAP, profileCurve, type ProfilePoint } from '~/core/water/profile'
 
 type Side = 'water' | 'land'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   water: ProfilePoint[]
   land: ProfilePoint[]
-  /** Show the preset selects under the graph (the side panel puts its own in its rows) */
-  presets?: boolean
-}>(), { presets: true })
+}>()
 const emit = defineEmits<{
   'update:water': [ProfilePoint[]]
   'update:land': [ProfilePoint[]]
@@ -118,11 +116,6 @@ const onDoubleClick = (e: MouseEvent) => {
   setSide(side, [...(side === 'water' ? props.water : props.land), clampToSide(side, X, S)])
 }
 
-const applyPreset = (side: Side, preset: ProfilePreset) => {
-  setSide(side, PROFILE_PRESETS[preset].map(p => ({ ...p })))
-}
-const presetNames = Object.keys(PROFILE_PRESETS) as ProfilePreset[]
-
 const origin = toPx(0, 0)
 const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), landEnd: toPx(1, 1) }
 </script>
@@ -171,25 +164,11 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
         />
       </template>
     </svg>
-    <div v-if="props.presets" class="presets">
-      <label>Water preset
-        <select @change="applyPreset('water', ($event.target as HTMLSelectElement).value as ProfilePreset)">
-          <option value="" selected disabled>—</option>
-          <option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option>
-        </select>
-      </label>
-      <label>Land preset
-        <select @change="applyPreset('land', ($event.target as HTMLSelectElement).value as ProfilePreset)">
-          <option value="" selected disabled>—</option>
-          <option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option>
-        </select>
-      </label>
-    </div>
   </div>
 </template>
 
 <style scoped>
-/* Layout only; temporary developer tool (final look: user decision) */
+/* Layout only; the final look is the user's decision */
 .graph {
   display: block;
   width: 480px;
@@ -251,15 +230,5 @@ const corners = { tl: toPx(-1, 1), br: toPx(1, -1), waterEnd: toPx(-1, -1), land
 
 .handle.removing {
   fill: #f55;
-}
-
-.presets {
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.presets label {
-  color: #fff;
 }
 </style>

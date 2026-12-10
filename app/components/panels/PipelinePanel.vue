@@ -407,7 +407,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <NumberInput v-model="x.target[x.key]" :input-id="`profile-${x.key}`" class="control field" :min="x.min" :max="x.max" :unit="x.unit" />
             </div>
           </div>
-          <ProfileEditor v-model:water="waterStage[editing].water" v-model:land="waterStage[editing].land" :presets="false" class="profile" />
+          <ProfileEditor v-model:water="waterStage[editing].water" v-model:land="waterStage[editing].land" class="profile" />
           <div class="rows">
             <label class="row" for="water-preset">
               <span class="label">Water preset</span>
