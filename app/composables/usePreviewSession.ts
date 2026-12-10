@@ -1,91 +1,28 @@
 // The last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
 // area on the Map tab does nothing until Preview is pressed again.
-// The area being edited comes from useArea. The viewer is held by preview/view.ts, its display by preview/display.ts.
+// The area being edited comes from useArea. Here: running a Preview (start / cancel / put back). The shared state is
+// in preview/state.ts, the data layers in preview/layers.ts, the viewer in preview/view.ts, its display in
+// preview/display.ts.
 
-import { buildBathymetry, buildPreviewDem, buildSeabedDetail, buildWater, cancelFetch, type BathymetryResult, type PreviewDemProgress, type PreviewDemResult, type WaterResult } from '~/core/clients/fetchClient'
-import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
+import { buildBathymetry, buildPreviewDem, buildWater, cancelFetch, type PreviewDemResult } from '~/core/clients/fetchClient'
 import { previewPaddingMeters } from '~/core/grid/padding'
-import type { GbsParams } from '~/core/grid/gbs'
-import type { WaterwayClass } from '~/core/water/rasterize'
-import type { AvailableSourceId } from '~/core/sources/definitions'
-import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnDem, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
+import { stagesOnPreviewStart, stagesOnView, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
 import { isCancelled } from '~/core/fetch/scheduler'
-import { attachView, detachView, disposeView, ensureView, getView, hasView } from './preview/view'
+import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus, type LoadStatus, type PreviewSnapshot } from './preview/state'
+import { dropNextLayers, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers, type SavedLayers } from './preview/layers'
+import { attachView, detachView, disposeView, ensureView, hasView } from './preview/view'
 import { describe } from './preview/describe'
 import { changesBetween, listChanges } from './preview/changes'
 import { bindDisplaySettings, clearHeightRange, colorMode, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setupDisplay, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION } from './preview/display'
+export type { LoadStatus, PreviewSnapshot } from './preview/state'
 
-/** Everything a Preview fixes: the area and the settings used for fetching */
-export interface PreviewSnapshot {
-  lng: number
-  lat: number
-  sizeKm: number
-  angle: number
-  outputResolution: number
-  /** Map type of the area (preset); the CS2 playable variant counts as CS2 */
-  gridType: MapType
-  sampling: 'vertex' | 'cell-center'
-  previewResolution: number
-  sourceId: AvailableSourceId
-  /** Fetch the seabed (MapTiler Ocean); off skips the request */
-  bathymetry: boolean
-  oversampling: GbsParams
-  lineClasses: WaterwayClass[]
-}
-
-export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
-
-// Fixed for now; these move to the Settings tab
-const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']
-
-// A Preview replaces the last one only once it comes to the end (user decision 2026-12-10): cancelled or failed, the
-// last one stays, on the stage too. Three snapshots:
-// - snapshot: the last Preview that came to the end; downloads and "changed since the last preview" go by it
-// - shownSnapshot: the one whose data is in the viewer (the running one once its first terrain is shown)
-// - runSnapshot: the one being fetched
-const snapshot = shallowRef<PreviewSnapshot>()
-const shownSnapshot = shallowRef<PreviewSnapshot>()
-const runSnapshot = shallowRef<PreviewSnapshot>()
-const demStatus = ref<LoadStatus>('idle')
-const waterStatus = ref<LoadStatus>('idle')
-const seabedStatus = ref<LoadStatus>('idle')
-const progress = ref<PreviewDemProgress>()
-const errorMessage = ref('')
-/** Why the water / seabed layer failed (shown in the status bar) */
-const waterError = ref('')
-const seabedError = ref('')
-
-// Large arrays stay out of Vue's reactivity
-let dem: PreviewDemResult | undefined
-let water: WaterResult | undefined
-let seabed: BathymetryResult | undefined
-/**
- * Seabed detail fields on the seabed's grid (unit weights). Each is built when first needed in this Preview (Gullies
- * or Noise other than None) and kept; `pending` marks the ones asked for
- */
-const noDetail = (): SeabedDetailFields => ({ gullies: null, noise: null })
-let seabedDetail = noDetail()
-let seabedDetailPending: SeabedDetailNeed = { gullies: false, noise: false }
-/** The seabed with the detail, rewritten when the strength changes */
-let seabedShown: Float32Array | undefined
-/** Bumped by every run: results of an older run are dropped */
-let run = 0
-/** The run whose data is in the viewer (0: none) */
-let shownRun = 0
-/** Water and seabed of the running Preview that came before its terrain was shown: kept for it, not shown on the
- * terrain of the last one */
-let nextWater: WaterResult | undefined
-let nextSeabed: BathymetryResult | undefined
 /** What the viewer showed before the running Preview's terrain replaced it, to put back if that one does not finish */
 let backup: {
   run: number
   snapshot: PreviewSnapshot | undefined
-  dem: PreviewDemResult | undefined
-  water: WaterResult | undefined
-  seabed: BathymetryResult | undefined
-  seabedDetail: SeabedDetailFields
+  layers: SavedLayers
   stages: StagesRangeState
 } | undefined
 /** The status bar's states before the run, put back when it is cancelled (a failure keeps its error) */
@@ -97,18 +34,6 @@ let statusBefore: {
   waterError: string
   seabedError: string
 } | undefined
-// Nuxt composables taken in setup (usePreviewSession), not in click handlers
-let appSettings: ReturnType<typeof useAppSettings> | undefined
-
-/** Water layers of the preview DEM's grid, or undefined */
-const waterOfDem = () => (dem && water && water.grid.side === dem.grid.side ? water : undefined)
-
-// The Modify tab's stage settings reach the viewer through these
-bindStages({
-  view: getView,
-  grid: () => dem?.grid,
-  waterMask: () => waterOfDem()?.mask ?? null,
-})
 
 /** The area being edited as a snapshot */
 const takeSnapshot = (): PreviewSnapshot => {
@@ -122,11 +47,11 @@ const takeSnapshot = (): PreviewSnapshot => {
     gridType: s.preset,
     sampling: samplingOf(s),
     // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
-    previewResolution: appSettings!.previewResolution.value,
+    previewResolution: sessionSettings.app!.previewResolution.value,
     // Map tab inputs
     sourceId: s.demSource,
     bathymetry: s.bathymetry,
-    oversampling: { ...appSettings!.oversampling },
+    oversampling: { ...sessionSettings.app!.oversampling },
     lineClasses: [...LINE_CLASSES],
   }
 }
@@ -143,24 +68,12 @@ const gridInput = (p: PreviewSnapshot) => ({
 })
 
 const showDem = async (r: PreviewDemResult, id: number) => {
-  const v = await ensureView(() => id === run, (v) => {
+  const v = await ensureView(() => id === runIds.run, (v) => {
     setupDisplay(v)
     stagesOnView()
   })
-  if (!v || id !== run) return
-  dem = r
-  v.setDem(r.grid, r.data)
-  stagesOnDem()
-  applyWater()
-  applySeabed()
-}
-
-/** Clear the water and the seabed layers of the viewer (a new grid is coming) */
-const clearLayers = () => {
-  const view = getView()
-  view?.clearWater()
-  view?.setBathymetry(1, null)
-  view?.setUseBathymetry(false)
+  if (!v || id !== runIds.run) return
+  setLayersDem(v, r)
 }
 
 /**
@@ -169,123 +82,43 @@ const clearLayers = () => {
  * join it
  */
 const showRunDem = async (r: PreviewDemResult, id: number, p: PreviewSnapshot) => {
-  if (shownRun !== id) {
+  if (runIds.shown !== id) {
     backup = {
-      run: shownRun,
+      run: runIds.shown,
       snapshot: shownSnapshot.value,
-      dem,
-      water,
-      seabed,
-      seabedDetail,
+      layers: saveLayers(),
       stages: stagesSaveRange(),
     }
     stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
-    // No terrain until showDem sets this run's: the new water / seabed never meet the last terrain meanwhile
-    dem = undefined
-    water = nextWater
-    seabed = nextSeabed
-    nextWater = nextSeabed = undefined
-    seabedDetail = noDetail()
-    seabedDetailPending = { gullies: false, noise: false }
-    seabedShown = undefined
-    clearLayers()
+    startRunLayers()
     shownSnapshot.value = p
-    shownRun = id
+    runIds.shown = id
   }
   await showDem(r, id)
 }
 
 /** The running Preview did not finish: the viewer goes back to what it showed before (or to nothing on a first one) */
 const putBack = () => {
-  nextWater = nextSeabed = undefined
+  dropNextLayers()
   runSnapshot.value = undefined
   const b = backup
   backup = undefined
   if (!b) return // its terrain was never shown: the viewer still shows the last Preview
   stagesRestoreRange(b.stages)
   shownSnapshot.value = b.snapshot
-  shownRun = b.run
-  dem = b.dem
-  water = b.water
-  seabed = b.seabed
-  seabedDetail = b.seabedDetail
-  seabedDetailPending = { gullies: false, noise: false }
-  seabedShown = undefined
-  clearLayers()
-  if (!dem) {
+  runIds.shown = b.run
+  if (!restoreLayers(b.layers)) {
     // A first Preview: nothing to go back to, the viewport shows its notice again
     disposeView()
     clearHeightRange()
-    return
   }
-  getView()?.setDem(dem.grid, dem.data)
-  stagesOnDem()
-  applyWater()
-  applySeabed()
 }
-
-/** Water layers need the preview DEM of the same grid */
-const applyWater = () => {
-  const view = getView()
-  const w = waterOfDem()
-  if (!view || !w) return
-  view.setWater(w.grid.side, w)
-  view.setWaterDisplay(showWater.value, false)
-  stagesOnWater()
-}
-
-const applySeabed = () => {
-  const view = getView()
-  if (!view || !dem || !seabed || seabed.grid.side !== dem.grid.side) return
-  const weights = seabedDetailWeights.value
-  const need = seabedDetailNeed(weights)
-  const missing = {
-    gullies: need.gullies && !seabedDetail.gullies && !seabedDetailPending.gullies,
-    noise: need.noise && !seabedDetail.noise && !seabedDetailPending.noise,
-  }
-  if (missing.gullies || missing.noise) requestSeabedDetail(missing)
-  const ready = (need.gullies && seabedDetail.gullies) || (need.noise && seabedDetail.noise)
-  const data = ready
-    ? (seabedShown = applySeabedDetail(seabed.data, seabedDetail, weights, seabedShown?.length === seabed.data.length ? seabedShown : undefined))
-    : seabed.data
-  view.setBathymetry(seabed.grid.side, data)
-  view.setUseBathymetry(true)
-}
-
-/** Seabed detail (ADR 0006 §2): built in the worker over the map range, then upsampled to the seabed's grid */
-const requestSeabedDetail = (need: SeabedDetailNeed) => {
-  const p = shownSnapshot.value
-  if (!seabed || !p) return
-  const id = run
-  const grid = seabed.grid
-  const keys = useApiKeys()
-  const settle = () => {
-    if (need.gullies) seabedDetailPending.gullies = false
-    if (need.noise) seabedDetailPending.noise = false
-  }
-  if (need.gullies) seabedDetailPending.gullies = true
-  if (need.noise) seabedDetailPending.noise = true
-  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
-    .then((r) => {
-      if (id !== run) return
-      settle()
-      const f = seabedDetailOnGrid(r.fields, r.size, grid)
-      seabedDetail = { gullies: f.gullies ?? seabedDetail.gullies, noise: f.noise ?? seabedDetail.noise }
-      applySeabed()
-    })
-    .catch((e: unknown) => {
-      if (id !== run) return
-      settle()
-      if (!isCancelled(e)) seabedError.value = describe(e, 'MapTiler', 'Seabed detail')
-    })
-}
-watch(seabedDetailWeights, () => applySeabed())
 
 const start = async () => {
-  const id = ++run
+  const id = ++runIds.run
   const p = takeSnapshot()
   runSnapshot.value = p
-  nextWater = nextSeabed = undefined
+  dropNextLayers()
   backup = undefined
   statusBefore = {
     dem: demStatus.value,
@@ -312,29 +145,24 @@ const start = async () => {
   const demPromise = buildPreviewDem(
     { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling },
     (pr) => {
-      if (id === run) progress.value = pr
+      if (id === runIds.run) progress.value = pr
     },
     (interim) => {
-      if (id !== run) return
+      if (id !== runIds.run) return
       demStatus.value = 'interim'
       void showRunDem(interim, id, p)
     },
   )
   // Water polygons come from MapTiler regardless of the terrain source (ADR 0005). Before this run's terrain is shown
-  // they wait for it (nextWater)
+  // they wait for it (receiveWater)
   buildWater({ grid, keys, lineClasses: p.lineClasses })
     .then((w) => {
-      if (id !== run) return
+      if (id !== runIds.run) return
       waterStatus.value = 'ready'
-      if (shownRun !== id) {
-        nextWater = w
-        return
-      }
-      water = w
-      applyWater()
+      receiveWater(w, runIds.shown === id)
     })
     .catch((e: unknown) => {
-      if (id !== run) return
+      if (id !== runIds.run) return
       waterStatus.value = isCancelled(e) ? 'idle' : 'error'
       if (!isCancelled(e)) waterError.value = describe(e, 'MapTiler', 'Water')
     })
@@ -342,17 +170,12 @@ const start = async () => {
   if (p.bathymetry) {
     buildBathymetry({ grid, keys })
       .then((b) => {
-        if (id !== run) return
+        if (id !== runIds.run) return
         seabedStatus.value = 'ready'
-        if (shownRun !== id) {
-          nextSeabed = b
-          return
-        }
-        seabed = b
-        applySeabed()
+        receiveSeabed(b, runIds.shown === id)
       })
       .catch((e: unknown) => {
-        if (id !== run) return
+        if (id !== runIds.run) return
         seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
         if (!isCancelled(e)) seabedError.value = describe(e, 'MapTiler', 'Seabed')
       })
@@ -360,16 +183,16 @@ const start = async () => {
 
   try {
     const r = await demPromise
-    if (id !== run) return
+    if (id !== runIds.run) return
     await showRunDem(r, id, p)
-    if (id !== run) return
+    if (id !== runIds.run) return
     // Came to the end: this is now the last Preview
     snapshot.value = p
     runSnapshot.value = undefined
     backup = undefined
     demStatus.value = 'ready'
   } catch (e) {
-    if (id !== run) return
+    if (id !== runIds.run) return
     if (isCancelled(e)) {
       cancel()
       return
@@ -389,7 +212,7 @@ const start = async () => {
 /** Cancel the running Preview: everything goes back to the last one (the stage, the points and the status bar) */
 const cancel = () => {
   if (!runSnapshot.value) return
-  run++
+  runIds.run++
   void cancelFetch()
   putBack()
   const before = statusBefore
@@ -404,7 +227,7 @@ const cancel = () => {
 }
 
 export const usePreviewSession = () => {
-  const settings = appSettings ??= useAppSettings()
+  const settings = sessionSettings.app ??= useAppSettings()
   bindDisplaySettings(() => settings.display)
   const busy = computed(() => demStatus.value === 'fetching' || demStatus.value === 'interim')
   /** What was changed since the last Preview (the area, the source, Bathymetry, or the fetch settings of the Settings
@@ -412,7 +235,7 @@ export const usePreviewSession = () => {
   const changes = computed(() => {
     if (!snapshot.value) return []
     const s = useArea()
-    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: s.preset, sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: appSettings!.previewResolution.value, oversampling: { ...appSettings!.oversampling } })
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: s.preset, sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: settings.previewResolution.value, oversampling: { ...settings.oversampling } })
   })
   const previewOutdated = computed(() => changes.value.length > 0)
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
