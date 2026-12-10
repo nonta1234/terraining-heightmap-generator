@@ -283,6 +283,43 @@ onMounted(() => {
     return !!mapbox.value.map?.queryRenderedFeatures([point.x, point.y], { layers: ['rotateArea'] }).length
   }
 
+  /** Resize cursors by the screen direction of the drag, mod 180 deg (y down): 0 ↔, 45 ⤡, 90 ↕, 135 ⤢ */
+  const RESIZE_CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'] as const
+  /** Within this many screen px of a corner the corner wins: its mark is 16 px */
+  const CORNER_PX = 10
+
+  /**
+   * Cursor for resizing at a point: a double arrow at right angles to the nearest edge, or along the diagonal at a
+   * corner. On screen, so that it follows the area angle, the map bearing and the pitch
+   */
+  function resizeCursor(point: { x: number, y: number }) {
+    const map = mapbox.value.map!
+    // Corners bl, tl, tr, br (the starts of the side lines)
+    const corners = mapbox.value.grid!.sideLines.geometry.coordinates.map(l => map.project(l[0] as [number, number]))
+    const center = corners.reduce((c, p) => ({ x: c.x + p.x / 4, y: c.y + p.y / 4 }), { x: 0, y: 0 })
+    let dir: { x: number, y: number } | undefined
+    let best = Infinity
+    corners.forEach((a, i) => {
+      if (Math.hypot(point.x - a.x, point.y - a.y) < CORNER_PX) {
+        dir = { x: a.x - center.x, y: a.y - center.y }
+        best = -1
+      }
+      if (best < 0) return
+      const b = corners[(i + 1) % 4]!
+      const ex = b.x - a.x
+      const ey = b.y - a.y
+      const t = Math.min(1, Math.max(0, ((point.x - a.x) * ex + (point.y - a.y) * ey) / (ex * ex + ey * ey || 1)))
+      const d = Math.hypot(point.x - a.x - t * ex, point.y - a.y - t * ey)
+      if (d < best) {
+        best = d
+        dir = { x: -ey, y: ex }
+      }
+    })
+    if (!dir) return 'move'
+    const deg = ((Math.atan2(dir.y, dir.x) * 180 / Math.PI) % 180 + 180) % 180
+    return RESIZE_CURSORS[Math.round(deg / 45) % 4]!
+  }
+
   function setMouse() {
     // centerArea - move
     mapbox.value.map?.on('mouseenter', 'centerArea', () => {
@@ -345,11 +382,18 @@ onMounted(() => {
     // sideLines - resize
     mapbox.value.map?.on('mouseenter', 'sideLines', () => {
       mapbox.value.map!.setPaintProperty('sideHighlight', 'line-opacity', 0.3)
-      mapCanvas.value!.style.cursor = 'move'
+    })
+
+    // The cursor follows the edge under the pointer; it stays as it was while dragging, and the rotate handle keeps its own
+    mapbox.value.map?.on('mousemove', 'sideLines', (e) => {
+      if (gridState !== 'none' || onRotateHandle(e.point)) return
+      mapCanvas.value!.style.cursor = resizeCursor(e.point)
     })
 
     mapbox.value.map?.on('mouseleave', 'sideLines', () => {
       mapbox.value.map!.setPaintProperty('sideHighlight', 'line-opacity', 0)
+      // The pointer runs ahead of the edge while dragging; keep the resize cursor until the drag ends
+      if (gridState === 'isResize') return
       mapCanvas.value!.style.cursor = ''
     })
 
