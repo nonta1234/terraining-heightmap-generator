@@ -154,8 +154,9 @@ export class WaterLayer {
   }
 
   /**
-   * The water uniforms of a terrain material, and its color range: the height range of the terrain extended down to
-   * the carved bottom and up by a positive land offset; a negative land offset lowers the land colors' start
+   * The water uniforms of a terrain material, and an estimated color range: the height range of the terrain extended
+   * down to the carved bottom and up by a positive land offset; a negative land offset lowers the land colors' start.
+   * TerrainView replaces the range with the read-back final range once it is known
    */
   applyTo(u: TerrainUniforms, heightRange: { min: number, max: number }, landMin: number) {
     const has = !!this.mask

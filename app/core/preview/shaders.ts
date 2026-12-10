@@ -4,10 +4,14 @@
  * because iOS cannot filter float textures (findings/mobile-gpu-preview.md).
  */
 
+import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 import { THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
 /** Number as a GLSL float literal */
 const glsl = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v))
+
+/** How far inside the correction's clamp range (m) the 0 m and limit contour lines are drawn */
+const CONTOUR_EDGE_M = 0.5
 
 const common = /* glsl */ `
 precision highp float;
@@ -235,7 +239,7 @@ uniform bool uShowWater;
 uniform bool uShowDistance;
 /** Interval of the distance lines (m) */
 uniform float uDistanceStep;
-/** Contour lines of the area depth correction C every 10 m inside water (check display) */
+/** Contour lines of the area depth correction C every 10 m over the whole area, land, fresh water and ocean alike (check display) */
 uniform bool uShowCorrection;
 
 varying vec2 vUv;
@@ -253,11 +257,23 @@ int maskAt(vec2 g) {
 /** Anti-aliased line where v crosses a multiple of step */
 float lineAt(float v, float step, float widthPx) {
   float fw = fwidth(v);
-  // A flat area exactly on a line value (the correction clamped at 100 m or 0 m) is not a line: no fill
+  // A flat area exactly on a line value is not a line: no fill
   if (fw < 1e-5) return 0.0;
   float w = fw * widthPx;
   float d = abs(v - step * floor(v / step + 0.5));
   return 1.0 - smoothstep(0.0, max(w, 1e-6), d);
+}
+
+/**
+ * Contour lines of the correction every 10 m. The correction is clamped to 0..${glsl(DEPTH_CORRECTION_LIMIT)} m, so it is
+ * flat exactly on 0 m (and on the limit), and the bilinear value reaches that only in the cells whose four samples
+ * all hold it: a line there would follow the cell edges in steps and vanish when zoomed in. Those two lines are drawn
+ * ${glsl(CONTOUR_EDGE_M)} m inside instead, where the value still slopes, so they run smoothly at any zoom
+ */
+float correctionContour(float c, float widthPx) {
+  float level = clamp(10.0 * floor(c / 10.0 + 0.5), ${glsl(CONTOUR_EDGE_M)}, ${glsl(DEPTH_CORRECTION_LIMIT - CONTOUR_EDGE_M)});
+  float w = fwidth(c) * widthPx;
+  return 1.0 - smoothstep(0.0, max(w, 1e-6), abs(c - level));
 }
 
 void main() {
@@ -299,10 +315,11 @@ void main() {
     }
     rgb = mix(rgb, vec3(1.0, 0.1, 0.1), lineAt(d, 1e9, 1.5)); // shoreline (d = 0)
   }
-  if (uShowCorrection && uUseCorrection && (maskAt(g) & 3) != 0) {
+  if (uShowCorrection && uUseCorrection) {
     float c = bilinear(uCorrection, g);
-    vec3 lc = c > 0.5 ? vec3(1.0, 0.55, 0.1) : c < -0.5 ? vec3(0.1, 0.9, 0.9) : vec3(1.0);
-    rgb = mix(rgb, lc, lineAt(c, 10.0, 1.2) * 0.9);
+    // White: where the correction starts (0 m); orange: 10 m and deeper
+    vec3 lc = c < 5.0 ? vec3(1.0) : vec3(1.0, 0.55, 0.1);
+    rgb = mix(rgb, lc, correctionContour(c, 2.0) * 0.9);
   }
   gl_FragColor = vec4(rgb, 1.0);
 }

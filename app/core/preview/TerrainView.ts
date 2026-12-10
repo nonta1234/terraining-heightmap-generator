@@ -56,6 +56,12 @@ export class TerrainView {
   /** Called when the shown heights may have changed (a new preview DEM, a stage parameter, the erosion, the water layers) */
   public onHeightsChange?: () => void
   private heightRange = { min: 0, max: 1 }
+  /**
+   * Lowest / highest final height inside the area as last read back (finalHeightRange): the color range once known,
+   * so the colors follow the heights as shown (depths after the area correction, effects, land offset). Until the first
+   * read-back of a preview DEM, or without float read-back, the colors use an estimate from the DEM and the stage settings
+   */
+  private finalRange?: { min: number, max: number }
   /** Lowest land height (m) inside the area: the land colors start there. Preview DEM heights outside the water mask */
   private landMin = 0
   /** Kept by reference for the lowest land height */
@@ -118,6 +124,7 @@ export class TerrainView {
 
     const { min, max } = innerRange(grid, data)
     this.heightRange = { min, max }
+    this.finalRange = undefined
     this.demData = data
     this.updateLandMin()
     const m = this.materials
@@ -242,7 +249,22 @@ export class TerrainView {
     if (!this.heightTexture || !g || !this.effects.supported) return null
     if (this.effectsDirty) this.updateEffects()
     const range = innerRange(g, this.readStagedHeights(g.side))
-    return Number.isFinite(range.min) ? range : null
+    if (!Number.isFinite(range.min)) return null
+    // The colors span the same range as the header shows
+    this.finalRange = range
+    this.applyColorRange()
+    this.requestRender()
+    return range
+  }
+
+  /** Color range of the terrain (and the base of the 3D cross-section): the final range once read back */
+  private applyColorRange() {
+    const r = this.finalRange
+    if (!r) return
+    for (const m of this.terrainMaterials) {
+      m.uniforms.uMinHeight.value = r.min
+      m.uniforms.uMaxHeight.value = r.max
+    }
   }
 
   /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a preview DEM is shown */
@@ -434,6 +456,8 @@ export class TerrainView {
   private applyWaterUniforms() {
     this.onHeightsChange?.()
     for (const m of this.terrainMaterials) this.water.applyTo(m.uniforms, this.heightRange, this.landMin)
+    // Keep the last read-back range while the stages change, so the colors do not jump to the estimate and back
+    this.applyColorRange()
     const m = this.materials
     for (const wm of [m.water2d, m.water3d]) wm.uniforms.uCorrectionShade.value = this.water.correctionShadeOn
     const visible = this.water.showWater
