@@ -1,5 +1,5 @@
 // Map tab: edits of the area (preset, world size, resolution, UE World Partition)
-import { areaSizeOf, mapSpec } from '~/utils/const'
+import { areaSizeOf, mapSpec, worldPartitionResolution } from '~/utils/const'
 
 export const useAreaEdit = () => {
   const mapbox = useMapbox()
@@ -31,8 +31,7 @@ export const useAreaEdit = () => {
     redraw(false)
   }
 
-  /** UE World Partition: the resolution follows the cells (511 px per cell, shared edges) */
-  const cellsResolution = () => area.worldPartitionCells * 511 - (area.worldPartitionCells - 1)
+  const cellsResolution = () => worldPartitionResolution(area.worldPartitionCells)
   const changeWorldPartition = () => {
     area.resolution = area.worldPartition ? cellsResolution() : mapSpec[area.preset].defaultRes
   }

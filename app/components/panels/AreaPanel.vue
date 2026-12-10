@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CUSTOM_RESOLUTION } from '~/utils/const'
+import { CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
 import type { DemSource } from '~/types/types'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
 // then Preview. Values apply on Enter / pick (the grid on the map follows); nothing is fetched until Preview.
@@ -120,7 +120,7 @@ const onPreview = () => {
         </div>
         <div v-if="area.worldPartition" class="row">
           <label class="label" for="cells">Cells</label>
-          <NumberInput v-model="area.worldPartitionCells" input-id="cells" class="control field" :min="1" :max="32" :step="1" @change="edit.changeCells()" />
+          <NumberInput v-model="area.worldPartitionCells" input-id="cells" class="control field" :min="WORLD_PARTITION_CELLS.min" :max="WORLD_PARTITION_CELLS.max" :step="1" @change="edit.changeCells()" />
         </div>
       </template>
       <template v-if="isCustom">

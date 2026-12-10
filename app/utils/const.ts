@@ -125,3 +125,41 @@ export const defaultHeightConversion = (): HeightConversion => ({
   heightScale: 1,
   scaleMode: 'trim',
 })
+
+/** UE World Partition cells per side (the panel's input range) */
+export const WORLD_PARTITION_CELLS = { min: 1, max: 32 } as const
+
+/** UE World Partition: the resolution follows the cells (511 px per cell, shared edges) */
+export const worldPartitionResolution = (cells: number) => cells * 511 - (cells - 1)
+
+/** Latitude limit of the area center (the map's Web Mercator range; setGrid clamps to it too) */
+export const AREA_MAX_LAT = 85
+
+const clampTo = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max)
+
+/**
+ * An area from outside (a project file, the last project, Ver2 settings) into what the Map tab can make: lng wrapped,
+ * lat and size within their ranges, World Partition on UE only, and a resolution the preset allows (the nearest of its
+ * list; Custom within its range; World Partition from the cells). The CS2 outputs need its fixed resolution
+ */
+export const areaInRange = (a: Area): Area => {
+  const size = areaSizeOf(a.preset)
+  const out: Area = {
+    ...a,
+    // Wrapped only when outside, so a value in range stays bit for bit
+    lng: a.lng >= -180 && a.lng <= 180 ? a.lng : ((a.lng % 360) + 540) % 360 - 180,
+    lat: clampTo(a.lat, -AREA_MAX_LAT, AREA_MAX_LAT),
+    sizeKm: clampTo(a.sizeKm, size.min, size.max),
+    worldPartition: a.preset === 'ue' && a.worldPartition,
+    worldPartitionCells: clampTo(Math.round(a.worldPartitionCells), WORLD_PARTITION_CELLS.min, WORLD_PARTITION_CELLS.max),
+  }
+  const list = mapSpec[a.preset].resolutions
+  if (out.worldPartition) {
+    out.resolution = worldPartitionResolution(out.worldPartitionCells)
+  } else if (list.length > 0) {
+    out.resolution = list.reduce((best, r) => (Math.abs(r - a.resolution) < Math.abs(best - a.resolution) ? r : best), list[0]!)
+  } else {
+    out.resolution = clampTo(Math.round(a.resolution), CUSTOM_RESOLUTION.min, CUSTOM_RESOLUTION.max)
+  }
+  return out
+}

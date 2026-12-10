@@ -181,10 +181,13 @@ export class FetchScheduler {
       }
       this.stats.requests++
       let response: Response
+      let bytes: ArrayBuffer | undefined
+      // The timeout and the cancel cover the body too: a body that stalls or breaks off is retried like a network error
       const request = withTimeout(signal, TIMEOUT_MS)
       const tRequest = performance.now()
       try {
         response = await fetch(url, { signal: request.signal })
+        if (response.ok) bytes = await response.arrayBuffer()
       } catch {
         if (signal.aborted) throw new CancelledError()
         this.stats.requestMs += performance.now() - tRequest
@@ -195,8 +198,7 @@ export class FetchScheduler {
         request.dispose()
       }
 
-      if (response.ok) {
-        const bytes = await response.arrayBuffer()
+      if (bytes) {
         this.stats.requestMs += performance.now() - tRequest
         if (bytes.byteLength === 0) return { status: 'nodata', httpStatus: response.status }
         this.stats.bytes += bytes.byteLength

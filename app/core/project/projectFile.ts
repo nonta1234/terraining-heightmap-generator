@@ -19,7 +19,7 @@ import { MAX_IMAGE, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
 import { MAP_IMAGE_STYLES, type MapImageSource } from '~/core/mapImage/styles'
 import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabedDetail'
 import { clone } from '~/utils/clone'
-import { HEIGHT_SCALE_MAX } from '~/utils/const'
+import { areaInRange, HEIGHT_SCALE_MAX } from '~/utils/const'
 
 export const PROJECT_SCHEMA_VERSION = 2
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
@@ -132,6 +132,30 @@ const pipelineSchema = z.object({
   pointsRange: pointRange,
 }).partial()
 type PipelineInput = z.infer<typeof pipelineSchema>
+
+/**
+ * Valid keys of `raw` for an object schema whose keys are all optional (the partial objects above), descending into
+ * such objects, so one key of an old or broken type drops that key only. Other values (arrays, the point range)
+ * are checked whole
+ */
+const lenient = (schema: z.ZodObject, raw: unknown): Record<string, unknown> => {
+  const out: Record<string, unknown> = {}
+  const obj = asRecord(raw)
+  for (const [k, field] of Object.entries(schema.shape as Record<string, z.ZodType>)) {
+    if (obj[k] === undefined) continue
+    const inner = field instanceof z.ZodOptional ? field.unwrap() : field
+    if (inner instanceof z.ZodObject && isPartial(inner)) {
+      out[k] = lenient(inner, obj[k])
+      continue
+    }
+    const r = field.safeParse(obj[k])
+    if (r.success && r.data !== undefined) out[k] = r.data
+  }
+  return out
+}
+const isPartial = (schema: z.ZodObject) =>
+  Object.values(schema.shape as Record<string, z.ZodType>).every(f => f instanceof z.ZodOptional)
+const parsePipeline = (raw: unknown) => lenient(pipelineSchema, raw) as PipelineInput
 
 const sizing = z.enum(['auto', 'custom'])
 const exportsSchema = z.object({
@@ -300,12 +324,8 @@ const ver2Pipeline = (raw: Record<string, unknown>, area: Partial<Area>): Pipeli
     water: { lineWidth: s.streamWidth },
     correction: { points: s.depthPoints },
   }
-  // Same clamping as a project file; a broken part is left out
-  const pipeline: PipelineInput = {}
-  for (const key of ['waterStage', 'water', 'correction'] as const) {
-    const p = pipelineSchema.shape[key].safeParse(JSON.parse(JSON.stringify(candidate[key])))
-    if (p.success) Object.assign(pipeline, { [key]: p.data })
-  }
+  // Same clamping as a project file; a broken value is left out
+  const pipeline = parsePipeline(JSON.parse(JSON.stringify(candidate)))
   // The depth points belong to the Ver2 area
   const { lng, lat, sizeKm, angle } = area
   if (pipeline.correction?.points && lng !== undefined && lat !== undefined && sizeKm !== undefined && angle !== undefined) {
@@ -326,7 +346,8 @@ const heightScaleInRange = (hc: HeightConversion): HeightConversion =>
 const merged = (defaults: ProjectValue, from: 'ver3' | 'ver2', part: PartInput, pipeline: PipelineInput, exports: unknown): ParseResult => ({
   ok: true,
   from,
-  area: { ...defaults.area, ...part.area },
+  // Into the ranges of the Map tab (a preset with a resolution it does not allow, a size out of range)
+  area: areaInRange({ ...defaults.area, ...part.area }),
   heightConversion: heightScaleInRange({ ...defaults.heightConversion, ...part.heightConversion }),
   pipeline: mergePipeline(defaults.pipeline, pipeline),
   // Checked part by part, so a bad choice does not reject the file
@@ -352,10 +373,10 @@ export const parseProject = (raw: unknown, defaults: ProjectValue): ParseResult 
   if (obj.schemaVersion > PROJECT_SCHEMA_VERSION) {
     return { ok: false, error: 'This file was written by a newer version of Terraining.' }
   }
-  const pipeline = pipelineSchema.safeParse(obj.pipeline ?? {})
-  if (!pipeline.success) return { ok: false, error: 'The project file is broken or not a Terraining project.' }
+  // Key by key, like the area and the Download tab choices: a bad value takes the default instead of rejecting the file
+  const pipeline = parsePipeline(obj.pipeline)
   const part = obj.schemaVersion === 1 ? fromLegacyArea(asRecord(obj.area)) : fromCurrentArea(obj)
-  return merged(defaults, 'ver3', part, pipeline.data, obj.exports)
+  return merged(defaults, 'ver3', part, pipeline, obj.exports)
 }
 
 export const serializeProject = ({ area, heightConversion, pipeline, exports }: ProjectValue, pretty = true): string =>
