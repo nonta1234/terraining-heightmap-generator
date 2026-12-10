@@ -1,0 +1,159 @@
+// Sections of the Download tab (heightmap, map image, OSM data): the Download button, the progress, the files to save
+// and the warnings. Use in a scoped style after the panel mixins:
+// @use "@/assets/scss/downloads" as downloads; then @include downloads.sections;
+
+@mixin sections {
+  // Same label width as the other panels
+  .rows {
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+  }
+
+  // The main action, as Preview on the Map tab
+  .main-button {
+    margin-top: .5rem;
+    padding: .625rem 1.5rem;
+    border: none;
+    border-radius: 9999px;
+    background-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    font: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:disabled {
+      color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+      background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+      cursor: default;
+    }
+  }
+
+  .segmented button:disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    cursor: default;
+  }
+
+  // The progress and the result sit 1.5rem under the Download button (1rem over the section gap), as Reset under
+  // Export / Import in Settings (user decision 2026-12-07)
+  .progress,
+  .result {
+    margin-top: 1rem;
+  }
+
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+  }
+
+  .progress-text {
+    display: flex;
+    justify-content: space-between;
+    margin: 0;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .count {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  // One square per chunk, in the order of the area
+  .chunks {
+    display: grid;
+    gap: 3px;
+  }
+
+  .chunk {
+    aspect-ratio: 1;
+    border-radius: 3px;
+    background: var(--md-sys-color-surface-container-highest);
+
+    &.fetching {
+      background: color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
+    }
+
+    &.processing {
+      background: var(--md-sys-color-primary);
+    }
+
+    &.retrying {
+      background: var(--md-custom-color-edit);
+    }
+
+    &.done {
+      background: var(--md-sys-color-secondary);
+    }
+
+    &.retried {
+      background: color-mix(in srgb, var(--md-custom-color-edit) 60%, var(--md-sys-color-secondary));
+    }
+
+    // Map image: a corner outside the rotated area, not fetched
+    &.skipped {
+      background: transparent;
+    }
+  }
+
+  .result {
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+  }
+
+  .files {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .file {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+
+  .file-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .file-size {
+    margin-left: .5em;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .tonal-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: .5rem;
+    padding: 0 1rem;
+
+    svg {
+      width: 1.125rem;
+      height: 1.125rem;
+    }
+  }
+
+  // Heights cut off by the 16-bit range: the edit color, as the Map tab's warnings
+  .warnings {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+  }
+
+  .warning {
+    margin: 0;
+    color: var(--md-custom-color-edit);
+  }
+
+  .error {
+    margin: 0;
+    color: var(--md-sys-color-error);
+  }
+}

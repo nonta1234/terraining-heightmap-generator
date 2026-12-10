@@ -10,8 +10,18 @@
  * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh / Wl_f)) − max(thin, line); unknown water keeps the DEM.
  * GLSL helpers are written out: mix(a, b, t) = a(1 − t) + bt, smoothstep(e0, e1, x) with the clamped Hermite.
  */
-import { PROFILE_LUT_SIZE } from './profile'
+import { PROFILE_LUT_SIZE, type WaterProfile } from './profile'
 import { THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from './thin'
+
+/** Parameters of the two water stages as edited on the Modify tab and kept in the project (ADR 0005 §22). Lengths in m */
+export interface WaterStageParams {
+  depthOcean: number
+  depthFresh: number
+  ocean: WaterProfile
+  fresh: WaterProfile
+  /** Land offset F, common to ocean and fresh water */
+  landOffset: number
+}
 
 export interface WaterStageFields {
   /** Water mask: bit 0 ocean, bit 1 fresh water, bit 2 unknown */

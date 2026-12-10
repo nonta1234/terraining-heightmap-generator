@@ -1,0 +1,245 @@
+/**
+ * One output grid of a DL (ADR 0009 / 0013): the chunks fetched here and run through the stages in the chunk workers,
+ * then blended into rows. See renderOutput
+ */
+import * as Comlink from 'comlink'
+import { getSource } from '~/core/sources/definitions'
+import { chunkGrid, requiredZoom, type SampleGrid } from '~/core/grid/sampleGrid'
+import { AuthError, CancelledError } from '~/core/fetch/scheduler'
+import type { FetchContext } from '~/core/fetch/context'
+import { assembleDem } from '~/core/fetch/dem'
+import { rasterizeWater } from '~/core/fetch/water'
+import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
+import { coarseCorrection } from '~/core/water/depthCorrection'
+import { seabedDetailActive, seabedDetailNeed } from '~/core/water/seabedDetail'
+import { profileTable } from '~/core/water/profile'
+import type { WaterStageSettings } from '~/core/water/stage'
+import { axisWeight, blendSamples, planChunks, storedRange, type Chunk } from './plan'
+import { readFloats, openDlDir } from './opfs'
+import { chunkTaskBuffers, type ChunkTask } from './chunkTask'
+import { chunkBytes, memoryBudget, parallelChunks } from './budget'
+import type { ChunkWorkerPool } from './chunkPool'
+import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater } from './job'
+
+/** DL pass 2 and encoding: samples per band (64 MB of f32) */
+export const BAND_SAMPLES = 16 * 1024 * 1024
+/** DL: attempts after the first for a failed chunk (ADR 0013) */
+const MAX_CHUNK_RETRIES = 2
+
+/** Water stage settings of a chunk from the DL's water settings */
+const waterSettings = (w: DownloadWater, spacing: number): WaterStageSettings => ({
+  depthOcean: w.depthOcean,
+  depthFresh: w.depthFresh,
+  widthOcean: w.ocean.waterWidth,
+  widthFresh: w.fresh.waterWidth,
+  landWidthOcean: w.ocean.landWidth,
+  landWidthFresh: w.fresh.landWidth,
+  landOffset: w.landOffset,
+  useBathymetry: w.useBathymetry,
+  thinWater: w.thinWater,
+  waterLines: w.waterLines,
+  lineWidth: w.lineWidth,
+  spacing,
+})
+
+/**
+ * One output grid of a DL. Pass 1: chunks in parallel; this worker fetches each chunk (one scheduler keeps the API
+ * limits) and a chunk worker resamples, runs stages 2–6 and writes its stored part to OPFS. A failed chunk is run
+ * again on a new worker (MAX_CHUNK_RETRIES; not after an auth error or a cancel); the other chunks keep their files.
+ * Pass 2: weighted sum of the chunks (crossfade at the seams; weight 1 on owned samples without it), band by band;
+ * each row (y from −outer to n + outer − 1, side n + 2 × outer) is handed to `sink` in order, then reused
+ */
+export const renderOutput = async (
+  ctx: FetchContext,
+  pool: ChunkWorkerPool,
+  output: string,
+  whole: SampleGrid,
+  outer: number,
+  job: DownloadJob,
+  check: () => void,
+  aborted: Promise<never>,
+  sink: (y: number, row: Float32Array) => void,
+  onProgress?: (p: DownloadProgress) => void,
+): Promise<{ stats: DownloadOutputStats, retries: number }> => {
+  const plan = planChunks(whole.n, job.maxChunk)
+  const chunkSide = plan.core + 2 * whole.padding
+  const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel, job.mobile)
+  const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
+  const steps = new Map<number, string>()
+  const report = (phase: DownloadProgress['phase'], step?: string) => onProgress?.({
+    phase,
+    output,
+    cols: plan.cols,
+    chunks: [...states],
+    step: step ?? [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
+  })
+  const w = job.water
+  const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
+  const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
+  const useBathymetry = !!w && w.useBathymetry
+  // Seabed detail: one field over this output's range, upsampled by each chunk (no padding, no seams)
+  const seabedDetail = useBathymetry && seabedDetailActive(w.seabedDetail)
+    ? { ...(await seabedDetailOf(ctx, whole, job.keys, check, seabedDetailNeed(w.seabedDetail))), weights: w.seabedDetail }
+    : null
+  const n = whole.n
+  const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
+  const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
+  const demSource = getSource(job.sourceId)
+  const targetZoom = requiredZoom(whole, demSource.maxZoom, demSource.minZoom)
+  const fetchedZoom = Math.max(targetZoom - job.oversampling.steps, demSource.minZoom)
+  let fetchMs = 0
+  let stagesMs = 0
+  let retries = 0
+  let rasterizeMs = 0
+  const timeline: DownloadOutputStats['timeline'] = []
+  const tp = performance.now()
+  const sec = (t: number) => Math.round((t - tp) / 100) / 10
+
+  const dir = await openDlDir()
+  const prefix = output.replace(/\W+/g, '_')
+  const name = (c: Chunk) => `${prefix}_${c.row}_${c.col}.f32`
+  pool.start(parallel)
+  let next = 0
+  let failed = false
+
+  // A chunk run again stays 'retrying' until it is done (its refetch is quick from the cache), then 'retried'
+  const processChunk = async (slot: number, c: Chunk, attempt: number) => {
+    if (attempt === 0) states[c.index] = 'fetching'
+    report('chunks')
+    const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
+    const tf = performance.now()
+    const [dem, water, bathymetry] = await Promise.all([
+      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom }),
+      rasterizeWater(ctx, g, job.keys, job.lineClasses, check, false),
+      useBathymetry ? assembleBathymetry(ctx, g, job.keys, check, true) : null,
+    ])
+    check()
+    const tProcess = performance.now()
+    fetchMs += tProcess - tf
+    rasterizeMs += water.stats.rasterizeMs
+    if (attempt === 0) states[c.index] = 'processing'
+    report('chunks')
+    const task: ChunkTask = {
+      chunk: c,
+      grid: g,
+      n,
+      blend,
+      outer,
+      fileName: name(c),
+      dem: dem.mosaic!,
+      gbs: { ...job.oversampling, steps: targetZoom - dem.stats.zoom },
+      bathymetry: bathymetry?.mosaic ?? null,
+      water: water.raster,
+      coarse,
+      seabedDetail,
+      settings: w ? waterSettings(w, g.spacing) : null,
+      table,
+      effects: job.effects,
+      erosion: job.erosion,
+    }
+    const worker = pool.get(slot)
+    const out = await Promise.race([
+      worker.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string) => {
+        steps.set(c.index, step)
+        report('chunks')
+      })),
+      worker.crashed,
+      aborted,
+    ])
+    check()
+    timeline.push({ chunk: c.index, slot, fetch: [sec(tf), sec(tProcess)], process: [sec(tProcess), sec(performance.now())] })
+    stagesMs += out.ms
+    steps.delete(c.index)
+    states[c.index] = attempt === 0 ? 'done' : 'retried'
+    report('chunks')
+  }
+
+  const runChunk = async (slot: number, c: Chunk) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await processChunk(slot, c, attempt)
+        return
+      } catch (error) {
+        if (error instanceof AuthError || error instanceof CancelledError || failed || attempt >= MAX_CHUNK_RETRIES) throw error
+        check()
+        retries++
+        states[c.index] = 'retrying'
+        steps.set(c.index, `retry ${attempt + 1} (${error instanceof Error ? error.message : String(error)})`)
+        report('chunks')
+        // The worker may be broken (crash, out of memory): run the chunk again on a new one
+        pool.replace(slot)
+      }
+    }
+  }
+
+  // Each worker takes the next chunk when it is free; fetching of a chunk overlaps the stages of the others
+  await Promise.all(pool.slots().map(async (slot) => {
+    while (!failed && next < plan.chunks.length) {
+      const c = plan.chunks[next++]!
+      try {
+        await runChunk(slot, c)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    }
+  }))
+  pool.stop()
+
+  // Pass 2, band by band: rows [b0, b1) of the image (−outer … n + outer), each chunk adds its weighted rows
+  const ta = performance.now()
+  const side = n + 2 * outer
+  const rows = Math.max(1, Math.floor(BAND_SAMPLES / side))
+  const band = new Float32Array(rows * side)
+  const ranges = plan.chunks.map((c) => {
+    const rx = storedRange(c.x, blend, n, outer)
+    const ry = storedRange(c.y, blend, n, outer)
+    const sw = rx.ext1 - rx.ext0
+    const wx = new Float64Array(sw)
+    for (let x = 0; x < sw; x++) wx[x] = axisWeight(c.x, blend, n, rx.ext0 + x)
+    return { c, rx, ry, sw, wx }
+  })
+  for (let b0 = -outer; b0 < n + outer; b0 += rows) {
+    check()
+    report('assembling', `${Math.round(100 * (b0 + outer) / side)}%`)
+    const b1 = Math.min(b0 + rows, n + outer)
+    band.fill(0)
+    for (const { c, rx, ry, sw, wx } of ranges) {
+      const y0 = Math.max(b0, ry.ext0)
+      const y1 = Math.min(b1, ry.ext1)
+      if (y0 >= y1) continue
+      const stored = await readFloats(dir, name(c), (y0 - ry.ext0) * sw, (y1 - y0) * sw)
+      for (let y = y0; y < y1; y++) {
+        const wy = axisWeight(c.y, blend, n, y)
+        if (wy === 0) continue
+        const src = (y - y0) * sw
+        const dst = (y - b0) * side + rx.ext0 + outer
+        for (let x = 0; x < sw; x++) {
+          const wt = wy * wx[x]!
+          if (wt !== 0) band[dst + x]! += wt * stored[src + x]!
+        }
+      }
+    }
+    for (let y = b0; y < b1; y++) sink(y, band.subarray((y - b0) * side, (y - b0 + 1) * side))
+  }
+  check()
+  return {
+    retries,
+    stats: {
+      retries,
+      output,
+      n,
+      spacing: whole.spacing,
+      chunks: plan.chunks.length,
+      core: plan.core,
+      padding: whole.padding,
+      zoom: { target: targetZoom, fetched: fetchedZoom },
+      parallel,
+      memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget(job.mobile) },
+      blend,
+      ms: { fetch: fetchMs, stages: stagesMs, assemble: performance.now() - ta },
+      rasterizeMs,
+      timeline,
+    },
+  }
+}

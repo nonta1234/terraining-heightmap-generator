@@ -8,7 +8,9 @@ import { previewPaddingMeters } from '~/core/grid/padding'
 import type { GbsParams } from '~/core/grid/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
-import type { TerrainView, ViewMode } from '~/core/preview/TerrainView'
+import type { TerrainView } from '~/core/preview/TerrainView'
+import type { ViewMode } from '~/core/preview/cameraRig'
+import { COLOR_PRESETS } from '~/core/preview/colors'
 import { bindStages, seabedDetailWeights, stagesOnPreviewStart, stagesOnDem, stagesOnView, stagesOnWater, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './usePipelineStages'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
@@ -80,7 +82,6 @@ const scheduleHeightRange = () => {
     }
   }, HEIGHT_RANGE_DELAY_MS)
 }
-let colorPresets: typeof import('~/core/preview/TerrainView').COLOR_PRESETS | undefined
 /** The correction editing screen is open: the water is shaded by the correction */
 let correctionShade = false
 
@@ -196,9 +197,9 @@ const gridInput = (p: PreviewSnapshot) => ({
 
 /** Land colors of the color mode (grayscale fixed, the color mode from Settings > Display) and the water color */
 const applyColors = () => {
-  if (!view || !colorPresets || !appSettings) return
+  if (!view || !appSettings) return
   const d = appSettings.display
-  if (colorMode.value === 'grayscale') view.setColorStops(colorPresets.grayscale)
+  if (colorMode.value === 'grayscale') view.setColorStops(COLOR_PRESETS.grayscale)
   else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
   view.setWaterColor(d.waterColor, d.waterOpacity / 100)
 }
@@ -216,7 +217,6 @@ const ensureView = async (wanted: () => boolean = () => true) => {
   view.onRender = () => { viewTick.value++ }
   view.onHeightsChange = scheduleHeightRange
   view.setCorrectionShade(correctionShade)
-  colorPresets = mod.COLOR_PRESETS
   applyColors()
   view.setExaggeration(exaggeration.value)
   stagesOnView()

@@ -1,0 +1,63 @@
+/**
+ * Textures of the preview: the single-channel data textures the shaders read with texelFetch, the water profile
+ * table and the color ramp
+ */
+import { DataTexture, FloatType, LinearFilter, NearestFilter, NoColorSpace, RedFormat, RGBAFormat, UnsignedByteType } from 'three'
+import { PROFILE_LUT_SIZE } from '~/core/water/profile'
+import type { ColorStops } from './colors'
+
+/** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */
+export const createDataTexture = (data: Float32Array | Uint8Array, side: number, type: typeof FloatType | typeof UnsignedByteType) => {
+  const texture = new DataTexture(data, side, side, RedFormat, type)
+  texture.internalFormat = type === FloatType ? 'R32F' : 'R8'
+  texture.minFilter = NearestFilter
+  texture.magFilter = NearestFilter
+  texture.generateMipmaps = false
+  texture.flipY = false
+  texture.unpackAlignment = 1
+  texture.needsUpdate = true
+  return texture
+}
+
+/** Profile table: PROFILE_LUT_SIZE x 4 R32F, read with texelFetch */
+export const createProfileTexture = (data: Float32Array) => {
+  const texture = new DataTexture(data, PROFILE_LUT_SIZE, 4, RedFormat, FloatType)
+  texture.internalFormat = 'R32F'
+  texture.minFilter = NearestFilter
+  texture.magFilter = NearestFilter
+  texture.generateMipmaps = false
+  texture.flipY = false
+  texture.needsUpdate = true
+  return texture
+}
+
+/** 256 x 1 color ramp (RGBA8, linear filtering is fine for 8-bit textures); at least 2 stops (MIN_STOPS) */
+export const createRampTexture = (stops: ColorStops) => {
+  const width = 256
+  const pixels = new Uint8Array(width * 4)
+  const parsed = [...stops].sort((a, b) => a[0] - b[0]).map(([p, hex]) => ({ p, rgb: hexToRgb(hex) }))
+  for (let i = 0; i < width; i++) {
+    const t = i / (width - 1)
+    let k = 0
+    while (k < parsed.length - 2 && t > parsed[k + 1]!.p) k++
+    const a = parsed[k]!
+    const b = parsed[Math.min(k + 1, parsed.length - 1)]!
+    const f = b.p > a.p ? Math.min(Math.max((t - a.p) / (b.p - a.p), 0), 1) : 0
+    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = Math.round(a.rgb[c]! + (b.rgb[c]! - a.rgb[c]!) * f)
+    pixels[i * 4 + 3] = 255
+  }
+  const texture = new DataTexture(pixels, width, 1, RGBAFormat, UnsignedByteType)
+  texture.minFilter = LinearFilter
+  texture.magFilter = LinearFilter
+  texture.colorSpace = NoColorSpace
+  texture.needsUpdate = true
+  return texture
+}
+
+const hexToRgb = (hex: string): [number, number, number] => {
+  const v = Number.parseInt(hex.slice(1), 16)
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
+}
+
+/** #rrggbb as 0..1 channels */
+export const hexToUnit = (hex: string) => hexToRgb(hex).map(c => c / 255) as [number, number, number]

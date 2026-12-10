@@ -1,0 +1,60 @@
+// State of the fixed-order pipeline stages (ADR 0015): the settings of every stage, the depth points' range, and the
+// viewer handed over by the preview session. Module level, so it survives tab switches. usePipelineStages.ts puts
+// the pieces together; the session never needs this file directly.
+
+import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
+import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
+import { PROFILE_PRESETS } from '~/core/water/profile'
+import { defaultDepthPoints, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
+import type { TerrainView } from '~/core/preview/TerrainView'
+import type { WaterStageParams } from '~/core/water/stage'
+import type { ProjectPipeline } from '~/core/project/projectFile'
+
+export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+
+/** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
+export const defaultWaterStage = (): WaterStageParams => ({
+  depthOcean: 40,
+  depthFresh: 40,
+  ocean: { waterWidth: 160, landWidth: 50, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
+  fresh: { waterWidth: 10, landWidth: 20, water: PROFILE_PRESETS.sine.map(p => ({ ...p })), land: [] },
+  landOffset: 0,
+})
+/** Water lines width like Ver2 streamWidth (m) */
+export const DEFAULT_LINE_WIDTH = 10
+/** Thin water channels and water lines off; seabed gullies low, seabed noise none (user decisions 2026-12-09) */
+export const defaultWaterOptions = (): ProjectPipeline['water'] => ({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH, seabedDetail: 'low', seabedNoise: 'none' })
+export const defaultCorrection = () => ({ enabled: true, points: defaultDepthPoints() as DepthPoint[], contours: true })
+
+// Stages 2–3: Blur / Sharpen and Noise (GPU, real time)
+export const effects = reactive<EffectParams>(clone(EFFECT_DEFAULTS))
+// Stage 4: Erosion (worker, ADR 0021)
+export const erosion = reactive<ErosionParams>({ ...EROSION_DEFAULTS })
+// Stages 6–7: Seabed & Depth and Water Area Slope (always run; thin water channels and water lines can be turned off)
+export const waterStage = reactive<WaterStageParams>(defaultWaterStage())
+export const water = reactive<ProjectPipeline['water']>(defaultWaterOptions())
+/** Area depth correction (ADR 0007); the points are edited on the 2D preview (DepthPoints.vue) */
+export const correction = reactive(defaultCorrection())
+/** Index of the selected point, −1 for none */
+export const selectedPoint = ref(-1)
+/** Range the depth points belong to: points follow the range only when Preview is pressed (ADR 0007 §4) */
+export const lastRange = shallowRef<PointRange>()
+/** Bumped when a project is loaded or reset: points kept before that are not put back over the new ones */
+export const pipelineVersion = { value: 0 }
+
+/** What the session gives this module: the viewer and the last Preview's grid and water mask, when there */
+export interface StageContext {
+  view: () => TerrainView | undefined
+  grid: () => SampleGrid | undefined
+  /** Water mask of the same grid (erosion leaves water alone) */
+  waterMask: () => Uint8Array | null
+}
+
+let ctx: StageContext | undefined
+export const bindStages = (c: StageContext) => {
+  ctx = c
+}
+export const view = () => ctx?.view()
+export const grid = () => ctx?.grid()
+export const waterMask = () => ctx?.waterMask() ?? null
