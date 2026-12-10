@@ -1,7 +1,8 @@
-import mapboxgl, { Map, type GeoJSONSource } from 'mapbox-gl'
+import mapboxgl, { Map } from 'mapbox-gl'
 import * as turf from '@turf/turf'
 import type { Mapbox, LngLat } from '~/types/types'
 import { frameGeometry } from './map/frame'
+import { updateFrameSources } from './map/layers'
 
 export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
   const _mapbox = mapbox || useMapbox()
@@ -26,11 +27,8 @@ export const setGrid = (mapbox: Ref<Mapbox>, lnglat: LngLat, panTo: boolean) => 
   area.lat = _lat
   const gridSpec = mapSpec[area.preset].grid
 
-  mapbox.value.grid = frameGeometry(gridSpec, _lng, _lat, area.sizeKm, area.angle);
-
-  (mapbox.value.map?.getSource('center') as GeoJSONSource).setData(mapbox.value.grid.centerArea);
-  (mapbox.value.map?.getSource('side') as GeoJSONSource).setData(mapbox.value.grid.sideLines)
-  updateFrameSource(mapbox.value.map, mapbox.value.grid, area)
+  mapbox.value.grid = frameGeometry(gridSpec, _lng, _lat, area.sizeKm, area.angle)
+  updateFrameSources(mapbox.value.map, mapbox.value.grid, area)
 
   useMapView().zoom = mapbox.value.map!.getZoom()
 

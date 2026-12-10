@@ -6,8 +6,10 @@ import { HomeButton } from '~/composables/map/controls/home'
 import { ResetGridDirection } from '~/composables/map/controls/resetDirection'
 import { StyleButton } from '~/composables/map/controls/style'
 import { HillshadeButton } from '~/composables/map/controls/hillshade'
+import { LAYER } from '~/composables/map/ids'
+import { buildStyleLayers, ROTATE_CURSOR, updateMoveArea } from '~/composables/map/layers'
 
-// The area frame (blue frame, handle marks, dashed playable area: gridHandles.ts) over transparent hit areas
+// The area frame (blue frame, handle marks, dashed playable area) over transparent hit areas: map/layers.ts
 const mapbox = useMapbox()
 const area = useArea()
 const hc = useHeightConversion()
@@ -33,10 +35,12 @@ onMounted(() => {
   })
 
   mapbox.value.map?.on('style.load', (e) => {
-    addSource()
-    addTerrain()
-    addHillshadeLayer(e.target.style?.stylesheet.name ?? '')
-    addGridLayer()
+    buildStyleLayers(e.target, mapbox.value.grid!, area, {
+      styleName: e.target.style?.stylesheet.name ?? '',
+      hillshade: mapView.hillshade,
+      heightScale: hc.heightScale,
+      isMobile,
+    })
   })
 
   mapbox.value.map?.on('click', (e) => {
@@ -48,74 +52,6 @@ onMounted(() => {
     // The move area keeps a minimum size on screen
     updateMoveArea(mapbox.value.map, area)
   })
-
-  function addSource() {
-    mapbox.value.map?.addSource('center', {
-      type: 'geojson',
-      data: mapbox.value.grid!.centerArea,
-    })
-    mapbox.value.map?.addSource('side', {
-      type: 'geojson',
-      data: mapbox.value.grid!.sideLines,
-    })
-    mapbox.value.map?.addSource('terrain-dem', {
-      type: 'raster-dem',
-      url: 'mapbox://mapbox.mapbox-terrain-dem-v1',
-      tileSize: 512,
-      maxzoom: 14,
-    })
-    mapbox.value.map?.addSource('hillshade-dem', {
-      type: 'raster-dem',
-      url: 'mapbox://mapbox.mapbox-terrain-dem-v1',
-      tileSize: 512,
-      maxzoom: 14,
-    })
-  }
-
-  function addTerrain() {
-    // The height scale as set, no height ratio with the area size (user decision 2026-12-07)
-    mapbox.value.map?.setTerrain({ source: 'terrain-dem', exaggeration: hc.heightScale })
-  }
-
-  function addGridLayer() {
-    addHitLayers()
-    addGridLayers(mapbox.value.map!, mapbox.value.grid!, area)
-  }
-
-  /**
-   * The move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle).
-   * The resize band keeps one width, at least as wide as the marks on it (16 px), with square caps so that it covers
-   * the corner marks too; the hover highlight is its own thin line on the same source
-   */
-  function addHitLayers() {
-    const map = mapbox.value.map!
-    map.addLayer({ id: 'centerArea', type: 'fill', source: 'center', paint: { 'fill-color': 'rgba(0, 0, 0, 0)' } })
-    map.addLayer({ id: 'sideHighlight', type: 'line', source: 'side', paint: { 'line-width': 5, 'line-color': GRID_BLUE, 'line-opacity': 0 } })
-    map.addLayer({
-      id: 'sideLines',
-      type: 'line',
-      source: 'side',
-      layout: { 'line-cap': 'square' },
-      paint: { 'line-width': isMobile ? 24 : 16, 'line-color': GRID_BLUE, 'line-opacity': 0 },
-    })
-  }
-
-  // Hillshade under the labels, switched by the Hillshade control (app settings map.hillshade)
-  function addHillshadeLayer(styleName: string) {
-    mapbox.value.map?.addLayer(
-      {
-        id: 'hillshading',
-        source: 'hillshade-dem',
-        type: 'hillshade',
-      },
-      // Under the labels; on top for a style outside the list
-      styleList[styleName]?.before,
-    )
-
-    if (!mapView.hillshade) {
-      mapbox.value.map?.setLayoutProperty('hillshading', 'visibility', 'none')
-    }
-  }
 
   // Always the bottom-right toolbar, whose rounded ends and dividers follow that place and order (mobile layout, 2026-12-08)
   const ctrlPosition = 'bottom-right'
@@ -241,7 +177,7 @@ onMounted(() => {
     gridState = 'isResize'
     mapbox.value.map?.scrollZoom.disable()
     const features = mapbox.value.map?.queryRenderedFeatures(e.point, {
-      layers: ['sideLines'],
+      layers: [LAYER.sideLines],
     })
     if (features!.length > 0) {
       const lineStringGeometry = features![0]!.geometry
@@ -280,7 +216,7 @@ onMounted(() => {
 
   /** The foot of the rotate handle's stem lies on the top edge; there the handle wins over resizing */
   function onRotateHandle(point: { x: number, y: number }) {
-    return !!mapbox.value.map?.queryRenderedFeatures([point.x, point.y], { layers: ['rotateArea'] }).length
+    return !!mapbox.value.map?.queryRenderedFeatures([point.x, point.y], { layers: [LAYER.rotateArea] }).length
   }
 
   /** Resize cursors by the screen direction of the drag, mod 180 deg (y down): 0 ↔, 45 ⤡, 90 ↕, 135 ⤢ */
@@ -322,15 +258,15 @@ onMounted(() => {
 
   function setMouse() {
     // centerArea - move
-    mapbox.value.map?.on('mouseenter', 'centerArea', () => {
+    mapbox.value.map?.on('mouseenter', LAYER.centerArea, () => {
       mapCanvas.value!.style.cursor = 'move'
     })
 
-    mapbox.value.map?.on('mouseleave', 'centerArea', () => {
+    mapbox.value.map?.on('mouseleave', LAYER.centerArea, () => {
       mapCanvas.value!.style.cursor = ''
     })
 
-    mapbox.value.map?.on('mousedown', 'centerArea', (e) => {
+    mapbox.value.map?.on('mousedown', LAYER.centerArea, (e) => {
       if (gridState === 'none') {
         e.preventDefault()
         mapCanvas.value!.style.cursor = 'grab'
@@ -340,7 +276,7 @@ onMounted(() => {
       }
     })
 
-    mapbox.value.map?.on('touchstart', 'centerArea', (e) => {
+    mapbox.value.map?.on('touchstart', LAYER.centerArea, (e) => {
       if (gridState === 'none') {
         if (e.points.length !== 1) { return }
         e.preventDefault()
@@ -350,17 +286,17 @@ onMounted(() => {
     })
 
     // rotateArea - rotate
-    mapbox.value.map?.on('mouseenter', 'rotateArea', () => {
+    mapbox.value.map?.on('mouseenter', LAYER.rotateArea, () => {
       mapCanvas.value!.style.cursor = ROTATE_CURSOR
     })
 
-    mapbox.value.map?.on('mouseleave', 'rotateArea', () => {
+    mapbox.value.map?.on('mouseleave', LAYER.rotateArea, () => {
       // The pointer leaves the small handle while dragging; keep the rotate cursor until the drag ends
       if (gridState === 'isRotate') return
       mapCanvas.value!.style.cursor = ''
     })
 
-    mapbox.value.map?.on('mousedown', 'rotateArea', (e) => {
+    mapbox.value.map?.on('mousedown', LAYER.rotateArea, (e) => {
       if (gridState === 'none') {
         e.preventDefault()
         onRotateStart(e)
@@ -369,7 +305,7 @@ onMounted(() => {
       }
     })
 
-    mapbox.value.map?.on('touchstart', 'rotateArea', (e) => {
+    mapbox.value.map?.on('touchstart', LAYER.rotateArea, (e) => {
       if (gridState === 'none') {
         if (e.points.length !== 1) { return }
         e.preventDefault()
@@ -380,24 +316,24 @@ onMounted(() => {
     })
 
     // sideLines - resize
-    mapbox.value.map?.on('mouseenter', 'sideLines', () => {
-      mapbox.value.map!.setPaintProperty('sideHighlight', 'line-opacity', 0.3)
+    mapbox.value.map?.on('mouseenter', LAYER.sideLines, () => {
+      mapbox.value.map!.setPaintProperty(LAYER.sideHighlight, 'line-opacity', 0.3)
     })
 
     // The cursor follows the edge under the pointer; it stays as it was while dragging, and the rotate handle keeps its own
-    mapbox.value.map?.on('mousemove', 'sideLines', (e) => {
+    mapbox.value.map?.on('mousemove', LAYER.sideLines, (e) => {
       if (gridState !== 'none' || onRotateHandle(e.point)) return
       mapCanvas.value!.style.cursor = resizeCursor(e.point)
     })
 
-    mapbox.value.map?.on('mouseleave', 'sideLines', () => {
-      mapbox.value.map!.setPaintProperty('sideHighlight', 'line-opacity', 0)
+    mapbox.value.map?.on('mouseleave', LAYER.sideLines, () => {
+      mapbox.value.map!.setPaintProperty(LAYER.sideHighlight, 'line-opacity', 0)
       // The pointer runs ahead of the edge while dragging; keep the resize cursor until the drag ends
       if (gridState === 'isResize') return
       mapCanvas.value!.style.cursor = ''
     })
 
-    mapbox.value.map?.on('mousedown', 'sideLines', (e) => {
+    mapbox.value.map?.on('mousedown', LAYER.sideLines, (e) => {
       if (gridState === 'none' && !onRotateHandle(e.point)) {
         e.preventDefault()
         onResizeStart(e)
@@ -406,7 +342,7 @@ onMounted(() => {
       }
     })
 
-    mapbox.value.map?.on('touchstart', 'sideLines', (e) => {
+    mapbox.value.map?.on('touchstart', LAYER.sideLines, (e) => {
       if (gridState === 'none' && !onRotateHandle(e.point)) {
         if (e.points.length !== 1) { return }
         e.preventDefault()
