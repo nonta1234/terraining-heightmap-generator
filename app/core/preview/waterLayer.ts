@@ -7,7 +7,7 @@
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
 import type { WaterMesh } from '~/core/water/polygons'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
-import type { WaterStageFields, WaterStageParams, WaterStageSettings } from '~/core/water/stage'
+import type { WaterStageParams } from '~/core/water/stage'
 import { createDataTexture, createProfileTexture } from './textures'
 import { createWaterGeometry } from './geometry'
 import type { TerrainUniforms } from './materials'
@@ -24,8 +24,6 @@ export interface WaterFieldsInput {
   lineDist: Float32Array
   mesh: WaterMesh
 }
-
-const data = (t?: DataTexture) => t?.image.data as Float32Array | undefined
 
 export class WaterLayer {
   /** Stand-ins while there is no water: no water anywhere, every distance far */
@@ -195,49 +193,6 @@ export class WaterLayer {
     u.uMaxHeight.value = heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
     // A negative land offset lowers the land next to the water
     u.uLandMin.value = landMin + (has && st ? Math.min(st.landOffset, 0) : 0)
-  }
-
-  /** The water stages on the CPU (water/stage.ts) with this state, for the parity check; null without water or stages */
-  cpuStage(spacing: number): { fields: WaterStageFields, settings: WaterStageSettings } | null {
-    const st = this.stage
-    const mask = this.mask?.image.data as Uint8Array | undefined
-    const sdf = data(this.sdf)
-    if (!st || !mask || !sdf) return null
-    return {
-      fields: {
-        mask,
-        sdf,
-        toOcean: data(this.toOcean)!,
-        toFresh: data(this.toFresh)!,
-        estuary: data(this.estuary)!,
-        thinDist: data(this.thinDist)!,
-        thinHalf: data(this.thinHalf)!,
-        lineDist: data(this.lineDist)!,
-        correction: data(this.correction) ?? null,
-        bathymetry: data(this.bathymetry) ?? null,
-      },
-      settings: {
-        depthOcean: st.depthOcean,
-        depthFresh: st.depthFresh,
-        widthOcean: st.ocean.waterWidth,
-        widthFresh: st.fresh.waterWidth,
-        landWidthOcean: st.ocean.landWidth,
-        landWidthFresh: st.fresh.landWidth,
-        landOffset: st.landOffset,
-        useBathymetry: this.useBathymetry,
-        thinWater: this.thinWater,
-        waterLines: this.waterLines.on,
-        lineWidth: this.waterLines.width,
-        spacing,
-      },
-    }
-  }
-
-  /** Mask and signed distance on the CPU (the noise's shore fade in the parity check) */
-  cpuShore(): { mask: Uint8Array, sdf: Float32Array } | null {
-    const mask = this.mask?.image.data as Uint8Array | undefined
-    const sdf = data(this.sdf)
-    return mask && sdf ? { mask, sdf } : null
   }
 
   dispose() {

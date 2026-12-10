@@ -191,7 +191,7 @@ float finalHeightAt(vec2 g) {
 }
 `
 
-/** Water stages of every sample into a render target (parity check against app/core/water/stage.ts) */
+/** Water stages of every sample into a render target (read back for the final height range, TerrainView) */
 export const stageReadbackFragmentShader = /* glsl */ `
 ${common}
 ${waterStage}
