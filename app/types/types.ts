@@ -97,7 +97,6 @@ export type HeightConversion = z.infer<typeof heightConversionSchema>
 export interface Mapbox {
   map: Map | undefined
   grid: Grid | undefined
-  isUpdating: boolean
 }
 
 export type OptionItem = {

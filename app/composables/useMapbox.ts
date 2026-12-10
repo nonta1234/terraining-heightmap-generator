@@ -1,42 +1,12 @@
+// The map: the facade the components use; the pieces are in map/: state.ts (the Map and the frame shapes), sync.ts
+// (the area to the map), frame.ts (shapes), layers.ts (what the map draws), controls/ (the buttons)
+
 import mapboxgl, { Map } from 'mapbox-gl'
-import * as turf from '@turf/turf'
-import type { Mapbox, LngLat } from '~/types/types'
 import { frameGeometry } from './map/frame'
-import { updateFrameSources } from './map/layers'
+import { useMapbox } from './map/state'
 
-export const getGridAngle = (mapbox?: Ref<Mapbox>) => {
-  const _mapbox = mapbox || useMapbox()
-  const area = useArea()
-  const point1 = [area.lng, area.lat]
-  const point2 = _mapbox.value.grid?.gridArea.features[0]!.geometry.coordinates[0]![0] // default: -135
-  return (turf.rhumbBearing(point1, point2!) + 315) % 360 - 180
-}
-
-export const setGrid = (mapbox: Ref<Mapbox>, lnglat: LngLat, panTo: boolean) => {
-  const _lng = ((lnglat[0] + 540) % 360) - 180
-  let _lat = lnglat[1]
-  if (lnglat[1] > 85) {
-    _lat = 85
-  } else if (lnglat[1] < -85) {
-    _lat = -85
-  }
-
-  const area = useArea()
-  mapbox.value.isUpdating = true
-  area.lng = _lng
-  area.lat = _lat
-  const gridSpec = mapSpec[area.preset].grid
-
-  mapbox.value.grid = frameGeometry(gridSpec, _lng, _lat, area.sizeKm, area.angle)
-  updateFrameSources(mapbox.value.map, mapbox.value.grid, area)
-
-  useMapView().zoom = mapbox.value.map!.getZoom()
-
-  mapbox.value.isUpdating = false
-  if (panTo) {
-    mapbox.value.map?.panTo([area.lng, area.lat])
-  }
-}
+export { useMapbox } from './map/state'
+export { getGridAngle, setGrid } from './map/sync'
 
 export const createMapInstance = () => {
   const mapbox = useMapbox()
@@ -63,15 +33,4 @@ export const createMapInstance = () => {
     area.sizeKm,
     area.angle,
   )
-}
-
-export const useMapbox = () => {
-  const mapbox = useState<Mapbox>('mapbox', () => {
-    return {
-      map: undefined,
-      grid: undefined,
-      isUpdating: false,
-    }
-  })
-  return mapbox
 }
