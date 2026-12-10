@@ -57,9 +57,9 @@ export const frameGeometry = (grid: GridSpec, lng: number, lat: number, size: nu
 export type HandleKind = 'rotate' | 'resize' | 'corner'
 
 /** Handle points: kind, and the icon rotation (deg, clockwise, map aligned) */
-export const gridHandles = (grid: Grid, angle: number): FeatureCollection<Point> => {
+const gridHandles = (grid: Grid, angle: number): Feature<Point>[] => {
   const features: Feature<Point>[] = []
-  const add = (p: Position, kind: HandleKind) => features.push(turf.point(p, { kind, rotate: angle }))
+  const add = (p: Position, kind: HandleKind) => features.push(turf.point(p, { part: 'handle', kind, rotate: angle }))
   // Side lines: 0 left (bl → tl), 1 top, 2 right, 3 bottom
   const sides = grid.sideLines.geometry.coordinates
   const mid = (i: number) => turf.midpoint(sides[i]![0]!, sides[i]![1]!).geometry.coordinates
@@ -67,13 +67,29 @@ export const gridHandles = (grid: Grid, angle: number): FeatureCollection<Point>
   for (const i of [0, 2, 3]) add(mid(i), 'resize')
   // Corners bl, tl, tr, br: resize too (they are the ends of the edges)
   for (const l of sides) add(l[0]!, 'corner')
-  return turf.featureCollection(features)
+  return features
 }
 
 /** The area as one polygon: the shade is one feature instead of one per grid cell (CS2: 576) */
-export const frameArea = (grid: Grid) => {
+const frameArea = (grid: Grid) => {
   const corners = grid.sideLines.geometry.coordinates.map(l => l[0]!)
   return turf.polygon([[...corners, corners[0]!]])
+}
+
+/** Part of the frame a feature draws: the layers pick theirs with a filter on it */
+export type FramePart = 'area' | 'frame' | 'play' | 'handle'
+
+/**
+ * Everything of the frame that is seen, in one collection for one GeoJSON source: one setData moves the shade, the
+ * frame, the playable area and the handles in the same frame (separate sources are parsed apart in the workers and
+ * land in different frames while the area is dragged). The playable area is there only for the presets that have one
+ */
+export const frameFeatures = (grid: Grid, angle: number): FeatureCollection => {
+  const part = (f: Feature, p: FramePart): Feature => ({ ...f, properties: { ...f.properties, part: p } })
+  const features: Feature[] = [part(frameArea(grid), 'area'), part(grid.sideLines, 'frame')]
+  if (grid.playArea) features.push(part(grid.playArea, 'play'))
+  features.push(...gridHandles(grid, angle))
+  return turf.featureCollection(features)
 }
 
 /** Move area of the map (user decision 2026-12-07): 1/5 of the area side for every preset, and at least this

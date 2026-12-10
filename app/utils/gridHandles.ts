@@ -2,9 +2,9 @@
 // the top edge (it also shows which way is up in the heightmap); its symbol layer is the 'rotateArea' hit layer of
 // MapBox.vue. Resize: white squares on the other edge midpoints and white circles on the corners (the hit area is the
 // whole edge, sideLines). Move: a centered square (centerArea, see moveArea), no mark
-import type { GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
+import type { ExpressionSpecification, GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
 import type { Area, Grid } from '~/types/types'
-import { frameArea, gridHandles, moveArea, type HandleKind } from '~/composables/map/frame'
+import { frameFeatures, moveArea, type FramePart, type HandleKind } from '~/composables/map/frame'
 
 /** Frame color: a clear blue that reads on the light, dark and satellite styles */
 export const GRID_BLUE = '#2f6fed'
@@ -70,40 +70,34 @@ const addGridHandleImages = (map: MapboxMap) => {
 
 /** Move area for the current zoom: after every setGrid and zoom (replaces the Ver2 center cell of setGrid) */
 export const updateMoveArea = (map: MapboxMap | undefined, s: Area) => {
-  if (!map?.getSource('handles')) return
+  if (!map?.getSource('frame')) return
   (map.getSource('center') as GeoJSONSource | undefined)?.setData(moveArea(s, map.getZoom()))
 }
 
-/** Follow the frame after setGrid; only the map with the frame has the handles source */
-export const updateGridHandles = (map: MapboxMap | undefined, grid: Grid, s: Area) => {
-  const source = map?.getSource('handles') as GeoJSONSource | undefined
+/** Follow the frame after setGrid: one setData for everything seen (frameFeatures), then the move area */
+export const updateFrameSource = (map: MapboxMap | undefined, grid: Grid, s: Area) => {
+  const source = map?.getSource('frame') as GeoJSONSource | undefined
   if (!source) return
-  source.setData(gridHandles(grid, s.angle));
-  (map!.getSource('frame') as GeoJSONSource | undefined)?.setData(frameArea(grid))
+  source.setData(frameFeatures(grid, s.angle))
   updateMoveArea(map, s)
 }
 
-/** Playable area (CS1 / CS2) on the map: a dashed line, no fill */
-export const addPlayLineLayer = (map: MapboxMap) => {
-  map.addLayer({
-    id: 'playArea',
-    type: 'line',
-    source: 'play',
-    paint: { 'line-color': GRID_BLUE, 'line-width': 2, 'line-dasharray': [3, 2] },
-  }, map.getLayer('gridHandles') ? 'gridHandles' : undefined)
-}
+const partIs = (part: FramePart): ExpressionSpecification => ['==', ['get', 'part'], part]
 
-/** Frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent) */
-export const addGridLayers = (map: MapboxMap, grid: Grid, s: Area, hasPlay: boolean) => {
-  const angle = s.angle
+/**
+ * Frame layers on top of the hit layers that MapBox.vue adds (those stay, transparent). All of them draw the one
+ * 'frame' source, each its part. The playable area layer is always there; only the presets that have one put its
+ * shape in the source (CS1 / CS2)
+ */
+export const addGridLayers = (map: MapboxMap, grid: Grid, s: Area) => {
   addGridHandleImages(map)
-  if (!map.getSource('handles')) map.addSource('handles', { type: 'geojson', data: gridHandles(grid, angle) })
+  if (!map.getSource('frame')) map.addSource('frame', { type: 'geojson', data: frameFeatures(grid, s.angle) })
   updateMoveArea(map, s)
-  if (!map.getSource('frame')) map.addSource('frame', { type: 'geojson', data: frameArea(grid) })
   // Light shade of the area (no cell lines, user decision 2026-12-06), then the frame
-  map.addLayer({ id: 'gridArea', type: 'fill', source: 'frame', paint: { 'fill-color': GRID_BLUE, 'fill-opacity': 0.08 } })
-  map.addLayer({ id: 'gridFrame', type: 'line', source: 'side', layout: { 'line-join': 'miter' }, paint: { 'line-color': GRID_BLUE, 'line-width': 3 } })
-  if (hasPlay) addPlayLineLayer(map)
+  map.addLayer({ id: 'gridArea', type: 'fill', source: 'frame', filter: partIs('area'), paint: { 'fill-color': GRID_BLUE, 'fill-opacity': 0.08 } })
+  map.addLayer({ id: 'gridFrame', type: 'line', source: 'frame', filter: partIs('frame'), layout: { 'line-join': 'miter' }, paint: { 'line-color': GRID_BLUE, 'line-width': 3 } })
+  // Playable area: a dashed line, no fill
+  map.addLayer({ id: 'playArea', type: 'line', source: 'frame', filter: partIs('play'), paint: { 'line-color': GRID_BLUE, 'line-width': 2, 'line-dasharray': [3, 2] } })
   const icon: SymbolLayerSpecification['layout'] = {
     'icon-image': ['concat', 'grid-handle-', ['get', 'kind']],
     'icon-rotate': ['get', 'rotate'],
@@ -112,7 +106,7 @@ export const addGridLayers = (map: MapboxMap, grid: Grid, s: Area, hasPlay: bool
     'icon-allow-overlap': true,
     'icon-ignore-placement': true,
   }
-  map.addLayer({ id: 'gridHandles', type: 'symbol', source: 'handles', filter: ['!=', ['get', 'kind'], 'rotate'], layout: icon })
+  map.addLayer({ id: 'gridHandles', type: 'symbol', source: 'frame', filter: ['all', partIs('handle'), ['!=', ['get', 'kind'], 'rotate']], layout: icon })
   // The rotate handle is the rotate hit layer (MapBox.vue binds its events to 'rotateArea')
-  map.addLayer({ id: 'rotateArea', type: 'symbol', source: 'handles', filter: ['==', ['get', 'kind'], 'rotate'], layout: { ...icon, 'icon-anchor': 'bottom' } })
+  map.addLayer({ id: 'rotateArea', type: 'symbol', source: 'frame', filter: ['all', partIs('handle'), ['==', ['get', 'kind'], 'rotate']], layout: { ...icon, 'icon-anchor': 'bottom' } })
 }

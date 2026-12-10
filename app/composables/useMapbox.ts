@@ -26,14 +26,11 @@ export const setGrid = (mapbox: Ref<Mapbox>, lnglat: LngLat, panTo: boolean) => 
   area.lat = _lat
   const gridSpec = mapSpec[area.preset].grid
 
-  mapbox.value.grid = frameGeometry(gridSpec, _lng, _lat, area.sizeKm, area.angle)
+  mapbox.value.grid = frameGeometry(gridSpec, _lng, _lat, area.sizeKm, area.angle);
 
-  if (mapbox.value.grid.playArea) {
-    (mapbox.value.map?.getSource('play') as GeoJSONSource).setData(mapbox.value.grid.playArea)
-  }
   (mapbox.value.map?.getSource('center') as GeoJSONSource).setData(mapbox.value.grid.centerArea);
   (mapbox.value.map?.getSource('side') as GeoJSONSource).setData(mapbox.value.grid.sideLines)
-  updateGridHandles(mapbox.value.map, mapbox.value.grid, area)
+  updateFrameSource(mapbox.value.map, mapbox.value.grid, area)
 
   useMapView().zoom = mapbox.value.map!.getZoom()
 

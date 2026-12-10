@@ -50,12 +50,6 @@ onMounted(() => {
   })
 
   function addSource() {
-    if (mapbox.value.grid?.playArea) {
-      mapbox.value.map?.addSource('play', {
-        type: 'geojson',
-        data: mapbox.value.grid?.playArea,
-      })
-    }
     mapbox.value.map?.addSource('center', {
       type: 'geojson',
       data: mapbox.value.grid!.centerArea,
@@ -85,18 +79,24 @@ onMounted(() => {
 
   function addGridLayer() {
     addHitLayers()
-    addGridLayers(mapbox.value.map!, mapbox.value.grid!, area, !!mapbox.value.grid?.playArea)
+    addGridLayers(mapbox.value.map!, mapbox.value.grid!, area)
   }
 
-  /** The move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle) */
+  /**
+   * The move / resize hit areas, transparent (the marks of gridHandles.ts show them; the rotate hit layer is its handle).
+   * The resize band keeps one width, at least as wide as the marks on it (16 px), with square caps so that it covers
+   * the corner marks too; the hover highlight is its own thin line on the same source
+   */
   function addHitLayers() {
     const map = mapbox.value.map!
     map.addLayer({ id: 'centerArea', type: 'fill', source: 'center', paint: { 'fill-color': 'rgba(0, 0, 0, 0)' } })
+    map.addLayer({ id: 'sideHighlight', type: 'line', source: 'side', paint: { 'line-width': 5, 'line-color': GRID_BLUE, 'line-opacity': 0 } })
     map.addLayer({
       id: 'sideLines',
       type: 'line',
       source: 'side',
-      paint: { 'line-width': isMobile ? 20 : 10, 'line-color': GRID_BLUE, 'line-opacity': 0 },
+      layout: { 'line-cap': 'square' },
+      paint: { 'line-width': isMobile ? 24 : 16, 'line-color': GRID_BLUE, 'line-opacity': 0 },
     })
   }
 
@@ -344,14 +344,12 @@ onMounted(() => {
 
     // sideLines - resize
     mapbox.value.map?.on('mouseenter', 'sideLines', () => {
-      mapbox.value.map!.setPaintProperty('sideLines', 'line-width', 5)
-      mapbox.value.map!.setPaintProperty('sideLines', 'line-opacity', 0.3)
+      mapbox.value.map!.setPaintProperty('sideHighlight', 'line-opacity', 0.3)
       mapCanvas.value!.style.cursor = 'move'
     })
 
     mapbox.value.map?.on('mouseleave', 'sideLines', () => {
-      mapbox.value.map!.setPaintProperty('sideLines', 'line-opacity', 0)
-      mapbox.value.map!.setPaintProperty('sideLines', 'line-width', 10)
+      mapbox.value.map!.setPaintProperty('sideHighlight', 'line-opacity', 0)
       mapCanvas.value!.style.cursor = ''
     })
 
