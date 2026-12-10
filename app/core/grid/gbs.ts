@@ -30,9 +30,10 @@ export interface GbsParams {
 /** Defaults of the research branch (subdivisionMargin / Enhance / Damping) */
 export const GBS_DEFAULTS: GbsParams = { steps: 0, margin: 25, enhance: 15, damping: 10 }
 export const GBS_LIMITS = { steps: 3, margin: 100, enhance: 100, damping: 100 }
-/** Source pixels lost on each side of the mosaic per step */
-export const GBS_LOSS_PX = 2
-/** Pixels to add around the planned tiles so that n steps still cover the sample area (2 + 1 + 0.5 + … < 4) */
+/**
+ * Pixels to add around the planned tiles so that n steps still cover the sample area: each step loses 2 source px on
+ * each side of the mosaic, halved per step (2 + 1 + 0.5 + … < 4)
+ */
 export const GBS_PLAN_MARGIN_PX = 4
 
 /** Bell-shaped value in [−1, 1] (σ = 1/3) from the corner's world pixel (cx, cy) at `zoom` */

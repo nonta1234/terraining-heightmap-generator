@@ -27,19 +27,6 @@ export const writeChunk = async (dir: FileSystemDirectoryHandle, name: string, d
   }
 }
 
-/** The whole file as f32 */
-export const readChunk = async (dir: FileSystemDirectoryHandle, name: string) => {
-  const file = await dir.getFileHandle(name)
-  const handle = await file.createSyncAccessHandle()
-  try {
-    const out = new Float32Array(handle.getSize() / 4)
-    handle.read(out, { at: 0 })
-    return out
-  } finally {
-    handle.close()
-  }
-}
-
 /** `count` f32 starting at sample `at` of a file (rows of a chunk or an assembled image) */
 export const readFloats = async (dir: FileSystemDirectoryHandle, name: string, at: number, count: number) => {
   const file = await dir.getFileHandle(name)

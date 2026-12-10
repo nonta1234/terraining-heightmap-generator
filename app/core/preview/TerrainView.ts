@@ -10,9 +10,7 @@
 import { FloatType, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture } from 'three'
 import type { SampleGrid } from '~/core/grid/sampleGrid'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
-import { applyBlurSharpen } from '~/core/effects/blurSharpen'
-import { applyNoise } from '~/core/effects/noise'
-import { applyWaterStage, type WaterStageParams } from '~/core/water/stage'
+import type { WaterStageParams } from '~/core/water/stage'
 import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS, type ColorStops } from './colors'
@@ -22,7 +20,6 @@ import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials
 import { createWallGeometry } from './geometry'
 import { CameraRig, type ViewMode } from './cameraRig'
 import { WaterLayer, type WaterFieldsInput } from './waterLayer'
-import { diffOf, type ParityDiff } from './parity'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
@@ -203,40 +200,6 @@ export class TerrainView {
     } finally {
       material.dispose()
     }
-  }
-
-  /**
-   * Development: compare the preview shaders with the CPU references (blurSharpen.ts, noise.ts, water/stage.ts,
-   * which the Wasm port matches bit for bit). Effects: stages 2–3 from the raw preview DEM. Water: the water stages
-   * on the heights the view currently shows (after effects and erosion). null where a stage is off
-   */
-  public parityCheck(): { effects: ParityDiff | null, water: ParityDiff | null } | null {
-    const raw = this.heightTexture
-    const g = this.grid
-    if (!raw || !g) return null
-    const { side, padding, n, spacing } = g
-    const heights = raw.image.data as Float32Array
-    let effects: ParityDiff | null = null
-    const p = this.effectParams ?? NO_EFFECTS
-    const tex = this.effects.run(raw, g, p, this.water.effectWater(), null)
-    if (tex !== raw) {
-      const gpu = this.effects.readback(tex, side)
-      let cpu = applyBlurSharpen(heights, side, spacing, p.blur, p.sharpen)
-      if (p.noise.enabled && p.noise.amplitude > 0) cpu = applyNoise(cpu, { side, padding, n, spacing }, p.noise, this.water.cpuShore())
-      effects = diffOf(gpu, cpu, side)
-    }
-    this.effectsDirty = true
-    this.requestRender()
-    let water: ParityDiff | null = null
-    const stage = this.water.cpuStage(spacing)
-    if (stage) {
-      const shown = this.materials.terrain2d.uniforms.uHeight.value as Texture
-      const input = shown === raw ? heights : this.effects.readback(shown, side)
-      const gpu = this.readStagedHeights(side)
-      const cpu = applyWaterStage(input, stage.fields, stage.settings, this.water.profileData)
-      water = diffOf(gpu, cpu, side)
-    }
-    return { effects, water }
   }
 
   /**
