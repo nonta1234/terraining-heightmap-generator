@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Map tab viewport: the map with the area frame (blue frame and handle marks, gridHandles.ts) on the area (useArea)
+// Map tab viewport: the map with the area frame (blue frame and handle marks, composables/map/layers.ts) on the area (useArea)
 const props = defineProps<{ visible: boolean }>()
 
 const mapbox = useMapbox()

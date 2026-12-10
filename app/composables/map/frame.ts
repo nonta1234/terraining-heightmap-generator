@@ -1,5 +1,5 @@
 // Geometry of the area frame on the map (pure functions, lng / lat): the frame, the playable area, the hit areas, the
-// handle points and the move area. The layers that show them are in utils/gridHandles.ts.
+// handle points and the move area. The layers that show them are in layers.ts.
 import * as turf from '@turf/turf'
 import type { Feature, FeatureCollection, Point, Position } from 'geojson'
 import type { Area, Grid, GridSpec } from '~/types/types'

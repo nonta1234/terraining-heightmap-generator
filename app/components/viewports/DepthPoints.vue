@@ -4,7 +4,7 @@
 // Double-click adds a point, drag moves the selected points, right-click or the Delete key deletes; Shift+click adds a
 // point to the selection or takes it out, Shift+drag on the map selects the points in a rectangle, Escape or a click
 // elsewhere on the map (not a pan) clears the selection. The 4 corners stay at the corners and stay. No undo or confirmation (ADR 0015 §2). Colors as the map
-// frame handles (GRID_BLUE)
+// frame handles (GRID_BLUE, composables/map/layers.ts)
 import { CORNER_COUNT } from '~/core/water/depthCorrection'
 
 const session = usePreviewSession()

@@ -1,5 +1,6 @@
 // Map control: hillshade on / off
 import type { IControl } from 'mapbox-gl'
+import { setHillshadeVisible } from '../layers'
 
 /** Hillshade on / off (app settings map.hillshade); the icon is dimmed while it is off */
 export class HillshadeButton implements IControl {
@@ -22,7 +23,7 @@ export class HillshadeButton implements IControl {
       this._visibility = !this._visibility
       const mapbox = useMapbox()
       document.getElementById('hillshade-svg')?.setAttribute('fill', this._visibility ? '#F1F3F4' : '#86888A')
-      mapbox.value.map?.setLayoutProperty('hillshading', 'visibility', this._visibility ? 'visible' : 'none')
+      setHillshadeVisible(mapbox.value.map, this._visibility)
       useMapView().hillshade = this._visibility
     })
     return this.div
