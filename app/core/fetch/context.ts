@@ -1,0 +1,108 @@
+/**
+ * What the fetches of the coordinator share (ADR 0010 / 0012): one scheduler that keeps the API limits, the decoded
+ * raster tiles and the vector tiles in memory, the decode workers, and the Wasm modules of the coordinator thread.
+ * One per coordinator; the assemblers (dem.ts, water.ts, bathymetry.ts) and the DL take it as their first argument
+ */
+import * as Comlink from 'comlink'
+import DecodeWorker from '~/core/workers/decodeWorker.ts?worker'
+import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
+import type { RasterDemSource } from '~/core/sources/types'
+import type { Mosaic } from '~/core/grid/resample'
+import initPipeline from '~~/wasm/pipeline_lib/pkg'
+import initPng from '~~/wasm/png_lib/pkg'
+import { FetchScheduler, type FetchOutcome, type SchedulerStats } from './scheduler'
+import { TileCache } from './tileCache'
+import type { TilePlan } from './plan'
+
+const CACHE_BYTES = 256 * 1024 * 1024
+const VECTOR_CACHE_BYTES = 64 * 1024 * 1024
+
+type DecoderSlot = { remote: Comlink.Remote<DecodeWorkerType>, worker: Worker }
+type RasterLoad = { tile?: Float32Array, status: FetchOutcome['status'], decodeMs: number }
+
+export class FetchContext {
+  readonly scheduler = new FetchScheduler()
+  readonly cache = new TileCache(CACHE_BYTES)
+  readonly vectorCache = new TileCache<Uint8Array>(VECTOR_CACHE_BYTES)
+  private decoders: DecoderSlot[] = []
+  private nextDecoder = 0
+  /** Raster tiles being fetched and decoded, shared by concurrent requests of the same tile (DL chunks overlap) */
+  private tileLoads = new Map<string, Promise<RasterLoad>>()
+  /** Wasm modules of this thread (resample, PNG encoding; the DL stages are in the chunk workers) */
+  private wasmReady?: Promise<unknown>
+
+  ensureDecoders() {
+    if (this.decoders.length > 0) return
+    const count = Math.min(Math.max((navigator.hardwareConcurrency || 4) - 2, 1), 3)
+    for (let i = 0; i < count; i++) {
+      const worker = new DecodeWorker()
+      this.decoders.push({ remote: Comlink.wrap<DecodeWorkerType>(worker), worker })
+    }
+  }
+
+  private decode(bytes: ArrayBuffer, source: RasterDemSource) {
+    this.ensureDecoders()
+    const slot = this.decoders[this.nextDecoder % this.decoders.length]!
+    this.nextDecoder = (this.nextDecoder + 1) % this.decoders.length
+    return slot.remote.decode(Comlink.transfer(bytes, [bytes]), { format: source.format, encoding: source.encoding })
+  }
+
+  /**
+   * Fetch and decode one raster tile once, however many callers ask for it at the same time. The scheduler shares the
+   * response bytes of concurrent requests, and decode() transfers them, so the decode must be shared too
+   */
+  loadRasterTile(source: RasterDemSource, k: string, url: string) {
+    let load = this.tileLoads.get(k)
+    if (!load) {
+      load = (async (): Promise<RasterLoad> => {
+        const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url)
+        if (outcome.status !== 'ok') return { status: outcome.status, decodeMs: 0 }
+        const t = performance.now()
+        const tile = await this.decode(outcome.bytes, source)
+        this.cache.set(k, tile)
+        return { tile, status: 'ok' as const, decodeMs: performance.now() - t }
+      })().finally(() => this.tileLoads.delete(k))
+      this.tileLoads.set(k, load)
+    }
+    return load
+  }
+
+  initWasm() {
+    this.wasmReady ??= Promise.all([initPipeline(), initPng()])
+    return this.wasmReady
+  }
+
+  dispose() {
+    for (const d of this.decoders) {
+      d.remote[Comlink.releaseProxy]()
+      d.worker.terminate()
+    }
+    this.decoders = []
+    this.cache.clear()
+    this.vectorCache.clear()
+  }
+}
+
+/** Scheduler counters of one build only (the scheduler keeps totals since the worker started) */
+export const statsSince = (start: SchedulerStats, now: SchedulerStats): SchedulerStats => ({
+  requests: now.requests - start.requests,
+  retries: now.retries - start.retries,
+  bytes: now.bytes - start.bytes,
+  requestMs: now.requestMs - start.requestMs,
+  concurrency: now.concurrency,
+})
+
+/** Mosaic of the planned tiles, NaN until the tiles are written */
+export const emptyMosaic = (plan: TilePlan, ts: number, zoom: number, shift: number): Mosaic => {
+  const cols = plan.tileX1 - plan.tileX0 + 1
+  const rows = plan.tileY1 - plan.tileY0 + 1
+  return {
+    data: new Float32Array(cols * ts * rows * ts).fill(Number.NaN),
+    width: cols * ts,
+    height: rows * ts,
+    originX: plan.tileX0 * ts,
+    originY: plan.tileY0 * ts,
+    zoom,
+    shift,
+  }
+}

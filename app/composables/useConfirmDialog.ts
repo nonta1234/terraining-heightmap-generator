@@ -30,3 +30,16 @@ export const useConfirmDialog = () => {
   }
   return { request: readonly(pending), answer }
 }
+
+/** A downloaded file not saved yet: no undo, the download would have to run again */
+export const confirmDiscardFile = (name: string) => confirmDialog({
+  title: 'Discard the file?',
+  message: `${name} is not saved yet; getting it back needs another download.`,
+  confirmLabel: 'Discard',
+})
+/** A new download replaces the files of the last one: asks only when some are not saved yet */
+export const confirmReplaceFiles = async (names: string[]) => names.length === 0 || confirmDialog({
+  title: names.length > 1 ? 'Replace the unsaved files?' : 'Replace the unsaved file?',
+  message: `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} not saved yet. A new download discards ${names.length > 1 ? 'them' : 'it'}.`,
+  confirmLabel: 'Download',
+})

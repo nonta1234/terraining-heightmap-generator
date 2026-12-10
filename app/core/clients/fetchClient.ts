@@ -1,21 +1,10 @@
 import * as Comlink from 'comlink'
 import FetchCoordinatorWorker from '~/core/workers/fetchCoordinatorWorker.ts?worker'
-import type {
-  FetchCoordinatorWorkerType,
-  PreviewDemProgress,
-  PreviewDemRequest,
-  PreviewDemResult,
-  WaterRequest,
-  WaterResult,
-  BathymetryRequest,
-  BathymetryResult,
-  SeabedDetailRequest,
-  SeabedDetailResult,
-  DownloadJob,
-  DownloadProgress,
-  DownloadResult,
-  DownloadOutputStats,
-} from '~/core/workers/fetchCoordinatorWorker'
+import type { FetchCoordinatorWorkerType } from '~/core/workers/fetchCoordinatorWorker'
+import type { PreviewDemProgress, PreviewDemRequest, PreviewDemResult } from '~/core/fetch/dem'
+import type { WaterRequest, WaterResult } from '~/core/fetch/water'
+import type { BathymetryRequest, BathymetryResult, SeabedDetailRequest, SeabedDetailResult } from '~/core/fetch/bathymetry'
+import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult } from '~/core/dl/job'
 
 let remote: Comlink.Remote<FetchCoordinatorWorkerType> | undefined
 

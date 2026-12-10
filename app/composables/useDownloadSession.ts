@@ -8,7 +8,7 @@
 
 import { cancelFetch, download, type DownloadProgress, type DownloadResult } from '~/core/clients/fetchClient'
 import { removeOutFile } from '~/core/dl/opfs'
-import type { EncodeSettings } from '~/core/dl/encode'
+import { encodeFit, type EncodeSettings } from '~/core/dl/encode'
 import type { Settings } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
 
@@ -48,6 +48,20 @@ export const encodeSettingsOf = (s: Settings): EncodeSettings => ({
   vertScale: s.vertScale,
   elevationScale: s.elevationScale,
 })
+
+const meters = (v: number) => `${v.toFixed(1)} m`
+/**
+ * Heights that do not fit the 16-bit range with the project's height conversion (user decision 2026-12-07): what the
+ * panel warns about, before the DL from the preview's final heights and after it from the DL's exact range
+ */
+export const heightFitWarnings = (s: Settings, range: { min: number, max: number } | undefined | null): string[] => {
+  if (!range) return []
+  const fit = encodeFit(encodeSettingsOf(s), range.min, range.max)
+  const out: string[] = []
+  if (fit.over) out.push(`Heights above ${meters(fit.over.top)} are cut off (highest point ${meters(range.max)}). Lower the height scale, raise the elevation scale or use Normalize.`)
+  if (fit.under) out.push(`Heights below the base level (${meters(fit.under.base)}) are written as 0 (lowest point ${meters(range.min)}). Lower the base level or turn on Adjust to min.`)
+  return out
+}
 
 const suffixOf = (output: string, cs2: boolean) =>
   output === 'worldmap' ? '_world' : cs2 ? '_playable' : ''
