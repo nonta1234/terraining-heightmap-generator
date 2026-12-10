@@ -5,7 +5,7 @@
 // have no on / off switch: they always run (user decision 2026-12-06); thin water channels and water lines can be off.
 // The values live in usePipelineStages
 import type { ViewMode } from '~/core/preview/TerrainView'
-import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/preview/effects'
+import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'

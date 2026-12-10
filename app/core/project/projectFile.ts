@@ -6,8 +6,7 @@
 
 import { z } from 'zod'
 import { settingsSchema, type Settings } from '~/types/types'
-import type { EffectParams } from '~/core/preview/effects'
-import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/preview/effects'
+import { EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS, type ErosionParams } from '~/core/effects/erosion'
@@ -41,7 +40,6 @@ export const AREA_KEYS = [
   'baseLevel',
   'adjToMin',
   'vertScale',
-  'fixedRatio',
   'type',
 ] as const satisfies readonly (keyof Settings)[]
 export type ProjectArea = Pick<Settings, typeof AREA_KEYS[number]>

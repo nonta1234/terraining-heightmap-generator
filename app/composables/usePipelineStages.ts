@@ -5,7 +5,7 @@
 // Saved as the pipeline part of the last project (ADR 0014; the area is in the Ver2 settings), and exported / imported
 // with the project file (useProject)
 
-import { EFFECT_DEFAULTS, type EffectParams } from '~/core/preview/effects'
+import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
 import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
 import { cancelErosion, erode } from '~/core/erosionClient'
 import { PROFILE_PRESETS } from '~/core/water/profile'

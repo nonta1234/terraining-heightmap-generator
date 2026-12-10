@@ -75,7 +75,6 @@ export const settingsSchema = z.object({
   baseLevel: z.number(),
   adjToMin: z.boolean(),
   vertScale: z.number(),
-  fixedRatio: z.boolean(),
   type: heightCalcTypeSchema,
   actualSeafloor: z.boolean(),
   gridInfo: mapTypeSchema,

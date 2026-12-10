@@ -62,9 +62,13 @@ export default defineNuxtConfig({
               priority: 1,
             },
             {
-              // Ver3 terrain preview: loaded with a dynamic import, keep it out of the index chunk (ADR 0008)
+              // Terrain preview: loaded with a dynamic import, keep it out of the index chunk (ADR 0008). A static import
+              // of any module of this chunk loads all of it (Three.js included) at start, so it holds only the modules
+              // the dynamic import alone reaches: not their dependencies the app also uses (turf, the stage parameters,
+              // includeDependenciesRecursively defaults to true), and not colors.ts, which the settings import
               name: 'preview',
-              test: (id: string) => /[\\/]node_modules[\\/]three[\\/]|[\\/]app[\\/]core[\\/]preview[\\/]/.test(id),
+              test: (id: string) => /[\\/]node_modules[\\/]three[\\/]|[\\/]app[\\/]core[\\/]preview[\\/](?!colors\.ts)/.test(id),
+              includeDependenciesRecursively: false,
               priority: 1,
             },
             {
