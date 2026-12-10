@@ -243,7 +243,7 @@ export class FetchScheduler {
 }
 
 /** A signal that aborts when `parent` aborts or after `ms` (AbortSignal.any is not available on older Safari) */
-const withTimeout = (parent: AbortSignal, ms: number) => {
+export const withTimeout = (parent: AbortSignal, ms: number) => {
   const controller = new AbortController()
   let timedOut = false
   const onAbort = () => controller.abort()
