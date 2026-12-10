@@ -1,6 +1,6 @@
 // What changed since the last Preview, as a list and as text (pure functions)
 
-import type { PreviewSnapshot } from '../usePreviewSession'
+import type { PreviewSnapshot } from './state'
 
 /** What differs between the last Preview and the current settings, in the order of the panels (Map tab, then Settings) */
 export const changesBetween = (a: PreviewSnapshot, b: PreviewSnapshot) => {
