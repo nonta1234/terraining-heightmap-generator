@@ -483,6 +483,9 @@ export class TerrainView {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.renderer.dispose()
+    // dispose() leaves the context to the garbage collector; browsers keep a few contexts only (Chrome 16) and drop
+    // the oldest beyond that, which is the map's
+    this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
   }
 

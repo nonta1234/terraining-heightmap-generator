@@ -78,6 +78,7 @@ export class FetchScheduler {
   private lanes = new Map<string, SourceLane>()
   private inflight = new Map<string, Promise<FetchOutcome>>()
   private controller = new AbortController()
+  private cancels = 0
   private stats: SchedulerStats = { requests: 0, retries: 0, bytes: 0, requestMs: 0, concurrency: {} }
   private tally: Map<string, { requests: number, keys: Set<string>, bytes: number, requestMs: number }> | null = null
 
@@ -119,9 +120,12 @@ export class FetchScheduler {
       t.requests++
       t.keys.add(key)
     }
-    const promise = new Promise<FetchOutcome>((resolve, reject) => {
+    const promise: Promise<FetchOutcome> = new Promise<FetchOutcome>((resolve, reject) => {
       lane.queue.push({ url, resolve, reject, tally: t })
-    }).finally(() => this.inflight.delete(key))
+    }).finally(() => {
+      // Only this request's entry: after a cancel a new request of the key may be there
+      if (this.inflight.get(key) === promise) this.inflight.delete(key)
+    })
     this.inflight.set(key, promise)
     this.pump(sourceId, lane)
     return promise
@@ -132,7 +136,18 @@ export class FetchScheduler {
     return this.controller.signal
   }
 
+  /** Bumped by every cancel(): what is shared with requests (FetchContext's tile loads) is not shared across it */
+  public get cancelCount() {
+    return this.cancels
+  }
+
+  /**
+   * Cancel every request. The shared requests are forgotten at once: their rejections settle a few microtasks later,
+   * and a request of the same key made meanwhile (in the same task) must not join a cancelled one
+   */
   public cancel() {
+    this.cancels++
+    this.inflight.clear()
     this.controller.abort()
     for (const lane of this.lanes.values()) {
       for (const job of lane.queue) job.reject(new CancelledError())

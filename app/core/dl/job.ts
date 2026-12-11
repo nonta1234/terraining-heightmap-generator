@@ -57,6 +57,8 @@ export interface DownloadJob {
   encode: EncodeSettings
   /** CS2: `grid` is the world map; the playable map (central quarter, 4 × finer) is made too and put into it */
   cs2: boolean
+  /** This page's DL folder (tabStorage.ts dlStorageId): the work files and the finished files go there */
+  storage: string
   /** Phone or tablet (useMobileOrTablet on the page): the memory assumption when the browser does not tell */
   mobile: boolean
 }

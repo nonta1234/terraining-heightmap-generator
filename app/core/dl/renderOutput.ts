@@ -95,7 +95,7 @@ export const renderOutput = async (
   const tp = performance.now()
   const sec = (t: number) => Math.round((t - tp) / 100) / 10
 
-  const dir = await openDlDir()
+  const dir = await openDlDir(job.storage)
   const prefix = output.replace(/\W+/g, '_')
   const name = (c: Chunk) => `${prefix}_${c.row}_${c.col}.f32`
   pool.start(parallel)
@@ -125,6 +125,7 @@ export const renderOutput = async (
       n,
       blend,
       outer,
+      storage: job.storage,
       fileName: name(c),
       dem: dem.mosaic!,
       gbs: { ...job.oversampling, steps: targetZoom - dem.stats.zoom },
