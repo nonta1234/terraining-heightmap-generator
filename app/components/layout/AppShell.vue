@@ -91,8 +91,6 @@ const onSplitKey = (e: KeyboardEvent) => {
   localStorage.setItem(SPLIT_KEY, split.value.toFixed(3))
 }
 
-// Mark the page for the M3 look of the shared components (assets/scss/m3-components.scss): their menus are
-// teleported to <body> and the map style menu is a separate app, so a class on <html> reaches them all
 // mapbox-gl redraws only on window resizes: the viewport also changes size with the split handle and the header strip,
 // so the map is resized whenever the viewport is (once per frame)
 const viewportBox = ref<HTMLElement>()
@@ -110,6 +108,9 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(resizeFrame)
 })
 
+// Mark the page for the M3 look of the shared components (assets/scss/m3-components.scss): their menus are
+// teleported to <body> and the map style menu is a separate app, so a class on <html> reaches them all. The saved
+// split comes back here too
 onMounted(() => {
   document.documentElement.classList.add('ui-m3')
   const saved = Number(localStorage.getItem(SPLIT_KEY))

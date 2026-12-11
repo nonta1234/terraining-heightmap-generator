@@ -175,7 +175,8 @@ export const useDownloadSession = () => {
   /** Discard a file not saved yet: out of OPFS and the list (the result goes when no file is left) */
   const discard = async (f: SavedFile) => {
     const r = result.value
-    if (!r) return
+    // The result may have been replaced while the dialog was open: its stored files can have the same names
+    if (!r?.files.includes(f)) return
     await removeOutFile(f.stored)
     const files = r.files.filter(x => x !== f)
     result.value = files.length ? { ...r, files } : undefined

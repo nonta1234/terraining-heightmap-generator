@@ -80,8 +80,11 @@ const setAt = (stop: ColorStop, at: number) => {
   stop.at = Math.min(Math.max(Math.round(at), 0), 100)
 }
 const setColor = (stop: ColorStop, e: Event) => {
-  const v = (e.target as HTMLInputElement).value.trim().toLowerCase()
+  const input = e.target as HTMLInputElement
+  const v = input.value.trim().toLowerCase()
   if (/^#[0-9a-f]{6}$/.test(v)) stop.color = v
+  // Text that is not a color goes back to the stop's color (the binding does not redraw an unchanged value)
+  input.value = stop.color
 }
 
 // Dragging a handle along the bar

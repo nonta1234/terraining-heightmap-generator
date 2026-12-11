@@ -6,6 +6,8 @@
 // Modify and Download (the preview viewport): the center and rotation the last Preview fetched, read-only, and in place
 // of the zoom the highest and lowest final height of the area (padding excluded), with the water depths, the area
 // correction and the land offset applied (user decision 2026-12-07)
+import { AREA_MAX_LAT } from '~/utils/const'
+
 const mapbox = useMapbox()
 const area = useArea()
 const mapView = useMapView()
@@ -59,8 +61,8 @@ const range = computed(() => {
       <NumberInput
         v-model="area.lat"
         class="value coord"
-        :max="85"
-        :min="-85"
+        :max="AREA_MAX_LAT"
+        :min="-AREA_MAX_LAT"
         :step="0.00001"
         aria-label="Latitude"
         @change="onLngLatChange"
