@@ -398,7 +398,7 @@ varying vec2 vArea;
 varying vec2 vGrid;
 
 /** Correction for a full shade (m): DEPTH_CORRECTION_LIMIT */
-const float SHADE_FULL_M = 100.0;
+const float SHADE_FULL_M = ${glsl(DEPTH_CORRECTION_LIMIT)};
 
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
