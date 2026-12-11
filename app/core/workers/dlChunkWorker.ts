@@ -35,7 +35,7 @@ class DlChunkWorker {
     const { mask, segments, freshShore, lines } = task.water
     const fields = buildWaterFieldsWasm(mask, g.side, g.spacing, segments)
     const thin = buildThinWater(freshShore, g.side, g.spacing)
-    const h = runChunkStages(dem, g, c.index, task.effects, task.erosion, {
+    const h = runChunkStages(dem, g, task.effects, task.erosion, {
       fields: {
         mask,
         sdf: fields.sdf,

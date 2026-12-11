@@ -6,7 +6,8 @@
  *
  * - Droplets start at positions from a PCG hash of (seed, index) over the whole grid (core + padding, so droplets
  *   from the padding flow into the core) and are processed in index order: the same input and parameters always
- *   give the same result
+ *   give the same result. A DL chunk draws them over the whole output grid and runs those that start in the chunk
+ *   (DropletEroder.set_frame), so the chunks run the droplets of the undivided grid
  * - Each step moves one sample spacing along the downhill direction (with inertia). Slopes are in m/m, so the
  *   behaviour does not depend on the height scale; the lifetime is maxTravel / spacing steps
  * - Erosion is spread over a brush (radius in m, at least 1 sample). Deposition goes to the 4 surrounding samples;

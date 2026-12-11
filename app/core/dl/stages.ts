@@ -64,16 +64,9 @@ const noise = (h: Float32Array, g: SampleGrid, p: NoiseParams, mask: Uint8Array,
     sdf,
   )
 
-/**
- * Hydraulic erosion runs per chunk (ADR 0009: small seams accepted). Chunk 0 keeps the seed, so a 1 × 1 plan matches
- * the undivided grid; the others mix their index in, so the droplet pattern does not repeat from chunk to chunk
- */
-const chunkSeed = (seed: number, chunkIndex: number) => (chunkIndex === 0 ? seed : (seed ^ Math.imul(chunkIndex, 0x9E3779B9)) >>> 0)
-
 export const runChunkStages = (
   dem: Float32Array,
   g: SampleGrid,
-  chunkIndex: number,
   effects: ChunkEffects,
   erosion: ErosionParams | null,
   water: ChunkWater,
@@ -85,8 +78,11 @@ export const runChunkStages = (
   if (effects.noise.enabled && effects.noise.amplitude > 0) h = noise(h, g, effects.noise, mask, sdf)
   if (erosion?.hydraulic) {
     onStep?.('hydraulic')
-    const e = new DropletEroder(h, g.side, g.spacing, erosion.rain, erosion.maxTravel, erosion.brushRadius, erosion.strength, erosion.carry, chunkSeed(erosion.seed, chunkIndex), mask)
+    const e = new DropletEroder(h, g.side, g.spacing, erosion.rain, erosion.maxTravel, erosion.brushRadius, erosion.strength, erosion.carry, erosion.seed, mask)
     try {
+      // Hydraulic erosion runs per chunk (ADR 0009) on the droplets of the whole grid that start in the chunk, so the
+      // chunks differ from the undivided grid only where droplets outside them changed the terrain (ADR 0021)
+      if (g.origin) e.set_frame(g.origin.n + 2 * g.padding, g.origin.i, g.origin.j)
       e.run(0, e.total)
       h = e.heights()
     } finally {

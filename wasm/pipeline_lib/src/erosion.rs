@@ -85,6 +85,13 @@ pub struct DropletEroder {
     brush_w64: Vec<f64>,
     brush_off: Vec<isize>,
     brush_reach: isize,
+    /// k = spacing / REFERENCE_SPACING_M and rain (%), for the droplet count of set_frame
+    k: f64,
+    rain: f64,
+    /// Spawn frame (set_frame): positions are drawn over [0, frame_max]² of the frame, then shifted by (−ox, −oy)
+    frame_max: f64,
+    ox: f64,
+    oy: f64,
 }
 
 #[wasm_bindgen]
@@ -164,7 +171,24 @@ impl DropletEroder {
             brush_w64,
             brush_off,
             brush_reach: reach,
+            k,
+            rain,
+            frame_max: s1,
+            ox: 0.0,
+            oy: 0.0,
         }
+    }
+
+    /// DL chunks (ADR 0009 / 0021): draw the droplets over the whole grid (`whole_side` samples per side, padding
+    /// included) whose sample (ox, oy) is this grid's sample (0, 0). Droplets that start outside this grid are
+    /// skipped, so every chunk runs the same droplets as the undivided grid, in the same order. Sets `total` to the
+    /// whole grid's count (the same expression as new(), so a frame equal to the grid changes nothing)
+    pub fn set_frame(&mut self, whole_side: usize, ox: usize, oy: usize) {
+        let (k, s1) = (self.k, (whole_side - 1) as f64);
+        self.total = js_round(s1 * s1 * k * k * self.rain / 100.0) as u32;
+        self.frame_max = s1;
+        self.ox = ox as f64;
+        self.oy = oy as f64;
     }
 
     /// Number of droplets
@@ -188,8 +212,11 @@ impl DropletEroder {
         for n in from..to {
             let r1 = pcg(n ^ seed);
             let r2 = pcg(r1 ^ 0x9E37_79B9);
-            let mut x = (r1 as f64 / 4_294_967_296.0) * max;
-            let mut y = (r2 as f64 / 4_294_967_296.0) * max;
+            let mut x = (r1 as f64 / 4_294_967_296.0) * self.frame_max - self.ox;
+            let mut y = (r2 as f64 / 4_294_967_296.0) * self.frame_max - self.oy;
+            if x < 0.0 || y < 0.0 || x > max || y > max {
+                continue;
+            }
             if is_water(
                 &self.mask,
                 js_round(y) as usize * side + js_round(x) as usize,
