@@ -26,15 +26,15 @@ export const runDownload = async (
 ): Promise<DownloadResult> => {
   const t0 = performance.now()
   await ctx.initWasm()
-  await clearDlDir()
-  const outDir = await openOutDir()
+  await clearDlDir(job.storage)
+  const outDir = await openOutDir(job.storage)
   const aborted = pool.open()
   const worldInput = { ...job.grid, previewResolution: job.grid.outputResolution }
   const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
   const world = createSampleGrid({ ...worldInput, paddingMeters })
   ctx.scheduler.startTally()
   try {
-    const dir = await openDlDir()
+    const dir = await openDlDir(job.storage)
     const images: { name: string, file: string, n: number }[] = []
     const outputs: DownloadOutputStats[] = []
     let retries = 0
@@ -159,6 +159,6 @@ export const runDownload = async (
     pool.abort(new CancelledError())
     pool.close()
     ctx.scheduler.takeTally()
-    await clearDlDir()
+    await clearDlDir(job.storage)
   }
 }

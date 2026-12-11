@@ -1,17 +1,27 @@
 /**
- * Chunk results in the Origin Private File System (ADR 0013). Worker only (createSyncAccessHandle).
- * Each chunk is stored as raw f32 of its owned part, row by row.
+ * Chunk results in the Origin Private File System (ADR 0013). Worker only (createSyncAccessHandle), except the cleanup
+ * and removeOutFile. Each chunk is stored as raw f32 of its owned part, row by row.
+ * One folder per page (`terraining-dl/<page id>`, tabStorage.ts), with `work` (chunks and assembled images, cleared
+ * when a DL ends) and `out` (the finished files, until the next DL of the page): two tabs never clear each other's files
  */
-const DIR = 'terraining-dl'
+const ROOT = 'terraining-dl'
+const WORK = 'work'
+const OUT = 'out'
+/** The finished files of builds before the folder per page, shared by all tabs: removed by the cleanup */
+const OLD_OUT_DIR = 'terraining-dl-out'
 
-export const openDlDir = async () => {
+/** The page's folder; `page` is its id (tabStorage.ts) */
+const pageDir = async (page: string) => {
   const root = await navigator.storage.getDirectory()
-  return root.getDirectoryHandle(DIR, { create: true })
+  const all = await root.getDirectoryHandle(ROOT, { create: true })
+  return all.getDirectoryHandle(page, { create: true })
 }
 
-export const clearDlDir = async () => {
-  const root = await navigator.storage.getDirectory()
-  await root.removeEntry(DIR, { recursive: true }).catch(() => undefined)
+export const openDlDir = async (page: string) => (await pageDir(page)).getDirectoryHandle(WORK, { create: true })
+
+export const clearDlDir = async (page: string) => {
+  const dir = await pageDir(page)
+  await dir.removeEntry(WORK, { recursive: true }).catch(() => undefined)
 }
 
 export const writeChunk = async (dir: FileSystemDirectoryHandle, name: string, data: Float32Array) => {
@@ -62,20 +72,39 @@ export const openAppender = async (dir: FileSystemDirectoryHandle, name: string)
 }
 
 /**
- * Finished files are kept in their own directory: the File handed to the page reads from it, so it is cleared at the
- * start of the next DL (not when this one ends)
+ * Finished files are kept in the page's `out` folder: the File handed to the page reads from it, so it is cleared at
+ * the start of the page's next DL (not when this one ends), or by the cleanup once the page is gone
  */
-const OUT_DIR = 'terraining-dl-out'
-
 /** Discard one output file before it is saved (main thread too: removeEntry needs no sync handle) */
-export const removeOutFile = async (name: string) => {
-  const root = await navigator.storage.getDirectory()
-  const dir = await root.getDirectoryHandle(OUT_DIR).catch(() => undefined)
-  await dir?.removeEntry(name).catch(() => undefined)
+export const removeOutFile = async (page: string, name: string) => {
+  try {
+    const root = await navigator.storage.getDirectory()
+    const dir = await (await (await root.getDirectoryHandle(ROOT)).getDirectoryHandle(page)).getDirectoryHandle(OUT)
+    await dir.removeEntry(name)
+  } catch {
+    // Already gone
+  }
 }
 
-export const openOutDir = async () => {
+export const openOutDir = async (page: string) => {
+  const dir = await pageDir(page)
+  await dir.removeEntry(OUT, { recursive: true }).catch(() => undefined)
+  return dir.getDirectoryHandle(OUT, { create: true })
+}
+
+/**
+ * Remove the folders of pages that are gone (closed, reloaded or crashed: their files can no longer be saved), and
+ * whatever else is in the root (files of older builds). `inUse` tells a page that is still open
+ */
+export const removeGoneDlDirs = async (inUse: (page: string) => Promise<boolean>) => {
   const root = await navigator.storage.getDirectory()
-  await root.removeEntry(OUT_DIR, { recursive: true }).catch(() => undefined)
-  return root.getDirectoryHandle(OUT_DIR, { create: true })
+  await root.removeEntry(OLD_OUT_DIR, { recursive: true }).catch(() => undefined)
+  const all = await root.getDirectoryHandle(ROOT).catch(() => undefined)
+  if (!all) return
+  const names: string[] = []
+  for await (const name of all.keys()) names.push(name)
+  for (const name of names) {
+    // Asked just before removing: a page that opened meanwhile holds its lock already
+    if (!await inUse(name)) await all.removeEntry(name, { recursive: true }).catch(() => undefined)
+  }
 }

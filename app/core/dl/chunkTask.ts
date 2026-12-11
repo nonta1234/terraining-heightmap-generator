@@ -17,6 +17,8 @@ export interface ChunkTask {
   blend: number
   /** Samples kept beyond the whole grid's edge (storedRange) */
   outer: number
+  /** The page's DL folder (opfs.ts) */
+  storage: string
   fileName: string
   /** Filled DEM mosaic (subdivided and resampled in the worker) */
   dem: Mosaic

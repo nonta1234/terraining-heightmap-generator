@@ -8,6 +8,7 @@
 
 import { cancelFetch, download, type DownloadProgress, type DownloadResult } from '~/core/clients/fetchClient'
 import { removeOutFile } from '~/core/dl/opfs'
+import { dlStorageId } from '~/core/dl/tabStorage'
 import { encodeFit } from '~/core/dl/encode'
 import type { HeightConversion } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
@@ -137,6 +138,7 @@ export const useDownloadSession = () => {
         encode: { ...useHeightConversion() },
         cs2,
         mobile: isMobileOrTablet(),
+        storage: dlStorageId(),
       }, (pr) => {
         progress.value = pr
       })
@@ -151,7 +153,12 @@ export const useDownloadSession = () => {
       }
     } catch (e) {
       const err = e as Error
-      if (!isCancelled(err)) error.value = describe(err)
+      if (!isCancelled(err)) {
+        error.value = describe(err)
+        // A failed chunk ends the DL, but the other chunks' fetches would go on to their end (requests for nothing,
+        // and their progress over the next DL's): stop them, as a failed Preview does
+        void cancelFetch()
+      }
     } finally {
       running.value = false
       releaseScreen()
@@ -177,7 +184,7 @@ export const useDownloadSession = () => {
     const r = result.value
     // The result may have been replaced while the dialog was open: its stored files can have the same names
     if (!r?.files.includes(f)) return
-    await removeOutFile(f.stored)
+    await removeOutFile(dlStorageId(), f.stored)
     const files = r.files.filter(x => x !== f)
     result.value = files.length ? { ...r, files } : undefined
   }

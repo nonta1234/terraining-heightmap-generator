@@ -27,7 +27,7 @@ export class FetchContext {
   private decoders: DecoderSlot[] = []
   private nextDecoder = 0
   /** Raster tiles being fetched and decoded, shared by concurrent requests of the same tile (DL chunks overlap) */
-  private tileLoads = new Map<string, Promise<RasterLoad>>()
+  private tileLoads = new Map<string, { cancels: number, load: Promise<RasterLoad> }>()
   /** Wasm modules of this thread (resample, PNG encoding; the DL stages are in the chunk workers) */
   private wasmReady?: Promise<unknown>
 
@@ -52,17 +52,23 @@ export class FetchContext {
    * response bytes of concurrent requests, and decode() transfers them, so the decode must be shared too
    */
   loadRasterTile(source: RasterDemSource, k: string, url: string) {
-    let load = this.tileLoads.get(k)
+    const cancels = this.scheduler.cancelCount
+    const shared = this.tileLoads.get(k)
+    // A load from before a cancel is not joined (it fails with the cancel)
+    let load = shared && shared.cancels === cancels ? shared.load : undefined
     if (!load) {
-      load = (async (): Promise<RasterLoad> => {
+      const entry = { cancels, load: undefined as unknown as Promise<RasterLoad> }
+      load = entry.load = (async (): Promise<RasterLoad> => {
         const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url)
         if (outcome.status !== 'ok') return { status: outcome.status, decodeMs: 0 }
         const t = performance.now()
         const tile = await this.decode(outcome.bytes, source)
         this.cache.set(k, tile)
         return { tile, status: 'ok' as const, decodeMs: performance.now() - t }
-      })().finally(() => this.tileLoads.delete(k))
-      this.tileLoads.set(k, load)
+      })().finally(() => {
+        if (this.tileLoads.get(k) === entry) this.tileLoads.delete(k)
+      })
+      this.tileLoads.set(k, entry)
     }
     return load
   }

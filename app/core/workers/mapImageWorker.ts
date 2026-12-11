@@ -46,12 +46,18 @@ const CONCURRENCY = 4
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
 /** One tile request, body included: a stalled one is given up and retried like a network error (user decision 2026-12-11) */
 const TILE_TIMEOUT_MS = 30_000
+/** Longest Retry-After waited for (a longer one is cut to it; a date form is not read) */
+const RETRY_AFTER_MAX_MS = 60_000
 const SOURCE_NAME: Record<MapImageSource, string> = { mapbox: 'Mapbox', maptiler: 'MapTiler' }
 
 class HttpError extends Error {
-  constructor(readonly status: number, source: MapImageSource) {
+  /** Retry-After of a 429 (ms), when the server says */
+  readonly retryAfterMs?: number
+  constructor(readonly status: number, source: MapImageSource, retryAfter?: string | null) {
     super(`${SOURCE_NAME[source]} returned HTTP ${status}`)
     this.name = 'HttpError'
+    const s = Number(retryAfter)
+    if (retryAfter && Number.isFinite(s) && s > 0) this.retryAfterMs = Math.min(s * 1000, RETRY_AFTER_MAX_MS)
   }
 }
 
@@ -143,7 +149,7 @@ const api = {
           let blob: Blob
           try {
             const res = await fetch(urlOf(job, t), { signal: request.signal })
-            if (!res.ok) throw new HttpError(res.status, job.source)
+            if (!res.ok) throw new HttpError(res.status, job.source, res.headers.get('Retry-After'))
             blob = await res.blob()
           } catch (e) {
             // The timeout aborts the request too: retried as a network error (only a cancel is not retried)
@@ -164,7 +170,8 @@ const api = {
           retries++
           states[t.index] = 'retrying'
           report('fetching')
-          await sleep(RETRY_DELAYS_MS[attempt]!, signal)
+          // A 429 waits as long as the server asks (as the tile scheduler does), else the delay of the attempt
+          await sleep(Math.max(RETRY_DELAYS_MS[attempt]!, e instanceof HttpError ? e.retryAfterMs ?? 0 : 0), signal)
         }
       }
     }

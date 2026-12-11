@@ -61,7 +61,7 @@ class DlChunkWorker {
     const stored = new Float32Array(sw * sh)
     for (let y = 0; y < sh; y++) stored.set(h.subarray((oy + y) * g.side + ox, (oy + y) * g.side + ox + sw), y * sw)
     onStep?.('write')
-    await writeChunk(await openDlDir(), task.fileName, stored)
+    await writeChunk(await openDlDir(task.storage), task.fileName, stored)
     return { ms: performance.now() - t0 }
   }
 }
