@@ -11,7 +11,9 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "wasm:png": "wasm-pack build ./wasm/png_lib --target web",
-    "wasm:pipeline": "wasm-pack build ./wasm/pipeline_lib --target web"
+    "wasm:pipeline": "wasm-pack build ./wasm/pipeline_lib --target web",
+    "parity:preview": "node tools/parity/build.mjs && node tools/parity/run-preview.mjs",
+    "parity:split": "node tools/parity/build.mjs && node tools/parity/.out/split.mjs"
   },
   "devDependencies": {
     "@jsquash/webp": "^1.4.0",

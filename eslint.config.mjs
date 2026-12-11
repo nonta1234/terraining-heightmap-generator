@@ -3,7 +3,7 @@ import stylistic from '@stylistic/eslint-plugin'
 
 export default withNuxt(
   {
-    ignores: ['**/pkg/**', '**/target/**'],
+    ignores: ['**/pkg/**', '**/target/**', 'tools/parity/.out/**'],
   },
   {
     files: ['**/*.js'],
