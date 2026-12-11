@@ -11,19 +11,27 @@ pub fn sigma_px(radius_m: f64, spacing: f64) -> f64 {
     radius_m.min(EFFECT_MAX_RADIUS_M) / 3.0 / spacing
 }
 
-fn taps_for(sigma: f64) -> usize {
-    ((3.0 * sigma).ceil() as usize).min(MAX_TAPS)
+/// Taps on each side and their spacing (samples), as tapsFor in blurSharpen.ts: every sample up to MAX_TAPS taps,
+/// beyond that every stride-th sample, so the kernel keeps its reach ceil(3σ)
+fn taps_for(sigma: f64) -> (usize, usize) {
+    let reach = (3.0 * sigma).ceil() as usize;
+    if reach <= MAX_TAPS {
+        return (reach, 1);
+    }
+    let stride = reach.div_ceil(MAX_TAPS);
+    (reach.div_ceil(stride), stride)
 }
 
 /// One Gaussian pass along x or y, edges clamped
 pub fn gaussian_pass(input: &[f32], side: usize, along_x: bool, sigma: f64) -> Vec<f32> {
     let mut out = vec![0f32; input.len()];
-    let taps = taps_for(sigma);
+    let (taps, stride) = taps_for(sigma);
     let inv = -0.5 / (sigma * sigma);
     let mut weights = vec![0f64; taps + 1];
     let mut wsum = 1.0;
     for (k, w) in weights.iter_mut().enumerate().skip(1) {
-        *w = ((k * k) as f64 * inv).exp();
+        let o = k * stride;
+        *w = ((o * o) as f64 * inv).exp();
         wsum += 2.0 * *w;
     }
     let last = side - 1;
@@ -31,15 +39,16 @@ pub fn gaussian_pass(input: &[f32], side: usize, along_x: bool, sigma: f64) -> V
         for x in 0..side {
             let mut sum = input[y * side + x] as f64;
             for (k, w) in weights.iter().enumerate().skip(1) {
+                let o = k * stride;
                 let (a, b) = if along_x {
                     (
-                        input[y * side + (x + k).min(last)],
-                        input[y * side + x.saturating_sub(k)],
+                        input[y * side + (x + o).min(last)],
+                        input[y * side + x.saturating_sub(o)],
                     )
                 } else {
                     (
-                        input[(y + k).min(last) * side + x],
-                        input[y.saturating_sub(k) * side + x],
+                        input[(y + o).min(last) * side + x],
+                        input[y.saturating_sub(o) * side + x],
                     )
                 };
                 sum += w * (a as f64 + b as f64);

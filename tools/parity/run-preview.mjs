@@ -72,6 +72,9 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res)
 })
 
+// Ctrl+C or a kill: take the browser down too
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => finish(1))
+
 server.listen(0, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${server.address().port}/?${query}`
   chrome = spawn(chromePath, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--window-size=800,600', url], { stdio: 'ignore' })

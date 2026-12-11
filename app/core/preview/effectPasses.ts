@@ -40,6 +40,7 @@ uniform float uSide;
 uniform vec2 uDir;
 uniform float uSigma;
 uniform int uTaps;
+uniform int uStride;
 
 float at(ivec2 p) {
   return texelFetch(uInput, clamp(p, ivec2(0), ivec2(int(uSide) - 1)), 0).r;
@@ -53,8 +54,9 @@ void main() {
   float wsum = 1.0;
   for (int k = 1; k <= ${MAX_TAPS}; k++) {
     if (k > uTaps) break;
-    float w = exp(float(k * k) * inv);
-    sum += w * (at(p + d * k) + at(p - d * k));
+    int o = k * uStride;
+    float w = exp(float(o * o) * inv);
+    sum += w * (at(p + d * o) + at(p - d * o));
     wsum += 2.0 * w;
   }
   gl_FragColor = vec4(sum / wsum, 0.0, 0.0, 1.0);
@@ -246,7 +248,7 @@ export class EffectPipeline {
     this.gaussian = new ShaderMaterial({
       vertexShader,
       fragmentShader: gaussianShader,
-      uniforms: { uInput: { value: null }, uSide: { value: 1 }, uDir: { value: [1, 0] }, uSigma: { value: 1 }, uTaps: { value: 1 } },
+      uniforms: { uInput: { value: null }, uSide: { value: 1 }, uDir: { value: [1, 0] }, uSigma: { value: 1 }, uTaps: { value: 1 }, uStride: { value: 1 } },
       depthTest: false,
       depthWrite: false,
     })
@@ -348,7 +350,9 @@ export class EffectPipeline {
     u.uSide!.value = side
     u.uDir!.value = dir
     u.uSigma!.value = sigma
-    u.uTaps!.value = tapsFor(sigma)
+    const { taps, stride } = tapsFor(sigma)
+    u.uTaps!.value = taps
+    u.uStride!.value = stride
     this.quad.material = this.gaussian
     this.renderer.setRenderTarget(target)
     this.renderer.render(this.scene, this.camera)
