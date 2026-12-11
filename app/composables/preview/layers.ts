@@ -7,7 +7,7 @@ import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDet
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { bindStages, seabedDetailWeights, stagesOnDem, stagesOnWater } from '../usePipelineStages'
-import { runIds, seabedError, shownSnapshot } from './state'
+import { seabedError, shownSnapshot } from './state'
 import { getView } from './view'
 import { showWater } from './display'
 import { describe } from './describe'
@@ -29,6 +29,9 @@ let seabedShown: Float32Array | undefined
  * terrain of the last one */
 let nextWater: WaterResult | undefined
 let nextSeabed: BathymetryResult | undefined
+/** Bumped whenever the layers are replaced (a new terrain coming, or the last one put back): a seabed detail asked for
+ * older layers is dropped. Not the run id: a run that never showed its terrain leaves the layers as they were */
+let layersGen = 0
 
 /** What the viewer shows, kept to put back */
 export interface SavedLayers {
@@ -88,7 +91,7 @@ export const applySeabed = () => {
 const requestSeabedDetail = (need: SeabedDetailNeed) => {
   const p = shownSnapshot.value
   if (!seabed || !p) return
-  const id = runIds.run
+  const gen = layersGen
   const grid = seabed.grid
   const keys = useApiKeys()
   const settle = () => {
@@ -99,16 +102,19 @@ const requestSeabedDetail = (need: SeabedDetailNeed) => {
   if (need.noise) seabedDetailPending.noise = true
   buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
     .then((r) => {
-      if (id !== runIds.run) return
+      if (gen !== layersGen) return
       settle()
       const f = seabedDetailOnGrid(r.fields, r.size, grid)
       seabedDetail = { gullies: f.gullies ?? seabedDetail.gullies, noise: f.noise ?? seabedDetail.noise }
       applySeabed()
     })
     .catch((e: unknown) => {
-      if (id !== runIds.run) return
+      if (gen !== layersGen) return
       settle()
-      if (!isCancelled(e)) seabedError.value = describe(e, 'MapTiler', 'Seabed detail')
+      // Cancelled with the layers still shown (a new Preview or a cancelled download stops every request in flight):
+      // ask again if they still need it, or the detail would stay missing until the setting changes
+      if (isCancelled(e)) applySeabed()
+      else seabedError.value = describe(e, 'MapTiler', 'Seabed detail')
     })
 }
 watch(seabedDetailWeights, () => applySeabed())
@@ -158,6 +164,7 @@ export const startRunLayers = () => {
   water = nextWater
   seabed = nextSeabed
   nextWater = nextSeabed = undefined
+  layersGen++
   seabedDetail = noDetail()
   seabedDetailPending = { gullies: false, noise: false }
   seabedShown = undefined
@@ -170,6 +177,7 @@ export const restoreLayers = (saved: SavedLayers) => {
   water = saved.water
   seabed = saved.seabed
   seabedDetail = saved.seabedDetail
+  layersGen++
   seabedDetailPending = { gullies: false, noise: false }
   seabedShown = undefined
   clearLayers()

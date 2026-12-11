@@ -26,6 +26,39 @@ interface MapImageFile {
 const mtAccess = ref<MapTilerAccess | 'checking' | 'error'>()
 let mtCheck = 0
 
+const checkAccess = async (key: string) => {
+  if (!key) return
+  const id = ++mtCheck
+  mtAccess.value = 'checking'
+  try {
+    const a = await maptilerAccess(key)
+    if (id === mtCheck) mtAccess.value = a
+  } catch {
+    if (id === mtCheck) mtAccess.value = 'error'
+  }
+}
+
+/** The key is saved as it is typed: check it once typing pauses, not each partial key */
+const ACCESS_CHECK_DELAY_MS = 500
+let accessWatched = false
+let accessTimer: ReturnType<typeof setTimeout> | undefined
+/**
+ * Check the key when MapTiler is the source of a map image that can be made. One watcher for the app: the session is
+ * used by several components, and a watcher each sent one request each. Detached, so it outlives the first caller
+ */
+const watchAccess = (use: () => boolean, key: () => string) => {
+  if (accessWatched) return
+  accessWatched = true
+  effectScope(true).run(() => watch(() => [use(), key()] as const, ([on, k], prev) => {
+    const keyChanged = !!prev && prev[1] !== k
+    if (keyChanged) mtAccess.value = undefined
+    clearTimeout(accessTimer)
+    if (!on || mtAccess.value !== undefined) return
+    if (keyChanged) accessTimer = setTimeout(() => void checkAccess(k), ACCESS_CHECK_DELAY_MS)
+    else void checkAccess(k)
+  }, { immediate: true }))
+}
+
 const running = ref(false)
 const progress = ref<MapImageProgress>()
 const result = shallowRef<MapImageFile>()
@@ -61,29 +94,15 @@ export const useMapImageSession = () => {
   /** MapTiler on a rotated area: turned here (static images north up, or tiles) */
   const localRotation = computed(() => rotated.value && source.value === 'maptiler')
 
-  const checkAccess = async () => {
-    const key = keys.maptiler
-    if (!key) return
-    const id = ++mtCheck
-    mtAccess.value = 'checking'
-    try {
-      const a = await maptilerAccess(key)
-      if (id === mtCheck) mtAccess.value = a
-    } catch {
-      if (id === mtCheck) mtAccess.value = 'error'
-    }
-  }
   /** After a change of plan: forget the answer for the key and check again */
   const recheckAccess = async () => {
-    if (!keys.maptiler) return
-    await forgetMaptilerAccess(keys.maptiler)
-    await checkAccess()
+    const key = keys.maptiler
+    if (!key) return
+    await forgetMaptilerAccess(key)
+    await checkAccess(key)
   }
-  watch(() => [source.value === 'maptiler' && !!snap.value, keys.maptiler] as const, ([use], prev) => {
-    const keyChanged = prev && prev[1] !== keys.maptiler
-    if (keyChanged) mtAccess.value = undefined
-    if (use && (mtAccess.value === undefined || keyChanged)) void checkAccess()
-  }, { immediate: true })
+  // Module state only (not this call's computeds, which stop with the component that made them)
+  watchAccess(() => source.value === 'maptiler' && !!session.snapshot.value, () => keys.maptiler)
 
   /** How the images are fetched; undefined while the MapTiler key is checked */
   const method = computed<MapImageMethod | undefined>(() => {
