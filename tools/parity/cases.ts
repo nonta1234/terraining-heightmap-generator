@@ -1,0 +1,169 @@
+/**
+ * Cases of the parity tools and the comparison. Cases without erosion must match within the tolerance; erosion
+ * amplifies tiny differences of its input (droplet paths branch, ADR 0021), so its cases are reported only.
+ */
+import { profileTable, PROFILE_PRESETS } from '~/core/water/profile'
+import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
+import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
+import type { WaterStageParams, WaterStageSettings } from '~/core/water/stage'
+
+export interface Case {
+  name: string
+  effects?: (e: EffectParams) => void
+  water?: (w: WaterStageParams) => void
+  thinWater?: boolean
+  waterLines?: boolean
+  bathymetry?: boolean
+  correction?: boolean
+  erosion?: Partial<ErosionParams>
+}
+
+const clone = <T>(v: T): T => structuredClone(v)
+
+const blurSharpen = (e: EffectParams) => {
+  Object.assign(e.blur, { enabled: true, amount: 70, radius: 100, threshold: 600, fade: 300 })
+  Object.assign(e.sharpen, { enabled: true, amount: 150, radius: 30, threshold: 600, fade: 300 })
+}
+const noise = (e: EffectParams) =>
+  Object.assign(e.noise, { enabled: true, amplitude: 40, scale: 300, octaves: 5, seed: 7, threshold: 200, fade: 100, slope: 5, slopeFade: 5, shoreFade: 300 })
+const all: Partial<Case> = {
+  effects: (e) => {
+    blurSharpen(e)
+    noise(e)
+  },
+  water: (w) => {
+    w.landOffset = 5
+  },
+  thinWater: true,
+  waterLines: true,
+  bathymetry: true,
+  correction: true,
+}
+
+export const CASES: Case[] = [
+  { name: 'water stages (defaults)' },
+  { name: 'blur', effects: e => Object.assign(e.blur, { enabled: true, amount: 100, radius: 60, threshold: 800, fade: 200 }) },
+  { name: 'sharpen', effects: e => Object.assign(e.sharpen, { enabled: true, amount: 200, radius: 40, threshold: 300, fade: 100 }) },
+  { name: 'blur + sharpen', effects: blurSharpen },
+  { name: 'noise', effects: noise },
+  { name: 'noise, no threshold or slope', effects: e => Object.assign(e.noise, { enabled: true, amplitude: 20, scale: 200, octaves: 4, seed: 1, threshold: 0, fade: 0, slope: 0, slopeFade: 5, shoreFade: 100 }) },
+  {
+    name: 'depths + profiles',
+    water: (w) => {
+      w.depthOcean = 120
+      w.depthFresh = 15
+      w.ocean.water = clone(PROFILE_PRESETS.convex)
+      w.ocean.waterWidth = 400
+      w.fresh.water = clone(PROFILE_PRESETS.quint)
+      w.fresh.waterWidth = 80
+    },
+  },
+  {
+    name: 'land profiles + land offset',
+    water: (w) => {
+      w.ocean.land = clone(PROFILE_PRESETS.cubic)
+      w.ocean.landWidth = 300
+      w.fresh.land = clone(PROFILE_PRESETS.concave)
+      w.fresh.landWidth = 60
+      w.landOffset = 8
+    },
+  },
+  { name: 'thin water + water lines', thinWater: true, waterLines: true },
+  { name: 'bathymetry', bathymetry: true },
+  { name: 'depth correction', correction: true },
+  { name: 'everything without erosion', ...all },
+  { name: 'hydraulic erosion', erosion: { hydraulic: true, seed: 3 } },
+  { name: 'thermal erosion (after sharpen)', effects: blurSharpen, erosion: { thermal: true, talusAngle: 30 } },
+  { name: 'everything', ...all, erosion: { hydraulic: true, thermal: true } },
+  { name: 'everything, max travel 500 m', ...all, erosion: { hydraulic: true, thermal: true, maxTravel: 500, brushRadius: 30 } },
+]
+
+/** Hydraulic erosion is reported only; thermal erosion alone is local and deterministic, so it is checked */
+export const reportOnly = (c: Case) => !!c.erosion?.hydraulic
+
+const waterDefaults = (): WaterStageParams => ({
+  depthOcean: 40,
+  depthFresh: 40,
+  ocean: { waterWidth: 160, landWidth: 50, water: clone(PROFILE_PRESETS.sine), land: [] },
+  fresh: { waterWidth: 10, landWidth: 20, water: clone(PROFILE_PRESETS.sine), land: [] },
+  landOffset: 0,
+})
+
+export const LINE_WIDTH_M = 10
+
+/** Parameters of a case: the effects, water stage and erosion settings, as the app would pass them */
+export const caseParams = (c: Case) => {
+  const effects = clone(EFFECT_DEFAULTS)
+  c.effects?.(effects)
+  const water = waterDefaults()
+  c.water?.(water)
+  const erosion: ErosionParams | null = c.erosion ? { ...EROSION_DEFAULTS, ...c.erosion } : null
+  return { effects, water, erosion, table: profileTable(water.ocean, water.fresh) }
+}
+
+/** Water stage settings of a DL chunk (renderOutput's waterSettings) */
+export const stageSettings = (c: Case, w: WaterStageParams, spacing: number): WaterStageSettings => ({
+  depthOcean: w.depthOcean,
+  depthFresh: w.depthFresh,
+  widthOcean: w.ocean.waterWidth,
+  widthFresh: w.fresh.waterWidth,
+  landWidthOcean: w.ocean.landWidth,
+  landWidthFresh: w.fresh.landWidth,
+  landOffset: w.landOffset,
+  useBathymetry: !!c.bathymetry,
+  thinWater: !!c.thinWater,
+  waterLines: !!c.waterLines,
+  lineWidth: LINE_WIDTH_M,
+  spacing,
+})
+
+export interface Diff {
+  max: number
+  /** Sample (x, y) of the largest difference, in core coordinates */
+  at: [number, number]
+  mean: number
+  p99: number
+  /** Share of samples with no difference at all (%) */
+  exact: number
+  nan: number
+}
+
+/** Difference of a and b over the core: n × n samples starting at `offset` in rows of `stride` */
+export const diff = (a: Float32Array, b: Float32Array, n: number, stride = n, offset = 0): Diff => {
+  const d = new Float64Array(n * n)
+  let max = 0
+  let at: [number, number] = [0, 0]
+  let sum = 0
+  let nan = 0
+  let exact = 0
+  let m = 0
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = offset + y * stride + x
+      const v = Math.abs(a[i]! - b[i]!)
+      if (!Number.isFinite(v)) {
+        nan++
+        continue
+      }
+      if (v === 0) exact++
+      d[m++] = v
+      sum += v
+      if (v > max) {
+        max = v
+        at = [x, y]
+      }
+    }
+  }
+  const sorted = d.subarray(0, m).sort()
+  return { max, at, mean: m ? sum / m : 0, p99: m ? sorted[Math.floor(m * 0.99)]! : 0, exact: 100 * exact / (n * n), nan }
+}
+
+const num = (v: number) => (v === 0 ? '0' : v.toPrecision(3)).padStart(9)
+
+/** One line of the report */
+export const line = (name: string, r: Diff, verdict: string, extra = '') =>
+  `${verdict.padEnd(6)} ${name.padEnd(34)} max ${num(r.max)} at ${String(r.at).padEnd(9)} mean ${num(r.mean)}  p99 ${num(r.p99)}  exact ${r.exact.toFixed(1).padStart(5)}%  nan ${r.nan}${extra}`
+
+/** Verdict of a case: PASS / FAIL against the tolerance (m), or INFO for the cases reported only */
+export const verdict = (c: Case, r: Diff, tolerance: number) =>
+  reportOnly(c) ? 'INFO' : r.nan === 0 && r.max <= tolerance ? 'PASS' : 'FAIL'
