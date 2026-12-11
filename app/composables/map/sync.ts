@@ -6,6 +6,7 @@ import type { LngLat } from '~/types/types'
 import { frameGeometry } from './frame'
 import { updateFrameSources } from './layers'
 import { useMapbox } from './state'
+import { AREA_MAX_LAT } from '~/utils/const'
 
 export const getGridAngle = () => {
   const area = useArea()
@@ -15,19 +16,14 @@ export const getGridAngle = () => {
 }
 
 /**
- * Put the area center at lnglat (lng wrapped, lat clamped to ±85) with the size and angle of useArea; panTo pans the
+ * Put the area center at lnglat (lng wrapped, lat clamped to ±AREA_MAX_LAT) with the size and angle of useArea; panTo pans the
  * map there. The area and the frame shapes always follow; the map only once it is there and its style is loaded (a
  * style change in progress or no map yet: nothing on it, the next style load builds the frame from the shapes)
  */
 export const setGrid = (lnglat: LngLat, panTo: boolean) => {
   const mapbox = useMapbox()
   const _lng = ((lnglat[0] + 540) % 360) - 180
-  let _lat = lnglat[1]
-  if (lnglat[1] > 85) {
-    _lat = 85
-  } else if (lnglat[1] < -85) {
-    _lat = -85
-  }
+  const _lat = Math.min(Math.max(lnglat[1], -AREA_MAX_LAT), AREA_MAX_LAT)
 
   const area = useArea()
   area.lng = _lng

@@ -22,6 +22,28 @@ let animationFrameId: number | null = null
 
 const sizeRange = computed(() => areaSizeOf(area.preset))
 
+/** Drop the drag step still waiting for its frame: at the end of a drag it would undo the final position */
+function cancelFrame() {
+  if (animationFrameId) {
+    cancelAnimationFrame(animationFrameId)
+    animationFrameId = null
+  }
+}
+
+/**
+ * End a touch drag on touchend, or on touchcancel (an iOS system gesture, an alert): without it the drag stayed bound,
+ * and the next pan of the map moved the area. A cancel has no position, so the end gets no event
+ */
+function onceTouchEnd(end: (e?: MapTouchEvent) => void) {
+  const handler = (e: MapTouchEvent) => {
+    map.off('touchend', handler)
+    map.off('touchcancel', handler)
+    end(e.type === 'touchend' ? e : undefined)
+  }
+  map.on('touchend', handler)
+  map.on('touchcancel', handler)
+}
+
 function onMove(e: PointerEvent) {
   if (animationFrameId) {
     cancelAnimationFrame(animationFrameId)
@@ -32,8 +54,9 @@ function onMove(e: PointerEvent) {
   })
 }
 
-function onUp(e: PointerEvent) {
-  setGrid([e.lngLat.lng, e.lngLat.lat], false)
+function onUp(e?: PointerEvent) {
+  cancelFrame()
+  if (e) setGrid([e.lngLat.lng, e.lngLat.lat], false)
   map.off('mousemove', onMove)
   map.off('touchmove', onMove)
   gridState = 'none'
@@ -68,6 +91,7 @@ function onRotate(e: PointerEvent) {
 }
 
 function onRotateEnd() {
+  cancelFrame()
   setGrid([area.lng, area.lat], false)
   area.angle = getGridAngle()
   canvas.style.cursor = ''
@@ -127,6 +151,7 @@ function onResize(e: PointerEvent) {
 }
 
 function onResizeEnd() {
+  cancelFrame()
   setGrid([area.lng, area.lat], false)
   canvas.style.cursor = ''
   map.off('mousemove', onResize)
@@ -207,7 +232,8 @@ export const bindFrameInteraction = (m: MapboxMap) => {
       if (e.points.length !== 1) { return }
       e.preventDefault()
       map.on('touchmove', onMove)
-      map.once('touchend', onUp)
+      onceTouchEnd(onUp)
+      gridState = 'isMove'
     }
   })
 
@@ -237,7 +263,7 @@ export const bindFrameInteraction = (m: MapboxMap) => {
       e.preventDefault()
       onRotateStart(e)
       map.on('touchmove', onRotate)
-      map.once('touchend', onRotateEnd)
+      onceTouchEnd(onRotateEnd)
     }
   })
 
@@ -274,7 +300,7 @@ export const bindFrameInteraction = (m: MapboxMap) => {
       e.preventDefault()
       onResizeStart(e)
       map.on('touchmove', onResize)
-      map.once('touchend', onResizeEnd)
+      onceTouchEnd(onResizeEnd)
     }
   })
 }

@@ -8,6 +8,8 @@ export class ResetGridDirection implements IControl {
   private pressPosition: [number, number] | undefined
   private pressTimer: string | number | NodeJS.Timeout | undefined
   private _isIos: boolean
+  /** Frame of the running turn back to north (0: none) */
+  private rotateFrame = 0
 
   private clearTimer(force: boolean, e?: TouchEvent) {
     if (force) {
@@ -74,28 +76,30 @@ export class ResetGridDirection implements IControl {
     }
 
     this.div.addEventListener('click', () => {
+      // A second click restarts from where the first one is: one animation at a time
+      cancelAnimationFrame(this.rotateFrame)
+      this.rotateFrame = 0
       const startAngle = getGridAngle()
       if (startAngle === 0) { return }
       const startTime = Date.now()
       const duration = 1000
 
+      // The angle eases from the start to 0, ending at 0 exactly
       const rotateAnimation = () => {
         const progress = Math.min(1, (Date.now() - startTime) / duration)
-        useArea().angle = startAngle * (1 - ease(progress))
+        useArea().angle = progress < 1 ? startAngle * (1 - ease(progress)) : 0
         setGrid([useArea().lng, useArea().lat], false)
-        if (progress < 1) {
-          requestAnimationFrame(rotateAnimation)
-        }
+        this.rotateFrame = progress < 1 ? requestAnimationFrame(rotateAnimation) : 0
       }
 
       rotateAnimation()
-      useArea().angle = 0
-      setGrid([useArea().lng, useArea().lat], false)
     })
     return this.div
   }
 
   onRemove() {
+    cancelAnimationFrame(this.rotateFrame)
+    this.rotateFrame = 0
     this.pressPosition = undefined
     this.pressTimer = undefined
     while (this.div?.firstChild) {
