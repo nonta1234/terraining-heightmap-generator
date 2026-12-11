@@ -77,13 +77,18 @@ const committedValue = () => (props.modelValue ?? props.value) || 0
 
 const displayText = computed(() => props.textHidden ? '' : committedValue().toFixed(decimalDigits))
 const inputValue = ref(committedValue())
-// Follow values set from outside (reset, load) so the arrow keys count from the current value
-watch(committedValue, (v) => {
-  inputValue.value = v
-})
-
 /** True while the text has been edited and not committed yet */
 let isDirty = false
+
+// Follow values set from outside (reset, load) so the arrow keys count from the current value. The field then shows
+// the new value in place of any typed text, so that text is no longer pending
+watch(committedValue, (v) => {
+  inputValue.value = v
+  if (isDirty) {
+    isDirty = false
+    nInput.value?.removeAttribute('input')
+  }
+})
 
 const arrowAmount = computed(() => props.increment ?? props.step)
 

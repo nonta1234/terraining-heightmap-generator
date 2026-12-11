@@ -96,8 +96,11 @@ const stepOptions = [
 const oversamplingOff = computed(() => app.oversampling.steps === 0)
 
 const setWaterColor = (e: Event) => {
-  const v = (e.target as HTMLInputElement).value.trim().toLowerCase()
+  const input = e.target as HTMLInputElement
+  const v = input.value.trim().toLowerCase()
   if (/^#[0-9a-f]{6}$/.test(v)) app.display.waterColor = v
+  // Text that is not a color goes back to the color in use (the binding does not redraw an unchanged value)
+  input.value = app.display.waterColor
 }
 
 // OSM data: saved when the field is left, if empty or an http(s) URL

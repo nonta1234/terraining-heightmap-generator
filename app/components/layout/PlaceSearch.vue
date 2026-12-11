@@ -29,6 +29,8 @@ const search = async () => {
   controller?.abort()
   controller = new AbortController()
   status.value = 'searching'
+  // The last search's places do not match this text: none to pick until the answer
+  results.value = []
   open.value = true
   active.value = -1
   try {
@@ -60,6 +62,8 @@ const onKeydown = (e: KeyboardEvent) => {
   if (e.isComposing) return
   if (e.key === 'Enter') {
     e.preventDefault()
+    // A held Enter repeats: one search (one request) per press
+    if (e.repeat) return
     const place = open.value ? results.value[active.value] : undefined
     if (place) select(place)
     else search()
