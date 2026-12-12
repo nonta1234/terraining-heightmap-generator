@@ -158,9 +158,9 @@ onBeforeUnmount(() => {
   }
 }
 
-// M3 rich tooltip shape: 12px corners, level-2 shadow; body text, not the title's weight. Background: on-surface 12% over
-// surface-container-high (the M3 pressed / focused state layer), lighter than the panel and the M3 surface roles, which
-// are too close to it (user decision 2026-12-07). A bubble left of the side panel, its tail pointing at the button
+// M3 rich tooltip shape: 12px corners, level-2 shadow; body text, not the title's weight. Background: surface-container-high,
+// one step lighter than the side panel (surface-container; user decision 2026-12-12, before: on-surface 12% over it, too
+// light). A bubble left of the side panel, its tail pointing at the button
 .help-card {
   position: fixed;
   z-index: 100;
@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
   max-width: calc(100vw - 16px);
   padding: .75rem 1rem;
   border-radius: .75rem;
-  background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface-container-high));
+  background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
   font-size: .875rem;
   font-weight: 400;
