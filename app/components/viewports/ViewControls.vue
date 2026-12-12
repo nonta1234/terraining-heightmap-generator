@@ -214,7 +214,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   // The slider is open
   &.selected {
     background-color: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
+    color: var(--md-ref-palette-secondary95);
   }
 }
 

@@ -71,10 +71,11 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     border-left: 1px solid var(--md-sys-color-outline-variant);
   }
 
-  // The selected tab gets the M3 selected colors, secondary-container (no check mark: these are tabs). With Tonal
-  // Spot it is a bluish gray, quieter than the filled primary kept for the actions (Preview, Download)
+  // The selected tab gets the M3 selected color, secondary-container (no check mark: these are tabs), quieter than the
+  // filled primary kept for the actions (Preview, Download). Its text is secondary tone 95, a step lighter than the
+  // unselected text (on-surface, tone 90; user decision 2026-12-12), as on every selected item
   &.active {
-    color: var(--md-sys-color-on-secondary-container);
+    color: var(--md-ref-palette-secondary95);
     background-color: var(--md-sys-color-secondary-container);
   }
 
