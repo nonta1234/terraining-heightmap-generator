@@ -1,0 +1,58 @@
+/* Material 3 color roles of the UI (dark). Generated, do not edit by hand.
+ * Source: .claude/design/ui/material-theme.json (Material Theme Builder, seed #0058C9),
+ * scheme dark, Material Theme Builder export 2026-12-12 10:21:04 */
+:root {
+  --md-sys-color-background: #11131a;
+  --md-sys-color-error: #ffb4ab;
+  --md-sys-color-error-container: #93000a;
+  --md-sys-color-inverse-on-surface: #2e3038;
+  --md-sys-color-inverse-primary: #0158c9;
+  --md-sys-color-inverse-surface: #e1e2ec;
+  --md-sys-color-on-background: #e1e2ec;
+  --md-sys-color-on-error: #690005;
+  --md-sys-color-on-error-container: #ffdad6;
+  --md-sys-color-on-primary: #002d6e;
+  --md-sys-color-on-primary-container: #cad8ff;
+  --md-sys-color-on-primary-fixed: #001944;
+  --md-sys-color-on-primary-fixed-variant: #00429a;
+  --md-sys-color-on-secondary: #1b2f58;
+  --md-sys-color-on-secondary-container: #a5b8e9;
+  --md-sys-color-on-secondary-fixed: #021a42;
+  --md-sys-color-on-secondary-fixed-variant: #334670;
+  --md-sys-color-on-surface: #e1e2ec;
+  --md-sys-color-on-surface-variant: #c2c6d6;
+  --md-sys-color-on-tertiary: #53006f;
+  --md-sys-color-on-tertiary-container: #f5c9ff;
+  --md-sys-color-on-tertiary-fixed: #330045;
+  --md-sys-color-on-tertiary-fixed-variant: #701d8e;
+  --md-sys-color-outline: #8c909f;
+  --md-sys-color-outline-variant: #424653;
+  --md-sys-color-primary: #b0c6ff;
+  --md-sys-color-primary-container: #0058c9;
+  --md-sys-color-primary-fixed: #d9e2ff;
+  --md-sys-color-primary-fixed-dim: #b0c6ff;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-secondary: #b3c6f8;
+  --md-sys-color-secondary-container: #354873;
+  --md-sys-color-secondary-fixed: #d9e2ff;
+  --md-sys-color-secondary-fixed-dim: #b3c6f8;
+  --md-sys-color-shadow: #000000;
+  --md-sys-color-surface: #11131a;
+  --md-sys-color-surface-bright: #373941;
+  --md-sys-color-surface-container: #1d1f27;
+  --md-sys-color-surface-container-high: #272a31;
+  --md-sys-color-surface-container-highest: #32353c;
+  --md-sys-color-surface-container-low: #191b22;
+  --md-sys-color-surface-container-lowest: #0c0e15;
+  --md-sys-color-surface-dim: #11131a;
+  --md-sys-color-surface-tint: #b0c6ff;
+  --md-sys-color-surface-variant: #424653;
+  --md-sys-color-tertiary: #eeb0ff;
+  --md-sys-color-tertiary-container: #8a39a7;
+  --md-sys-color-tertiary-fixed: #fad7ff;
+  --md-sys-color-tertiary-fixed-dim: #eeb0ff;
+  --md-custom-color-edit: #ffb95c;
+  --md-custom-color-edit-container: #653e00;
+  --md-custom-color-on-edit: #462a00;
+  --md-custom-color-on-edit-container: #ffddb7;
+}

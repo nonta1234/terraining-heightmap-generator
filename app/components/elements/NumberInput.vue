@@ -8,7 +8,10 @@ export default defineComponent({
 interface Props {
   value?: number
   modelValue?: number
+  /** Precision: values snap to multiples of it, and it sets the decimals shown */
   step?: number
+  /** Arrow key amount; defaults to step. Keep it a multiple of step, or the snap undoes the move */
+  increment?: number
   max?: number
   min?: number
   disabled?: boolean
@@ -29,6 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
   value: undefined,
   modelValue: undefined,
   step: 1,
+  increment: undefined,
   max: 9999,
   min: 0,
   disabled: false,
@@ -59,19 +63,47 @@ function omit<T extends Record<string, any>, K extends keyof T>(
 const $attrs = useAttrs()
 const attrs = computed(() => omit($attrs, ['class']))
 
-const displayText = computed(() => props.textHidden ? '' : ((props.modelValue ?? props.value) || 0).toFixed(decimalDigits))
-const inputValue = ref((props.modelValue ?? props.value) || 0)
+/** Number of decimals of a step, also for exponent notation such as 1e-7 */
+const countDecimals = (n: number) => {
+  const [mantissa = '', exponent] = n.toString().split('e')
+  const digits = mantissa.split('.')[1]?.length ?? 0
+  return Math.max(digits - (exponent ? parseInt(exponent) : 0), 0)
+}
 
-const decimalPart = props.step.toString().split('.')[1]
-const decimalDigits = (decimalPart && decimalPart.length) ? decimalPart.length : 0
+const decimalDigits = countDecimals(props.step)
 const scale = 10 ** decimalDigits
+
+const committedValue = () => (props.modelValue ?? props.value) || 0
+
+const displayText = computed(() => props.textHidden ? '' : committedValue().toFixed(decimalDigits))
+const inputValue = ref(committedValue())
+/** True while the text has been edited and not committed yet */
+let isDirty = false
+
+// Follow values set from outside (reset, load) so the arrow keys count from the current value. The field then shows
+// the new value in place of any typed text, so that text is no longer pending
+watch(committedValue, (v) => {
+  inputValue.value = v
+  if (isDirty) {
+    isDirty = false
+    nInput.value?.removeAttribute('input')
+  }
+})
+
+const arrowAmount = computed(() => props.increment ?? props.step)
+
+/** The value as read out, with its unit (e.g. "30 m") */
+const valueText = computed(() => props.unit ? `${displayText.value} ${props.unit}` : displayText.value)
+
+// The iOS decimal keypad has no minus sign
+const inputMode = computed(() => props.min < 0 ? 'text' : 'decimal')
 
 const filter = (src: string) => {
   return src
     .replace(/[０-９．]/g, (s) => {
       return String.fromCharCode(s.charCodeAt(0) - 65248)
     })
-    .replace(/[‐－―ー]/g, '-')
+    .replace(/[‐－―ー−]/g, '-')
     .replace(/[^\-\d.]/g, '')
     .replace(/(?!^-)[^\d.]/g, '')
 }
@@ -80,6 +112,7 @@ const onInput = () => {
   if (!isComposing) {
     inputValue.value = parseFloat(filter(nInput.value!.value))
   }
+  isDirty = true
   nInput.value?.setAttribute('input', '')
   emit('input')
 }
@@ -95,30 +128,29 @@ const onCompositionEnd = async () => {
   isComposing = false
 }
 
+/** Snap to a multiple of step (decimals cleaned of float error), then clamp: the limits win over the step */
+const normalize = (value: number) => {
+  const snapped = Math.round(Math.round(value / props.step) * props.step * scale) / scale
+  return Math.min(Math.max(snapped, props.min), props.max)
+}
+
 const handleChange = (value: number) => {
-  const prevValue = (props.modelValue ?? props.value) || 0
-  let tmpValue = value
-  if (isNaN(tmpValue)) {
-    inputValue.value = prevValue
-  } else {
-    if (tmpValue > props.max) { tmpValue = props.max }
-    if (tmpValue < props.min) { tmpValue = props.min }
-    if (props.step > 1) {
-      tmpValue = Math.round(Math.round(tmpValue * scale) / scale / props.step) * props.step
-    } else {
-      tmpValue = Math.round(tmpValue * scale) / scale
-    }
-    inputValue.value = tmpValue
-  }
+  const prevValue = committedValue()
+  inputValue.value = isNaN(value) ? prevValue : normalize(value)
+  isDirty = false
   nInput.value!.value = inputValue.value.toFixed(decimalDigits)
   nInput.value?.removeAttribute('input')
-  emit('update:modelValue', inputValue.value)
-  emit('change', inputValue.value)
+  // Emit only a real change: a blur or a repeated Enter must not trigger the work behind the input again
+  if (inputValue.value !== prevValue) {
+    emit('update:modelValue', inputValue.value)
+    emit('change', inputValue.value)
+  }
 }
 
 const onChange = () => {
-  if (!isComposing && nInput.value) {
-    handleChange(parseFloat(filter(nInput.value!.value)))
+  // Untouched text is only the rounded display of the value: committing it would change the value
+  if (!isComposing && nInput.value && isDirty) {
+    handleChange(parseFloat(filter(nInput.value.value)))
   }
 }
 
@@ -126,14 +158,27 @@ const onKeydown = (e: KeyboardEvent) => {
   if (!isComposing) {
     if (e.key === 'ArrowUp') {
       e.preventDefault()
-      inputValue.value += props.step
+      inputValue.value += arrowAmount.value
       handleChange(inputValue.value)
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      inputValue.value -= props.step
+      inputValue.value -= arrowAmount.value
       handleChange(inputValue.value)
+    } else if (e.key === 'Escape' && isDirty) {
+      // Discard the typed text: back to the committed value, nothing emitted, focus kept.
+      // An Escape on untouched text goes on to the page (a panel may use it)
+      e.preventDefault()
+      e.stopPropagation()
+      revert()
     }
   }
+}
+
+const revert = () => {
+  inputValue.value = committedValue()
+  isDirty = false
+  nInput.value!.value = props.textHidden ? '' : inputValue.value.toFixed(decimalDigits)
+  nInput.value?.removeAttribute('input')
 }
 </script>
 
@@ -144,15 +189,17 @@ const onKeydown = (e: KeyboardEvent) => {
       ref="nInput"
       :value="displayText"
       type="text"
-      inputmode="decimal"
+      :inputmode="inputMode"
       enterkeyhint="done"
       class="input"
       :class="props.inputClass"
       :disabled="props.disabled"
       v-bind="attrs"
-      :step="props.step"
-      :max="props.max"
-      :min="props.min"
+      role="spinbutton"
+      :aria-valuenow="props.textHidden ? undefined : committedValue()"
+      :aria-valuetext="props.textHidden ? undefined : valueText"
+      :aria-valuemin="props.min"
+      :aria-valuemax="props.max"
       @input="onInput"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"

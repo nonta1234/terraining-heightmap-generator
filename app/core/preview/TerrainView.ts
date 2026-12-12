@@ -1,0 +1,535 @@
+/**
+ * Terrain preview with Three.js (ADR 0008, ADR 0015 §3 / §6): the renderer and the scenes, the preview DEM as the
+ * height texture, stages 2–4 on the GPU (effectPasses.ts, then the erosion delta) feeding the shaders, and the color
+ * ramp. The cameras and their controls are in cameraRig.ts, the water state in waterLayer.ts.
+ * - 3D: coarse mesh displaced in the vertex shader from the R32F height texture
+ * - 2D: one quad in the output orientation
+ * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
+ * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
+ */
+import { FloatType, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture } from 'three'
+import type { SampleGrid } from '~/core/grid/sampleGrid'
+import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
+import type { WaterStageParams } from '~/core/water/stage'
+import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
+import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
+import { COLOR_PRESETS, type ColorStops } from './colors'
+import { stageReadbackFragmentShader } from './shaders'
+import { createDataTexture, createRampTexture, hexToUnit } from './textures'
+import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
+import { createWallGeometry } from './geometry'
+import { CameraRig, type ViewMode } from './cameraRig'
+import { WaterLayer, type WaterFieldsInput } from './waterLayer'
+
+/** All effect stages off */
+const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
+
+/** Maximum mesh segments per side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
+const MAX_SEGMENTS = 511
+
+export class TerrainView {
+  private renderer: WebGLRenderer
+  private container: HTMLElement
+  private rig: CameraRig
+  private water = new WaterLayer()
+  private materials: SceneMaterials
+  private scene2d = new Scene()
+  private scene3d = new Scene()
+  private mesh2d?: Mesh
+  private mesh3d?: Mesh
+  private heightTexture?: DataTexture
+  /** Stages 2–3 (Blur / Sharpen, Noise) on the GPU; their output feeds the later stages */
+  private effects: EffectPipeline
+  private effectParams: EffectParams | null = null
+  private effectsDirty = false
+  /** Stage 4: erosion as a change of height on top of the stage input (ADR 0015 §3) */
+  private erosionTexture?: DataTexture
+  /** Called when stage 2 cannot run (message), or with '' when it runs again */
+  public onEffectError?: (message: string) => void
+  private rampTexture: DataTexture
+  private grid?: SampleGrid
+  /** Called after each render (camera or content changed); used by overlays */
+  public onRender?: () => void
+  /** Called when the shown heights may have changed (a new preview DEM, a stage parameter, the erosion, the water layers) */
+  public onHeightsChange?: () => void
+  private heightRange = { min: 0, max: 1 }
+  /**
+   * Lowest / highest final height inside the area as last read back (finalHeightRange): the color range once known,
+   * so the colors follow the heights as shown (depths after the area correction, effects, land offset). Until the first
+   * read-back of a preview DEM, or without float read-back, the colors use an estimate from the DEM and the stage settings
+   */
+  private finalRange?: { min: number, max: number }
+  /** Lowest land height (m) inside the area: the land colors start there. Preview DEM heights outside the water mask */
+  private landMin = 0
+  /** Kept by reference for the lowest land height */
+  private demData?: Float32Array
+  private water2d?: Mesh
+  private water3d?: Mesh
+  /** 3D only: the sides of the water along the area edges, from the surface down to the bottom */
+  private wallGeometry?: BufferGeometry
+  private wall3d?: Mesh
+  /** 3D only: the cross-section of the ground along the area edges, from the terrain down to a base below the lowest point */
+  private strata3d?: Mesh
+  private resizeObserver: ResizeObserver
+  private frame = 0
+
+  constructor(container: HTMLElement) {
+    this.container = container
+    this.renderer = new WebGLRenderer({ antialias: true })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    container.appendChild(this.renderer.domElement)
+    const canvas = this.renderer.domElement
+
+    this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
+    const w = this.water
+    this.materials = createMaterials({ ramp: this.rampTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture })
+    this.effects = new EffectPipeline(this.renderer)
+    this.rig = new CameraRig(canvas, container, {
+      requestRender: this.requestRender,
+      setDisplace: v => this.setDisplace(v),
+      hasContent: () => !!this.heightTexture,
+    })
+
+    canvas.addEventListener('webglcontextlost', this.onContextLost)
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored)
+
+    this.resizeObserver = new ResizeObserver(() => this.resize())
+    this.resizeObserver.observe(container)
+    this.resize()
+  }
+
+  /** The terrain materials (2D and 3D): what the height, color and water uniforms are set on */
+  private get terrainMaterials() {
+    return [this.materials.terrain2d, this.materials.terrain3d]
+  }
+
+  /** Show a preview DEM. The data is kept by reference (do not transfer it away afterwards). */
+  public setDem(grid: SampleGrid, data: Float32Array) {
+    const maxSize = this.renderer.capabilities.maxTextureSize
+    if (grid.side > maxSize) {
+      throw new Error(`The preview (${grid.side} px) exceeds this device's maximum texture size (${maxSize} px). Lower the preview resolution.`)
+    }
+
+    if (this.erosionTexture && this.grid?.side !== grid.side) {
+      this.erosionTexture.dispose()
+      this.erosionTexture = undefined
+    }
+    this.grid = grid
+    this.heightTexture?.dispose()
+    const texture = createDataTexture(data, grid.side, FloatType)
+    this.heightTexture = texture
+
+    const { min, max } = innerRange(grid, data)
+    this.heightRange = { min, max }
+    this.finalRange = undefined
+    this.demData = data
+    this.updateLandMin()
+    const m = this.materials
+    // The plane spans the inner samples: (n - 1) * spacing
+    const sizeKm = (grid.n - 1) * grid.spacing * UNITS_PER_METER
+    for (const wm of [m.water2d, m.water3d]) wm.uniforms.uSize.value = sizeKm
+    for (const tm of this.terrainMaterials) {
+      const u = tm.uniforms
+      u.uHeight.value = texture
+      u.uSide.value = grid.side
+      u.uPadding.value = grid.padding
+      u.uInner.value = grid.n
+      u.uSpacing.value = grid.spacing
+      u.uMinHeight.value = min
+      u.uMaxHeight.value = max
+    }
+
+    const sizeChanged = Math.abs(sizeKm - this.rig.sizeKm) > 1e-9 || !this.mesh2d
+    this.rig.sizeKm = sizeKm
+    const segments = Math.min(grid.n - 1, MAX_SEGMENTS)
+
+    this.mesh2d?.geometry.dispose()
+    this.mesh3d?.geometry.dispose()
+    this.scene2d.clear()
+    this.scene3d.clear()
+    this.mesh2d = new Mesh(new PlaneGeometry(sizeKm, sizeKm, 1, 1), m.terrain2d)
+    this.mesh3d = new Mesh(new PlaneGeometry(sizeKm, sizeKm, segments, segments), m.terrain3d)
+    this.mesh3d.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
+    this.mesh3d.frustumCulled = false // displaced in the vertex shader
+    this.scene2d.add(this.mesh2d)
+    this.scene3d.add(this.mesh3d)
+    this.wallGeometry?.dispose()
+    this.wallGeometry = createWallGeometry(grid, segments)
+    m.wall.uniforms.uSize.value = sizeKm
+    m.strata.uniforms.uSize!.value = sizeKm
+    this.strata3d = new Mesh(this.wallGeometry, m.strata)
+    this.strata3d.rotation.x = -Math.PI / 2
+    this.strata3d.frustumCulled = false
+    this.scene3d.add(this.strata3d)
+    this.addWaterMeshes()
+
+    this.effectsDirty = true
+    this.onHeightsChange?.()
+    if (sizeChanged) this.rig.resetCamera()
+    this.requestRender()
+  }
+
+  /** Stage 2 parameters (ADR 0015); null turns the stage off */
+  public setEffects(params: EffectParams | null) {
+    this.effectParams = params
+    this.effectsDirty = true
+    this.onHeightsChange?.()
+    this.requestRender()
+  }
+
+  /** Erosion delta (m per sample, side²) or null; kept by reference */
+  public setErosionDelta(side: number, data: Float32Array | null) {
+    this.erosionTexture?.dispose()
+    this.erosionTexture = data && this.grid && side === this.grid.side ? createDataTexture(data, side, FloatType) : undefined
+    this.effectsDirty = true
+    this.onHeightsChange?.()
+    this.requestRender()
+  }
+
+  /** The heights after every stage as shown (the terrain shader's staged height), read back from the GPU */
+  private readStagedHeights(side: number) {
+    const material = new ShaderMaterial({
+      vertexShader: passVertexShader,
+      fragmentShader: stageReadbackFragmentShader,
+      uniforms: this.materials.terrain2d.uniforms,
+      depthTest: false,
+      depthWrite: false,
+    })
+    try {
+      return this.effects.renderAndRead(material, side)
+    } finally {
+      material.dispose()
+    }
+  }
+
+  /**
+   * Lowest and highest final height (m) inside the area, padding excluded: the heights as shown, after the effects,
+   * the erosion and the water stages (depths, area correction, land offset). Reads the whole grid back from the GPU,
+   * so call it debounced. null before a preview DEM is shown or where float read-back is not supported
+   */
+  public finalHeightRange(): { min: number, max: number } | null {
+    const g = this.grid
+    if (!this.heightTexture || !g || !this.effects.supported) return null
+    if (this.effectsDirty) this.updateEffects()
+    const range = innerRange(g, this.readStagedHeights(g.side))
+    if (!Number.isFinite(range.min)) return null
+    // The colors span the same range as the header shows
+    this.finalRange = range
+    this.applyColorRange()
+    this.requestRender()
+    return range
+  }
+
+  /** Color range of the terrain (and the base of the 3D cross-section): the final range once read back */
+  private applyColorRange() {
+    const r = this.finalRange
+    if (!r) return
+    for (const m of this.terrainMaterials) {
+      m.uniforms.uMinHeight.value = r.min
+      m.uniforms.uMaxHeight.value = r.max
+    }
+  }
+
+  /** Heights after stages 2–3 (the erosion input, read back from the GPU) and before them (the reference); null before a preview DEM is shown */
+  public readErosionInput(): { input: Float32Array, reference: Float32Array } | null {
+    const raw = this.heightTexture
+    const g = this.grid
+    if (!raw || !g) return null
+    const tex = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.water.effectWater(), null)
+    // The run reused the display targets: draw the displayed result again on the next frame
+    this.effectsDirty = true
+    this.requestRender()
+    const reference = (raw.image.data as Float32Array).slice()
+    return { input: tex === raw ? reference.slice() : this.effects.readback(tex, g.side), reference }
+  }
+
+  /** Run stages 2–4 and point every material at their output */
+  private updateEffects() {
+    this.effectsDirty = false
+    const raw = this.heightTexture
+    const g = this.grid
+    if (!raw || !g) return
+    let out: Texture = raw
+    if (this.effectParams || this.erosionTexture) {
+      try {
+        out = this.effects.run(raw, g, this.effectParams ?? NO_EFFECTS, this.water.effectWater(), this.erosionTexture ?? null)
+        this.onEffectError?.('')
+      } catch (error) {
+        this.onEffectError?.((error as Error).message)
+      }
+    }
+    for (const m of this.terrainMaterials) m.uniforms.uHeight.value = out
+  }
+
+  /**
+   * Water type mask, signed distance field (same grid as the preview DEM; ADR 0005 §20 / §21)
+   * and the water polygons for the semi-transparent water surface
+   */
+  public setWater(side: number, water: WaterFieldsInput) {
+    this.water.setFields(side, water)
+    this.updateLandMin()
+    this.addWaterMeshes()
+    this.effectsDirty = true // noise is land only
+    this.applyWaterUniforms()
+  }
+
+  public clearWater() {
+    this.water.clearFields()
+    this.updateLandMin()
+    this.effectsDirty = true
+    this.addWaterMeshes()
+    this.applyWaterUniforms()
+  }
+
+  /** Seabed on the sample grid (ADR 0006); null removes it */
+  public setBathymetry(side: number, data: Float32Array | null) {
+    this.water.setBathymetry(side, data)
+    this.applyWaterUniforms()
+  }
+
+  /** Area depth correction on the sample grid (ADR 0007); null removes it. Kept by reference; called on every drag frame */
+  public setDepthCorrection(side: number, data: Float32Array | null) {
+    this.water.setDepthCorrection(side, data)
+    this.applyWaterUniforms()
+  }
+
+  /**
+   * 2D view only: normalized map coordinates (x right, y down, 0..1; ADR 0007 §3) <-> CSS pixels in the container.
+   * The 2D plane spans the inner samples, sample padding + k at plane offset (k / (n − 1) − 0.5) × size.
+   */
+  public normalizedToScreen(x: number, y: number): { x: number, y: number } | undefined {
+    const g = this.grid
+    if (!g) return undefined
+    const toPlane = (u: number) => ((normalizedToSample(g, u) - g.padding) / (g.n - 1) - 0.5) * this.rig.sizeKm
+    return this.rig.planeToScreen(toPlane(x), -toPlane(y))
+  }
+
+  public screenToNormalized(px: number, py: number): { x: number, y: number } | undefined {
+    const g = this.grid
+    const p = g ? this.rig.screenToPlane(px, py) : undefined
+    if (!g || !p) return undefined
+    const fromPlane = (v: number) => sampleToNormalized(g, g.padding + (v / this.rig.sizeKm + 0.5) * (g.n - 1))
+    return { x: fromPlane(p.x), y: fromPlane(-p.y) }
+  }
+
+  /** Water color (#rrggbb) and opacity (0..1), the same for ocean and fresh water */
+  public setWaterColor(color: string, opacity: number) {
+    const m = this.materials
+    for (const wm of [m.water2d, m.water3d, m.wall]) {
+      ;(wm.uniforms.uWaterColor.value as Vector3).set(...hexToUnit(color))
+      wm.uniforms.uOpacity.value = opacity
+    }
+    this.requestRender()
+  }
+
+  /** Shade the water surface by the correction: darker blue for deeper (the correction editing screen) */
+  public setCorrectionShade(on: boolean) {
+    this.water.setCorrectionShade(on)
+    this.applyWaterUniforms()
+  }
+
+  /** Contour lines of the correction (check display) */
+  public setShowCorrection(show: boolean) {
+    for (const m of this.terrainMaterials) m.uniforms.uShowCorrection.value = show
+    this.requestRender()
+  }
+
+  /** Channels through water narrower than the grid (ADR 0005 §25) */
+  public setThinWater(on: boolean) {
+    this.water.setThinWater(on)
+    this.applyWaterUniforms()
+  }
+
+  /** Channels along waterway lines (ADR 0005 §26); width in m */
+  public setWaterLines(on: boolean, width: number) {
+    this.water.setWaterLines(on, width)
+    this.applyWaterUniforms()
+  }
+
+  public setUseBathymetry(use: boolean) {
+    this.water.setUseBathymetry(use)
+    this.applyWaterUniforms()
+  }
+
+  /** Water stages; null turns them off */
+  public setWaterStage(params: WaterStageParams | null) {
+    this.water.setStage(params)
+    this.applyWaterUniforms()
+  }
+
+  public setWaterDisplay(showWater: boolean, showDistance: boolean) {
+    this.water.setDisplay(showWater, showDistance)
+    this.applyWaterUniforms()
+  }
+
+  /**
+   * Lowest preview DEM height outside the water (mask bits 1 and 2) inside the area, so that land below sea level (polders,
+   * the Dead Sea) still takes the land colors. All heights before the water arrives; 0 m when there is no land
+   */
+  private updateLandMin() {
+    const g = this.grid
+    const data = this.demData
+    if (!g || !data) return
+    const maskData = this.water.maskData
+    const mask = maskData && maskData.length === data.length ? maskData : undefined
+    let min = Infinity
+    for (let y = g.padding; y < g.padding + g.n; y++) {
+      const row = y * g.side
+      for (let x = g.padding; x < g.padding + g.n; x++) {
+        if (mask && (mask[row + x]! & 3) !== 0) continue
+        const v = data[row + x]!
+        if (v < min) min = v
+      }
+    }
+    this.landMin = Number.isFinite(min) ? min : 0
+    for (const m of this.terrainMaterials) m.uniforms.uLandMin.value = this.landMin
+  }
+
+  private addWaterMeshes() {
+    if (this.water2d) this.scene2d.remove(this.water2d)
+    if (this.water3d) this.scene3d.remove(this.water3d)
+    if (this.wall3d) this.scene3d.remove(this.wall3d)
+    this.water2d = undefined
+    this.water3d = undefined
+    this.wall3d = undefined
+    const geometry = this.water.geometry
+    if (!geometry) return
+    const m = this.materials
+    const visible = this.water.showWater
+    if (this.wallGeometry) {
+      this.wall3d = new Mesh(this.wallGeometry, m.wall)
+      this.wall3d.rotation.x = -Math.PI / 2
+      this.wall3d.frustumCulled = false
+      this.wall3d.renderOrder = 1
+      this.wall3d.visible = visible
+      this.scene3d.add(this.wall3d)
+    }
+    this.water2d = new Mesh(geometry, m.water2d)
+    this.water3d = new Mesh(geometry, m.water3d)
+    this.water3d.rotation.x = -Math.PI / 2
+    for (const mesh of [this.water2d, this.water3d]) {
+      mesh.frustumCulled = false
+      mesh.renderOrder = 1
+      mesh.visible = visible
+    }
+    this.scene2d.add(this.water2d)
+    this.scene3d.add(this.water3d)
+  }
+
+  private applyWaterUniforms() {
+    this.onHeightsChange?.()
+    for (const m of this.terrainMaterials) this.water.applyTo(m.uniforms, this.heightRange, this.landMin)
+    // Keep the last read-back range while the stages change, so the colors do not jump to the estimate and back
+    this.applyColorRange()
+    const m = this.materials
+    for (const wm of [m.water2d, m.water3d]) wm.uniforms.uCorrectionShade.value = this.water.correctionShadeOn
+    const visible = this.water.showWater
+    if (this.water2d) this.water2d.visible = visible
+    if (this.water3d) this.water3d.visible = visible
+    if (this.wall3d) this.wall3d.visible = visible
+    this.requestRender()
+  }
+
+  /** Switch between 2D and 3D, eased; at once without a preview DEM (cameraRig.ts) */
+  public setMode(mode: ViewMode) {
+    this.rig.setMode(mode)
+  }
+
+  /** Back to the default camera; animate eases the camera of the current mode (cameraRig.ts) */
+  public resetCamera(animate = false) {
+    this.rig.resetCamera(animate)
+  }
+
+  /** Relief of the 3D terrain, water surface and edge sides: 1 normal, 0 flat */
+  private setDisplace(value: number) {
+    const m = this.materials
+    for (const material of [m.terrain3d, m.water3d, m.wall, m.strata]) material.uniforms.uDisplace!.value = value
+  }
+
+  public setExaggeration(value: number) {
+    for (const m of this.terrainMaterials) m.uniforms.uExaggeration.value = value
+    this.requestRender()
+  }
+
+  /**
+   * Color ramp. landRange: the stops span the lowest land height to the highest height, and anything lower (the
+   * carved seabed and lake beds) is rock (the land colors); otherwise they span the lowest to the highest height
+   * (grayscale)
+   */
+  public setColorStops(stops: ColorStops, landRange = false) {
+    const old = this.rampTexture
+    this.rampTexture = createRampTexture(stops)
+    for (const m of this.terrainMaterials) {
+      m.uniforms.uRamp.value = this.rampTexture
+      m.uniforms.uLandRamp.value = landRange
+    }
+    old.dispose()
+    this.requestRender()
+  }
+
+  public dispose() {
+    cancelAnimationFrame(this.frame)
+    this.rig.dispose()
+    this.resizeObserver.disconnect()
+    this.mesh2d?.geometry.dispose()
+    this.mesh3d?.geometry.dispose()
+    disposeMaterials(this.materials)
+    this.wallGeometry?.dispose()
+    this.heightTexture?.dispose()
+    this.water.dispose()
+    this.erosionTexture?.dispose()
+    this.effects.dispose()
+    this.rampTexture.dispose()
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
+    this.renderer.dispose()
+    // dispose() leaves the context to the garbage collector; browsers keep a few contexts only (Chrome 16) and drop
+    // the oldest beyond that, which is the map's
+    this.renderer.forceContextLoss()
+    this.renderer.domElement.remove()
+  }
+
+  private resize() {
+    const w = Math.max(this.container.clientWidth, 1)
+    const h = Math.max(this.container.clientHeight, 1)
+    this.renderer.setSize(w, h, false)
+    this.rig.resize()
+  }
+
+  private requestRender = () => {
+    if (this.frame) return
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0
+      if (!this.heightTexture) return
+      if (this.effectsDirty) this.updateEffects()
+      if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
+      else this.renderer.render(this.scene3d, this.rig.camera3d)
+      this.onRender?.()
+    })
+  }
+
+  private onContextRestored = () => {
+    // Render targets lose their content
+    this.effectsDirty = true
+    this.requestRender()
+  }
+
+  private onContextLost = (e: Event) => {
+    e.preventDefault() // allow restoring; Three.js re-uploads the textures from the CPU data
+  }
+}
+
+/** Min / max of the inner n x n (padding excluded) */
+const innerRange = (grid: SampleGrid, data: Float32Array) => {
+  let min = Infinity
+  let max = -Infinity
+  for (let y = grid.padding; y < grid.padding + grid.n; y++) {
+    const row = y * grid.side
+    for (let x = grid.padding; x < grid.padding + grid.n; x++) {
+      const v = data[row + x]!
+      if (v < min) min = v
+      if (v > max) max = v
+    }
+  }
+  return { min, max }
+}

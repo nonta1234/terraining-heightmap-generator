@@ -24,6 +24,14 @@ logs
 .env.*
 !.env.example
 
+# Rust build outputs
+target/
+
 # Other
 deploy.sh
 stats.html
+# Test outputs (DL RAW / PNG) for local checks; never committed
+/testData/
+
+# Parity tool bundles (tools/parity/build.mjs)
+/tools/parity/.out/

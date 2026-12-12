@@ -1,0 +1,347 @@
+<script setup lang="ts">
+// Preview view controls (user decision 2026-12-07: type A). The same M3 vertical toolbar as the Map tab's controls, at
+// the same place (bottom right), so the controls do not move between the tabs. Top to bottom: camera reset | 2D / 3D |
+// height exaggeration (opens a vertical slider beside the toolbar) | grayscale / color | water surface on / off.
+// Display only: nothing here changes the output
+import { EXAGGERATION } from '~/composables/usePreviewSession'
+
+const session = usePreviewSession()
+
+const is3d = computed(() => session.viewMode.value === '3d')
+const isColor = computed(() => session.colorMode.value === 'hypsometric')
+
+// Height exaggeration popover
+const sliderOpen = ref(false)
+const rootRef = ref<HTMLElement>()
+const heightButton = ref<HTMLButtonElement>()
+const sliderRef = ref<HTMLInputElement>()
+const resetRef = ref<HTMLButtonElement>()
+const colorButton = ref<HTMLButtonElement>()
+const formatX = (v: number) => `×${Number.isInteger(v) ? v : v.toFixed(1)}`
+const onSlider = (e: Event) => session.setExaggeration(Number((e.target as HTMLInputElement).value))
+
+// Opening focuses the slider (by click or keyboard), so the arrow keys move it at once (user decision 2026-12-09).
+// The focus ring only when opened from the keyboard (a click without a pointer has detail 0)
+const toggleSlider = (e: MouseEvent) => {
+  sliderOpen.value = !sliderOpen.value
+  if (sliderOpen.value) nextTick(() => sliderRef.value?.focus({ focusVisible: e.detail === 0 }))
+}
+
+const close = () => {
+  sliderOpen.value = false
+}
+const onDocumentPointer = (e: PointerEvent) => {
+  if (sliderOpen.value && !rootRef.value?.contains(e.target as Node)) close()
+}
+const onKeydown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && sliderOpen.value) {
+    close()
+    heightButton.value?.focus()
+  }
+}
+// The card comes before the toolbar in the DOM (it sits left of it), so Tab would leave it for the toolbar's top. Tab
+// goes on as if the card were right after the height button: forward to the colors button, back to the height button
+const onCardKeydown = (e: KeyboardEvent) => {
+  if (e.key !== 'Tab') return
+  const last = resetRef.value && !resetRef.value.disabled ? resetRef.value : sliderRef.value
+  if (!e.shiftKey && e.target === last) {
+    e.preventDefault()
+    close()
+    colorButton.value?.focus()
+  } else if (e.shiftKey && e.target === sliderRef.value) {
+    e.preventDefault()
+    heightButton.value?.focus()
+  }
+}
+/** Focus moved to another control (not into nowhere, as a click on a button does in Safari): close the card */
+const onCardFocusout = (e: FocusEvent) => {
+  const to = e.relatedTarget as Node | null
+  if (to && !(e.currentTarget as HTMLElement).contains(to) && to !== heightButton.value) close()
+}
+onMounted(() => document.addEventListener('pointerdown', onDocumentPointer))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer))
+</script>
+
+<template>
+  <div ref="rootRef" class="view-controls" @keydown="onKeydown">
+    <div
+      v-if="sliderOpen"
+      id="exaggeration-popover"
+      class="slider-card"
+      role="group"
+      aria-label="Height exaggeration"
+      @keydown="onCardKeydown"
+      @focusout="onCardFocusout"
+    >
+      <output class="slider-value" for="exaggeration">{{ formatX(session.exaggeration.value) }}</output>
+      <input
+        id="exaggeration"
+        ref="sliderRef"
+        class="slider"
+        type="range"
+        :min="EXAGGERATION.min"
+        :max="EXAGGERATION.max"
+        :step="EXAGGERATION.step"
+        :value="session.exaggeration.value"
+        aria-label="Height exaggeration"
+        :aria-valuetext="formatX(session.exaggeration.value)"
+        :style="{ '--fill': `${(session.exaggeration.value - EXAGGERATION.min) / (EXAGGERATION.max - EXAGGERATION.min) * 100}%` }"
+        @input="onSlider"
+      >
+      <button ref="resetRef" type="button" class="slider-reset" title="Back to ×1" :disabled="session.exaggeration.value === 1" @click="session.setExaggeration(1)">×1</button>
+    </div>
+
+    <div class="toolbar" role="toolbar" aria-label="View controls" aria-orientation="vertical">
+      <button type="button" class="tool" title="Reset the camera" aria-label="Reset camera" @click="session.resetCamera()">
+        <!-- Center focus -->
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /><circle cx="12" cy="12" r="2.5" fill="currentColor" /></svg>
+      </button>
+      <span class="divider" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="tool text"
+        :title="is3d ? 'Show in 2D' : 'Show in 3D'"
+        :aria-label="is3d ? '3D view, switch to 2D' : '2D view, switch to 3D'"
+        @click="session.setViewMode(is3d ? '2d' : '3d')"
+      >
+        {{ is3d ? '3D' : '2D' }}
+      </button>
+      <button
+        ref="heightButton"
+        type="button"
+        class="tool"
+        :class="{ selected: sliderOpen }"
+        title="Height exaggeration"
+        aria-label="Height exaggeration"
+        aria-controls="exaggeration-popover"
+        :aria-expanded="sliderOpen"
+        @click="toggleSlider"
+      >
+        <!-- Up-down arrow beside a mountain -->
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M2.5 6.5 5 4l2.5 2.5M2.5 17.5 5 20l2.5-2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M9 20l4.5-11 2.5 5 1.5-2L22 20z" fill="currentColor" /></svg>
+        <span v-if="session.exaggeration.value !== 1" class="badge">{{ formatX(session.exaggeration.value) }}</span>
+      </button>
+      <span class="divider" aria-hidden="true"></span>
+      <button
+        ref="colorButton"
+        type="button"
+        class="tool"
+        :title="isColor ? 'Colors: hypsometric (switch to grayscale)' : 'Colors: grayscale (switch to hypsometric)'"
+        :aria-label="isColor ? 'Hypsometric colors, switch to grayscale' : 'Grayscale, switch to hypsometric colors'"
+        @click="session.setColorMode(isColor ? 'grayscale' : 'hypsometric')"
+      >
+        <!-- The current colors: a gray or a colored disc -->
+        <span class="swatch" :class="{ color: isColor }" aria-hidden="true"></span>
+      </button>
+      <button
+        type="button"
+        class="tool"
+        :title="session.showWater.value ? 'Hide the water surface' : 'Show the water surface'"
+        aria-label="Water surface"
+        :aria-pressed="session.showWater.value"
+        @click="session.setShowWater(!session.showWater.value)"
+      >
+        <!-- Water drop, struck through when hidden -->
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.5c-3 4-5.5 7-5.5 10.2a5.5 5.5 0 0 0 11 0C17.5 10.5 15 7.5 12 3.5z" :fill="session.showWater.value ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+          <path v-if="!session.showWater.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.view-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: .5rem;
+}
+
+// Same pill as the Map tab's toolbar (MapBox.vue #map): surface-container, 40px buttons, 8px at both ends
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container);
+  box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%);
+}
+
+.divider {
+  align-self: stretch;
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--md-sys-color-outline-variant);
+}
+
+.tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font: inherit;
+  cursor: pointer;
+
+  svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  &.text {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: .02em;
+  }
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: -2px;
+  }
+
+  // The slider is open
+  &.selected {
+    background-color: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+}
+
+// Exaggeration other than ×1, so it is seen with the slider closed
+.badge {
+  position: absolute;
+  top: 1px;
+  right: -2px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  pointer-events: none;
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--md-sys-color-on-surface-variant);
+  // Split in two by a diagonal (user decision 2026-12-07): grayscale near white / dark gray
+  background: linear-gradient(135deg, #e8e8e8 50%, #4a4a4a 50%);
+
+  // Color: light green / earth
+  &.color {
+    background: linear-gradient(135deg, #a8d16a 50%, #9a6b45 50%);
+  }
+}
+
+// Vertical slider card beside the toolbar, bottom-aligned with it
+.slider-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .5rem;
+  width: 56px;
+  padding: .75rem 0;
+  border-radius: 1rem;
+  background: var(--md-sys-color-surface-container);
+  box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%);
+}
+
+.slider-value {
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+// M3 slider, vertical (bottom = ×1)
+.slider {
+  --track: 4px;
+
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 20px;
+  height: 160px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+
+  // Active part from the bottom up to the value (--fill), the rest inactive
+  &::-webkit-slider-runnable-track {
+    width: var(--track);
+    border-radius: 9999px;
+    background: linear-gradient(to top, var(--md-sys-color-primary) var(--fill), var(--md-sys-color-secondary-container) var(--fill));
+  }
+
+  &::-moz-range-track {
+    width: var(--track);
+    border-radius: 9999px;
+    background: var(--md-sys-color-secondary-container);
+  }
+
+  &::-moz-range-progress {
+    width: var(--track);
+    border-radius: 9999px;
+    background: var(--md-sys-color-primary);
+  }
+
+  &::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+    margin-left: calc((var(--track) - 20px) / 2);
+    border-radius: 50%;
+    background: var(--md-sys-color-primary);
+    appearance: none;
+  }
+
+  &::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 50%;
+    background: var(--md-sys-color-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+}
+
+.slider-reset {
+  height: 28px;
+  padding: 0 .625rem;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent);
+  }
+
+  &:disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    cursor: default;
+  }
+}
+</style>

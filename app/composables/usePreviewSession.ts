@@ -1,0 +1,68 @@
+// The last Preview (ADR 0008). Modify and Download read only this snapshot and its data; editing the
+// area on the Map tab does nothing until Preview is pressed again.
+// The area being edited comes from useArea. This is the facade the components use; the pieces are in preview/:
+// run.ts (start / cancel / put back), state.ts (snapshots, statuses), layers.ts (the data layers), view.ts (the
+// viewer), display.ts (its display), changes.ts and describe.ts (texts).
+
+import { demStatus, errorMessage, progress, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './preview/state'
+import { cancel, start } from './preview/run'
+import { attachView, detachView, hasView } from './preview/view'
+import { changesBetween, listChanges } from './preview/changes'
+import { bindDisplaySettings, colorMode, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
+
+export { EXAGGERATION } from './preview/display'
+export type { LoadStatus, PreviewSnapshot } from './preview/state'
+
+export const usePreviewSession = () => {
+  const settings = sessionSettings.app ??= useAppSettings()
+  bindDisplaySettings(() => settings.display)
+  const busy = computed(() => demStatus.value === 'fetching' || demStatus.value === 'interim')
+  /** What was changed since the last Preview (the area, the source, Bathymetry, or the fetch settings of the Settings
+   * tab): Modify and Download still show the last one */
+  const changes = computed(() => {
+    if (!snapshot.value) return []
+    const s = useArea()
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: s.preset, sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: settings.previewResolution.value, oversampling: { ...settings.oversampling } })
+  })
+  const previewOutdated = computed(() => changes.value.length > 0)
+  /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
+  const changesText = computed(() => previewOutdated.value ? `${listChanges(changes.value)} changed since the last preview` : '')
+
+  return {
+    snapshot: readonly(snapshot),
+    shownSnapshot: readonly(shownSnapshot),
+    runSnapshot: readonly(runSnapshot),
+    demStatus: readonly(demStatus),
+    waterStatus: readonly(waterStatus),
+    seabedStatus: readonly(seabedStatus),
+    progress: readonly(progress),
+    errorMessage: readonly(errorMessage),
+    waterError: readonly(waterError),
+    seabedError: readonly(seabedError),
+    viewMode: readonly(viewMode),
+    viewTick: readonly(viewTick),
+    colorMode: readonly(colorMode),
+    exaggeration: readonly(exaggeration),
+    showWater: readonly(showWater),
+    heightRange: readonly(heightRange),
+    busy,
+    /** A Preview came to the end and none runs: the viewport shows its terrain, so the downloads can be made of it */
+    previewDone: computed(() => !!snapshot.value && !busy.value),
+    hasView: readonly(hasView),
+    changes,
+    previewOutdated,
+    changesText,
+    start,
+    cancel,
+    attach: attachView,
+    detach: detachView,
+    setViewMode,
+    resetCamera,
+    toScreen,
+    toNormalized,
+    setCorrectionShade,
+    setColorMode,
+    setExaggeration,
+    setShowWater,
+  }
+}

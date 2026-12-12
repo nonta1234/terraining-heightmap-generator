@@ -1,0 +1,290 @@
+// Side panels: rows of a label and a control, the fields and the icon buttons (Area and Modify panels)
+// Use in a scoped style: @use "@/assets/scss/panel" as panel; then @include panel.controls; (and panel.sections)
+
+@mixin controls {
+  // Label on the left, control on the right (layout A, user decision 2026-12-06)
+  // Every row is the height of one field, so a row keeps its height when its control changes kind (a select becoming a
+  // read-only value for CS1 / CS2, a switch, a readout)
+  .rows {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-auto-rows: 2.25rem;
+    align-items: center;
+    gap: .5rem 1rem;
+  }
+
+  .row {
+    display: contents;
+  }
+
+  .label {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .control {
+    min-width: 0;
+  }
+
+  .switch {
+    justify-self: end;
+  }
+
+  .readout {
+    padding: 0 .75rem;
+    color: var(--md-sys-color-on-surface);
+
+    // Same unit color as in the fields, a quarter space after the value (user decision 2026-12-07)
+    .unit {
+      margin-left: .25em;
+      color: var(--md-sys-color-on-surface-variant);
+    }
+  }
+
+  .with-action {
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+
+    .field {
+      flex: 1 1 auto;
+    }
+  }
+
+  // Same frame as the header fields (outline-variant pill, primary on focus, orange text while not committed)
+  .field,
+  .control:deep(.select-menu-box) {
+    height: 2.25rem;
+    padding: 0 .75rem;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+
+    &:focus-within,
+    &:focus {
+      border-color: var(--md-sys-color-primary);
+      background: transparent;
+    }
+  }
+
+  // The selected label sits on the vertical center like the number fields
+  .control:deep(.select-menu-box) {
+    display: flex;
+    align-items: center;
+
+    .selected-item {
+      height: auto;
+      padding-left: 0;
+    }
+
+    &.caret::after {
+      top: 50%;
+      right: .875rem;
+      transform: translateY(-50%);
+    }
+  }
+
+  .field {
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+
+    // M3 disabled: the frame at on-surface 12%, the text at 38%
+    &:has(:disabled) {
+      border-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+
+      :deep(.input),
+      :deep(.unit) {
+        color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+      }
+    }
+
+    // Left-aligned in the side panel (user decision 2026-12-06); the header fields stay right-aligned
+    :deep(.input) {
+      color: var(--md-sys-color-on-surface);
+      font: inherit;
+      font-variant-numeric: tabular-nums;
+      text-align: left;
+
+      &[input] {
+        color: var(--md-custom-color-edit);
+      }
+    }
+
+    :deep(.unit) {
+      color: var(--md-sys-color-on-surface-variant);
+    }
+  }
+
+  .icon-button {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    cursor: pointer;
+
+    svg {
+      width: 1.25rem;
+      height: 1.25rem;
+    }
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+    }
+
+    // M3 disabled: on-surface 38%
+    &:disabled {
+      color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--md-sys-color-primary);
+    }
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  // Notices of a panel (what to do next, why something is not available, what changed): a card in the background of
+  // the Modify stage menu (surface-container-highest, radius 1rem; user decision 2026-12-09). The text keeps its own
+  // color and size (hint, warning)
+  .notice-card {
+    margin: 0;
+    padding: .75rem 1rem;
+    border-radius: 1rem;
+    background-color: var(--md-sys-color-surface-container-highest);
+  }
+
+  // M3 filled tonal button
+  .tonal-button {
+    height: 2.5rem;
+    padding: 0 1.5rem;
+    border: none;
+    border-radius: 9999px;
+    background-color: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background-color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--md-sys-color-primary);
+    }
+
+    &:disabled {
+      color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+      background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+      cursor: default;
+    }
+  }
+
+  // M3 segmented button (Ocean | Fresh water, RAW | PNG)
+  .segmented {
+    display: flex;
+
+    button {
+      flex: 1 1 0;
+      height: 2.25rem;
+      border: 1px solid var(--md-sys-color-outline);
+      background: transparent;
+      color: var(--md-sys-color-on-surface);
+      font: inherit;
+      cursor: pointer;
+
+      &:first-child {
+        border-radius: 9999px 0 0 9999px;
+      }
+
+      &:last-child {
+        margin-left: -1px;
+        border-radius: 0 9999px 9999px 0;
+      }
+
+      &:hover:not(.selected) {
+        background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--md-sys-color-primary);
+        outline-offset: -2px;
+      }
+
+      &.selected {
+        background-color: var(--md-sys-color-secondary-container);
+        color: var(--md-sys-color-on-secondary-container);
+      }
+    }
+  }
+}
+
+// Sections of a side panel (Modify stages, Settings): a head with the title and its switch / reset, rows, hints
+@mixin sections {
+  // Sections are parted by 2rem, a 1px line and 2rem (user decision 2026-12-07)
+  .section + .section,
+  .section + .update-row {
+    padding-top: 2rem;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+  }
+
+  // Title, then the switch and the reset at the right end
+  .section-head {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.25rem;
+  }
+
+  // A HelpTip beside the title (Modify: the title is the switch's label, so the "?" is not inside it) takes the free
+  // space, the title only its text
+  .section-head:has(> .help-tip) > .section-title {
+    flex: 0 1 auto;
+  }
+
+  .section-head > .help-tip {
+    margin-right: auto;
+  }
+
+  .section-title {
+    flex: 1 1 auto;
+    margin: 0;
+    color: var(--md-sys-color-on-surface);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  // With an icon: a long title wraps beside it, not under it
+  .section-title:has(> .section-icon) {
+    display: flex;
+    align-items: center;
+  }
+
+  .sub-title {
+    margin: .25rem 0 0;
+    color: var(--md-sys-color-on-surface);
+    font-size: inherit;
+    font-weight: 600;
+  }
+
+  .hint {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: .875em;
+  }
+}

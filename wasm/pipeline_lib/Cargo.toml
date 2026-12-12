@@ -1,0 +1,11 @@
+[package]
+name = "pipeline_lib"
+version = "0.1.0"
+edition = "2021"
+description = "Fixed pipeline stages (ADR 0015), resampling, GBS, water distance fields and erosion; the stages follow the preview shaders"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2.95"

@@ -1,0 +1,174 @@
+/**
+ * Uniforms and materials of the preview scene (shaders.ts): the terrain (2D and 3D), the water surface, the water
+ * sides along the area edges and the ground cross-section (strata). The water materials share the terrain material's
+ * uniform objects for the grid, the heights and the water stages, so a change to the terrain reaches them at once
+ */
+import { DoubleSide, ShaderMaterial, Vector3, type DataTexture, type Texture } from 'three'
+import { WATER_DEFAULT } from './colors'
+import { hexToUnit } from './textures'
+import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
+
+/** The scene is in km */
+export const UNITS_PER_METER = 1 / 1000
+
+/** Textures the uniforms start with */
+interface UniformTextures {
+  ramp: DataTexture
+  emptyMask: DataTexture
+  emptySdf: DataTexture
+  profile: DataTexture
+}
+
+/** Uniforms of the terrain shaders (shaders.ts) */
+const terrainUniforms = (t: UniformTextures) => ({
+  uHeight: { value: null as Texture | null },
+  uRamp: { value: t.ramp },
+  uSide: { value: 1 },
+  uPadding: { value: 0 },
+  uInner: { value: 1 },
+  uSpacing: { value: 1 },
+  uMinHeight: { value: 0 },
+  uMaxHeight: { value: 1 },
+  uLandRamp: { value: false },
+  uLandMin: { value: 0 },
+  uExaggeration: { value: 1 },
+  uUnitsPerMeter: { value: UNITS_PER_METER },
+  uDisplace: { value: 0 },
+  uWaterMask: { value: t.emptyMask },
+  uSdf: { value: t.emptySdf },
+  uToOcean: { value: t.emptySdf },
+  uToFresh: { value: t.emptySdf },
+  uWaterStage: { value: false },
+  uBathymetry: { value: t.emptySdf },
+  uUseBathymetry: { value: false },
+  uCorrection: { value: t.emptySdf },
+  uUseCorrection: { value: false },
+  uEstuary: { value: t.emptySdf },
+  uThinDist: { value: t.emptySdf },
+  uThinHalf: { value: t.emptySdf },
+  uThinWater: { value: false },
+  uLineDist: { value: t.emptySdf },
+  uWaterLines: { value: false },
+  uLineWidth: { value: 10 },
+  uDepthOcean: { value: 0 },
+  uDepthFresh: { value: 0 },
+  uWidthOcean: { value: 0 },
+  uWidthFresh: { value: 0 },
+  uLandWidthOcean: { value: 0 },
+  uLandWidthFresh: { value: 0 },
+  uLandOffset: { value: 0 },
+  uProfile: { value: t.profile },
+  uShowWater: { value: false },
+  uShowDistance: { value: false },
+  uDistanceStep: { value: 100 },
+  uShowCorrection: { value: false },
+})
+
+export type TerrainUniforms = ReturnType<typeof terrainUniforms>
+
+/**
+ * Terrain uniforms the water surface also reads: the grid, the heights and the water stages, so that it finds the
+ * bottom under the surface exactly where the terrain is drawn
+ */
+const SHARED_WITH_WATER = [
+  'uHeight',
+  'uSide',
+  'uPadding',
+  'uInner',
+  'uSpacing',
+  'uExaggeration',
+  'uWaterMask',
+  'uSdf',
+  'uToOcean',
+  'uToFresh',
+  'uWaterStage',
+  'uBathymetry',
+  'uUseBathymetry',
+  'uCorrection',
+  'uUseCorrection',
+  'uEstuary',
+  'uThinDist',
+  'uThinHalf',
+  'uThinWater',
+  'uLineDist',
+  'uWaterLines',
+  'uLineWidth',
+  'uDepthOcean',
+  'uDepthFresh',
+  'uWidthOcean',
+  'uWidthFresh',
+  'uLandWidthOcean',
+  'uLandWidthFresh',
+  'uLandOffset',
+  'uProfile',
+] as const satisfies readonly (keyof TerrainUniforms)[]
+
+/**
+ * Uniforms of the water surface shaders (shaders.ts). The shared ones are the terrain material's own objects, so
+ * every change to the terrain reaches the water without being set twice
+ */
+const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
+  ...(Object.fromEntries(SHARED_WITH_WATER.map(k => [k, terrain[k]])) as Pick<TerrainUniforms, typeof SHARED_WITH_WATER[number]>),
+  uUnitsPerMeter: { value: UNITS_PER_METER },
+  uDisplace: { value: displace },
+  uSize: { value: 1 },
+  uOpacity: { value: WATER_DEFAULT.opacity as number },
+  uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
+  uCorrectionShade: { value: false },
+})
+
+/** Materials with their uniforms typed by name (ShaderMaterial types them as a string index) */
+type TerrainMaterial = ShaderMaterial & { uniforms: TerrainUniforms }
+type WaterMaterial = ShaderMaterial & { uniforms: ReturnType<typeof waterUniforms> }
+
+export interface SceneMaterials {
+  terrain2d: TerrainMaterial
+  terrain3d: TerrainMaterial
+  water2d: WaterMaterial
+  water3d: WaterMaterial
+  /** 3D only: the sides of the water along the area edges */
+  wall: WaterMaterial
+  /** 3D only: the cross-section of the ground along the area edges */
+  strata: ShaderMaterial
+}
+
+export const createMaterials = (textures: UniformTextures): SceneMaterials => {
+  const terrainParams = { vertexShader: terrainVertexShader, fragmentShader: terrainFragmentShader }
+  const terrain2d = new ShaderMaterial({ ...terrainParams, uniforms: terrainUniforms(textures) }) as TerrainMaterial
+  const terrain3d = new ShaderMaterial({ ...terrainParams, uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 } } }) as TerrainMaterial
+
+  const waterParams = {
+    vertexShader: waterVertexShader,
+    fragmentShader: waterFragmentShader,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    // Draw over the terrain at the same height
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  }
+  const water2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
+  const water3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
+  const wall = new ShaderMaterial({
+    vertexShader: waterWallVertexShader,
+    fragmentShader: waterWallFragmentShader,
+    uniforms: waterUniforms(terrain3d.uniforms, 1),
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+  }) as WaterMaterial
+  const t3 = terrain3d.uniforms
+  const strata = new ShaderMaterial({
+    vertexShader: strataVertexShader,
+    fragmentShader: strataFragmentShader,
+    // The color range sets the base and the layer thickness; shared, so it follows the carving
+    uniforms: { ...waterUniforms(t3, 1), uMinHeight: t3.uMinHeight, uMaxHeight: t3.uMaxHeight },
+    side: DoubleSide,
+  })
+  return { terrain2d, terrain3d, water2d, water3d, wall, strata }
+}
+
+export const disposeMaterials = (m: SceneMaterials) => {
+  for (const material of [m.terrain2d, m.terrain3d, m.water2d, m.water3d, m.wall, m.strata]) material.dispose()
+}

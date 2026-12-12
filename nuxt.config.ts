@@ -20,10 +20,8 @@ export default defineNuxtConfig({
     strict: true,
     typeCheck: true,
     shim: false,
-    // Nuxt 4 enables this by default; keep the Nuxt 3 behavior for the Ver2 code
     tsConfig: {
       compilerOptions: {
-        noUncheckedIndexedAccess: false,
         allowJs: true,
         resolvePackageJsonExports: false,
       },
@@ -40,9 +38,8 @@ export default defineNuxtConfig({
   css: [
     '@/assets/scss/reset.scss',
     '@/assets/scss/main.scss',
-    '@fortawesome/fontawesome-svg-core/styles.css',
+    '@/assets/scss/m3-theme.css',
     'mapbox-gl/dist/mapbox-gl.css',
-    'overlayscrollbars/styles/overlayscrollbars.css',
   ],
 
   hooks: {
@@ -62,6 +59,16 @@ export default defineNuxtConfig({
             {
               name: 'mapbox',
               test: (id: string) => id.includes('mapbox-gl') && !id.includes('mapbox-gl.css'),
+              priority: 1,
+            },
+            {
+              // Terrain preview: loaded with a dynamic import, keep it out of the index chunk (ADR 0008). A static import
+              // of any module of this chunk loads all of it (Three.js included) at start, so it holds only the modules
+              // the dynamic import alone reaches: not their dependencies the app also uses (turf, the stage parameters,
+              // includeDependenciesRecursively defaults to true), and not colors.ts, which the settings import
+              name: 'preview',
+              test: (id: string) => /[\\/]node_modules[\\/]three[\\/]|[\\/]app[\\/]core[\\/]preview[\\/](?!colors\.ts)/.test(id),
+              includeDependenciesRecursively: false,
               priority: 1,
             },
             {
@@ -91,22 +98,17 @@ export default defineNuxtConfig({
         usePolling: true,
       },
     },
-    define: {
-      // 'process.env.POLYGON_CLIPPING_MAX_QUEUE_SIZE': '1000000',
-      // 'process.env.POLYGON_CLIPPING_MAX_SWEEPLINE_SEGMENTS': '1000000',
-    },
     css: {
       preprocessorOptions: {
         scss: {
           additionalData:
-            `@use "@/assets/scss/_variables.scss" as *;
-             @use "@/assets/scss/_elements.scss" as *;`,
+            '@use "@/assets/scss/_variables.scss" as *;',
         },
       },
     },
     plugins: [
       wasm(),
-      wasmpack(['./wasm/png_lib', './wasm/effects_lib', './wasm/tiles_lib']),
+      wasmpack(['./wasm/png_lib', './wasm/pipeline_lib']),
     ],
     worker: {
       format: 'es',
@@ -122,7 +124,7 @@ export default defineNuxtConfig({
   modules: [
     '@nuxt/eslint',
     '@nuxtjs/device',
-    '@nuxtjs/google-fonts',
+    '@nuxt/fonts',
   ],
 
   components: [
@@ -134,9 +136,6 @@ export default defineNuxtConfig({
 
   build: {
     transpile: [
-      '@fortawesome/fontawesome-svg-core',
-      '@fortawesome/free-solid-svg-icons',
-      '@fortawesome/vue-fontawesome',
       '@jsquash/webp',
     ],
   },
@@ -168,14 +167,11 @@ export default defineNuxtConfig({
     },
   },
 
-  googleFonts: {
-    display: 'swap',
-    inject: true,
-    download: true,
-    preload: true,
-    families: {
-      Inter: [400, 700],
-    },
+  // Inter is the only font (400 / 700), self-hosted at build time from Google Fonts
+  fonts: {
+    families: [
+      { name: 'Inter', provider: 'google', weights: [400, 700], styles: ['normal'], display: 'swap', preload: true },
+    ],
   },
 
   compatibilityDate: '2026-12-01',

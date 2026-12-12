@@ -1,0 +1,100 @@
+/**
+ * The resident fetch coordinator (ADR 0010): one worker that owns the shared fetch state (FetchContext) and runs the
+ * preview's fetches and the DL. The work itself is in core/fetch (dem, water, bathymetry) and core/dl (download); this
+ * worker exposes it and cancels it: buildPreviewDem and cancel() cancel everything in flight, a DL included
+ */
+import * as Comlink from 'comlink'
+import { createSampleGrid } from '~/core/grid/sampleGrid'
+import { CancelledError } from '~/core/fetch/scheduler'
+import { FetchContext } from '~/core/fetch/context'
+import { assembleDem, previewFetchZoom, type PreviewDemProgress, type PreviewDemRequest, type PreviewDemResult } from '~/core/fetch/dem'
+import { assembleWater, waterBuffers, type WaterRequest, type WaterResult } from '~/core/fetch/water'
+import {
+  assembleBathymetry,
+  seabedDetailOf,
+  type BathymetryRequest,
+  type BathymetryResult,
+  type SeabedDetailRequest,
+  type SeabedDetailResult,
+} from '~/core/fetch/bathymetry'
+import { ChunkWorkerPool } from '~/core/dl/chunkPool'
+import { runDownload } from '~/core/dl/download'
+import type { DownloadJob, DownloadProgress, DownloadResult } from '~/core/dl/job'
+
+class FetchCoordinatorWorker {
+  private ctx = new FetchContext()
+  private chunks = new ChunkWorkerPool()
+  private generation = 0
+
+  /** Drop the queue and abort running requests (Preview pressed again, range changed); stops a running DL */
+  public cancel() {
+    this.generation++
+    this.ctx.scheduler.cancel()
+    this.chunks.stop()
+    this.chunks.abort(new CancelledError())
+  }
+
+  /** A check that throws CancelledError once cancel() or a new buildPreviewDem has run */
+  private canceller() {
+    const generation = this.generation
+    return () => {
+      if (generation !== this.generation) throw new CancelledError()
+    }
+  }
+
+  public async buildPreviewDem(
+    request: PreviewDemRequest,
+    onProgress?: (p: PreviewDemProgress) => void,
+    onInterim?: (r: PreviewDemResult) => void,
+  ): Promise<PreviewDemResult> {
+    this.cancel()
+    const check = this.canceller()
+    const grid = createSampleGrid(request.grid)
+    const fetchZoom = previewFetchZoom(request, grid)
+    const result = await assembleDem(this.ctx, grid, request.sourceId, request.keys, check, { onProgress, onInterim, fetchZoom, gbs: request.oversampling })
+    return Comlink.transfer(result, [result.data.buffer])
+  }
+
+  /**
+   * Water type mask and distance fields on the sample grid (ADR 0005 §17 steps 1-4).
+   * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
+   */
+  public async buildWater(request: WaterRequest): Promise<WaterResult> {
+    const result = await assembleWater(this.ctx, createSampleGrid(request.grid), request.keys, request.lineClasses, this.canceller())
+    return Comlink.transfer(result, waterBuffers(result))
+  }
+
+  /**
+   * Seabed of the grid range from MapTiler Ocean (max zoom 7), B-spline upsampled to the sample grid and limited
+   * to ≤ 0 m (ADR 0006 §1 / §2). Call right after buildPreviewDem; it does not cancel the running build.
+   * Missing tiles are filled from the surroundings (no delayed refetch; test).
+   */
+  public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
+    const result = await assembleBathymetry(this.ctx, createSampleGrid(request.grid), request.keys, this.canceller())
+    return Comlink.transfer(result, [result.data.buffer])
+  }
+
+  /**
+   * Seabed detail field of a map range (ADR 0006 §2): built once on its own grid and shared by the preview and the
+   * DL chunks, which upsample it. Call after buildBathymetry (the tiles are then mostly in the cache)
+   */
+  public async buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult> {
+    const t0 = performance.now()
+    const r = await seabedDetailOf(this.ctx, request.area, request.keys, this.canceller(), request.need)
+    const result = { ...r, ms: performance.now() - t0 }
+    return Comlink.transfer(result, [result.fields.gullies, result.fields.noise].filter(f => !!f).map(f => f.buffer))
+  }
+
+  /** DL (ADR 0009 / 0013, core/dl/download.ts). Cancelled by cancel() or a new buildPreviewDem */
+  public download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
+    return runDownload(this.ctx, this.chunks, job, this.canceller(), onProgress)
+  }
+
+  public dispose() {
+    this.cancel()
+    this.ctx.dispose()
+  }
+}
+
+Comlink.expose(new FetchCoordinatorWorker())
+export type FetchCoordinatorWorkerType = InstanceType<typeof FetchCoordinatorWorker>

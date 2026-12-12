@@ -1,0 +1,49 @@
+// Map tab: edits of the area (preset, world size, resolution, UE World Partition)
+import { areaSizeOf, mapSpec, worldPartitionResolution } from '~/utils/const'
+
+export const useAreaEdit = () => {
+  const mapbox = useMapbox()
+  const area = useArea()
+  const hc = useHeightConversion()
+
+  const minSize = computed(() => areaSizeOf(area.preset).min)
+  const maxSize = computed(() => areaSizeOf(area.preset).max)
+  const resolutions = computed(() => mapSpec[area.preset].resolutions)
+
+  const redraw = (panTo: boolean) => setGrid([area.lng, area.lat], panTo)
+
+  // No height ratio (user decision 2026-12-07): a size change leaves the height scale as set
+  const changeSize = (size: number) => {
+    area.sizeKm = size
+    redraw(true)
+  }
+
+  const resetSize = () => {
+    changeSize(areaSizeOf(area.preset).default)
+  }
+
+  /** After the preset changed: its defaults for resolution, elevation scale and size */
+  const changePreset = () => {
+    if (area.preset !== 'ue') area.worldPartition = false
+    hc.elevationScale = mapSpec[area.preset].defaultEs
+    area.resolution = mapSpec[area.preset].defaultRes
+    resetSize()
+    redraw(false)
+  }
+
+  const cellsResolution = () => worldPartitionResolution(area.worldPartitionCells)
+  const changeWorldPartition = () => {
+    area.resolution = area.worldPartition ? cellsResolution() : mapSpec[area.preset].defaultRes
+  }
+  const changeCells = () => {
+    area.resolution = cellsResolution()
+  }
+
+  /** A whole area replaced (a loaded project): the map follows it (grid, playable area, center; the zoom stays) */
+  const applyArea = () => {
+    mapbox.value.map?.jumpTo({ center: [area.lng, area.lat] })
+    if (mapbox.value.map) redraw(false)
+  }
+
+  return { minSize, maxSize, resolutions, changeSize, resetSize, changePreset, changeWorldPartition, changeCells, applyArea }
+}
