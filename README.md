@@ -181,5 +181,11 @@ How heights become the 16-bit values of the file.
   * Import&#8202;: Read a project file, or a Ver.2 settings file.
   * Reset&#8202;: Put every Modify stage back to its defaults, keeping the area.
 
+> [!WARNING]
+> #### Preview resolution of 4096&#8202;px
+>
+> - The preview is heavier on the device.
+> - It makes about 4 times as many tile requests as at 2048&#8202;px. The requests count toward the plan of your key.
+
 > [!NOTE]
 > The last project is kept in your browser.
