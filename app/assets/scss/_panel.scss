@@ -199,7 +199,8 @@
       height: 2.25rem;
       border: 1px solid var(--md-sys-color-outline);
       background: transparent;
-      color: var(--md-sys-color-on-surface);
+      // Unselected in on-surface-variant, as the header tabs, so the selected one (secondary tone 95) reads lighter
+      color: var(--md-sys-color-on-surface-variant);
       font: inherit;
       cursor: pointer;
 
