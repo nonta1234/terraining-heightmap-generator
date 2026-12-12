@@ -71,9 +71,15 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     border-left: 1px solid var(--md-sys-color-outline-variant);
   }
 
+  // M3 state layer: on-surface 8% on hover, as on the stage tabs and the segmented buttons (the selected tab below
+  // keeps its own color)
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
   // The selected tab gets the M3 selected color, secondary-container (no check mark: these are tabs), quieter than the
-  // filled primary kept for the actions (Preview, Download). Its text is secondary tone 95, a step lighter than the
-  // unselected text (on-surface, tone 90; user decision 2026-12-12), as on every selected item
+  // filled primary kept for the actions (Preview, Download). Its text is secondary tone 95, lighter than the unselected
+  // text (user decision 2026-12-12), as on every selected item
   &.active {
     color: var(--md-ref-palette-secondary95);
     background-color: var(--md-sys-color-secondary-container);
