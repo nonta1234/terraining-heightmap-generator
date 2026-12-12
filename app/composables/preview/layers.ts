@@ -7,6 +7,7 @@ import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDet
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { bindStages, seabedDetailWeights, stagesOnDem, stagesOnWater } from '../usePipelineStages'
+import { correctionBlocked } from '../pipeline/state'
 import { seabedError, shownSnapshot } from './state'
 import { getView } from './view'
 import { showWater } from './display'
@@ -50,6 +51,12 @@ bindStages({
   grid: () => dem?.grid,
   waterMask: () => waterOfDem()?.mask ?? null,
 })
+
+// The area depth correction is off while the Preview in the viewer uses Bathymetry (user decision 2026-12-12).
+// Detached: lives with the module
+effectScope(true).run(() => watch(() => !!shownSnapshot.value?.bathymetry, (on) => {
+  correctionBlocked.value = on
+}, { immediate: true }))
 
 /** Clear the water and the seabed layers of the viewer (a new grid is coming) */
 const clearLayers = () => {

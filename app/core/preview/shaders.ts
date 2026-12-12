@@ -241,6 +241,8 @@ uniform bool uShowDistance;
 uniform float uDistanceStep;
 /** Contour lines of the area depth correction C every 10 m over the whole area, land, fresh water and ocean alike (check display) */
 uniform bool uShowCorrection;
+/** Interval (m) of the elevation contour lines of the final heights; 0 = none (view controls, display only) */
+uniform float uContourStep;
 
 varying vec2 vUv;
 
@@ -249,6 +251,19 @@ const vec3 ROCK_SHALLOW = vec3(0.50, 0.48, 0.44);
 const vec3 ROCK_DEEP = vec3(0.12, 0.12, 0.13);
 /** Depth (m) over which the land color at 0 % turns into the rock color, so that the shore does not change abruptly */
 const float ROCK_BLEND_M = 10.0;
+/**
+ * Elevation contour lines (user decision 2026-12-12): thin lines every step and thicker index lines every 100 m, brown
+ * over the land colors and white over grayscale, where dark lines sink into the shading
+ */
+const vec3 CONTOUR_COLOR_LAND = vec3(0.42, 0.27, 0.14);
+const float CONTOUR_ALPHA_LAND = 0.8;
+const vec3 CONTOUR_COLOR_GRAY = vec3(1.0);
+const float CONTOUR_ALPHA_GRAY = 0.55;
+/** Line widths (lineAt widthPx) of the contours and of the index contours */
+const float CONTOUR_WIDTH = 0.75;
+const float CONTOUR_INDEX_WIDTH = 1.5;
+/** Interval of the index contours (m); with a contour step of 100 m or more every line is a plain one */
+const float CONTOUR_INDEX_M = 100.0;
 
 int maskAt(vec2 g) {
   return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
@@ -303,6 +318,15 @@ void main() {
   } else {
     float t = clamp((h - uMinHeight) / max(uMaxHeight - uMinHeight, 1e-6), 0.0, 1.0);
     rgb = texture(uRamp, vec2(t, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
+  }
+
+  // Elevation contours of the final heights, under the check overlays
+  if (uContourStep > 0.0) {
+    float line = lineAt(h, uContourStep, CONTOUR_WIDTH);
+    if (uContourStep < CONTOUR_INDEX_M) line = max(line, lineAt(h, CONTOUR_INDEX_M, CONTOUR_INDEX_WIDTH));
+    rgb = uLandRamp
+      ? mix(rgb, CONTOUR_COLOR_LAND, line * CONTOUR_ALPHA_LAND)
+      : mix(rgb, CONTOUR_COLOR_GRAY, line * CONTOUR_ALPHA_GRAY);
   }
 
   // Temporary water display for checking the mask and distance field (final water colors: ADR 0008, user decision)

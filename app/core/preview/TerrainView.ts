@@ -20,6 +20,8 @@ import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials
 import { createWallGeometry } from './geometry'
 import { CameraRig, type ViewMode } from './cameraRig'
 import { WaterLayer, type WaterFieldsInput } from './waterLayer'
+import { ContourLabels } from './contourLabels'
+import { labelCandidates, meshHeights } from '~/core/contours/labels'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
@@ -61,6 +63,8 @@ export class TerrainView {
   private finalRange?: { min: number, max: number }
   /** Lowest land height (m) inside the area: the land colors start there. Preview DEM heights outside the water mask */
   private landMin = 0
+  /** Interval of the contours (m), 0 = none */
+  private contourStep = 0
   /** Kept by reference for the lowest land height */
   private demData?: Float32Array
   private water2d?: Mesh
@@ -71,6 +75,8 @@ export class TerrainView {
   /** 3D only: the cross-section of the ground along the area edges, from the terrain down to a base below the lowest point */
   private strata3d?: Mesh
   private resizeObserver: ResizeObserver
+  /** Elevation labels of the contours (contourLabels.ts) */
+  private labels: ContourLabels
   private frame = 0
 
   constructor(container: HTMLElement) {
@@ -84,6 +90,8 @@ export class TerrainView {
     const w = this.water
     this.materials = createMaterials({ ramp: this.rampTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture })
     this.effects = new EffectPipeline(this.renderer)
+    const t3 = this.materials.terrain3d.uniforms
+    this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.rig = new CameraRig(canvas, container, {
       requestRender: this.requestRender,
       setDisplace: v => this.setDisplace(v),
@@ -161,6 +169,7 @@ export class TerrainView {
     this.strata3d.rotation.x = -Math.PI / 2
     this.strata3d.frustumCulled = false
     this.scene3d.add(this.strata3d)
+    this.labels.addTo(this.scene2d, this.scene3d)
     this.addWaterMeshes()
 
     this.effectsDirty = true
@@ -211,8 +220,14 @@ export class TerrainView {
     const g = this.grid
     if (!this.heightTexture || !g || !this.effects.supported) return null
     if (this.effectsDirty) this.updateEffects()
-    const range = innerRange(g, this.readStagedHeights(g.side))
+    const data = this.readStagedHeights(g.side)
+    const range = innerRange(g, data)
     if (!Number.isFinite(range.min)) return null
+    // The contour labels follow the same read-back (until the next one they stay as they were)
+    if (this.contourStep > 0) {
+      const segments = Math.min(g.n - 1, MAX_SEGMENTS)
+      this.labels.setCandidates(g, this.rig.sizeKm, labelCandidates(g, data), meshHeights(g, data, segments), segments)
+    }
     // The colors span the same range as the header shows
     this.finalRange = range
     this.applyColorRange()
@@ -331,6 +346,17 @@ export class TerrainView {
   /** Contour lines of the correction (check display) */
   public setShowCorrection(show: boolean) {
     for (const m of this.terrainMaterials) m.uniforms.uShowCorrection.value = show
+    this.requestRender()
+  }
+
+  /** Elevation contour lines of the final heights every step m; 0 hides them (display only) */
+  public setContourStep(step: number) {
+    this.contourStep = step
+    for (const m of this.terrainMaterials) m.uniforms.uContourStep.value = step
+    // Labels with any step; their candidates come with the next finalHeightRange(). Off drops them: the heights may
+    // change while the contours are off (the correction editing screen), so old labels would be wrong when back on
+    this.labels.setEnabled(step > 0)
+    if (step === 0) this.labels.clear()
     this.requestRender()
   }
 
@@ -464,6 +490,7 @@ export class TerrainView {
       m.uniforms.uLandRamp.value = landRange
     }
     old.dispose()
+    this.labels.setLandColors(landRange)
     this.requestRender()
   }
 
@@ -480,6 +507,7 @@ export class TerrainView {
     this.erosionTexture?.dispose()
     this.effects.dispose()
     this.rampTexture.dispose()
+    this.labels.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.renderer.dispose()
@@ -493,6 +521,7 @@ export class TerrainView {
     const w = Math.max(this.container.clientWidth, 1)
     const h = Math.max(this.container.clientHeight, 1)
     this.renderer.setSize(w, h, false)
+    this.labels.setViewport(w, h)
     this.rig.resize()
   }
 
@@ -502,6 +531,7 @@ export class TerrainView {
       this.frame = 0
       if (!this.heightTexture) return
       if (this.effectsDirty) this.updateEffects()
+      this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
       if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
       else this.renderer.render(this.scene3d, this.rig.camera3d)
       this.onRender?.()

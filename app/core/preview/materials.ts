@@ -62,6 +62,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uShowDistance: { value: false },
   uDistanceStep: { value: 100 },
   uShowCorrection: { value: false },
+  uContourStep: { value: 0 },
 })
 
 export type TerrainUniforms = ReturnType<typeof terrainUniforms>
