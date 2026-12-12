@@ -130,7 +130,8 @@ export const useDownloadSession = () => {
           thinWater: st.water.thinWater,
           waterLines: st.water.waterLines,
           lineWidth: st.water.lineWidth,
-          depthPoints: st.correction.enabled ? clone(st.correction.points) : null,
+          // Off with Bathymetry (user decision 2026-12-12)
+          depthPoints: st.correction.enabled && !p.bathymetry ? clone(st.correction.points) : null,
           seabedDetail: { ...st.seabedDetailWeights.value },
         },
         format: format.value,

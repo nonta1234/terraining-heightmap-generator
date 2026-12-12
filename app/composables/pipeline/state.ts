@@ -41,6 +41,12 @@ export const lastRange = shallowRef<PointRange>()
 /** Bumped when a project is loaded or reset: points kept before that are not put back over the new ones */
 export const pipelineVersion = { value: 0 }
 
+/**
+ * The Preview in the viewer uses Bathymetry: the area depth correction is off then (user decision 2026-12-12). The
+ * correction's own switch is kept, so it works again with a Preview without Bathymetry. Set by the session
+ */
+export const correctionBlocked = ref(false)
+
 /** What the session gives this module: the viewer and the last Preview's grid and water mask, when there */
 export interface StageContext {
   view: () => TerrainView | undefined

@@ -8,7 +8,7 @@ import { demStatus, errorMessage, progress, runSnapshot, seabedError, seabedStat
 import { cancel, start } from './preview/run'
 import { attachView, detachView, hasView } from './preview/view'
 import { changesBetween, listChanges } from './preview/changes'
-import { bindDisplaySettings, colorMode, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
+import { bindDisplaySettings, colorMode, contourStep, contourSuppressed, cycleContourStep, setContourSuppressed, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION } from './preview/display'
 export type { LoadStatus, PreviewSnapshot } from './preview/state'
@@ -44,6 +44,8 @@ export const usePreviewSession = () => {
     colorMode: readonly(colorMode),
     exaggeration: readonly(exaggeration),
     showWater: readonly(showWater),
+    contourStep: readonly(contourStep),
+    contourSuppressed: readonly(contourSuppressed),
     heightRange: readonly(heightRange),
     busy,
     /** A Preview came to the end and none runs: the viewport shows its terrain, so the downloads can be made of it */
@@ -64,5 +66,7 @@ export const usePreviewSession = () => {
     setColorMode,
     setExaggeration,
     setShowWater,
+    cycleContourStep,
+    setContourSuppressed,
   }
 }

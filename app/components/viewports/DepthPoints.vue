@@ -13,12 +13,14 @@ const { tab } = useTab()
 
 /** The correction editing screen: Seabed & Depth open with the correction on and the water layers there */
 const editing = computed(() => tab.value === 'modify' && st.currentStage.value === 'seabedDepth'
-  && st.correction.enabled && session.waterStatus.value === 'ready')
+  && st.correctionActive.value && session.waterStatus.value === 'ready')
 /** The points are shown and edited in 2D only */
 const active = computed(() => editing.value && session.viewMode.value === '2d')
 
 // On the editing screen the water gets darker with the correction, in 2D and 3D (user decision 2026-12-07)
 watch(editing, on => session.setCorrectionShade(on), { immediate: true })
+// While the points are edited (2D) the elevation contours are off; they come back as they were (user decision 2026-12-12)
+watch(active, on => session.setContourSuppressed(on), { immediate: true })
 
 const svgRef = ref<SVGSVGElement>()
 
@@ -152,6 +154,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
 })
 onBeforeUnmount(() => {
+  session.setContourSuppressed(false)
   host?.removeEventListener('dblclick', onDoubleClick)
   host?.removeEventListener('contextmenu', onContextMenu)
   host?.removeEventListener('pointerdown', onHostPointerDown, { capture: true })

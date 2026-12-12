@@ -1,5 +1,6 @@
 // Display of the preview viewer, independent of fetching: 2D / 3D, the height colors, the vertical exaggeration, the
-// water surface, the correction shade, the camera and the final height range. Display only: the output is not changed.
+// water surface, the elevation contours, the correction shade, the camera and the final height range. Display only:
+// the output is not changed.
 // Module level, so the choices survive tab switches and apply to the next viewer.
 
 import type { TerrainView } from '~/core/preview/TerrainView'
@@ -19,6 +20,16 @@ export const colorMode = ref<ColorMode>('grayscale')
 export const exaggeration = ref(1)
 /** Water surface shown (the view controls); the water stages still shape the heights */
 export const showWater = ref(true)
+/** Intervals (m) of the elevation contours the view controls button cycles through; 0 = none */
+export const CONTOUR_STEPS = [0, 5, 10, 20, 50, 100] as const
+export const contourStep = ref<number>(0)
+/**
+ * The correction point editing screen (2D) is open: the contours are off there and come back as they were when it
+ * closes (user decision 2026-12-12). contourStep keeps the choice; the viewer gets 0 meanwhile
+ */
+export const contourSuppressed = ref(false)
+/** Step the viewer draws */
+const shownContourStep = () => (contourSuppressed.value ? 0 : contourStep.value)
 /** The correction editing screen is open: the water is shaded by the correction */
 let correctionShade = false
 
@@ -71,6 +82,7 @@ export const setupDisplay = (v: TerrainView) => {
   v.setCorrectionShade(correctionShade)
   applyColors()
   v.setExaggeration(exaggeration.value)
+  v.setContourStep(shownContourStep())
 }
 
 export const setViewMode = (m: ViewMode) => {
@@ -91,6 +103,24 @@ export const setExaggeration = (v: number) => {
 export const setShowWater = (on: boolean) => {
   showWater.value = on
   getView()?.setWaterDisplay(on, false)
+}
+/** The contours button: the next interval of CONTOUR_STEPS, back to none after the last */
+export const cycleContourStep = () => {
+  if (contourSuppressed.value) return
+  const i = CONTOUR_STEPS.indexOf(contourStep.value as typeof CONTOUR_STEPS[number])
+  const wasOff = contourStep.value === 0
+  contourStep.value = CONTOUR_STEPS[(i + 1) % CONTOUR_STEPS.length]!
+  getView()?.setContourStep(contourStep.value)
+  // The elevation labels come from the read-back of the final heights: read them now that the contours are on
+  if (wasOff) scheduleHeightRange()
+}
+/** The correction point editing screen opened (true) or closed: contours off there, back as they were after */
+export const setContourSuppressed = (on: boolean) => {
+  if (contourSuppressed.value === on) return
+  contourSuppressed.value = on
+  getView()?.setContourStep(shownContourStep())
+  // The points may have changed the heights: the labels need a new read-back
+  if (shownContourStep() > 0) scheduleHeightRange()
 }
 export const setCorrectionShade = (on: boolean) => {
   correctionShade = on

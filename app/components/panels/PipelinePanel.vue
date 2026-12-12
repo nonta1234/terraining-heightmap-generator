@@ -341,8 +341,8 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="correction"><SectionIcon name="tune" />Area depth correction</label>
-            <HelpTip label="Area depth correction">Makes parts of the water deeper with points on the 2D preview: each point adds 0–100 m, spread smoothly between the points. The 4 corners always stay. Contours show the correction every 10 m.</HelpTip>
-            <ToggleSwitch v-model="correction.enabled" name="correction" label="Area depth correction" />
+            <HelpTip label="Area depth correction">Makes parts of the water deeper with points on the 2D preview: each point adds 0–100 m, spread smoothly between the points. The 4 corners always stay. Contours show the correction every 10 m. Off with Bathymetry (Map tab).</HelpTip>
+            <ToggleSwitch v-model="correction.enabled" name="correction" label="Area depth correction" :disabled="st.correctionBlocked.value" />
             <button type="button" class="icon-button" title="Reset the correction points" aria-label="Reset correction points" @click="st.resetCorrection()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
@@ -358,14 +358,14 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
                   :min="0"
                   :max="DEPTH_CORRECTION_LIMIT"
                   unit="m"
-                  :disabled="!hasSelection || !correction.enabled"
+                  :disabled="!hasSelection || !st.correctionActive.value"
                 />
                 <button
                   type="button"
                   class="icon-button"
                   title="Delete the selected points"
                   aria-label="Delete points"
-                  :disabled="!deletablePoints.length || !correction.enabled"
+                  :disabled="!deletablePoints.length || !st.correctionActive.value"
                   @click="st.removePoints(deletablePoints)"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -379,6 +379,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
           </div>
           <p class="hint notice-card">
             {{ !canEditPoints ? 'Press Preview on the Map tab to edit the points.'
+              : st.correctionBlocked.value ? 'The correction is off with Bathymetry. Preview without Bathymetry (Map tab) to use it.'
               : !correction.enabled ? 'Turn the correction on to edit the points.'
                 : 'On the preview: double-click to add a point, drag to move, right-click or Delete to delete. Shift+click or Shift+drag selects several points; the depth then sets them all. Esc or a click elsewhere clears the selection. Corners stay at the corners. Contours every 10 m.' }}
           </p>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Preview view controls (user decision 2026-12-07: type A). The same M3 vertical toolbar as the Map tab's controls, at
 // the same place (bottom right), so the controls do not move between the tabs. Top to bottom: camera reset | 2D / 3D |
-// height exaggeration (opens a vertical slider beside the toolbar) | grayscale / color | water surface on / off.
+// height exaggeration (opens a vertical slider beside the toolbar) | grayscale / color | water surface on / off |
+// elevation contours (each click: none, 5, 10, 20, 50, 100 m).
 // Display only: nothing here changes the output
 import { EXAGGERATION } from '~/composables/usePreviewSession'
 
@@ -17,6 +18,9 @@ const heightButton = ref<HTMLButtonElement>()
 const sliderRef = ref<HTMLInputElement>()
 const resetRef = ref<HTMLButtonElement>()
 const colorButton = ref<HTMLButtonElement>()
+const contourLabel = computed(() => session.contourStep.value ? `Contours every ${session.contourStep.value} m` : 'Contours off')
+/** Off on the correction point editing screen (the choice comes back after it) */
+const contoursShown = computed(() => !session.contourSuppressed.value && session.contourStep.value > 0)
 const formatX = (v: number) => `×${Number.isInteger(v) ? v : v.toFixed(1)}`
 const onSlider = (e: Event) => session.setExaggeration(Number((e.target as HTMLInputElement).value))
 
@@ -147,6 +151,19 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
           <path v-if="!session.showWater.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </button>
+      <button
+        type="button"
+        class="tool"
+        :title="session.contourSuppressed.value ? 'Contours are off while editing the depth points' : `${contourLabel} (click for the next interval)`"
+        :aria-label="`Elevation contours: ${contoursShown ? `every ${session.contourStep.value} m` : 'off'}`"
+        :aria-pressed="contoursShown"
+        :disabled="session.contourSuppressed.value"
+        @click="session.cycleContourStep()"
+      >
+        <!-- Nested contour rings -->
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c4.8 0 8.5 3.4 8.5 8 0 4.9-3.9 9-8.8 9S3.5 16.6 3.5 12c0-4.8 3.7-8.5 8.5-8.5z" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M12 8c2.6 0 4.5 1.8 4.5 4.1 0 2.5-2 4.4-4.6 4.4S7.5 14.6 7.5 12.3C7.5 9.8 9.5 8 12 8z" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="12" cy="12.2" r="1.3" fill="currentColor" /></svg>
+        <span v-if="contoursShown" class="badge">{{ session.contourStep.value }}m</span>
+      </button>
     </div>
   </div>
 </template>
@@ -202,8 +219,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
     letter-spacing: .02em;
   }
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
+  // M3 disabled icon button: on-surface at 38%
+  &:disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    cursor: default;
   }
 
   &:focus-visible {
