@@ -2,7 +2,7 @@
 // in parts), then cut and moved to fit the heightmap's square (frame.ts) and written as .osm
 
 import * as Comlink from 'comlink'
-import { queryBox, type OsmFrame } from '~/core/osm/frame'
+import { boxesInRange, queryBox, type OsmFrame } from '~/core/osm/frame'
 import { buildQuery, runQuery, splitBox, type OsmJsonElement } from '~/core/osm/overpass'
 import { writeOsm } from '~/core/osm/write'
 
@@ -38,7 +38,8 @@ const api = {
     controller = ctl
     const t0 = performance.now()
     try {
-      const boxes = splitBox(queryBox(job.frame))
+      // Each side of the antimeridian is queried on its own (boxesInRange), each in parts
+      const boxes = boxesInRange(queryBox(job.frame)).flatMap(b => splitBox(b))
       const elements: OsmJsonElement[] = []
       for (let i = 0; i < boxes.length; i++) {
         onProgress?.({ phase: 'querying', done: i, total: boxes.length })

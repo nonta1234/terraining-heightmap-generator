@@ -68,7 +68,8 @@ export const lngLatOfUv = (b: OsmBounds, u: number, v: number): [number, number]
 
 /**
  * Box to query (degrees): around the rotated square, with a margin so that the ways crossing the edge come with the
- * nodes beyond it (Overpass returns the whole way once one node is inside)
+ * nodes beyond it (Overpass returns the whole way once one node is inside). Across the antimeridian west < −180 or
+ * east > 180: split it with boxesInRange before querying
  */
 export const queryBox = (f: OsmFrame, margin = 0.02) => {
   const t = f.angle * Math.PI / 180
@@ -79,4 +80,15 @@ export const queryBox = (f: OsmFrame, margin = 0.02) => {
     north: latOf(Math.max(0, f.cy - reach)),
     south: latOf(Math.min(1, f.cy + reach)),
   }
+}
+
+/**
+ * The query box as boxes within −180…180: itself, or its two parts on each side of the antimeridian. Overpass documents
+ * no longitudes beyond ±180 (and a west > east box only for the bbox filter, not for the global [bbox:…] the query
+ * uses), so only plain boxes are sent
+ */
+export const boxesInRange = (b: { west: number, east: number, north: number, south: number }) => {
+  if (b.west < -180) return [{ ...b, west: b.west + 360, east: 180 }, { ...b, west: -180 }]
+  if (b.east > 180) return [{ ...b, east: 180 }, { ...b, west: -180, east: b.east - 360 }]
+  return [b]
 }
