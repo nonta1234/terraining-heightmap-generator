@@ -199,15 +199,15 @@ const api = {
       const pixels = ctx.getImageData(0, 0, plan.size, plan.size)
       await initPng()
       const png = encode_png(
-        { data: new Uint8Array(pixels.data.buffer) },
+        new Uint8Array(pixels.data.buffer),
         plan.size,
         plan.size,
         'Rgba',
         'Eight',
         plan.size > 4096 ? 'Best' : 'Default',
-      ) as { data: Uint8Array }
+      )
       if (signal.aborted) throw new CancelledError()
-      return { blob: new Blob([png.data as BlobPart], { type: 'image/png' }), size: plan.size, ms: performance.now() - t0, retries }
+      return { blob: new Blob([png as BlobPart], { type: 'image/png' }), size: plan.size, ms: performance.now() - t0, retries }
     } finally {
       // Free the canvas memory now (16384² is 1 GiB)
       canvas.width = 0

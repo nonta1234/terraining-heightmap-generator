@@ -21,8 +21,9 @@ class DecodeWorker {
     let rgba: Uint8ClampedArray
     if (options.format === 'png') {
       await this.ensurePng()
-      const image = decode_png({ data: new Uint8Array(bytes) })
-      rgba = new Uint8ClampedArray(image.data)
+      // Always 8-bit RGBA, whatever the PNG's color type
+      const image = decode_png(new Uint8Array(bytes))
+      rgba = new Uint8ClampedArray(image.buffer, image.byteOffset, image.byteLength)
     } else {
       const image = await decodeWebp(bytes)
       rgba = new Uint8ClampedArray(image.data.buffer, image.data.byteOffset, image.data.byteLength)
