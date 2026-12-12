@@ -203,7 +203,8 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
         <SettingsPanel v-else />
       </aside>
     </main>
-    <ConfirmDialog />
+    <!-- Tablets and desktops: on the viewport, centered across and at the golden ratio down; phones: mid-screen -->
+    <ConfirmDialog :area="compact ? undefined : viewportBox" />
   </div>
 </template>
 
