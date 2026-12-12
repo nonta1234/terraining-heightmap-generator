@@ -502,7 +502,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
 
   // Same selected colors as the tab bar
   &.active {
-    color: var(--md-sys-color-on-secondary-container);
+    color: var(--md-ref-palette-secondary95);
     background-color: var(--md-sys-color-secondary-container);
   }
 }

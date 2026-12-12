@@ -135,11 +135,11 @@ html.ui-m3 {
 
     &[aria-selected="true"] {
       background-color: var(--md-sys-color-secondary-container);
-      color: var(--md-sys-color-on-secondary-container);
+      color: var(--md-ref-palette-secondary95);
     }
 
     &[aria-selected="true"].active {
-      background-color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
+      background-color: color-mix(in srgb, var(--md-ref-palette-secondary95) 8%, var(--md-sys-color-secondary-container));
     }
   }
 
