@@ -61,7 +61,8 @@ const clamp = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v)
 
 /**
  * Fill NaN pixels from their surroundings with a push-pull pyramid
- * (averages of valid pixels pushed up, then pulled back down into the holes).
+ * (averages of valid pixels pushed up, then pulled back down into the holes, bilinear from the coarser level so that
+ * large holes are filled smoothly instead of in blocks).
  * Returns the number of filled pixels. Throws if there is no valid pixel at all.
  */
 export const fillMissing = (data: Float32Array, width: number, height: number): number => {
@@ -110,16 +111,29 @@ export const fillMissing = (data: Float32Array, width: number, height: number): 
     if (holes === 0) break
   }
 
-  // Pull: fill holes of each level from the next coarser level
+  // Pull: fill holes of each level from the next coarser level (already complete), bilinear between the coarse pixel
+  // centers: fine pixel x is at coarse coordinate (x + 0.5) / 2 − 0.5, edges clamped
   for (let l = levels.length - 2; l >= 0; l--) {
     const fine = levels[l]!
     const coarse = levels[l + 1]!
+    const cw = coarse.w
     for (let y = 0; y < fine.h; y++) {
+      const cy = (y + 0.5) / 2 - 0.5
+      const y0 = Math.floor(cy)
+      const fy = cy - y0
+      const ra = clamp(y0, coarse.h - 1) * cw
+      const rb = clamp(y0 + 1, coarse.h - 1) * cw
       for (let x = 0; x < fine.w; x++) {
         const idx = y * fine.w + x
-        if (Number.isNaN(fine.v[idx])) {
-          fine.v[idx] = coarse.v[(y >> 1) * coarse.w + (x >> 1)]!
-        }
+        if (!Number.isNaN(fine.v[idx])) continue
+        const cx = (x + 0.5) / 2 - 0.5
+        const x0 = Math.floor(cx)
+        const fx = cx - x0
+        const xa = clamp(x0, cw - 1)
+        const xb = clamp(x0 + 1, cw - 1)
+        const top = coarse.v[ra + xa]! * (1 - fx) + coarse.v[ra + xb]! * fx
+        const bottom = coarse.v[rb + xa]! * (1 - fx) + coarse.v[rb + xb]! * fx
+        fine.v[idx] = top * (1 - fy) + bottom * fy
       }
     }
   }
@@ -129,6 +143,8 @@ export const fillMissing = (data: Float32Array, width: number, height: number): 
 /**
  * Write the quadrant of a parent tile (zoom z - 1) into a child tile area of the mosaic,
  * upsampled x2 with bilinear interpolation. Used when the child tile has no data (ADR 0012 §6).
+ * On the two sides that lie on the parent tile's edge the parent has no pixel beyond, so the outermost row / column
+ * takes the edge value; blendParentEdges corrects it once the neighbours are in the mosaic.
  */
 export const writeFromParent = (
   mosaic: Mosaic,
@@ -160,6 +176,52 @@ export const writeFromParent = (
       const top = parent[ya + xa]! * (1 - fx) + parent[ya + xb]! * fx
       const bottom = parent[yb + xa]! * (1 - fx) + parent[yb + xb]! * fx
       mosaic.data[dst + x] = top * (1 - fy) + bottom * fy
+    }
+  }
+}
+
+/** A tile of the mosaic written from its parent (writeFromParent): tile x, y and its column / row in the mosaic */
+export interface ParentFilledTile {
+  x: number
+  y: number
+  col: number
+  row: number
+}
+
+/**
+ * After every tile is written: the outermost row / column of a parent-filled tile on the parent tile's edge
+ * (writeFromParent extended the edge value there) is interpolated towards the mosaic pixel just outside, when that one
+ * has data. In child pixels, the neighbour's center is 1 before the edge pixel's and the parent pixel's center 0.5
+ * after it, so the edge pixel P becomes P + (N − P) / 3. Reads a copy, so the order of the tiles does not matter;
+ * a corner pixel takes both corrections
+ */
+export const blendParentEdges = (mosaic: Mosaic, tiles: readonly ParentFilledTile[], tileSize: number) => {
+  if (tiles.length === 0) return
+  const { width, height } = mosaic
+  const src = mosaic.data.slice()
+  const out = mosaic.data
+  const last = tileSize - 1
+  for (const t of tiles) {
+    const x0 = t.col * tileSize
+    const y0 = t.row * tileSize
+    // Sides on the parent's edge: left for an even x, right for an odd x; top for an even y, bottom for an odd y
+    const ex = (t.x & 1) === 0 ? x0 : x0 + last
+    const nx = (t.x & 1) === 0 ? ex - 1 : ex + 1
+    const ey = (t.y & 1) === 0 ? y0 : y0 + last
+    const ny = (t.y & 1) === 0 ? ey - 1 : ey + 1
+    if (nx >= 0 && nx < width) {
+      for (let y = y0; y <= y0 + last; y++) {
+        const p = src[y * width + ex]!
+        const n = src[y * width + nx]!
+        if (!Number.isNaN(n) && !Number.isNaN(p)) out[y * width + ex]! += (n - p) / 3
+      }
+    }
+    if (ny >= 0 && ny < height) {
+      for (let x = x0; x <= x0 + last; x++) {
+        const p = src[ey * width + x]!
+        const n = src[ny * width + x]!
+        if (!Number.isNaN(n) && !Number.isNaN(p)) out[ey * width + x]! += (n - p) / 3
+      }
     }
   }
 }
