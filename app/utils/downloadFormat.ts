@@ -1,11 +1,20 @@
 // Readouts of the Download tab: durations, file sizes and the states of the progress squares
 
-/** Time as number / unit pairs, so the units get the dimmed unit style */
-export const durationParts = (ms: number): { value: string, unit: string }[] => ms < 60_000
-  ? [{ value: (ms / 1000).toFixed(1), unit: 's' }]
-  : [{ value: String(Math.floor(ms / 60_000)), unit: 'min' }, { value: String(Math.round(ms % 60_000 / 1000)), unit: 's' }]
+/**
+ * Time as number / unit pairs, so the units get the dimmed unit style. Rounded before choosing the unit, so 59.96 s
+ * reads 1 min 0 s and 119.7 s 2 min 0 s (not 60.0 s, 1 min 60 s)
+ */
+export const durationParts = (ms: number): { value: string, unit: string }[] => {
+  const tenths = Math.round(ms / 100)
+  if (tenths < 600) return [{ value: (tenths / 10).toFixed(1), unit: 's' }]
+  const s = Math.round(ms / 1000)
+  return [{ value: String(Math.floor(s / 60)), unit: 'min' }, { value: String(s % 60), unit: 's' }]
+}
 
-export const formatFileSize = (bytes: number) => bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`
+/** KB below 1 MB, else MB; rounded before choosing the unit, so just under 1 MB reads 1.0 MB (not 1024 KB) */
+export const formatFileSize = (bytes: number) => Math.round(bytes / 1024) < 1024
+  ? `${Math.round(bytes / 1024)} KB`
+  : `${(bytes / 1024 ** 2).toFixed(1)} MB`
 
 /** Tooltip of a progress square (a heightmap chunk or a map image tile) */
 export const PROGRESS_STATE_LABEL: Record<string, string> = {
