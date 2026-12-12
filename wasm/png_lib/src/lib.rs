@@ -1,28 +1,17 @@
-use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use wasm_bindgen::prelude::*;
-// use web_sys::console;
-extern crate png;
-// extern crate console_error_panic_hook;
 
-#[derive(Serialize, Deserialize)]
-pub struct ImageData {
-    #[serde(with = "serde_bytes")]
-    data: Vec<u8>,
-}
-
+/// PNG of the given samples (8 bit: one byte each; 16 bit: big-endian pairs), all rows at once.
+/// The bytes cross as plain arrays: one copy in, one copy out
 #[wasm_bindgen]
 pub fn encode_png(
-    data: JsValue,
+    data: &[u8],
     width: u32,
     height: u32,
     color_type: &str,
     bit_depth: &str,
     compression_type: &str,
-) -> Result<JsValue, JsValue> {
-    let image_data: ImageData = serde_wasm_bindgen::from_value(data)
-        .map_err(|err| JsError::new(&format!("encode_png: Failed to deserialize data: {}", err)))?;
-
+) -> Result<Vec<u8>, JsValue> {
     let color = match color_type {
         "Grayscale" => png::ColorType::Grayscale,
         "Rgb" => png::ColorType::Rgb,
@@ -45,9 +34,9 @@ pub fn encode_png(
         _ => return Err(JsError::new("encode_png: Invalid compression type").into()),
     };
 
-    let mut png_data = ImageData { data: Vec::new() };
+    let mut out = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut png_data.data, width, height);
+        let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(color);
         encoder.set_depth(depth);
         encoder.set_compression(compression);
@@ -55,68 +44,47 @@ pub fn encode_png(
         let mut writer = encoder.write_header().map_err(|err| {
             JsError::new(&format!("encode_png: Failed to write PNG header: {}", err))
         })?;
-
-        let byte_data: Vec<u8> = if depth == png::BitDepth::Sixteen {
-            image_data
-                .data
-                .chunks(2)
-                .flat_map(|chunk| {
-                    let value: u16 = u16::from_be_bytes(chunk.try_into().unwrap_or([0, 0]));
-                    value.to_be_bytes()
-                })
-                .collect()
-        } else {
-            image_data
-                .data
-                .iter()
-                .flat_map(|&value| value.to_be_bytes())
-                .collect()
-        };
-
-        writer.write_image_data(&byte_data).map_err(|err| {
+        // A length that does not match width × height × sample size is refused here
+        writer.write_image_data(data).map_err(|err| {
             JsError::new(&format!(
                 "encode_png: Failed to write PNG image data: {}",
                 err
             ))
         })?;
     }
-
-    Ok(serde_wasm_bindgen::to_value(&png_data).map_err(|err| {
-        JsError::new(&format!(
-            "encode_png: Failed to serialize png_data: {}",
-            err
-        ))
-    })?)
+    Ok(out)
 }
 
+/// Decodes the first frame as 8-bit RGBA, whatever the PNG's color type: palette, gray and RGB are expanded
+/// (alpha 255 where the PNG has none, or from its tRNS). 16-bit PNGs are refused: the DEM encodings are 8 bit
 #[wasm_bindgen]
-pub fn decode_png(data: JsValue) -> Result<JsValue, JsValue> {
-    let image_data: ImageData = serde_wasm_bindgen::from_value(data)
-        .map_err(|err| JsError::new(&format!("decode_png: Failed to deserialize data: {}", err)))?;
-    let cursor = Cursor::new(image_data.data);
-
-    let decoder = png::Decoder::new(cursor);
+pub fn decode_png(data: &[u8]) -> Result<Vec<u8>, JsValue> {
+    let mut decoder = png::Decoder::new(Cursor::new(data));
+    decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|err| {
         JsError::new(&format!(
             "decode_png: Failed to read PNG image data: {}",
             err
         ))
     })?;
+    let (color, depth) = reader.output_color_type();
+    if depth != png::BitDepth::Eight {
+        return Err(JsError::new("decode_png: Only 8-bit PNGs are supported").into());
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader
         .next_frame(&mut buf)
         .map_err(|err| JsError::new(&format!("decode_png: Failed to decode PNG frame: {}", err)))?;
-    let bytes = &buf[..info.buffer_size()];
-    let decoded_data = ImageData {
-        data: bytes.to_vec(),
+    buf.truncate(info.buffer_size());
+    let rgba = match color {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        // EXPAND turns a palette into RGB or RGBA
+        png::ColorType::Indexed => return Err(JsError::new("decode_png: Palette not expanded").into()),
     };
-
-    Ok(serde_wasm_bindgen::to_value(&decoded_data).map_err(|err| {
-        JsError::new(&format!(
-            "decode_png: Failed to serialize decoded data: {}",
-            err
-        ))
-    })?)
+    Ok(rgba)
 }
 
 /// Bytes written by the encoder, drained by the caller after each push
