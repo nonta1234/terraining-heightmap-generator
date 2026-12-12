@@ -3,9 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/nonta1234/terraining-heightmap-generator)](https://github.com/nonta1234/terraining-heightmap-generator/releases)
 [![License](https://img.shields.io/github/license/nonta1234/terraining-heightmap-generator)](./LICENSE)
 [![CodeFactor](https://www.codefactor.io/repository/github/nonta1234/terraining-heightmap-generator/badge)](https://www.codefactor.io/repository/github/nonta1234/terraining-heightmap-generator)
-[![Made with Nuxt3](https://img.shields.io/badge/Nuxt_3-%2318181B?logo=nuxt.js)](https://nuxt.com)
-
-*This repository is based on and further developed from sysoppl/Cities-Skylines-heightmap-generator.*
+[![Made with Nuxt](https://img.shields.io/badge/Nuxt_4-%2318181B?logo=nuxt.js)](https://nuxt.com)
 
 **An online heightmap generator for Cities: Skylines, Unity, and Unreal Engine.**  
 **<https://terraining.ateliernonta.com>**
@@ -15,12 +13,14 @@
 > [!WARNING]
 > #### MapTiler API Key Requirement
 >
-> - Since Ver.2, a MapTiler API key is mandatory.
-> - Optional Mapbox elevation data still requires a MapTiler API key.
+> - A MapTiler API key is required for the terrain, the water and the place search.
+> - A Mapbox access token is optional. With it, Mapbox can be chosen as the terrain source and for map images.
+> - The keys stay in your browser and are never written to exported files.
 >
-> #### Migration to Ver.2
+> #### Migration to Ver.3
 >
-> - First, please reset all settings using the reset button on the config tab. Keys and Tokens are not reset.
+> - Ver.3 is a full rewrite. Settings from Ver.2 are read once on the first start.
+> - Ver.2 settings files can also be read with **Import** on the Settings tab (the area, the depth points and the water values).
 
 <br>
 
@@ -28,127 +28,158 @@
 
 ## Features
 
-- Offers a preview feature
-- Easily generate heightmaps for Cities: Skylines 1 & 2, Unity, and Unreal Engine
-- Select square areas ranging from&#8202;:
+- Fetches real terrain for any area, at any rotation, with geodesically correct distances
+- 2D and 3D preview with hypsometric colors and the water surface
+- A fixed-order pipeline of terrain stages, applied to the preview in real time&#8202;: Blur / Sharpen, Noise, Erosion, Seabed & Depth, Water Area Slope
+- Oversampling (pseudo super-resolution) for areas where the terrain data is coarse
+- Presets for Cities: Skylines 1 & 2, Unity, Unreal Engine, and Custom&#8202;:
   + Cities: Skylines 1&#8202;: 8.64&#8202;km to 69.12&#8202;km
   + Cities: Skylines 2&#8202;: 28.672&#8202;km to 229.376&#8202;km
-  + Unity and Unreal Engine&#8202;: 0.5&#8202;km to 100&#8202;km
-- Rotate selected area with ease
-- Download multiple formats&#8202;:
-  * Heightmap
-  * Map images
-  * OSM data
-  * For Cities: Skylines 2, get both heightmap and world map
+  + Unity, Unreal Engine and Custom&#8202;: 0.5&#8202;km to 100&#8202;km
+- Downloads&#8202;:
+  * Heightmap in RAW (16-bit big-endian) or 16-bit grayscale PNG
+  * For Cities: Skylines 2, both the playable map and the world map
+  * Map images (Mapbox or MapTiler)
+  * OSM data (roads and railways)
+- Project files to save and restore every setting
 
 ## How to
 
-1. Choose the area you want to download.
-1. Customize the settings within the settings panel to match your preferences.
-1. Download either the heightmap or map image, etc.
-
-## Setting panel
-
-- **Lng & Lat**&#8202;: Adjust your geographic coordinates by modifying these values.
-- **Zoom Level**&#8202;: Set the zoom level of the map.
-- **Grid Angle**&#8202;: Set the angle of the grid. The angle increases clockwise.
-
-### Preview
-
-- **Normalize**&#8202;: Normalize preview image.
-- **Min & Max Height**&#8202;: Click the preview button at the bottom to retrieve current area's minimum and maximum elevations. Please note that slight variations in values may occur due to interpolation based on map size. If the elevation does not fit within the "Elev. Scale" due to settings other than the "Elev. Type", the color of the numerical value will change.
-- **Scale**&#8202;: For Unreal Engine.
-
-### General Tab
-
-- **Map Type**&#8202;: Select the map type from CS1, CS2, Unity, or UE.
-- **Map Size**&#8202;: Set the map size. You can change the map size. For CS1 and CS2, the size includes the unplayable area.
-- **Resolution**&#8202;: Heightmap resolution.
-- **Elev. Scale**&#8202;: The maximum height that the heightmap can depict, measured relative to the base level. For example, if the base level is -100&#8202;m and the Elevation Scale is 2,000&#8202;m, the maximum elevation that can be represented is 1,900&#8202;m.
-- **World Partition & Cells**&#8202;: For UE5 - World Partition.
-- **Base Level**&#8202;: The minimum elevation that the heightmap can represent. Setting it to the seabed elevation or the lowest elevation allows you to make the most of the resolution of the Elevation Scale.
-- **Adjust Level**&#8202;: The base level is automatically aligned with the minimum height.
-- **Height Ratio**&#8202;: Define the vertical-to-horizontal distance ratio.
-- **Height Scale**&#8202;: Set the proportion relative to actual terrain height.  
-*† Height Ratio and Height Scale are interrelated and are linked to map size. You can lock one.*
-- **Elev. Type**&#8202;: Auto-configures Height Ratio and Height Scale.
-  * Manual&#8202;: No automatic adjustments.
-  * Limit&#8202;: If exceeded, adjusts the maximum elevation to elevation scale value. 
-  * Maximise&#8202;: Set the maximum elevation at elevation scale value.
-- **Interpolation**&#8202;: Choose from Bilinear or Bicubic.
+1. **Map tab**&#8202;: Choose a preset, then move, resize and rotate the frame on the map. Press **Preview** to fetch the terrain.
+1. **Modify tab**&#8202;: Turn the pipeline stages on or off and adjust them while watching the preview.
+1. **Download tab**&#8202;: Set the height conversion and download the heightmap, a map image or OSM data.
 
 > [!NOTE]
-> The preview button retrieves the minimum and maximum elevation in the grid. Additionally, grid information is displayed in the browser console.
+> Nothing is fetched until you press Preview. Modify and Download always use the area of the last Preview.
 
-### Water Tab
+## Header
 
-- **Water Depth Correction Editor**&#8202;: This editor performs depth correction for water areas. You can input arbitrary points on the preview screen and specify the correction value for the depth at each point. These values will ultimately be added to the Water Depth. The input points form triangles, and the depth correction values within each triangle are linearly interpolated based on the values at its vertices. This ensures a smooth transition in depth across the area.
-  * Usage&#8202;: The plus and minus mode buttons determine the behavior when left-clicking. Also, points are draggable. Right-clicking toggles the display of the triangle subdivision. Dragging points may alter the state of the triangle subdivision.
-  * Input Depth Correction&#8202;: When a point is selected, its correction value is displayed. The value ranges from 0 to 100.
-  * Preview&#8202;: Larger correction values are displayed in light blue, with 0 being transparent. Additionally, clicking the preview button updates the current input state to reflect on the elevation data.
-- **Littoral Editor**&#8202;: Configure the shape of the littoral slope.
-- **Detail**&#8202;: Level of detail of the water area.
-- **Water Depth**&#8202;: Modify the water depth.
-- **Littoral Zone**&#8202;: Adjust the width of littoral zone. Increasing it creates a gradual slope from the coast to the seafloor.
-- **Riparian Zone**&#8202;: Adjust the width of riparian zone. Increasing it creates a gradual slope from the riverbank or lakeshore to the bottom of the river or lake.
-- **Stream Depth & Stream Width**&#8202;: Aiding in the depiction of streams.
-- **Use actual seafloor**&#8202;: Get the seafloor elevation using MapTiler Ocean RGB.
+- **Search place**&#8202;: Jump to a place by name.
+- **Coordinates**&#8202;: The longitude, latitude and rotation of the area center, and the map zoom. You can type them directly. After a Preview, the fetched center, rotation and the lowest and highest final heights are shown.
 
-### Modify Tab
+## Map tab
 
-- **Smoothing**&#8202;: Gaussian blur.
-- **Sharpen**&#8202;: Unsharp mask.
-- **Reflecting the amount of effect**&#8202;: Reflect the sharpen and smooth intensity on the map.
+### Area
 
-Smoothing is applied below the threshold value, Sharpen is applied above the threshold value. For CS2, it internally calculates using a map size of 16,384&#8202;px. Noise is applied within the same altitude range as the shapen, with the Terrain Ruggedness Index (TRI) used as the threshold.
+- **Preset**&#8202;: CS1, CS2, Unity, UE or Custom. Sets the size and resolution for the game.
+- **World size**&#8202;: The side of the area in km. For CS1 and CS2, the size includes the unplayable area.
+- **World Partition & Cells**&#8202;: For UE5 World Partition. The resolution follows the cells.
+- **Resolution**&#8202;: The heightmap resolution. Fixed for CS1 (1081&#8202;px) and CS2 (4096&#8202;px). Custom takes any resolution from 16 to 8193&#8202;px.
+- **Sampling**&#8202;: Custom only. **Vertex** (pixels on the grid corners, like CS1, Unity and UE) or **Cell center** (pixels in the middle of the cells, like CS2).
+- **Distance per pixel**&#8202;: The resulting meters per pixel.
+- **Terrain source**&#8202;: MapTiler, or Mapbox when a Mapbox token is set.
+- **Bathymetry**&#8202;: Use the measured seafloor for the ocean instead of a fixed depth.
 
-### Config Tab
+### Map controls
 
-- **Preview at original resolution**&#8202;: Please note that there will be many API requests.
-- **MapTiler API Key**&#8202;: Required from version 2.
-- **Use mapbox for heightmap source**&#8202;: You can choose the source of elevation data.
-- **Mapbox Access Token**&#8202;: Required to get custom map images.
-- **Mapbox User Style URL**&#8202;: For map image.
+- **To grid position**&#8202;: Move the map back to the area.
+- **Reset grid direction**&#8202;: Turn the area back to north.
+- **Style**&#8202;: Change the map style.
+- **Hillshade**&#8202;: Show the hillshade.
+
+## Modify tab
+
+Each stage is applied in a fixed order. All distances, widths and radii are in meters, so the preview and the download give the same result.
+
+### Blur / Sharpen
+
+- **Blur**&#8202;: Smooths the terrain below the threshold height. Full strength from threshold − fade and lower, none at the threshold and higher. Use it to soften noisy lowlands.
+- **Sharpen**&#8202;: Brings out detail above the threshold height. None at the threshold and lower, full strength from threshold + fade and higher. Use it to give mountains crisper ridges.
+- Parameters&#8202;: Amount (%), Radius, Threshold, Fade.
+
+### Noise
+
+Adds fractal noise.
+
+- **Amplitude**&#8202;: The largest height added.
+- **Scale & Octaves**&#8202;: The size of the largest bumps; each octave adds finer ones.
+- **Seed**&#8202;: Another seed gives another pattern.
+- **Threshold, Fade, Slope & Slope fade**&#8202;: Limit the noise to high or steep ground.
+- **Shore fade**&#8202;: Keep the noise away from the water.
+
+### Erosion
+
+Computed in the background. After changing an earlier stage, press **Update**.
+
+- **Hydraulic**&#8202;: Simulated raindrops carve valleys and carry sediment downhill.
+  * Rain&#8202;: Drops per area.
+  * Max travel&#8202;: How far a drop runs.
+  * Brush&#8202;: The width it erodes.
+  * Strength & Carry&#8202;: How fast it erodes and how much it can carry.
+- **Thermal**&#8202;: Slopes steeper than the **Talus angle** crumble until they settle. Only steepness that is not in the source data collapses, so real cliffs stay.
+
+### Seabed & Depth
+
+- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With Bathymetry on, the ocean takes the measured seafloor instead.
+- **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs Bathymetry.
+- **Area depth correction**&#8202;: Makes parts of the water deeper with points on the 2D preview. Each point adds 0 to 100&#8202;m, spread smoothly between the points. **Contours** show the correction every 10&#8202;m.
+  * Double-click to add a point, drag to move, right-click or Delete to delete.
+  * Shift+click or Shift+drag selects several points; the depth then sets them all.
+  * The 4 corners always stay.
+
+### Water Area Slope
+
+- **Shore profile**&#8202;: The shape of the slope at the shoreline, for the ocean and fresh water separately.
+  * Slope width&#8202;: Down into the water over the **Water** width, and up onto the land over the **Land** width.
+  * Drag the curve's points, or pick a preset (Linear, Sine, Cubic, Quint, Concave, Convex).
+  * **Land offset**&#8202;: Raises the land along the water.
+- **Thin water channels**&#8202;: Rivers narrower than about two samples break up or vanish at the resolution. This carves a channel along them.
+- **Water lines**&#8202;: Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the **Line width**.
+
+## Preview controls
+
+- **Reset camera**
+- **2D / 3D**&#8202;: Switch between the 2D and 3D views.
+- **Height exaggeration**&#8202;: Stretch the heights in the 3D view.
+- **Colors**&#8202;: Hypsometric colors or grayscale.
+- **Water surface**&#8202;: Show or hide the water surface.
+
+## Download tab
+
+- **Output**&#8202;: What the downloads are made from&#8202;: the area of the last Preview, at the output resolution.
+
+### Height conversion
+
+How heights become the 16-bit values of the file.
+
+- **Elevation scale**&#8202;: The height of the full 0–65535 range in the game (fixed for CS1).
+- **Base level**&#8202;: The height written as 0. **Adjust to min** uses the lowest point.
+- **Scale mode**&#8202;:
+  * Trim&#8202;: Multiplies the heights by the **Height scale** and cuts off what goes over the top.
+  * Normalize&#8202;: Fits the heights from the base level to the highest point into the elevation scale.
+
+### Heightmap
+
+- **Format**&#8202;: RAW or PNG.
+- The heightmap of the last Preview, with every Modify stage that is on. CS2 makes two files&#8202;: the playable map and the world map around it.
+- The download is made in chunks in the background. The preview stays usable meanwhile. Keep the tab open until it ends, then save each file with **Save**.
+
+### Map image
+
+- **Source**&#8202;: Mapbox or MapTiler. Both work with any rotation; Mapbox keeps the labels level.
+- **Style, Zoom & Image size**&#8202;: Auto picks the zoom and the size that fit one tile. Set Custom for more detail (more tiles, more requests).
+- **Full area**&#8202;: For CS2, take the world map instead of the playable area.
 
 > [!NOTE]
-> You can import and export settings other than MapTiler API Key, Mapbox Access Token, and Mapbox User Style URL.
+> Map images count toward the plan of your key. MapTiler counts each static map or tile as 15 requests with a paid plan; with the free plan, map tiles are used (one request each). The number of requests is shown before downloading.
 
-## Download panel
+### OSM data
 
-- Download the following data&#8202;:
-  + Heightmap in raw data
-  + Heightmap in 16-bit grayscale PNG format
-  + Map image
-  + OSM data
-- GitHub link
+- Roads and railways from OpenStreetMap (Overpass API), for the road and rail plugins. The coordinates are moved so that the roads land on the heightmap's pixels. For CS2, the playable area.
+- **Exclude paths**&#8202;: Leave out footways, paths, cycleways, steps and the like.
 
-## Control buttons
+## Settings tab
 
-- Home
-- Zoom in
-- Zoom out
-- Compass
-- Grid&#8202;:
-  * Left click&#8202;: Reset the grid direction to north.
-  * Right click&#8202;: Rotate the map so that the grid is facing up.
-- Displays the shape and smooth effect area on the map.
-
-## Customize map image panel
-
-- Download map images by customizing style, zoom level, and image size.
+- **API keys**&#8202;: MapTiler (required) and Mapbox (optional).
+- **Preview resolution**&#8202;: Up to the output resolution. Default&#8202;: 2048&#8202;px on desktop, 1024&#8202;px on phones and tablets. 4096&#8202;px is offered on desktop GPUs that take it.
+- **Oversampling**&#8202;: Off, x2, x4 or x8. The terrain is fetched at a lower zoom and each step subdivides it with generated detail. The detail is plausible, not measured.
+- **Land colors & Water**&#8202;: The colors of the preview. Display only.
+- **OSM data**&#8202;: The Overpass API instance. Empty uses the public instances.
+- **PNG option**&#8202;: Fast or Best compression. Both are lossless.
+- **Project**&#8202;:
+  * Export&#8202;: Save the area, the height conversion, every Modify setting and the download choices to a `.terraining.json` file, without the API keys or any fetched data.
+  * Import&#8202;: Read a project file, or a Ver.2 settings file.
+  * Reset&#8202;: Put every Modify stage back to its defaults, keeping the area.
 
 > [!NOTE]
-> Depending on the configuration, many API requests may occur, so you'll need a Mapbox access token. Get a Mapbox token and input it. Once you've done that, click the IMG button to select.
-
-## ToDo
-
-- [x] Improve the littoral slope shape.
-- [x] Make the entire download process a web worker.
-- [x] Download map information.
-- [x] Download more customized map images.
-- [x] Improve shapeen and smooth behavior in CS2 map.
-- [x] Improve ocean-river connections.
-- [x] Water depth correction.
-- [ ] Support for Larger map mod.
-- [ ] Uses WebGL to improve effects processing.
-- [ ] Implementation of riparian zone in its original meaning.
+> The last project is kept in your browser.
