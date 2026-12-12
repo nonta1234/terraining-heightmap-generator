@@ -7,7 +7,7 @@ import * as Comlink from 'comlink'
 import { getSource, getSourceKey, type AvailableSourceId } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
 import { createSampleGrid, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/grid/resample'
+import { blendParentEdges, fillMissing, writeFromParent, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
 import { resampleToGridWasm, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
 import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/grid/gbs'
 import { planTiles } from './plan'
@@ -129,6 +129,8 @@ export const assembleDem = async (
   const transient: PlannedTile[] = []
   /** Tiles with no data whose parent failed for now: the refetch asks for the parent only */
   const noData = new Set<PlannedTile>()
+  /** Tiles written from their parent (their edges are blended once the neighbours are in) */
+  const parentFilled: ParentFilledTile[] = []
 
   const loadOne = async (t: PlannedTile) => {
     const wasCached = ctx.cache.get(cacheKey(t.z, t.x, t.y)) !== undefined
@@ -142,6 +144,7 @@ export const assembleDem = async (
         const parent = await getTile(t.z - 1, t.x >> 1, t.y >> 1)
         if (parent.tile) {
           writeFromParent(mosaic, parent.tile, ts, t.x, t.y, t.col, t.row)
+          parentFilled.push(t)
           fromParent++
         } else if (parent.outcome === 'transient') {
           // The parent failed for now: refetched with the other transient failures
@@ -164,6 +167,7 @@ export const assembleDem = async (
 
     const finish = (interim: boolean): PreviewDemResult & { mosaic?: Mosaic } => {
       const work = new Float32Array(mosaic.data) // keep the mosaic intact for later refetch
+      blendParentEdges({ ...mosaic, data: work }, parentFilled, ts)
       const filledPixels = fillMissing(work, mosaic.width, mosaic.height)
       const tResample = performance.now()
       const filled = { ...mosaic, data: work }

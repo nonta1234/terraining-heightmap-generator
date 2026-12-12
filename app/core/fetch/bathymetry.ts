@@ -6,7 +6,7 @@
 import { getSource, getSourceKey } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
 import { gridToWorld, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import { fillMissing, writeFromParent, writeTile, type Mosaic } from '~/core/grid/resample'
+import { blendParentEdges, fillMissing, writeFromParent, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
 import { resampleToGridWasm, seabedOnGrid } from '~/core/grid/resampleWasm'
 import { buildSeabedDetail, detailGrid, mosaicRelief, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
 import { planTiles } from './plan'
@@ -63,6 +63,8 @@ export const assembleBathymetry = async (ctx: FetchContext, grid: SampleGrid, ke
   let fromCache = 0
   let fromParent = 0
   let missingTiles = 0
+  /** Tiles written from their parent (their edges are blended once every tile is in) */
+  const parentFilled: ParentFilledTile[] = []
 
   const getTile = async (z: number, x: number, y: number): Promise<{ tile?: Float32Array, status: FetchOutcome['status'] }> => {
     const k = `${source.id}/${z}/${x}/${y}`
@@ -87,6 +89,7 @@ export const assembleBathymetry = async (ctx: FetchContext, grid: SampleGrid, ke
         const parent = await getTile(t.z - 1, t.x >> 1, t.y >> 1)
         if (parent.tile) {
           writeFromParent(mosaic, parent.tile, ts, t.x, t.y, t.col, t.row)
+          parentFilled.push(t)
           fromParent++
           return
         }
@@ -94,6 +97,7 @@ export const assembleBathymetry = async (ctx: FetchContext, grid: SampleGrid, ke
       missingTiles++
     }))
     const tResample = performance.now()
+    blendParentEdges(mosaic, parentFilled, ts)
     fillMissing(mosaic.data, mosaic.width, mosaic.height)
     const data = keepMosaic ? new Float32Array(0) : seabedOnGrid(mosaic, grid)
     check()
