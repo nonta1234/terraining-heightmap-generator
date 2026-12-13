@@ -8,7 +8,9 @@ import type { ViewMode } from '~/core/preview/cameraRig'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { getView } from './view'
 
-export type ColorMode = 'grayscale' | 'hypsometric'
+/** Order of the colors button's cycle */
+export const COLOR_MODES = ['grayscale', 'hypsometric', 'realistic'] as const
+export type ColorMode = typeof COLOR_MODES[number]
 /** Range of the height exaggeration slider */
 export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
 
@@ -56,13 +58,17 @@ type DisplaySettings = ReturnType<typeof useAppSettings>['display']
 /** Settings > Display, bound by the session in setup (Nuxt composables are not called here) */
 let displaySettings: (() => DisplaySettings) | undefined
 
-/** Land colors of the color mode (grayscale fixed, the color mode from Settings > Display) and the water color */
+/**
+ * Land colors of the color mode (grayscale fixed, the color mode from Settings > Display; realistic: procedural, with
+ * the land colors' contours) and the water color
+ */
 const applyColors = () => {
   const view = getView()
   if (!view || !displaySettings) return
   const d = displaySettings()
   if (colorMode.value === 'grayscale') view.setColorStops(COLOR_PRESETS.grayscale)
   else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
+  view.setRealistic(colorMode.value === 'realistic')
   view.setWaterColor(d.waterColor, d.waterOpacity / 100)
 }
 
@@ -95,6 +101,8 @@ export const setColorMode = (m: ColorMode) => {
   colorMode.value = m
   applyColors()
 }
+/** The colors button: the next mode of COLOR_MODES */
+export const cycleColorMode = () => setColorMode(COLOR_MODES[(COLOR_MODES.indexOf(colorMode.value) + 1) % COLOR_MODES.length]!)
 export const setExaggeration = (v: number) => {
   const x = Math.min(Math.max(Math.round(v / EXAGGERATION.step) * EXAGGERATION.step, EXAGGERATION.min), EXAGGERATION.max)
   exaggeration.value = x

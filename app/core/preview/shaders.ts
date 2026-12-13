@@ -234,6 +234,10 @@ uniform float uMaxHeight;
 uniform bool uLandRamp;
 /** Lowest land height (m) inside the area, outside the water */
 uniform float uLandMin;
+/** Realistic colors: a procedural ground (vegetation, rock, snow, sand) from the heights instead of the ramp */
+uniform bool uRealistic;
+/** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
+uniform bool uHasWater;
 uniform float uExaggeration;
 uniform bool uShowWater;
 uniform bool uShowDistance;
@@ -264,6 +268,84 @@ const float CONTOUR_WIDTH = 0.75;
 const float CONTOUR_INDEX_WIDTH = 1.5;
 /** Interval of the index contours (m); with a contour step of 100 m or more every line is a plain one */
 const float CONTOUR_INDEX_M = 100.0;
+
+/**
+ * Realistic colors (display only). Absolute heights (m) and the true slope (rise over run, without the exaggeration)
+ * pick the ground: grass and forest in the lowlands, alpine meadow higher up, rock on steep slopes and high ground,
+ * snow above a snow line, sand on low ground by the ocean, wet sediment under the water
+ */
+const vec3 REAL_GRASS = vec3(0.40, 0.48, 0.24);
+const vec3 REAL_FOREST = vec3(0.17, 0.27, 0.13);
+const vec3 REAL_MEADOW = vec3(0.52, 0.51, 0.34);
+const vec3 REAL_ROCK_LIGHT = vec3(0.56, 0.53, 0.49);
+const vec3 REAL_ROCK_DARK = vec3(0.32, 0.30, 0.28);
+const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
+const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
+const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
+const vec3 REAL_SEDIMENT_DEEP = vec3(0.14, 0.17, 0.19);
+/** Heights (m) of the vegetation bands and of the snow line */
+const float REAL_FOREST_TOP = 1700.0;
+const float REAL_MEADOW_TOP = 2400.0;
+const float REAL_SNOW_LINE = 2900.0;
+/** Width (m) of the beach by the ocean and the height (m) it reaches */
+const float REAL_BEACH_M = 40.0;
+const float REAL_BEACH_TOP = 6.0;
+
+/** Integer hash of a cell to 0..1 (no sin: stable on mobile GPUs at large coordinates) */
+float hashCell(ivec2 c) {
+  uvec2 q = uvec2(c) * uvec2(1597334673u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334673u;
+  return float(n) * (1.0 / 4294967295.0);
+}
+
+/** Value noise 0..1 */
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  ivec2 c = ivec2(i);
+  return mix(mix(hashCell(c), hashCell(c + ivec2(1, 0)), u.x), mix(hashCell(c + ivec2(0, 1)), hashCell(c + ivec2(1, 1)), u.x), u.y);
+}
+
+/**
+ * Fractal noise around 0.5 over position p (m), from the wavelength base (m) down by 4 octaves. Octaves finer than
+ * about two screen pixels (fw: m per pixel) fade out, so the texture does not shimmer when zoomed out
+ */
+float fbm(vec2 p, float fw, float base) {
+  float sum = 0.0;
+  float total = 0.0;
+  float freq = 1.0 / base;
+  float amp = 1.0;
+  for (int k = 0; k < 4; k++) {
+    float w = 1.0 - smoothstep(0.25, 0.5, fw * freq);
+    // Shifted to positive cells: the padding has negative positions, and int to uint of a negative is undefined
+    sum += amp * w * (valueNoise(p * freq + 4096.0 + float(k) * 17.31) - 0.5);
+    total += amp;
+    freq *= 2.0;
+    amp *= 0.5;
+  }
+  return 0.5 + sum / total;
+}
+
+/** Ground color of land at height h (m), slope s (rise over run), position p (m), fw (m per pixel) */
+vec3 realisticLand(float h, float s, vec2 p, float fw) {
+  float coarse = fbm(p, fw, 1600.0);
+  float fine = fbm(p, fw, 90.0);
+  // Patches of forest in the grass, the forest thinning towards its top
+  float forest = smoothstep(0.45, 0.58, coarse + 0.1 * (fine - 0.5)) * (1.0 - smoothstep(REAL_FOREST_TOP - 300.0, REAL_FOREST_TOP + 100.0, h));
+  vec3 c = mix(REAL_GRASS, REAL_FOREST, forest);
+  c = mix(c, REAL_MEADOW, smoothstep(REAL_FOREST_TOP, REAL_MEADOW_TOP - 300.0, h + (coarse - 0.5) * 400.0));
+  // Rock: steep slopes (about 30 to 45 degrees) and high ground
+  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK_LIGHT, fine);
+  float rockW = smoothstep(0.55, 0.95, s + (fine - 0.5) * 0.3);
+  rockW = max(rockW, smoothstep(REAL_MEADOW_TOP - 200.0, REAL_MEADOW_TOP + 300.0, h + (coarse - 0.5) * 500.0));
+  c = mix(c, rock, rockW);
+  // Snow above a ragged snow line; it does not hold on cliffs
+  float line = REAL_SNOW_LINE + (coarse - 0.5) * 600.0;
+  float snow = smoothstep(line - 150.0, line + 150.0, h) * (1.0 - smoothstep(0.8, 1.4, s));
+  c = mix(c, REAL_SNOW, snow);
+  return c * (0.88 + 0.24 * fine);
+}
 
 int maskAt(vec2 g) {
   return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
@@ -304,7 +386,28 @@ void main() {
   float shade = max(dot(normal, light), 0.0);
 
   vec3 rgb;
-  if (uLandRamp) {
+  if (uRealistic) {
+    vec2 pm = (g - uPadding) * uSpacing;
+    float fw = max(fwidth(pm.x), fwidth(pm.y));
+    // True slope for the ground types; the shading keeps the exaggerated normal like the other modes
+    float slope = length(vec2(dzdx, dzdy)) / max(uExaggeration, 1e-6);
+    vec3 ground = realisticLand(h, slope, pm, fw);
+    float lit = 0.3 + 0.85 * shade;
+    if (uHasWater) {
+      // Sand on low ground by the ocean
+      float toOcean = bilinear(uToOcean, g);
+      float beach = (1.0 - smoothstep(0.5 * REAL_BEACH_M, REAL_BEACH_M, toOcean)) * (1.0 - smoothstep(0.5 * REAL_BEACH_TOP, REAL_BEACH_TOP, h)) * (1.0 - smoothstep(0.3, 0.6, slope));
+      ground = mix(ground, REAL_SAND, beach);
+      // Wet sediment under any water (d < 0 in the water)
+      float wet = smoothstep(0.0, uSpacing, -bilinear(uSdf, g));
+      ground = mix(ground, REAL_SEDIMENT_SHALLOW, wet);
+    }
+    // Below the lowest land: sediment darkening with depth, like the rock of the color mode
+    float below = uLandMin - h;
+    float depthT = clamp(below / max(uLandMin - uMinHeight, 1.0), 0.0, 1.0);
+    vec3 bed = mix(REAL_SEDIMENT_SHALLOW, REAL_SEDIMENT_DEEP, pow(depthT, 0.7));
+    rgb = mix(ground, bed, smoothstep(0.0, ROCK_BLEND_M, below)) * lit;
+  } else if (uLandRamp) {
     float landT = clamp((h - uLandMin) / max(uMaxHeight - uLandMin, 1.0), 0.0, 1.0);
     vec3 land = texture(uRamp, vec2(landT, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
     // Rock: darker with depth, from the lowest land to the lowest height of the area (like the land colors up to

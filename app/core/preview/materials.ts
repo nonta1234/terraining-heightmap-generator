@@ -31,6 +31,8 @@ const terrainUniforms = (t: UniformTextures) => ({
   uMaxHeight: { value: 1 },
   uLandRamp: { value: false },
   uLandMin: { value: 0 },
+  uRealistic: { value: false },
+  uHasWater: { value: false },
   uExaggeration: { value: 1 },
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: 0 },
