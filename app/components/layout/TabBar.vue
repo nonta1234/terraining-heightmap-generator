@@ -43,7 +43,7 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     >
       {{ tab.label }}
       <!-- Something the Preview uses differs from the last Preview: the area, the source, Bathymetry or the fetch settings -->
-      <span v-if="tab.id === 'map' && previewOutdated" class="mark" :title="`${changesText}. Press Preview to apply.`" :aria-label="`${changesText}. Press Preview to apply.`">•</span>
+      <span v-if="tab.id === 'map' && previewOutdated" class="lamp" role="img" :title="`${changesText}. Press Preview to apply.`" :aria-label="`${changesText}. Press Preview to apply.`"></span>
       <span v-if="tab.id === 'download' && unsaved" class="mark" title="A downloaded file is not saved yet" aria-label="A downloaded file is not saved yet">•</span>
     </button>
   </nav>
@@ -115,5 +115,18 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     outline: 2px solid var(--md-sys-color-primary);
     outline-offset: -4px;
   }
+}
+
+// Map: the settings differ from the last Preview. A green lamp that glows: a lighter center and a soft halo
+// (user decision 2026-12-13)
+.lamp {
+  display: inline-block;
+  width: .4375rem;
+  height: .4375rem;
+  margin-left: .375rem;
+  vertical-align: .125em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #d6ffd9 0%, #5cf26a 45%, #22b83a 100%);
+  box-shadow: 0 0 4px 1px rgb(92 242 106 / 70%), 0 0 10px 2px rgb(92 242 106 / 35%);
 }
 </style>
