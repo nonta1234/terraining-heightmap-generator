@@ -26,6 +26,11 @@ export interface RasterDemSource {
   concurrency: number
   /** Ceiling of the concurrent requests, below the scheduler's own (16). Absent: the scheduler's */
   maxConcurrency?: number
+  /**
+   * Keyless sources run on the provider's own means (ADR 0023): the tiles all DLs of this browser may take from it in
+   * an hour (dl/keylessQuota.ts). Absent: no limit
+   */
+  hourlyTileLimit?: number
   attribution: string
   /**
    * The pyramid leaves out tiles that add nothing to their ancestor (404, e.g. over the sea): its 404s are remembered
@@ -72,6 +77,11 @@ export interface VectorWaterSource {
   concurrency: number
   /** Ceiling of the concurrent requests, below the scheduler's own (16). Absent: the scheduler's */
   maxConcurrency?: number
+  /**
+   * Keyless sources run on the provider's own means (ADR 0023): the tiles all DLs of this browser may take from it in
+   * an hour (dl/keylessQuota.ts). Absent: no limit
+   */
+  hourlyTileLimit?: number
   attribution: string
 }
 
