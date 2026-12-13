@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Preview view controls (user decision 2026-12-07: type A). The same M3 vertical toolbar as the Map tab's controls, at
 // the same place (bottom right), so the controls do not move between the tabs. Top to bottom: camera reset | 2D / 3D |
-// height exaggeration (opens a vertical slider beside the toolbar) | grayscale / color | water surface on / off |
+// height exaggeration (opens a vertical slider beside the toolbar) | colors (each click: grayscale, hypsometric,
+// realistic) | water surface on / off |
 // elevation contours (each click: none, 5, 10, 20, 50, 100 m).
 // Display only: nothing here changes the output
 import { EXAGGERATION } from '~/composables/usePreviewSession'
@@ -9,7 +10,11 @@ import { EXAGGERATION } from '~/composables/usePreviewSession'
 const session = usePreviewSession()
 
 const is3d = computed(() => session.viewMode.value === '3d')
-const isColor = computed(() => session.colorMode.value === 'hypsometric')
+/** Names of the color modes in the button's title and label */
+const COLOR_NAMES = { grayscale: 'grayscale', hypsometric: 'hypsometric', realistic: 'realistic' } as const
+const NEXT_COLOR = { grayscale: 'hypsometric', hypsometric: 'realistic', realistic: 'grayscale' } as const
+const colorName = computed(() => COLOR_NAMES[session.colorMode.value])
+const nextColorName = computed(() => COLOR_NAMES[NEXT_COLOR[session.colorMode.value]])
 
 // Height exaggeration popover
 const sliderOpen = ref(false)
@@ -130,12 +135,12 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         ref="colorButton"
         type="button"
         class="tool"
-        :title="isColor ? 'Colors: hypsometric (switch to grayscale)' : 'Colors: grayscale (switch to hypsometric)'"
-        :aria-label="isColor ? 'Hypsometric colors, switch to grayscale' : 'Grayscale, switch to hypsometric colors'"
-        @click="session.setColorMode(isColor ? 'grayscale' : 'hypsometric')"
+        :title="`Colors: ${colorName} (switch to ${nextColorName})`"
+        :aria-label="`Colors: ${colorName}, switch to ${nextColorName}`"
+        @click="session.cycleColorMode()"
       >
-        <!-- The current colors: a gray or a colored disc -->
-        <span class="swatch" :class="{ color: isColor }" aria-hidden="true"></span>
+        <!-- The current colors: a gray, a colored or a realistic disc -->
+        <span class="swatch" :class="session.colorMode.value" aria-hidden="true"></span>
       </button>
       <button
         type="button"
@@ -265,8 +270,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   background: linear-gradient(135deg, #e8e8e8 50%, #4a4a4a 50%);
 
   // Color: light green / earth
-  &.color {
+  &.hypsometric {
     background: linear-gradient(135deg, #a8d16a 50%, #9a6b45 50%);
+  }
+
+  // Realistic (provisional, for the user to decide): forest / rock / snow
+  &.realistic {
+    background: linear-gradient(135deg, #4a6b2f 40%, #8a8378 40% 70%, #f0f2f5 70%);
   }
 }
 

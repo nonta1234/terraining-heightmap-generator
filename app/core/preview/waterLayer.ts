@@ -160,6 +160,7 @@ export class WaterLayer {
     const has = !!this.mask
     u.uWaterMask.value = this.mask ?? this.emptyMask
     u.uSdf.value = this.sdf ?? this.emptySdf
+    u.uHasWater.value = has && !!this.sdf && !!this.toOcean
     u.uShowWater.value = has && this.showWater
     u.uShowDistance.value = has && this.showDistance
     u.uToOcean.value = this.toOcean ?? this.emptySdf

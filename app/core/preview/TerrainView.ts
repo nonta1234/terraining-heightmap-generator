@@ -482,6 +482,12 @@ export class TerrainView {
    * carved seabed and lake beds) is rock (the land colors); otherwise they span the lowest to the highest height
    * (grayscale)
    */
+  /** Realistic colors (a procedural ground from the heights) over the ramp, or back to the ramp */
+  public setRealistic(on: boolean) {
+    for (const m of this.terrainMaterials) m.uniforms.uRealistic.value = on
+    this.requestRender()
+  }
+
   public setColorStops(stops: ColorStops, landRange = false) {
     const old = this.rampTexture
     this.rampTexture = createRampTexture(stops)
