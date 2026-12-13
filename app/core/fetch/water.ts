@@ -50,7 +50,7 @@ export interface WaterResult extends WaterFields {
 }
 
 /** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
-const WATER_ZOOM_OFFSET = 1
+export const WATER_ZOOM_OFFSET = 1
 
 /** Where the tiles of a water source come from for one Preview or DL: the source, its tile URL and the cache id */
 export interface WaterTiles {

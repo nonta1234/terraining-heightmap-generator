@@ -12,9 +12,12 @@ import { dlStorageId } from '~/core/dl/tabStorage'
 import { encodeFit } from '~/core/dl/encode'
 import type { HeightConversion } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
-import { bathymetrySourceOf, getSource } from '~/core/sources/definitions'
+import { bathymetrySourceOf, getSource, getWaterSource } from '~/core/sources/definitions'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
+import { estimateDownloadTiles } from '~/core/dl/estimate'
+import { checkKeylessQuota, noteKeylessUsage, settleKeylessUsage, type QuotaRefusal } from '~/core/dl/keylessQuota'
+import type { DownloadJob } from '~/core/dl/job'
 
 type HeightmapFormat = 'raw' | 'png'
 
@@ -71,6 +74,18 @@ const releaseScreen = () => {
   wakeLock = undefined
 }
 
+const count = (n: number) => n.toLocaleString('en-US')
+/** User-facing text for a DL over a keyless source's hourly limit, with the way round it */
+const describeRefusal = (r: QuotaRefusal, water: boolean, maptilerKey: boolean) => {
+  const instead = water
+    ? `${maptilerKey ? '' : 'add a MapTiler key in Settings and '}choose MapTiler as the water source`
+    : `${maptilerKey ? '' : 'add a MapTiler or Mapbox key in Settings and '}choose it as the terrain source`
+  const head = `To spare ${r.label}, downloads without a key take at most ${count(r.limit)} of its tiles an hour.`
+  return r.waitMinutes === null
+    ? `${head} This download needs about ${count(r.need)}: ${instead}.`
+    : `${head} This download needs about ${count(r.need)}, and ${count(r.used)} were taken in the last hour. Try again in ${r.waitMinutes} min, or ${instead}.`
+}
+
 /** User-facing text for a failed DL */
 const describe = (e: Error, keylessTerrain: boolean) => {
   const m = e.message
@@ -103,54 +118,61 @@ export const useDownloadSession = () => {
     if (!p || running.value) return
     const keys = useApiKeys()
     const cs2 = p.gridType === 'cs2'
+    const job: DownloadJob = {
+      grid: {
+        lng: p.lng,
+        lat: p.lat,
+        sizeKm: p.sizeKm,
+        angle: p.angle,
+        outputResolution: p.outputResolution,
+        previewResolution: p.previewResolution,
+        sampling: p.sampling,
+        paddingMeters: 0,
+      },
+      sourceId: p.sourceId,
+      ...(p.zoomCaps ? { zoomCaps: { ...p.zoomCaps } } : {}),
+      keys: { maptiler: keys.maptiler, mapbox: keys.mapbox },
+      waterSource: p.waterSource,
+      lineClasses: [...p.lineClasses],
+      // From the memory budget and the cores (the development panel keeps the manual values)
+      maxChunk: 2048,
+      parallel: 0,
+      oversampling: clone(p.oversampling),
+      effects: clone(st.effects),
+      erosion: st.erosionActive.value ? clone(st.erosion) : null,
+      // The water stages always run (ADR 0015 §1)
+      water: {
+        ...clone(st.waterStage),
+        bathymetry: bathymetrySourceOf(p.bathymetry),
+        thinWater: st.water.thinWater,
+        waterLines: st.water.waterLines,
+        lineWidth: st.water.lineWidth,
+        // Off with Bathymetry (user decision 2026-12-12)
+        depthPoints: st.correction.enabled && p.bathymetry === 'none' ? clone(st.correction.points) : null,
+        seabedDetail: { ...st.seabedDetailWeights.value },
+      },
+      format: format.value,
+      pngCompression: app.download.pngCompression,
+      encode: { ...useHeightConversion() },
+      cs2,
+      mobile: isMobileOrTablet(),
+      storage: dlStorageId(),
+    }
+    // The hourly limit of the keyless sources (ADR 0023)
+    const estimates = estimateDownloadTiles(job)
+    const refusal = checkKeylessQuota(estimates)
+    error.value = refusal ? describeRefusal(refusal, refusal.id === getWaterSource(job.waterSource).id, !!keys.maptiler) : ''
+    if (refusal) return
     running.value = true
-    error.value = ''
     result.value = undefined
     progress.value = undefined
     await holdScreen()
+    const started = noteKeylessUsage(estimates)
     try {
-      const res = await download({
-        grid: {
-          lng: p.lng,
-          lat: p.lat,
-          sizeKm: p.sizeKm,
-          angle: p.angle,
-          outputResolution: p.outputResolution,
-          previewResolution: p.previewResolution,
-          sampling: p.sampling,
-          paddingMeters: 0,
-        },
-        sourceId: p.sourceId,
-        ...(p.zoomCaps ? { zoomCaps: { ...p.zoomCaps } } : {}),
-        keys: { maptiler: keys.maptiler, mapbox: keys.mapbox },
-        waterSource: p.waterSource,
-        lineClasses: [...p.lineClasses],
-        // From the memory budget and the cores (the development panel keeps the manual values)
-        maxChunk: 2048,
-        parallel: 0,
-        oversampling: clone(p.oversampling),
-        effects: clone(st.effects),
-        erosion: st.erosionActive.value ? clone(st.erosion) : null,
-        // The water stages always run (ADR 0015 §1)
-        water: {
-          ...clone(st.waterStage),
-          bathymetry: bathymetrySourceOf(p.bathymetry),
-          thinWater: st.water.thinWater,
-          waterLines: st.water.waterLines,
-          lineWidth: st.water.lineWidth,
-          // Off with Bathymetry (user decision 2026-12-12)
-          depthPoints: st.correction.enabled && p.bathymetry === 'none' ? clone(st.correction.points) : null,
-          seabedDetail: { ...st.seabedDetailWeights.value },
-        },
-        format: format.value,
-        pngCompression: app.download.pngCompression,
-        encode: { ...useHeightConversion() },
-        cs2,
-        mobile: isMobileOrTablet(),
-        storage: dlStorageId(),
-      }, (pr) => {
+      const res = await download(job, (pr) => {
         progress.value = pr
       })
+      settleKeylessUsage(estimates, started, res.requests)
       const base = baseFileName(p)
       const { files, ...info } = res
       result.value = {

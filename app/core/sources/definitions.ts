@@ -48,6 +48,13 @@ const levelShiftFromSteps = (steps: Record<number, number>, maxZoom: number) => 
 
 const maptilerLevelShift = levelShiftFromSteps(MAPTILER_LEVEL_STEPS, 14)
 
+/**
+ * Tiles an hour that the DLs of one browser may take from a keyless source run by a small provider (Mapterhorn,
+ * OpenFreeMap; user decision 2026-12-13, ADR 0023). A standard CS2 DL takes about 1000 water tiles and 100–550 terrain
+ * tiles, so this allows 5 or 6 of them an hour; one DL within the app's ranges takes at most about 2700 from a source
+ */
+export const KEYLESS_HOURLY_TILES = 6000
+
 const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
   'maptiler': {
     id: 'maptiler',
@@ -98,6 +105,7 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     // 8 or fewer (user decision 2026-12-12)
     concurrency: 6,
     maxConcurrency: 8,
+    hourlyTileLimit: KEYLESS_HOURLY_TILES,
     sparse: true,
     attribution: '© Mapterhorn',
     regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, concurrency: 2 },
@@ -178,6 +186,7 @@ const waterSources = {
     // Run by one person on donations (ADR 0023): below the keyed services, at most 6 for all OpenFreeMap requests
     concurrency: 4,
     maxConcurrency: 6,
+    hourlyTileLimit: KEYLESS_HOURLY_TILES,
     attribution: '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors',
   },
   maptiler: {
