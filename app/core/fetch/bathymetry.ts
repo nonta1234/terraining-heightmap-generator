@@ -1,9 +1,9 @@
 /**
- * Seabed of a sample grid from MapTiler Ocean (ADR 0006): the tiles fetched and decoded, the holes filled (no delayed
- * refetch), B-spline upsampled and limited to ≤ 0 m, or the mosaic itself for a DL chunk. Also the seabed detail fields
- * of a map range (ADR 0006 §2), built once and upsampled by the preview and the DL chunks
+ * Seabed of a sample grid from MapTiler Ocean or Mapzen (ADR 0006, ADR 0023): the tiles fetched and decoded, the
+ * holes filled (no delayed refetch), B-spline upsampled and limited to ≤ 0 m, or the mosaic itself for a DL chunk.
+ * Also the seabed detail fields of a map range (ADR 0006 §2), built once and upsampled by the preview and the DL chunks
  */
-import { getSource, getSourceKey } from '~/core/sources/definitions'
+import { getSource, getSourceKey, type BathymetrySourceId } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
 import { gridToWorld, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromParent, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
@@ -15,6 +15,7 @@ import { emptyMosaic, type FetchContext } from './context'
 
 export interface BathymetryRequest {
   grid: SampleGridInput
+  source: BathymetrySourceId
   keys: SourceKeys
 }
 
@@ -37,6 +38,7 @@ export interface BathymetryResult {
 export interface SeabedDetailRequest {
   /** The map range (the detail grid covers it whatever the preview resolution) */
   area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
+  source: BathymetrySourceId
   keys: SourceKeys
   /** Fields to build (the items that are not None) */
   need: SeabedDetailNeed
@@ -50,11 +52,18 @@ export interface SeabedDetailResult {
 }
 
 /** Seabed on any sample grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
-export const assembleBathymetry = async (ctx: FetchContext, grid: SampleGrid, keys: SourceKeys, check: () => void, keepMosaic = false): Promise<BathymetryResult & { mosaic?: Mosaic }> => {
+export const assembleBathymetry = async (
+  ctx: FetchContext,
+  grid: SampleGrid,
+  sourceId: BathymetrySourceId,
+  keys: SourceKeys,
+  check: () => void,
+  keepMosaic = false,
+): Promise<BathymetryResult & { mosaic?: Mosaic }> => {
   await ctx.initWasm()
   const t0 = performance.now()
   ctx.ensureDecoders()
-  const source = getSource('maptiler-ocean')
+  const source = getSource(sourceId)
   const key = getSourceKey(source, keys)
   const zoom = requiredZoom(grid, source.maxZoom, source.minZoom)
   const plan = planTiles(grid, zoom, source.tileSize)
@@ -124,9 +133,16 @@ export const assembleBathymetry = async (ctx: FetchContext, grid: SampleGrid, ke
 }
 
 /** Seabed detail fields of a map range on their own grid (detailGrid), from the bathymetry mosaic of that range */
-export const seabedDetailOf = async (ctx: FetchContext, area: SeabedDetailRequest['area'], keys: SourceKeys, check: () => void, need: SeabedDetailNeed) => {
+export const seabedDetailOf = async (
+  ctx: FetchContext,
+  area: SeabedDetailRequest['area'],
+  sourceId: BathymetrySourceId,
+  keys: SourceKeys,
+  check: () => void,
+  need: SeabedDetailNeed,
+) => {
   const g = detailGrid(area)
-  const b = await assembleBathymetry(ctx, g, keys, check, true)
+  const b = await assembleBathymetry(ctx, g, sourceId, keys, check, true)
   const mosaic = b.mosaic!
   const base = resampleToGridWasm(mosaic, g, 'b-spline')
   // The relief feeds the gullies only

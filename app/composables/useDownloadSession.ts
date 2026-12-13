@@ -12,6 +12,7 @@ import { dlStorageId } from '~/core/dl/tabStorage'
 import { encodeFit } from '~/core/dl/encode'
 import type { HeightConversion } from '~/types/types'
 import type { PreviewSnapshot } from '~/composables/usePreviewSession'
+import { bathymetrySourceOf, getSource } from '~/core/sources/definitions'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
 
@@ -71,9 +72,14 @@ const releaseScreen = () => {
 }
 
 /** User-facing text for a failed DL */
-const describe = (e: Error) => {
+const describe = (e: Error, keylessTerrain: boolean) => {
   const m = e.message
-  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid key/i.test(m)) return 'The terrain source refused the API key. Check the keys in Settings.'
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid key/i.test(m)) {
+    // A keyless terrain source (Mapterhorn): the refusal may be its own or MapTiler's (water, seabed)
+    return keylessTerrain
+      ? 'A data source refused the request. Check the MapTiler key in Settings, or try again later.'
+      : 'The terrain source refused the API key. Check the keys in Settings.'
+  }
   if (/memory|allocation|out of memory/i.test(m)) return 'Not enough memory for this download. Try a smaller resolution, or close other tabs.'
   return `Download failed: ${m}`
 }
@@ -115,6 +121,7 @@ export const useDownloadSession = () => {
           paddingMeters: 0,
         },
         sourceId: p.sourceId,
+        ...(p.zoomCaps ? { zoomCaps: { ...p.zoomCaps } } : {}),
         keys: { maptiler: keys.maptiler, mapbox: keys.mapbox },
         lineClasses: [...p.lineClasses],
         // From the memory budget and the cores (the development panel keeps the manual values)
@@ -126,12 +133,12 @@ export const useDownloadSession = () => {
         // The water stages always run (ADR 0015 §1)
         water: {
           ...clone(st.waterStage),
-          useBathymetry: p.bathymetry,
+          bathymetry: bathymetrySourceOf(p.bathymetry),
           thinWater: st.water.thinWater,
           waterLines: st.water.waterLines,
           lineWidth: st.water.lineWidth,
           // Off with Bathymetry (user decision 2026-12-12)
-          depthPoints: st.correction.enabled && !p.bathymetry ? clone(st.correction.points) : null,
+          depthPoints: st.correction.enabled && p.bathymetry === 'none' ? clone(st.correction.points) : null,
           seabedDetail: { ...st.seabedDetailWeights.value },
         },
         format: format.value,
@@ -155,7 +162,7 @@ export const useDownloadSession = () => {
     } catch (e) {
       const err = e as Error
       if (!isCancelled(err)) {
-        error.value = describe(err)
+        error.value = describe(err, getSource(p.sourceId).auth === 'none')
         // A failed chunk ends the DL, but the other chunks' fetches would go on to their end (requests for nothing,
         // and their progress over the next DL's): stop them, as a failed Preview does
         void cancelFetch()

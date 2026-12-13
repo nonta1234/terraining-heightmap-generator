@@ -70,7 +70,7 @@ const displayedOptions = computed<DisplayedOption[]>(() => {
 
 const dataList = computed(() => {
   return displayedOptions.value.filter(option => !option.type)
-    .map((option) => { return { value: option.value, label: option.label } })
+    .map((option) => { return { value: option.value, label: option.label, disabled: !!option.disabled } })
 })
 
 const showPlaceholder = computed(() => selectedLabel.value === props.placeholder)
@@ -90,6 +90,8 @@ watch(() => JSON.stringify(dataList.value), () => {
 })
 
 const setIndex = (index: number) => {
+  // A disabled option is never picked
+  if (index > -1 && dataList.value[index]!.disabled) return
   const value = index > -1 ? dataList.value[index]!.value : ''
   // Emit only a real change, so the work behind the menu does not run again. An action menu (alwaysReset)
   // runs on every pick, also of the same item
@@ -110,7 +112,7 @@ const update = (value: string | number | undefined) => {
 }
 
 const setActiveIndex = (index: number | undefined) => {
-  if (index !== undefined) {
+  if (index !== undefined && !dataList.value[index]?.disabled) {
     activeIndex.value = index
   }
 }
@@ -156,15 +158,24 @@ const scrollActiveIntoView = () => {
   else if (item.offsetTop + item.offsetHeight > menu.scrollTop + menu.clientHeight) menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight
 }
 
+/** The next selectable index from `from` in the direction of `delta`; `from` itself when there is none */
+const nextEnabled = (from: number, delta: 1 | -1) => {
+  for (let i = from + delta; i >= 0 && i < dataList.value.length; i += delta) {
+    if (!dataList.value[i]!.disabled) return i
+  }
+  return from
+}
+
 /** Open: move the highlight only (Enter, Space or a click commits). Closed: change the value at once */
 const moveBy = (delta: 1 | -1) => {
-  const last = dataList.value.length - 1
   if (isOpen.value) {
-    activeIndex.value = Math.min(Math.max(activeIndex.value + delta, 0), last)
+    activeIndex.value = nextEnabled(activeIndex.value, delta)
     nextTick(scrollActiveIntoView)
   } else {
-    selectedIndex.value = Math.min(Math.max(selectedIndex.value + delta, 0), last)
-    setIndex(selectedIndex.value)
+    const next = nextEnabled(selectedIndex.value, delta)
+    if (next === selectedIndex.value) return
+    selectedIndex.value = next
+    setIndex(next)
   }
 }
 
@@ -289,7 +300,7 @@ const onFocusout = (e: FocusEvent) => {
 }
 
 const onItemClick = (index: number | undefined) => {
-  if (index !== undefined) {
+  if (index !== undefined && !dataList.value[index]?.disabled) {
     setIndex(index)
     toggleDropdown(false)
   }
@@ -334,7 +345,7 @@ defineExpose({
           <template v-for="(option, index) in displayedOptions" :key="index">
             <option v-if="option.type && option.type === 'header'" class="native-item-header" disabled>{{ option.label }}</option>
             <hr v-else-if="option.type && option.type === 'divide'">
-            <option v-else :value="option.value">{{ option.label }}{{ unit ? ` ${unit}` : '' }}</option>
+            <option v-else :value="option.value" :disabled="option.disabled">{{ option.label }}{{ unit ? ` ${unit}` : '' }}</option>
           </template>
         </select>
         <div v-if="isPlaceholder" class="placeholder placeholder-box">{{ placeholder }}</div>
@@ -374,8 +385,9 @@ defineExpose({
                 :id="optionId(option.index)"
                 role="option"
                 :aria-selected="option.index === selectedIndex"
+                :aria-disabled="option.disabled || undefined"
                 tabindex="-1"
-                :class="{ 'dropdown-item': true, 'active': option.index === activeIndex }"
+                :class="{ 'dropdown-item': true, 'active': option.index === activeIndex && !option.disabled, 'disabled': option.disabled }"
                 @click="onItemClick(option.index)"
                 @mouseenter="setActiveIndex(option.index)"
               >
@@ -480,6 +492,12 @@ defineExpose({
 
 .dropdown-item {
   padding: 0 .25rem;
+
+  // M3 disabled: on-surface 38% (same as the panel buttons)
+  &.disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    cursor: default;
+  }
 }
 
 .item-header {

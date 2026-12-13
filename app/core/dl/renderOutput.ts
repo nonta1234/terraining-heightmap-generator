@@ -8,6 +8,7 @@ import { chunkGrid, requiredZoom, type SampleGrid } from '~/core/grid/sampleGrid
 import { AuthError, CancelledError } from '~/core/fetch/scheduler'
 import type { FetchContext } from '~/core/fetch/context'
 import { assembleDem } from '~/core/fetch/dem'
+import { settleZoom } from '~/core/fetch/region'
 import { rasterizeWater } from '~/core/fetch/water'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { coarseCorrection } from '~/core/water/depthCorrection'
@@ -35,7 +36,7 @@ const waterSettings = (w: DownloadWater, spacing: number): WaterStageSettings =>
   landWidthOcean: w.ocean.landWidth,
   landWidthFresh: w.fresh.landWidth,
   landOffset: w.landOffset,
-  useBathymetry: w.useBathymetry,
+  useBathymetry: w.bathymetry !== null,
   thinWater: w.thinWater,
   waterLines: w.waterLines,
   lineWidth: w.lineWidth,
@@ -55,6 +56,8 @@ export const renderOutput = async (
   output: string,
   whole: SampleGrid,
   outer: number,
+  /** Zoom ceiling of this output (the Preview's ZoomCaps; the source's maxZoom without them) */
+  maxZoom: number,
   job: DownloadJob,
   check: () => void,
   aborted: Promise<never>,
@@ -76,17 +79,21 @@ export const renderOutput = async (
   const w = job.water
   const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
   const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
-  const useBathymetry = !!w && w.useBathymetry
+  const bathymetrySource = w?.bathymetry ?? null
   // Seabed detail: one field over this output's range, upsampled by each chunk (no padding, no seams)
-  const seabedDetail = useBathymetry && seabedDetailActive(w.seabedDetail)
-    ? { ...(await seabedDetailOf(ctx, whole, job.keys, check, seabedDetailNeed(w.seabedDetail))), weights: w.seabedDetail }
+  const seabedDetail = w && bathymetrySource && seabedDetailActive(w.seabedDetail)
+    ? { ...(await seabedDetailOf(ctx, whole, bathymetrySource, job.keys, check, seabedDetailNeed(w.seabedDetail))), weights: w.seabedDetail }
     : null
   const n = whole.n
   const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
   const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
   const demSource = getSource(job.sourceId)
-  const targetZoom = requiredZoom(whole, demSource.maxZoom, demSource.minZoom)
-  const fetchedZoom = Math.max(targetZoom - job.oversampling.steps, demSource.minZoom)
+  const wantedTarget = requiredZoom(whole, maxZoom, demSource.minZoom)
+  const wantedFetch = Math.max(wantedTarget - job.oversampling.steps, demSource.minZoom)
+  // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts); the ceiling
+  // comes down with it, so Oversampling keeps its steps. The tiles fetched here are the chunks' (cached)
+  const fetchedZoom = await settleZoom(ctx, demSource, whole, wantedFetch, check)
+  const targetZoom = wantedTarget - (wantedFetch - fetchedZoom)
   let fetchMs = 0
   let stagesMs = 0
   let retries = 0
@@ -109,9 +116,9 @@ export const renderOutput = async (
     const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
     const tf = performance.now()
     const [dem, water, bathymetry] = await Promise.all([
-      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom }),
+      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom }),
       rasterizeWater(ctx, g, job.keys, job.lineClasses, check, false),
-      useBathymetry ? assembleBathymetry(ctx, g, job.keys, check, true) : null,
+      bathymetrySource ? assembleBathymetry(ctx, g, bathymetrySource, job.keys, check, true) : null,
     ])
     check()
     const tProcess = performance.now()

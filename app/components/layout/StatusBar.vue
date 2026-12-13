@@ -77,7 +77,7 @@ const layers = computed(() => {
   const p = session.runSnapshot.value ?? session.snapshot.value
   if (!p || session.demStatus.value === 'idle') return []
   const items = [{ name: 'Water', state: layerState(session.waterStatus.value) }]
-  if (p.bathymetry) items.push({ name: 'Seabed', state: layerState(session.seabedStatus.value) })
+  if (p.bathymetry !== 'none') items.push({ name: 'Seabed', state: layerState(session.seabedStatus.value) })
   return items.filter(i => i.state !== '')
 })
 

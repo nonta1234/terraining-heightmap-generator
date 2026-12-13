@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
-import type { DemSource } from '~/types/types'
+import type { Bathymetry, DemSource } from '~/types/types'
+import { usableBathymetry, usableDemSource } from '~/core/sources/definitions'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
 // then Preview. Values apply on Enter / pick (the grid on the map follows); nothing is fetched until Preview.
 // The center, rotation and zoom are in the header
@@ -43,21 +44,38 @@ const samplingOptions = [
   { value: 'cell-center', label: 'Cell center' },
 ]
 
-/** Mapbox needs the user's Mapbox key (Settings); without it only MapTiler is offered */
+/** MapTiler and Mapbox need the user's key (Settings): without it they are listed but cannot be chosen. Mapterhorn
+ * needs no key */
 const hasMapboxKey = computed(() => !!apiKeys.mapbox)
-const sourceOptions = computed(() => hasMapboxKey.value
-  ? [{ value: 'maptiler', label: 'MapTiler' }, { value: 'mapbox', label: 'Mapbox' }]
-  : [{ value: 'maptiler', label: 'MapTiler' }])
+/** The terrain, the water and the search need the user's MapTiler key: without it Preview cannot work, so it is
+ * disabled and the panel points to Settings instead of letting the first Preview fail with a 403 */
+const hasMaptilerKey = computed(() => !!apiKeys.maptiler)
+const sourceOptions = computed(() => [
+  { value: 'mapterhorn', label: 'Mapterhorn' },
+  { value: 'maptiler', label: 'MapTiler', disabled: !hasMaptilerKey.value },
+  { value: 'mapbox', label: 'Mapbox', disabled: !hasMapboxKey.value },
+])
+/** A choice whose key is missing (from a loaded project) shows what the Preview uses instead */
 const source = computed({
-  get: () => area.demSource === 'mapbox' && hasMapboxKey.value ? 'mapbox' : 'maptiler',
+  get: (): DemSource => usableDemSource(area.demSource, apiKeys),
   set: (v: DemSource) => {
     area.demSource = v
   },
 })
 
-/** The terrain, the water and the search need the user's MapTiler key: without it Preview cannot work, so it is
- * disabled and the panel points to Settings instead of letting the first Preview fail with a 403 */
-const hasMaptilerKey = computed(() => !!apiKeys.maptiler)
+/** Seabed of the ocean: None takes the fixed depth of the water stage; Mapzen needs no key, MapTiler the user's (ADR 0023) */
+const bathymetryOptions = computed(() => [
+  { value: 'none', label: 'None' },
+  { value: 'mapzen', label: 'Mapzen' },
+  { value: 'maptiler', label: 'MapTiler', disabled: !hasMaptilerKey.value },
+])
+const bathymetry = computed({
+  get: (): Bathymetry => usableBathymetry(area.bathymetry, apiKeys),
+  set: (v: Bathymetry) => {
+    area.bathymetry = v
+  },
+})
+
 // A key the Settings tab found refused (only keys checked in this page; Preview stays possible, the check may be stale)
 const keyCheck = useKeyCheck()
 const refusedKey = computed(() => {
@@ -89,7 +107,7 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth. Nothing is fetched until Preview.</HelpTip></h2>
+    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
       <label class="row" for="preset">
         <span class="label">Preset</span>
@@ -159,7 +177,7 @@ const onPreview = () => {
       </div>
       <div class="row">
         <label class="label" for="bathymetry">Bathymetry</label>
-        <ToggleSwitch v-model="area.bathymetry" name="bathymetry" class="control switch" />
+        <SelectMenu id="bathymetry" v-model="bathymetry" class="control" :options="bathymetryOptions" />
       </div>
     </div>
     <p v-if="session.previewOutdated.value" class="notice notice-card" role="status">

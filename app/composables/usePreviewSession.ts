@@ -8,6 +8,7 @@ import { demStatus, errorMessage, progress, runSnapshot, seabedError, seabedStat
 import { cancel, start } from './preview/run'
 import { attachView, detachView, hasView } from './preview/view'
 import { changesBetween, listChanges } from './preview/changes'
+import { usableBathymetry, usableDemSource } from '~/core/sources/definitions'
 import { bindDisplaySettings, colorMode, contourStep, contourSuppressed, cycleContourStep, setContourSuppressed, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowWater, setViewMode, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION } from './preview/display'
@@ -22,7 +23,8 @@ export const usePreviewSession = () => {
   const changes = computed(() => {
     if (!snapshot.value) return []
     const s = useArea()
-    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: s.preset, sampling: samplingOf(s), sourceId: s.demSource, bathymetry: s.bathymetry, previewResolution: settings.previewResolution.value, oversampling: { ...settings.oversampling } })
+    const keys = useApiKeys()
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, gridType: s.preset, sampling: samplingOf(s), sourceId: usableDemSource(s.demSource, keys), bathymetry: usableBathymetry(s.bathymetry, keys), previewResolution: settings.previewResolution.value, oversampling: { ...settings.oversampling } })
   })
   const previewOutdated = computed(() => changes.value.length > 0)
   /** "Area and oversampling changed since the last preview" (empty when nothing changed) */

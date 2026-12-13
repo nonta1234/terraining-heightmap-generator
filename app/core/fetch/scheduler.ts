@@ -39,6 +39,8 @@ export const isCancelled = (e: unknown) => (e as Error | undefined)?.name === 'C
 
 interface Job {
   url: string
+  /** Single byte range (`bytes=a-b`): the only header a request may carry, being CORS-safelisted (no preflight) */
+  range?: string
   resolve: (o: FetchOutcome) => void
   tally: { bytes: number, requestMs: number } | null
   reject: (e: unknown) => void
@@ -46,14 +48,17 @@ interface Job {
 
 class SourceLane {
   concurrency: number
+  /** Ceiling of the AIMD increase */
+  max: number
   running = 0
   successStreak = 0
   pausedUntil = 0
   resumeTimer: ReturnType<typeof setTimeout> | undefined
   queue: Job[] = []
 
-  constructor(initial: number) {
-    this.concurrency = initial
+  constructor(initial: number, max: number) {
+    this.concurrency = Math.min(initial, max)
+    this.max = max
   }
 }
 
@@ -105,14 +110,25 @@ export class FetchScheduler {
     return t
   }
 
-  /** `key` identifies the request for de-duplication (e.g. source/z/x/y); the URL may contain an API key */
-  public fetch(sourceId: string, initialConcurrency: number, key: string, url: string): Promise<FetchOutcome> {
+  /**
+   * `key` identifies the request for de-duplication (e.g. source/z/x/y); the URL may contain an API key.
+   * opts.range: a single byte range `bytes=a-b` (the key must identify it too); opts.maxConcurrency: the source's own
+   * ceiling below MAX_CONCURRENCY, taken when its lane is made
+   */
+  public fetch(
+    sourceId: string,
+    initialConcurrency: number,
+    key: string,
+    url: string,
+    opts: { range?: string, maxConcurrency?: number } = {},
+  ): Promise<FetchOutcome> {
+    const { range } = opts
     const shared = this.inflight.get(key)
     if (shared) return shared
 
     let lane = this.lanes.get(sourceId)
     if (!lane) {
-      lane = new SourceLane(initialConcurrency)
+      lane = new SourceLane(initialConcurrency, Math.min(opts.maxConcurrency ?? MAX_CONCURRENCY, MAX_CONCURRENCY))
       this.lanes.set(sourceId, lane)
     }
     const t = this.tallyOf(sourceId)
@@ -121,7 +137,7 @@ export class FetchScheduler {
       t.keys.add(key)
     }
     const promise: Promise<FetchOutcome> = new Promise<FetchOutcome>((resolve, reject) => {
-      lane.queue.push({ url, resolve, reject, tally: t })
+      lane.queue.push({ url, range, resolve, reject, tally: t })
     }).finally(() => {
       // Only this request's entry: after a cancel a new request of the key may be there
       if (this.inflight.get(key) === promise) this.inflight.delete(key)
@@ -176,7 +192,7 @@ export class FetchScheduler {
       lane.running++
       const signal = this.controller.signal
       const t0 = performance.now()
-      this.run(job.url, lane, signal)
+      this.run(job.url, job.range, lane, signal)
         .then((o) => {
           if (job.tally) {
             job.tally.requestMs += performance.now() - t0
@@ -191,7 +207,7 @@ export class FetchScheduler {
     }
   }
 
-  private async run(url: string, lane: SourceLane, signal: AbortSignal): Promise<FetchOutcome> {
+  private async run(url: string, range: string | undefined, lane: SourceLane, signal: AbortSignal): Promise<FetchOutcome> {
     let lastReason = ''
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       if (signal.aborted) throw new CancelledError()
@@ -208,8 +224,8 @@ export class FetchScheduler {
       const request = withTimeout(signal, TIMEOUT_MS)
       const tRequest = performance.now()
       try {
-        response = await fetch(url, { signal: request.signal })
-        if (response.ok) bytes = await response.arrayBuffer()
+        response = await fetch(url, range ? { signal: request.signal, headers: { Range: range } } : { signal: request.signal })
+        if (response.ok) bytes = range ? await readRange(response, range) : await response.arrayBuffer()
       } catch {
         if (signal.aborted) throw new CancelledError()
         this.stats.requestMs += performance.now() - tRequest
@@ -254,7 +270,7 @@ export class FetchScheduler {
   // AIMD: +1 after `concurrency` consecutive successes, halve on errors
   private increase(lane: SourceLane) {
     lane.successStreak++
-    if (lane.successStreak >= lane.concurrency && lane.concurrency < MAX_CONCURRENCY) {
+    if (lane.successStreak >= lane.concurrency && lane.concurrency < lane.max) {
       lane.concurrency++
       lane.successStreak = 0
     }
@@ -284,6 +300,33 @@ export const withTimeout = (parent: AbortSignal, ms: number) => {
       parent.removeEventListener('abort', onAbort)
     },
   }
+}
+
+/**
+ * The body of a range request: as it is for a 206; for a 200 (the server ignored the range and sends the whole file,
+ * e.g. a regional PMTiles file of tens of GB) only up to the range's end is read, then the stream is cancelled
+ */
+const readRange = async (response: Response, range: string): Promise<ArrayBuffer> => {
+  if (response.status === 206) return response.arrayBuffer()
+  const m = /^bytes=(\d+)-(\d+)$/.exec(range)
+  if (!m || !response.body) throw new Error(`Unsupported range: ${range}`)
+  const start = Number(m[1])
+  const end = Number(m[2]) + 1
+  const out = new Uint8Array(end)
+  let filled = 0
+  const reader = response.body.getReader()
+  try {
+    while (filled < end) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const n = Math.min(value.length, end - filled)
+      out.set(value.subarray(0, n), filled)
+      filled += n
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+  return out.slice(Math.min(start, filled), filled).buffer
 }
 
 export const sleep = (ms: number, signal?: AbortSignal) =>

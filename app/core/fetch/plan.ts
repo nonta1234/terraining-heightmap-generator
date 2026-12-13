@@ -1,4 +1,4 @@
-import { gridToWorld, kernelRadius, type SampleGrid } from '~/core/grid/sampleGrid'
+import { gridToWorld, kernelRadius, WORLD_TILE_SIZE, type SampleGrid } from '~/core/grid/sampleGrid'
 
 interface TileCoord {
   z: number
@@ -43,7 +43,8 @@ export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extr
   const tileY0 = Math.floor(minY / tileSize)
   const tileY1 = Math.floor(maxY / tileSize)
 
-  const n = 2 ** zoom
+  // Tiles per axis: the world is 512 px × 2^zoom wide, so a 256 px source has twice as many (its zoom z + 1)
+  const n = (2 ** zoom * WORLD_TILE_SIZE) / tileSize
   const centerX = (minX + maxX) / 2
   const centerY = (minY + maxY) / 2
   const quad = expandQuad(corners, margin)

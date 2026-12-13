@@ -141,11 +141,50 @@ export const fillMissing = (data: Float32Array, width: number, height: number): 
 }
 
 /**
- * Write the quadrant of a parent tile (zoom z - 1) into a child tile area of the mosaic,
- * upsampled x2 with bilinear interpolation. Used when the child tile has no data (ADR 0012 §6).
- * On the two sides that lie on the parent tile's edge the parent has no pixel beyond, so the outermost row / column
- * takes the edge value; blendParentEdges corrects it once the neighbours are in the mosaic.
+ * Write the part of an ancestor tile (zoom z - depth) that covers a child tile into the child's area of the mosaic,
+ * upsampled ×2^depth with bilinear interpolation. Used when the child tile has no data (ADR 0012 §6): the source's
+ * pyramid can be sparse (Mapterhorn: no tile where a coarser one already holds the data), so the nearest ancestor
+ * that has data is used. On the sides that lie on the ancestor tile's edge the ancestor has no pixel beyond, so the
+ * pixels within half an ancestor pixel of the edge take the edge value; blendParentEdges corrects them once the
+ * neighbours are in the mosaic.
  */
+export const writeFromAncestor = (
+  mosaic: Mosaic,
+  ancestor: Float32Array,
+  tileSize: number,
+  childX: number,
+  childY: number,
+  depth: number,
+  col: number,
+  row: number,
+) => {
+  const scale = 2 ** depth
+  const part = tileSize / scale
+  const offX = (childX % scale) * part
+  const offY = (childY % scale) * part
+  const last = tileSize - 1
+  for (let y = 0; y < tileSize; y++) {
+    // Child pixel center y + 0.5 maps to ancestor coordinate offY + (y + 0.5) / scale, centered at -0.5
+    const py = offY + (y + 0.5) / scale - 0.5
+    const y0 = Math.floor(py)
+    const fy = py - y0
+    const ya = clamp(y0, last) * tileSize
+    const yb = clamp(y0 + 1, last) * tileSize
+    const dst = (row * tileSize + y) * mosaic.width + col * tileSize
+    for (let x = 0; x < tileSize; x++) {
+      const px = offX + (x + 0.5) / scale - 0.5
+      const x0 = Math.floor(px)
+      const fx = px - x0
+      const xa = clamp(x0, last)
+      const xb = clamp(x0 + 1, last)
+      const top = ancestor[ya + xa]! * (1 - fx) + ancestor[ya + xb]! * fx
+      const bottom = ancestor[yb + xa]! * (1 - fx) + ancestor[yb + xb]! * fx
+      mosaic.data[dst + x] = top * (1 - fy) + bottom * fy
+    }
+  }
+}
+
+/** writeFromAncestor from the parent (zoom z - 1) */
 export const writeFromParent = (
   mosaic: Mosaic,
   parent: Float32Array,
@@ -154,46 +193,27 @@ export const writeFromParent = (
   childY: number,
   col: number,
   row: number,
-) => {
-  const half = tileSize / 2
-  const offX = (childX & 1) * half
-  const offY = (childY & 1) * half
-  const last = tileSize - 1
-  for (let y = 0; y < tileSize; y++) {
-    // Child pixel center y + 0.5 maps to parent coordinate offY + (y + 0.5) / 2, centered at -0.5
-    const py = offY + (y + 0.5) / 2 - 0.5
-    const y0 = Math.floor(py)
-    const fy = py - y0
-    const ya = clamp(y0, last) * tileSize
-    const yb = clamp(y0 + 1, last) * tileSize
-    const dst = (row * tileSize + y) * mosaic.width + col * tileSize
-    for (let x = 0; x < tileSize; x++) {
-      const px = offX + (x + 0.5) / 2 - 0.5
-      const x0 = Math.floor(px)
-      const fx = px - x0
-      const xa = clamp(x0, last)
-      const xb = clamp(x0 + 1, last)
-      const top = parent[ya + xa]! * (1 - fx) + parent[ya + xb]! * fx
-      const bottom = parent[yb + xa]! * (1 - fx) + parent[yb + xb]! * fx
-      mosaic.data[dst + x] = top * (1 - fy) + bottom * fy
-    }
-  }
-}
+) => writeFromAncestor(mosaic, parent, tileSize, childX, childY, 1, col, row)
 
-/** A tile of the mosaic written from its parent (writeFromParent): tile x, y and its column / row in the mosaic */
+/**
+ * A tile of the mosaic written from an ancestor (writeFromAncestor): tile x, y, its column / row in the mosaic and the
+ * ancestor's depth (absent: 1, the parent)
+ */
 export interface ParentFilledTile {
   x: number
   y: number
   col: number
   row: number
+  depth?: number
 }
 
 /**
- * After every tile is written: the outermost row / column of a parent-filled tile on the parent tile's edge
- * (writeFromParent extended the edge value there) is interpolated towards the mosaic pixel just outside, when that one
- * has data. In child pixels, the neighbour's center is 1 before the edge pixel's and the parent pixel's center 0.5
- * after it, so the edge pixel P becomes P + (N − P) / 3. Reads a copy, so the order of the tiles does not matter;
- * a corner pixel takes both corrections
+ * After every tile is written: on the sides of an ancestor-filled tile that lie on the ancestor tile's edge,
+ * writeFromAncestor extended the edge value over the scale / 2 outermost pixels (scale = 2^depth); they are
+ * interpolated towards the mosaic pixel just outside, when that one has data. In child pixels, the neighbour's center
+ * is i + 1 before pixel i of the band and the ancestor pixel's center (scale − 1) / 2 after pixel 0, so pixel i
+ * becomes P + (N − P) × (1 − 2 (i + 1) / (scale + 1)): P + (N − P) / 3 on the edge pixel of a parent (depth 1).
+ * Reads a copy, so the order of the tiles does not matter; a corner pixel takes both corrections
  */
 export const blendParentEdges = (mosaic: Mosaic, tiles: readonly ParentFilledTile[], tileSize: number) => {
   if (tiles.length === 0) return
@@ -202,25 +222,44 @@ export const blendParentEdges = (mosaic: Mosaic, tiles: readonly ParentFilledTil
   const out = mosaic.data
   const last = tileSize - 1
   for (const t of tiles) {
+    const scale = 2 ** (t.depth ?? 1)
+    const band = Math.min(scale / 2, tileSize)
     const x0 = t.col * tileSize
     const y0 = t.row * tileSize
-    // Sides on the parent's edge: left for an even x, right for an odd x; top for an even y, bottom for an odd y
-    const ex = (t.x & 1) === 0 ? x0 : x0 + last
-    const nx = (t.x & 1) === 0 ? ex - 1 : ex + 1
-    const ey = (t.y & 1) === 0 ? y0 : y0 + last
-    const ny = (t.y & 1) === 0 ? ey - 1 : ey + 1
-    if (nx >= 0 && nx < width) {
+    // Sides on the ancestor's edge: left for the first child column of the ancestor, right for the last; same for y.
+    // A child inside the ancestor (depth ≥ 2) may have neither
+    const mx = t.x % scale
+    const my = t.y % scale
+    const sidesX: { edge: number, dir: number }[] = []
+    if (mx === 0) sidesX.push({ edge: x0, dir: 1 })
+    if (mx === scale - 1) sidesX.push({ edge: x0 + last, dir: -1 })
+    const sidesY: { edge: number, dir: number }[] = []
+    if (my === 0) sidesY.push({ edge: y0, dir: 1 })
+    if (my === scale - 1) sidesY.push({ edge: y0 + last, dir: -1 })
+    for (const { edge, dir } of sidesX) {
+      const nx = edge - dir
+      if (nx < 0 || nx >= width) continue
       for (let y = y0; y <= y0 + last; y++) {
-        const p = src[y * width + ex]!
         const n = src[y * width + nx]!
-        if (!Number.isNaN(n) && !Number.isNaN(p)) out[y * width + ex]! += (n - p) / 3
+        if (Number.isNaN(n)) continue
+        for (let i = 0; i < band; i++) {
+          const idx = y * width + edge + dir * i
+          const p = src[idx]!
+          if (!Number.isNaN(p)) out[idx]! += (n - p) * (1 - (2 * (i + 1)) / (scale + 1))
+        }
       }
     }
-    if (ny >= 0 && ny < height) {
+    for (const { edge, dir } of sidesY) {
+      const ny = edge - dir
+      if (ny < 0 || ny >= height) continue
       for (let x = x0; x <= x0 + last; x++) {
-        const p = src[ey * width + x]!
         const n = src[ny * width + x]!
-        if (!Number.isNaN(n) && !Number.isNaN(p)) out[ey * width + x]! += (n - p) / 3
+        if (Number.isNaN(n)) continue
+        for (let i = 0; i < band; i++) {
+          const idx = (edge + dir * i) * width + x
+          const p = src[idx]!
+          if (!Number.isNaN(p)) out[idx]! += (n - p) * (1 - (2 * (i + 1)) / (scale + 1))
+        }
       }
     }
   }

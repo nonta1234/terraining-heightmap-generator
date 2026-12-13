@@ -111,8 +111,8 @@ export const defaultArea = (): Area => ({
   customSampling: 'vertex',
   worldPartition: false,
   worldPartitionCells: 1,
-  demSource: 'maptiler',
-  bathymetry: false,
+  demSource: 'mapterhorn',
+  bathymetry: 'none',
 })
 
 /** Height scale (trim mode) input range, ×: the panel and a loaded project (user decision 2026-12-11) */

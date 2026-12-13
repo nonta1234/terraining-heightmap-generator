@@ -4,7 +4,9 @@
  * worker exposes it and cancels it: buildPreviewDem and cancel() cancel everything in flight, a DL included
  */
 import * as Comlink from 'comlink'
-import { createSampleGrid } from '~/core/grid/sampleGrid'
+import { createSampleGrid, requiredZoom } from '~/core/grid/sampleGrid'
+import { getSource } from '~/core/sources/definitions'
+import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
 import { assembleDem, previewFetchZoom, type PreviewDemProgress, type PreviewDemRequest, type PreviewDemResult } from '~/core/fetch/dem'
@@ -50,9 +52,22 @@ class FetchCoordinatorWorker {
     this.cancel()
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
-    const fetchZoom = previewFetchZoom(request, grid)
-    const result = await assembleDem(this.ctx, grid, request.sourceId, request.keys, check, { onProgress, onInterim, fetchZoom, gbs: request.oversampling })
-    return Comlink.transfer(result, [result.data.buffer])
+    const source = getSource(request.sourceId)
+    // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
+    // the zoom the preview fetches; the DL gets the ceilings through the snapshot
+    const caps = await zoomCaps(this.ctx, source, request.grid, !!request.cs2, check)
+    const wanted = previewFetchZoom(request, grid, caps.world) ?? requiredZoom(grid, caps.world, source.minZoom)
+    const settled = await settleZoom(this.ctx, source, grid, wanted, check)
+    if (settled < wanted) caps.world -= wanted - settled
+    const fetchZoom = previewFetchZoom(request, grid, caps.world)
+    const result = await assembleDem(this.ctx, grid, request.sourceId, request.keys, check, {
+      onProgress,
+      onInterim,
+      fetchZoom,
+      gbs: request.oversampling,
+      maxZoom: caps.world,
+    })
+    return Comlink.transfer({ ...result, zoomCaps: caps }, [result.data.buffer])
   }
 
   /**
@@ -65,12 +80,12 @@ class FetchCoordinatorWorker {
   }
 
   /**
-   * Seabed of the grid range from MapTiler Ocean (max zoom 7), B-spline upsampled to the sample grid and limited
+   * Seabed of the grid range from Mapzen or MapTiler Ocean (max zoom 7), B-spline upsampled to the sample grid and limited
    * to ≤ 0 m (ADR 0006 §1 / §2). Call right after buildPreviewDem; it does not cancel the running build.
    * Missing tiles are filled from the surroundings (no delayed refetch; test).
    */
   public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
-    const result = await assembleBathymetry(this.ctx, createSampleGrid(request.grid), request.keys, this.canceller())
+    const result = await assembleBathymetry(this.ctx, createSampleGrid(request.grid), request.source, request.keys, this.canceller())
     return Comlink.transfer(result, [result.data.buffer])
   }
 
@@ -80,7 +95,7 @@ class FetchCoordinatorWorker {
    */
   public async buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult> {
     const t0 = performance.now()
-    const r = await seabedDetailOf(this.ctx, request.area, request.keys, this.canceller(), request.need)
+    const r = await seabedDetailOf(this.ctx, request.area, request.source, request.keys, this.canceller(), request.need)
     const result = { ...r, ms: performance.now() - t0 }
     return Comlink.transfer(result, [result.fields.gullies, result.fields.noise].filter(f => !!f).map(f => f.buffer))
   }
