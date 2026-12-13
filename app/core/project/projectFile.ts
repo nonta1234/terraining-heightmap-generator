@@ -51,7 +51,7 @@ export interface ProjectExports {
 
 export const defaultExports = (): ProjectExports => ({
   heightmap: { format: 'raw' },
-  mapImage: { source: 'mapbox', style: 'mapbox/satellite-v9', zoomMode: 'auto', zoom: 13, sizeMode: 'auto', size: 4096, fullArea: false },
+  mapImage: { source: 'openfreemap', style: 'liberty', zoomMode: 'auto', zoom: 13, sizeMode: 'auto', size: 4096, fullArea: false },
   osm: { excludePaths: false },
 })
 
@@ -161,7 +161,7 @@ const sizing = z.enum(['auto', 'custom'])
 const exportsSchema = z.object({
   heightmap: z.object({ format: z.enum(['raw', 'png']) }).partial(),
   mapImage: z.object({
-    source: z.enum(['mapbox', 'maptiler']),
+    source: z.enum(['openfreemap', 'mapbox', 'maptiler']),
     // A style of either source (the session falls back to the source's default)
     style: z.string().refine(id => Object.values(MAP_IMAGE_STYLES).flat().some(x => x.id === id)),
     zoomMode: sizing,

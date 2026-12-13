@@ -284,3 +284,36 @@ export const tileLayout = (a: MapImageArea, plan: MapImagePlan): TileLayout => {
 
 /** Static API bearing: 0–360 */
 export const bearingOf = (angle: number) => angle >= 0 ? angle : angle + 360
+
+/** OpenFreeMap's highest tile zoom (above it MapLibre scales the z14 tiles) */
+const OFM_MAX_TILE_ZOOM = 14
+/** Style, TileJSON, sprites, a few glyph ranges and the Natural Earth relief of a style */
+const OFM_STYLE_REQUESTS = 10
+
+/**
+ * OpenFreeMap: requests of a map image (an estimate). MapLibre draws the sections of the `bearing` grid with 512 px
+ * vector tiles at the whole zoom below the plan's (at most 14); together they cover the sections' square, turned in
+ * the world as the bearing turns it
+ */
+export const ofmRequestEstimate = (a: MapImageArea, plan: MapImagePlan) => {
+  const f = frameOf(a)
+  const tz = clamp(Math.floor(plan.zoom), 0, OFM_MAX_TILE_ZOOM)
+  // Native px per tile, and the half side of the square the sections cover
+  const side = 1024 * 2 ** (plan.zoom - tz)
+  const cols = Math.max(1, Math.ceil(plan.native / TILE_STEP - 1e-9))
+  const h = cols * TILE_STEP / 2 + TILE_MARGIN
+  const { cos, sin } = turnOf(a.angle)
+  const reach = h * spread(a.angle)
+  const cx = f.cx * 2 ** plan.zoom
+  const cy = f.cy * 2 ** plan.zoom
+  const n = 2 ** tz
+  let tiles = 0
+  for (let ky = Math.max(0, Math.floor((cy - reach) / side)); ky <= Math.min(n - 1, Math.ceil((cy + reach) / side) - 1); ky++) {
+    for (let kx = Math.floor((cx - reach) / side); kx <= Math.ceil((cx + reach) / side) - 1; kx++) {
+      const x = kx * side - cx
+      const y = ky * side - cy
+      if (touches(x, y, x + side, y + side, h, cos, sin)) tiles++
+    }
+  }
+  return tiles + OFM_STYLE_REQUESTS
+}

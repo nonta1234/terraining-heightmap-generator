@@ -16,7 +16,7 @@ import { bathymetrySourceOf, getSource, getWaterSource } from '~/core/sources/de
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
 import { estimateDownloadTiles } from '~/core/dl/estimate'
-import { checkKeylessQuota, noteKeylessUsage, settleKeylessUsage, type QuotaRefusal } from '~/core/dl/keylessQuota'
+import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage, type QuotaRefusal } from '~/core/dl/keylessQuota'
 import type { DownloadJob } from '~/core/dl/job'
 
 type HeightmapFormat = 'raw' | 'png'
@@ -34,6 +34,8 @@ interface SavedFile {
 }
 
 const running = ref(false)
+/** The running DL takes its water from OpenFreeMap: a map image from it waits (ADR 0023: at most 6 requests at a time) */
+const usesOpenFreeMap = ref(false)
 const progress = ref<DownloadProgress>()
 const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
 const error = ref('')
@@ -74,17 +76,10 @@ const releaseScreen = () => {
   wakeLock = undefined
 }
 
-const count = (n: number) => n.toLocaleString('en-US')
 /** User-facing text for a DL over a keyless source's hourly limit, with the way round it */
-const describeRefusal = (r: QuotaRefusal, water: boolean, maptilerKey: boolean) => {
-  const instead = water
-    ? `${maptilerKey ? '' : 'add a MapTiler key in Settings and '}choose MapTiler as the water source`
-    : `${maptilerKey ? '' : 'add a MapTiler or Mapbox key in Settings and '}choose it as the terrain source`
-  const head = `To spare ${r.label}, downloads without a key take at most ${count(r.limit)} of its tiles an hour.`
-  return r.waitMinutes === null
-    ? `${head} This download needs about ${count(r.need)}: ${instead}.`
-    : `${head} This download needs about ${count(r.need)}, and ${count(r.used)} were taken in the last hour. Try again in ${r.waitMinutes} min, or ${instead}.`
-}
+const describeRefusal = (r: QuotaRefusal, water: boolean, maptilerKey: boolean) => describeQuotaRefusal(r, water
+  ? `${maptilerKey ? '' : 'add a MapTiler key in Settings and '}choose MapTiler as the water source`
+  : `${maptilerKey ? '' : 'add a MapTiler or Mapbox key in Settings and '}choose it as the terrain source`)
 
 /** User-facing text for a failed DL */
 const describe = (e: Error, keylessTerrain: boolean) => {
@@ -164,6 +159,7 @@ export const useDownloadSession = () => {
     error.value = refusal ? describeRefusal(refusal, refusal.id === getWaterSource(job.waterSource).id, !!keys.maptiler) : ''
     if (refusal) return
     running.value = true
+    usesOpenFreeMap.value = getWaterSource(job.waterSource).id === 'openfreemap'
     result.value = undefined
     progress.value = undefined
     await holdScreen()
@@ -192,6 +188,7 @@ export const useDownloadSession = () => {
       }
     } finally {
       running.value = false
+      usesOpenFreeMap.value = false
       releaseScreen()
     }
   }
@@ -223,6 +220,7 @@ export const useDownloadSession = () => {
   return {
     /** A download is in progress: the Map tab's Preview button is disabled meanwhile (a new preview would cancel it) */
     running: readonly(running),
+    usesOpenFreeMap: readonly(usesOpenFreeMap),
     progress: readonly(progress),
     result,
     unsaved,

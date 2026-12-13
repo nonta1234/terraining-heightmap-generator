@@ -1,6 +1,8 @@
 // Map image (ADR 0016): fetches the static images or the XYZ tiles (at most 4 at a time, retried on network errors,
 // 429 and 5xx), draws each on one canvas as it arrives, adds the logo and the attribution and encodes the PNG.
 // Composition and encoding are Ver2's (getCustomMapImageWorker); images fetched north up are drawn turned (plan.ts).
+// OpenFreeMap: the sections are drawn by MapLibre on the main thread (ofmRenderer.ts) and handed over one by one
+// through `render`; this worker lays them out and encodes as for the static images
 // The key goes only into the request URLs: error messages carry the status, never the URL
 
 import * as Comlink from 'comlink'
@@ -48,7 +50,7 @@ const RETRY_DELAYS_MS = [1000, 2000, 4000]
 const TILE_TIMEOUT_MS = 30_000
 /** Longest Retry-After waited for (a longer one is cut to it; a date form is not read) */
 const RETRY_AFTER_MAX_MS = 60_000
-const SOURCE_NAME: Record<MapImageSource, string> = { mapbox: 'Mapbox', maptiler: 'MapTiler' }
+const SOURCE_NAME: Record<MapImageSource, string> = { openfreemap: 'OpenFreeMap', mapbox: 'Mapbox', maptiler: 'MapTiler' }
 
 class HttpError extends Error {
   /** Retry-After of a 429 (ms), when the server says */
@@ -121,7 +123,11 @@ const drawAttribution = (ctx: OffscreenCanvasRenderingContext2D, text: string, s
 }
 
 const api = {
-  async make(job: MapImageJob, onProgress?: (p: MapImageProgress) => void): Promise<MapImageResult> {
+  /**
+   * `render`: the image of a section, made elsewhere (OpenFreeMap; one at a time, its requests retried there). Absent:
+   * fetched here from the static APIs or the tiles
+   */
+  async make(job: MapImageJob, onProgress?: (p: MapImageProgress) => void, render?: (t: TileRequest) => Promise<ImageBitmap>): Promise<MapImageResult> {
     controller?.abort()
     const ctl = new AbortController()
     controller = ctl
@@ -139,6 +145,20 @@ const api = {
     ctx.imageSmoothingQuality = 'high'
     // Tile offsets from the center (native px) to the image: scaled, and turned unless the bearing did it
     ctx.setTransform(...transform, plan.size / 2, plan.size / 2)
+
+    const renderTile = async (t: TileRequest) => {
+      states[t.index] = 'fetching'
+      report('fetching')
+      const image = await render!(t)
+      if (signal.aborted) {
+        image.close()
+        throw new CancelledError()
+      }
+      ctx.drawImage(image, t.x, t.y, drawSide, drawSide)
+      image.close()
+      states[t.index] = 'done'
+      report('fetching')
+    }
 
     const fetchTile = async (t: TileRequest) => {
       for (let attempt = 0; ; attempt++) {
@@ -180,10 +200,10 @@ const api = {
       report('fetching')
       let next = 0
       const run = async () => {
-        while (next < tiles.length && !signal.aborted) await fetchTile(tiles[next++]!)
+        while (next < tiles.length && !signal.aborted) await (render ? renderTile : fetchTile)(tiles[next++]!)
       }
       // The first failure stops the others
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tiles.length) }, run)).catch((e) => {
+      await Promise.all(Array.from({ length: Math.min(render ? 1 : CONCURRENCY, tiles.length) }, run)).catch((e) => {
         ctl.abort()
         throw e
       })
