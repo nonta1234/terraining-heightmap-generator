@@ -9,7 +9,7 @@ import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, s
 import { dropNextLayers, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers, type SavedLayers } from './layers'
 import { disposeView, ensureView } from './view'
 import { clearHeightRange, setupDisplay } from './display'
-import { bathymetrySourceOf, getSource, usableBathymetry, usableDemSource } from '~/core/sources/definitions'
+import { bathymetrySourceOf, getSource, getWaterSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { describe } from './describe'
 
 /** What the viewer showed before the running Preview's terrain replaced it, to put back if that one does not finish */
@@ -46,6 +46,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     // Map tab inputs
     // A source whose key is missing gives way, as the Map tab shows (usableDemSource)
     sourceId: usableDemSource(s.demSource, keys),
+    waterSource: usableWaterSource(s.waterSource, keys),
     bathymetry: usableBathymetry(s.bathymetry, keys),
     oversampling: { ...sessionSettings.app!.oversampling },
     lineClasses: [...LINE_CLASSES],
@@ -150,9 +151,10 @@ export const start = async () => {
       void showRunDem(interim, id, p)
     },
   )
-  // Water polygons come from MapTiler regardless of the terrain source (ADR 0005). Before this run's terrain is shown
-  // they wait for it (receiveWater)
-  buildWater({ grid, keys, lineClasses: p.lineClasses })
+  // Water polygons from their own source, whatever the terrain source (ADR 0005, ADR 0023). Before this run's terrain is
+  // shown they wait for it (receiveWater)
+  const waterLabel = getWaterSource(p.waterSource).label
+  buildWater({ grid, source: p.waterSource, keys, lineClasses: p.lineClasses })
     .then((w) => {
       if (id !== runIds.run) return
       waterStatus.value = 'ready'
@@ -161,7 +163,7 @@ export const start = async () => {
     .catch((e: unknown) => {
       if (id !== runIds.run) return
       waterStatus.value = isCancelled(e) ? 'idle' : 'error'
-      if (!isCancelled(e)) waterError.value = describe(e, 'MapTiler', 'Water')
+      if (!isCancelled(e)) waterError.value = describe(e, waterLabel, 'Water')
     })
   // Seabed from Mapzen or MapTiler Ocean (ADR 0006, ADR 0023), unless Bathymetry is None
   if (bathymetrySource) {

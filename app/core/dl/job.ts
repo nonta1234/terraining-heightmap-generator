@@ -1,7 +1,7 @@
 /**
  * The DL job handed to the coordinator (ADR 0009 / 0013), its progress and its result
  */
-import type { AvailableSourceId, BathymetrySourceId } from '~/core/sources/definitions'
+import type { AvailableSourceId, BathymetrySourceId, WaterSourceChoice } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
 import type { SampleGridInput } from '~/core/grid/sampleGrid'
 import type { GbsParams } from '~/core/grid/gbs'
@@ -43,6 +43,8 @@ export interface DownloadJob {
   /** Zoom ceilings of the last Preview (region.ts); absent: the source's maxZoom */
   zoomCaps?: ZoomCaps
   keys: SourceKeys
+  /** Water polygons and lines (ADR 0023); resolved once for the whole DL */
+  waterSource: WaterSourceChoice
   lineClasses: WaterwayClass[]
   /** Largest chunk core side (samples) */
   maxChunk: number

@@ -69,12 +69,15 @@ export const areaSchema = z.object({
   worldPartition: z.boolean(),
   worldPartitionCells: z.number(),
   demSource: z.enum(['mapterhorn', 'maptiler', 'mapbox']),
+  /** Water polygons and lines: OpenFreeMap (no key) or MapTiler, the same OpenMapTiles data (ADR 0023) */
+  waterSource: z.enum(['openfreemap', 'maptiler']),
   /** Seabed of the ocean: none (a fixed depth), Mapzen (no key) or MapTiler Ocean (ADR 0023) */
   bathymetry: z.enum(['none', 'mapzen', 'maptiler']),
 })
 export type Area = z.infer<typeof areaSchema>
 export type DemSource = Area['demSource']
 export type Bathymetry = Area['bathymetry']
+export type WaterSource = Area['waterSource']
 
 /**
  * Height conversion of the project (ADR 0015 §7, ADR 0022): how heights become the 16-bit values. Trim: the height

@@ -162,20 +162,42 @@ export const bathymetrySourceOf = (choice: 'none' | keyof typeof BATHYMETRY_SOUR
   choice === 'none' ? null : BATHYMETRY_SOURCES[choice]
 
 /**
- * Water polygons: MapTiler vector tiles (OpenMapTiles schema, same as Ver2). Ocean / fresh water by `class`
- * (user decision 2026-12-04; a class-independent classification is added with Mapbox water support).
+ * Water polygons: vector tiles of the OpenMapTiles schema. Ocean / fresh water by `class` (user decision 2026-12-04).
+ * OpenFreeMap and MapTiler v3 give the same water and waterway features (comparison 2026-12-13, ADR 0023)
  */
-export const waterVectorSource: VectorWaterSource = {
-  id: 'maptiler-vector',
-  label: 'MapTiler (vector)',
-  minZoom: 0,
-  // TODO: confirm the max zoom of tiles/v3 in the TileJSON
-  maxZoom: 14,
-  auth: 'maptiler',
-  url: (z, x, y, key) => `https://api.maptiler.com/tiles/v3/${z}/${x}/${y}.pbf?key=${key}`,
-  concurrency: 8,
-  attribution: '© MapTiler © OpenStreetMap contributors',
-}
+const waterSources = {
+  openfreemap: {
+    id: 'openfreemap',
+    label: 'OpenFreeMap',
+    minZoom: 0,
+    // z15 answers an empty tile (200), not a 404: never ask above 14
+    maxZoom: 14,
+    auth: 'none',
+    // The tile URLs carry the planet's version and are cached for years; the TileJSON names the current one
+    tiles: { tileJson: 'https://tiles.openfreemap.org/planet' },
+    // Run by one person on donations (ADR 0023): below the keyed services, at most 6 for all OpenFreeMap requests
+    concurrency: 4,
+    maxConcurrency: 6,
+    attribution: '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors',
+  },
+  maptiler: {
+    id: 'maptiler-vector',
+    label: 'MapTiler',
+    minZoom: 0,
+    maxZoom: 14,
+    auth: 'maptiler',
+    tiles: { url: (z, x, y, key) => `https://api.maptiler.com/tiles/v3/${z}/${x}/${y}.pbf?key=${key}` },
+    concurrency: 8,
+    attribution: '© MapTiler © OpenStreetMap contributors',
+  },
+} as const satisfies Record<string, VectorWaterSource>
+
+export type WaterSourceChoice = keyof typeof waterSources
+export const getWaterSource = (choice: WaterSourceChoice): VectorWaterSource => waterSources[choice]
+
+/** The water source a Preview uses for a choice: MapTiler without its key gives way to OpenFreeMap (as usableDemSource) */
+export const usableWaterSource = (choice: WaterSourceChoice, keys: SourceKeys): WaterSourceChoice =>
+  choice === 'maptiler' && !keys.maptiler ? 'openfreemap' : choice
 
 export const getSource = (id: AvailableSourceId): RasterDemSource => rasterDemSources[id]
 

@@ -8,9 +8,9 @@ import { ResetGridDirection } from './controls/resetDirection'
 import { StyleButton } from './controls/style'
 import { frameGeometry } from './frame'
 import { bindFrameInteraction } from './interaction'
-import { buildStyleLayers, setDemAttribution, setTerrainScale, updateMoveArea } from './layers'
+import { buildStyleLayers, setDataAttribution, setTerrainScale, updateMoveArea, type DataSources } from './layers'
 import { useMapbox } from './state'
-import { usableDemSource } from '~/core/sources/definitions'
+import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { setGrid } from './sync'
 
 export type MapDevice = { isMobile: boolean, isIos: boolean }
@@ -40,6 +40,11 @@ export const mountMap = (device: MapDevice) => {
   const mapbox = useMapbox()
   const area = useArea()
   const apiKeys = useApiKeys()
+  const dataSources = (): DataSources => ({
+    demSource: usableDemSource(area.demSource, apiKeys),
+    waterSource: usableWaterSource(area.waterSource, apiKeys),
+    bathymetry: usableBathymetry(area.bathymetry, apiKeys),
+  })
   const hc = useHeightConversion()
   const mapView = useMapView()
   mapboxgl.workerCount = 4
@@ -68,11 +73,11 @@ export const mountMap = (device: MapDevice) => {
       heightScale: hc.heightScale,
       isMobile: device.isMobile,
     })
-    setDemAttribution(map, usableDemSource(area.demSource, apiKeys))
+    setDataAttribution(map, dataSources())
   })
 
-  // The attribution of the terrain source the Preview uses (Map tab, a loaded project, a key entered or removed)
-  watch(() => usableDemSource(area.demSource, apiKeys), d => setDemAttribution(map, d))
+  // The attributions of the sources the Preview uses (Map tab, a loaded project, a key entered or removed)
+  watch(() => JSON.stringify(dataSources()), () => setDataAttribution(map, dataSources()))
 
   // The relief follows the height scale as it is edited (Map tab, a loaded project)
   watch(() => hc.heightScale, s => setTerrainScale(map, s))

@@ -1,4 +1,5 @@
 import { PngStream } from '~~/wasm/png_lib/pkg'
+import { resolveWaterTiles } from '~/core/fetch/water'
 import { createSampleGrid, type SampleGrid } from '~/core/grid/sampleGrid'
 import { CancelledError } from '~/core/fetch/scheduler'
 import type { FetchContext } from '~/core/fetch/context'
@@ -35,6 +36,8 @@ export const runDownload = async (
   const world = createSampleGrid({ ...worldInput, paddingMeters })
   ctx.scheduler.startTally()
   try {
+    // One version of the water tiles for every output and chunk of this DL
+    const waterTiles = await resolveWaterTiles(ctx, job.waterSource, job.keys, check)
     const dir = await openDlDir(job.storage)
     const images: { name: string, file: string, n: number }[] = []
     const outputs: DownloadOutputStats[] = []
@@ -67,7 +70,7 @@ export const runDownload = async (
     const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
       // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
       const maxZoom = (output === 'playable map' ? job.zoomCaps?.playable : job.zoomCaps?.world) ?? demSource.maxZoom
-      const o = await renderOutput(ctx, pool, output, grid, outer, maxZoom, job, check, aborted, sink, onProgress)
+      const o = await renderOutput(ctx, pool, output, grid, outer, maxZoom, job, waterTiles, check, aborted, sink, onProgress)
       outputs.push(o.stats)
       retries += o.retries
     }

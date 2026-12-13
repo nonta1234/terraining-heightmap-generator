@@ -4,7 +4,7 @@
 // the heightmap), its symbol layer is the rotate hit layer; resize is white squares on the other edge midpoints and
 // white circles on the corners (the hit area is the whole edge band); move is a centered square (moveArea), no mark
 import type { ExpressionSpecification, GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
-import type { Area, DemSource, Grid } from '~/types/types'
+import type { Area, Bathymetry, DemSource, Grid, WaterSource } from '~/types/types'
 import { frameFeatures, moveArea, type FramePart, type HandleKind } from './frame'
 import { HANDLE_IMAGE_PREFIX, LAYER, SOURCE } from './ids'
 
@@ -169,17 +169,29 @@ export const buildStyleLayers = (map: MapboxMap, grid: Grid, s: Area, o: StyleLa
 }
 
 /**
- * Attributions of the terrain sources the map itself does not show, by the map's attribution (bottom right; user
- * decision 2026-12-12). Most of Mapterhorn's source data asks to be credited
+ * Attributions of the data sources the map itself does not show, by the map's attribution (bottom right; user
+ * decision 2026-12-12 for Mapterhorn, ADR 0023 for OpenFreeMap and Mapzen). The map already credits OpenStreetMap
  */
-const DEM_ATTRIBUTION: Partial<Record<DemSource, string>> = {
-  mapterhorn: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>',
+const DATA_ATTRIBUTION: Record<string, string> = {
+  'terrain:mapterhorn': '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>',
+  'water:openfreemap': '<a href="https://openfreemap.org" target="_blank" rel="noopener">© OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>',
+  'bathymetry:mapzen': '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">© Mapzen</a>',
 }
 
-/** Show the attribution of the chosen terrain source in the map's attribution (on every style load and on a change) */
-export const setDemAttribution = (map: MapboxMap | undefined, demSource: DemSource) => {
+/** The data sources a Preview would use, for setDataAttribution */
+export interface DataSources {
+  demSource: DemSource
+  waterSource: WaterSource
+  bathymetry: Bathymetry
+}
+
+/** Show the attributions of the chosen data sources in the map's attribution (on every style load and on a change) */
+export const setDataAttribution = (map: MapboxMap | undefined, sources: DataSources) => {
   if (!map) return
-  const attribution = DEM_ATTRIBUTION[demSource]
+  const attribution = [`terrain:${sources.demSource}`, `water:${sources.waterSource}`, `bathymetry:${sources.bathymetry}`]
+    .map(k => DATA_ATTRIBUTION[k])
+    .filter(Boolean)
+    .join(' ') || undefined
   try {
     const current = map.getSource(SOURCE.demAttribution) as { attribution?: string } | undefined
     if (current && current.attribution === attribution) return

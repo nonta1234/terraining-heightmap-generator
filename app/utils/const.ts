@@ -112,6 +112,7 @@ export const defaultArea = (): Area => ({
   worldPartition: false,
   worldPartitionCells: 1,
   demSource: 'mapterhorn',
+  waterSource: 'openfreemap',
   bathymetry: 'none',
 })
 

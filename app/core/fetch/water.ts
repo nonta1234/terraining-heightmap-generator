@@ -4,8 +4,8 @@
  * chunk takes the raster only: its chunk worker builds the fields
  */
 import { VectorTile } from 'mapbox-vector-tile'
-import { getSourceKey, waterVectorSource } from '~/core/sources/definitions'
-import type { SourceKeys } from '~/core/sources/types'
+import { getSourceKey, getWaterSource, type WaterSourceChoice } from '~/core/sources/definitions'
+import type { SourceKeys, VectorWaterSource } from '~/core/sources/types'
 import { requiredZoom, WORLD_TILE_SIZE, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
 import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type WaterwayClass } from '~/core/water/rasterize'
 import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
@@ -18,6 +18,7 @@ import type { FetchContext } from './context'
 
 export interface WaterRequest {
   grid: SampleGridInput
+  source: WaterSourceChoice
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
@@ -51,14 +52,49 @@ export interface WaterResult extends WaterFields {
 /** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
 const WATER_ZOOM_OFFSET = 1
 
+/** Where the tiles of a water source come from for one Preview or DL: the source, its tile URL and the cache id */
+export interface WaterTiles {
+  source: VectorWaterSource
+  url: (z: number, x: number, y: number) => string
+  /** Id of the tiles in the vector cache: the source, and the version of a TileJSON source (no key) */
+  cacheId: string
+}
+
+/**
+ * The tile URLs of a water source. A TileJSON source (OpenFreeMap) is read once here, through the scheduler like its
+ * tiles; the caller keeps the result for the whole operation (a DL resolves it once for all its chunks), so one
+ * operation never mixes two versions of the planet
+ */
+export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSourceChoice, keys: SourceKeys, check: () => void): Promise<WaterTiles> => {
+  const source = getWaterSource(choice)
+  const key = getSourceKey(source, keys)
+  if ('url' in source.tiles) {
+    const url = source.tiles.url
+    return { source, url: (z, x, y) => url(z, x, y, key), cacheId: source.id }
+  }
+  const tileJsonUrl = source.tiles.tileJson
+  const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, `${source.id}/tilejson`, tileJsonUrl, {
+    maxConcurrency: source.maxConcurrency,
+  })
+  check()
+  if (outcome.status !== 'ok') throw new Error(`${source.label}: the tile index could not be loaded (${outcome.status})`)
+  const template = (JSON.parse(new TextDecoder().decode(outcome.bytes)) as { tiles?: unknown }).tiles
+  const first = Array.isArray(template) && typeof template[0] === 'string' ? template[0] : ''
+  if (!first.includes('{z}') || !first.includes('{x}') || !first.includes('{y}')) throw new Error(`${source.label}: the tile index has no tile URL`)
+  return {
+    source,
+    url: (z, x, y) => first.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)),
+    cacheId: `${source.id}@${first}`,
+  }
+}
+
 /**
  * Water vector tiles of a sample grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
  * water surface mesh when `mesh` (preview only). The distance fields are built from this by the caller: on this
  * thread for the preview (assembleWater), in the chunk workers for a DL (they are the heavy part)
  */
-export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) => {
-  const source = waterVectorSource
-  const key = getSourceKey(source, keys)
+export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles: WaterTiles, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) => {
+  const { source } = tiles
   const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
   const plan = planTiles(grid, zoom, WORLD_TILE_SIZE)
   const rasterizer = new WaterRasterizer(grid, zoom)
@@ -69,12 +105,12 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, keys: 
 
   try {
     await Promise.all(plan.tiles.map(async (t) => {
-      const k = `${source.id}/${t.z}/${t.x}/${t.y}`
+      const k = `${tiles.cacheId}/${t.z}/${t.x}/${t.y}`
       let bytes = ctx.vectorCache.get(k)
       if (bytes) {
         fromCache++
       } else {
-        const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, k, source.url(t.z, t.x, t.y, key), {
+        const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, k, tiles.url(t.z, t.x, t.y), {
           maxConcurrency: source.maxConcurrency,
         })
         check()
@@ -130,10 +166,18 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, keys: 
 }
 
 /** Water mask and distance fields on any sample grid */
-export const assembleWater = async (ctx: FetchContext, grid: SampleGrid, keys: SourceKeys, lineClasses: WaterwayClass[], check: () => void): Promise<WaterResult> => {
+export const assembleWater = async (
+  ctx: FetchContext,
+  grid: SampleGrid,
+  choice: WaterSourceChoice,
+  keys: SourceKeys,
+  lineClasses: WaterwayClass[],
+  check: () => void,
+): Promise<WaterResult> => {
   await ctx.initWasm()
   const t0 = performance.now()
-  const r = await rasterizeWater(ctx, grid, keys, lineClasses, check, true)
+  const tiles = await resolveWaterTiles(ctx, choice, keys, check)
+  const r = await rasterizeWater(ctx, grid, tiles, lineClasses, check, true)
   const tFields = performance.now()
   const { mask, segments, freshShore, lines } = r.raster
   const { rasterizeMs, ...counts } = r.stats
