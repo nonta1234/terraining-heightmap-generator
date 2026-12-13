@@ -75,7 +75,7 @@ class FetchCoordinatorWorker {
    * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
    */
   public async buildWater(request: WaterRequest): Promise<WaterResult> {
-    const result = await assembleWater(this.ctx, createSampleGrid(request.grid), request.keys, request.lineClasses, this.canceller())
+    const result = await assembleWater(this.ctx, createSampleGrid(request.grid), request.source, request.keys, request.lineClasses, this.canceller())
     return Comlink.transfer(result, waterBuffers(result))
   }
 

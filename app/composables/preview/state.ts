@@ -6,7 +6,7 @@ import type { GbsParams } from '~/core/grid/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
 import type { ZoomCaps } from '~/core/fetch/region'
-import type { Bathymetry } from '~/types/types'
+import type { Bathymetry, WaterSource } from '~/types/types'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -20,6 +20,8 @@ export interface PreviewSnapshot {
   sampling: 'vertex' | 'cell-center'
   previewResolution: number
   sourceId: AvailableSourceId
+  /** Water polygons and lines */
+  waterSource: WaterSource
   /** Seabed source; none skips the request */
   bathymetry: Bathymetry
   oversampling: GbsParams

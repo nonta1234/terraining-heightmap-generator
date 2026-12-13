@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
-import type { Bathymetry, DemSource } from '~/types/types'
-import { usableBathymetry, usableDemSource } from '~/core/sources/definitions'
+import type { Bathymetry, DemSource, WaterSource } from '~/types/types'
+import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
 // then Preview. Values apply on Enter / pick (the grid on the map follows); nothing is fetched until Preview.
 // The center, rotation and zoom are in the header
@@ -47,8 +47,8 @@ const samplingOptions = [
 /** MapTiler and Mapbox need the user's key (Settings): without it they are listed but cannot be chosen. Mapterhorn
  * needs no key */
 const hasMapboxKey = computed(() => !!apiKeys.mapbox)
-/** The terrain, the water and the search need the user's MapTiler key: without it Preview cannot work, so it is
- * disabled and the panel points to Settings instead of letting the first Preview fail with a 403 */
+/** MapTiler's options need the user's MapTiler key; the defaults (Mapterhorn, OpenFreeMap, Mapzen) need none, so
+ * Preview works without any key (ADR 0023) */
 const hasMaptilerKey = computed(() => !!apiKeys.maptiler)
 const sourceOptions = computed(() => [
   { value: 'mapterhorn', label: 'Mapterhorn' },
@@ -60,6 +60,18 @@ const source = computed({
   get: (): DemSource => usableDemSource(area.demSource, apiKeys),
   set: (v: DemSource) => {
     area.demSource = v
+  },
+})
+
+/** Water polygons and lines: OpenFreeMap needs no key, MapTiler the user's; both serve the same data (ADR 0023) */
+const waterSourceOptions = computed(() => [
+  { value: 'openfreemap', label: 'OpenFreeMap' },
+  { value: 'maptiler', label: 'MapTiler', disabled: !hasMaptilerKey.value },
+])
+const waterSource = computed({
+  get: (): WaterSource => usableWaterSource(area.waterSource, apiKeys),
+  set: (v: WaterSource) => {
+    area.waterSource = v
   },
 })
 
@@ -76,23 +88,27 @@ const bathymetry = computed({
   },
 })
 
-// A key the Settings tab found refused (only keys checked in this page; Preview stays possible, the check may be stale)
+// A key the Settings tab found refused, when a chosen source uses it (only keys checked in this page; Preview stays
+// possible, the check may be stale)
 const keyCheck = useKeyCheck()
-const refusedKey = computed(() => {
+const usesMaptiler = computed(() => source.value === 'maptiler' || waterSource.value === 'maptiler' || bathymetry.value === 'maptiler')
+const refusedKey = computed((): { text: string, field: string } | null => {
   const mt = apiKeys.maptiler
-  if (mt && keyCheck.knownAnswer('maptiler', mt) === 'refused') return 'MapTiler refused this key. Check it in Settings.'
+  if (usesMaptiler.value && mt && keyCheck.knownAnswer('maptiler', mt) === 'refused') {
+    return { text: 'MapTiler refused this key. Check it in Settings.', field: 'key-maptiler' }
+  }
   const mb = apiKeys.mapbox
   if (source.value === 'mapbox' && mb) {
     const a = keyCheck.knownAnswer('mapbox', mb)
-    if (a === 'refused') return 'Mapbox refused this token. Check it in Settings.'
-    if (a === 'restricted') return 'Mapbox does not allow this token for the terrain from this site. Check it in Settings.'
+    if (a === 'refused') return { text: 'Mapbox refused this token. Check it in Settings.', field: 'key-mapbox' }
+    if (a === 'restricted') return { text: 'Mapbox does not allow this token for the terrain from this site. Check it in Settings.', field: 'key-mapbox' }
   }
-  return ''
+  return null
 })
-const openKeySettings = async () => {
+const openKeySettings = async (field: string) => {
   setTab('settings')
   await nextTick()
-  document.getElementById('key-maptiler')?.focus()
+  document.getElementById(field)?.focus()
 }
 const onPreview = () => {
   if (session.busy.value) {
@@ -107,7 +123,7 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
+    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
       <label class="row" for="preset">
         <span class="label">Preset</span>
@@ -176,6 +192,10 @@ const onPreview = () => {
         <SelectMenu id="source" v-model="source" class="control" :options="sourceOptions" />
       </div>
       <div class="row">
+        <label class="label" for="water-source">Water source</label>
+        <SelectMenu id="water-source" v-model="waterSource" class="control" :options="waterSourceOptions" />
+      </div>
+      <div class="row">
         <label class="label" for="bathymetry">Bathymetry</label>
         <SelectMenu id="bathymetry" v-model="bathymetry" class="control" :options="bathymetryOptions" />
       </div>
@@ -184,24 +204,17 @@ const onPreview = () => {
       {{ session.changesText.value }}. Modify and Download keep the last preview until you press Preview.
     </p>
     <p v-if="pointsNotice" class="notice notice-card warning" role="status">{{ pointsNotice.text }}</p>
-    <!-- No MapTiler key: Preview is disabled with the reason, and the way to the key (Cancel stays usable) -->
-    <div v-if="!hasMaptilerKey && !session.busy.value" id="preview-key-reason" class="notice notice-card key-notice" role="status">
-      <p>Preview needs a MapTiler API key. Add your key in Settings.</p>
-      <button type="button" class="tonal-button" @click="openKeySettings">
-        Open Settings
-      </button>
-    </div>
-    <div v-else-if="refusedKey && !session.busy.value" class="notice notice-card warning key-notice" role="status">
-      <p>{{ refusedKey }}</p>
-      <button type="button" class="tonal-button" @click="openKeySettings">
+    <div v-if="refusedKey && !session.busy.value" class="notice notice-card warning key-notice" role="status">
+      <p>{{ refusedKey.text }}</p>
+      <button type="button" class="tonal-button" @click="openKeySettings(refusedKey.field)">
         Open Settings
       </button>
     </div>
     <button
       type="button"
       class="preview-button"
-      :disabled="download.running.value || (!hasMaptilerKey && !session.busy.value)"
-      :aria-describedby="download.running.value ? 'preview-disabled-reason' : !hasMaptilerKey ? 'preview-key-reason' : undefined"
+      :disabled="download.running.value"
+      :aria-describedby="download.running.value ? 'preview-disabled-reason' : undefined"
       @click="onPreview"
     >
       {{ session.busy.value ? 'Cancel' : 'Preview' }}

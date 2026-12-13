@@ -123,6 +123,7 @@ export const useDownloadSession = () => {
         sourceId: p.sourceId,
         ...(p.zoomCaps ? { zoomCaps: { ...p.zoomCaps } } : {}),
         keys: { maptiler: keys.maptiler, mapbox: keys.mapbox },
+        waterSource: p.waterSource,
         lineClasses: [...p.lineClasses],
         // From the memory budget and the cores (the development panel keeps the manual values)
         maxChunk: 2048,

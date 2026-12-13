@@ -57,14 +57,18 @@ export interface RegionalZooms {
   concurrency: number
 }
 
-/** Vector tile source for water polygons (ADR 0005 §17) */
+/** Vector tile source for water polygons (ADR 0005 §17, ADR 0023) */
 export interface VectorWaterSource {
-  id: 'maptiler-vector'
+  id: 'maptiler-vector' | 'openfreemap'
   label: string
   minZoom: number
   maxZoom: number
   auth: SourceAuth
-  url: (z: number, x: number, y: number, key: string) => string
+  /**
+   * Tile URLs: fixed, or the versioned template of a TileJSON (`{z}/{x}/{y}` in its `tiles`), read once per Preview or
+   * DL so that one operation stays on one version (fetch/water.ts resolveWaterTiles)
+   */
+  tiles: { url: (z: number, x: number, y: number, key: string) => string } | { tileJson: string }
   concurrency: number
   /** Ceiling of the concurrent requests, below the scheduler's own (16). Absent: the scheduler's */
   maxConcurrency?: number

@@ -55,6 +55,12 @@ onMounted(() => mountMap(device))
     box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%);
   }
 
+  // The " | " between the sources' attributions is text outside the links: it would inherit the app's light text color
+  // and vanish on the attribution's white background, so it takes the links' color (mapbox-gl.css)
+  :deep(.mapboxgl-ctrl-attrib) {
+    color: rgb(0 0 0 / 75%);
+  }
+
   // Phones (COMPACT_QUERY of useViewport): no zoom buttons, the map zooms by pinching (user decision 2026-12-08); the
   // toolbar then fits the shorter stage
   @media (max-width: 599px), (max-height: 499px) {

@@ -138,7 +138,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- API keys -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="key" />API keys<HelpTip label="API keys">MapTiler is needed for the terrain, the water and the place search. With a Mapbox token, Mapbox can be chosen as the terrain source on the Map tab. The keys stay in this browser and are never written to exported files.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="key" />API keys<HelpTip label="API keys">Both are optional: without them the terrain, the water and the seafloor come from Mapterhorn, OpenFreeMap and Mapzen. A MapTiler key adds MapTiler as a source on the Map tab, the place search and MapTiler map images; a Mapbox token adds Mapbox as the terrain source and Mapbox map images. The keys stay in this browser and are never written to exported files.</HelpTip></h2>
       </div>
       <div class="rows">
         <div class="row">
@@ -152,7 +152,7 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
               :type="showMaptiler ? 'text' : 'password'"
               autocomplete="off"
               spellcheck="false"
-              placeholder="Required"
+              placeholder="Optional"
               @change="onKeyChange('maptiler')"
               @paste="onKeyPaste('maptiler')"
               @input="onKeyInput('maptiler')"

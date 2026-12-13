@@ -9,7 +9,7 @@ import { AuthError, CancelledError } from '~/core/fetch/scheduler'
 import type { FetchContext } from '~/core/fetch/context'
 import { assembleDem } from '~/core/fetch/dem'
 import { settleZoom } from '~/core/fetch/region'
-import { rasterizeWater } from '~/core/fetch/water'
+import { rasterizeWater, type WaterTiles } from '~/core/fetch/water'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { coarseCorrection } from '~/core/water/depthCorrection'
 import { seabedDetailActive, seabedDetailNeed } from '~/core/water/seabedDetail'
@@ -59,6 +59,8 @@ export const renderOutput = async (
   /** Zoom ceiling of this output (the Preview's ZoomCaps; the source's maxZoom without them) */
   maxZoom: number,
   job: DownloadJob,
+  /** Water tiles of the whole DL (resolveWaterTiles) */
+  waterTiles: WaterTiles,
   check: () => void,
   aborted: Promise<never>,
   sink: (y: number, row: Float32Array) => void,
@@ -117,7 +119,7 @@ export const renderOutput = async (
     const tf = performance.now()
     const [dem, water, bathymetry] = await Promise.all([
       assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom }),
-      rasterizeWater(ctx, g, job.keys, job.lineClasses, check, false),
+      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false),
       bathymetrySource ? assembleBathymetry(ctx, g, bathymetrySource, job.keys, check, true) : null,
     ])
     check()
