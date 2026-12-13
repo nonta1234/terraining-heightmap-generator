@@ -160,7 +160,20 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2" /><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
           </button>
         </template>
-        <TabBar class="shell-tabs" />
+        <!-- The tabs and, right of them, the link to the repository -->
+        <div class="shell-tabs">
+          <TabBar class="shell-tab-bar" />
+          <a
+            class="shell-help"
+            href="https://github.com/nonta1234/terraining-heightmap-generator"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Help (GitHub)"
+            aria-label="Help (GitHub, opens in a new tab)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="12" cy="17" r="1.1" fill="currentColor" /></svg>
+          </a>
+        </div>
       </div>
     </header>
     <!-- Phones: the fields of the header buttons -->
@@ -275,7 +288,33 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
 }
 
 .shell-tabs {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
   margin-left: auto;
+}
+
+.shell-help {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  color: var(--md-sys-color-on-surface-variant);
+
+  svg {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+  }
 }
 
 .shell-brand-icon {
@@ -381,6 +420,10 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   .shell-header.compact .shell-tabs {
     flex: 1 1 100%;
     margin-left: 0;
+
+    .shell-tab-bar {
+      flex: 1 1 auto;
+    }
 
     :deep(.tab) {
       flex: 1 1 0;

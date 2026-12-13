@@ -9,6 +9,13 @@ const metersPerPixel = computed(() => {
   const intervals = p.sampling === 'vertex' ? p.outputResolution - 1 : p.outputResolution
   return intervals > 0 ? p.sizeKm * 1000 / intervals : 0
 })
+// CS2 also downloads the playable area (the centered play square of the grid) at the same resolution
+const playableMetersPerPixel = computed(() => {
+  const p = snap.value
+  if (!p || p.gridType !== 'cs2') return undefined
+  const play = mapSpec[p.gridType].grid.play
+  return play ? metersPerPixel.value * play : undefined
+})
 const presetName = computed(() => snap.value ? mapSpec[snap.value.gridType].name : '')
 const oversamplingLabel = computed(() => {
   const steps = snap.value?.oversampling.steps ?? 0
@@ -32,7 +39,7 @@ const oversamplingLabel = computed(() => {
       </div>
       <div class="row">
         <span class="label">Distance per pixel</span>
-        <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<span class="unit">m/px</span></span>
+        <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<template v-if="playableMetersPerPixel !== undefined"> ({{ playableMetersPerPixel.toFixed(2) }})</template><span class="unit">m/px</span></span>
       </div>
       <div class="row">
         <span class="label">Oversampling</span>

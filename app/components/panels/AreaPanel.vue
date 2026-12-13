@@ -26,6 +26,12 @@ const metersPerPixel = computed(() => {
   const intervals = samplingOf(area) === 'vertex' ? n - 1 : n
   return intervals > 0 ? area.sizeKm * 1000 / intervals : 0
 })
+// CS2 also downloads the playable area (the centered play square of the grid) at the same resolution
+const playableMetersPerPixel = computed(() => {
+  if (area.preset !== 'cs2') return undefined
+  const play = mapSpec[area.preset].grid.play
+  return play ? metersPerPixel.value * play : undefined
+})
 
 /** CS1 / CS2 have one resolution; UE World Partition takes it from the cells */
 const resolutionFixed = computed(() => area.preset === 'cs1' || area.preset === 'cs2' || area.worldPartition)
@@ -185,7 +191,7 @@ const onPreview = () => {
       </div>
       <div class="row">
         <span class="label">Distance per pixel</span>
-        <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<span class="unit">m/px</span></span>
+        <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<template v-if="playableMetersPerPixel !== undefined"> ({{ playableMetersPerPixel.toFixed(2) }})</template><span class="unit">m/px</span></span>
       </div>
       <div class="row">
         <label class="label" for="source">Terrain source</label>
