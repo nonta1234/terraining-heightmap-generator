@@ -270,26 +270,31 @@ const float CONTOUR_INDEX_WIDTH = 1.5;
 const float CONTOUR_INDEX_M = 100.0;
 
 /**
- * Realistic colors (display only). Absolute heights (m) and the true slope (rise over run, without the exaggeration)
- * pick the ground: grass and forest in the lowlands, alpine meadow higher up, rock on steep slopes and high ground,
+ * Realistic colors (display only). Absolute heights (m), the true slope (rise over run, without the exaggeration) and
+ * the concavity pick the ground: mottled moss and grass, bright yellow-green along the hollows and valley floors,
+ * brownish rock on steep slopes and ridges with patches of green left on it, alpine meadow and rock on high ground,
  * snow above a snow line, sand on low ground by the ocean, wet sediment under the water
  */
-const vec3 REAL_GRASS = vec3(0.40, 0.48, 0.24);
-const vec3 REAL_FOREST = vec3(0.17, 0.27, 0.13);
-const vec3 REAL_MEADOW = vec3(0.52, 0.51, 0.34);
-const vec3 REAL_ROCK_LIGHT = vec3(0.56, 0.53, 0.49);
-const vec3 REAL_ROCK_DARK = vec3(0.32, 0.30, 0.28);
+const vec3 REAL_GRASS_BRIGHT = vec3(0.61, 0.71, 0.29);
+const vec3 REAL_MOSS = vec3(0.42, 0.54, 0.21);
+const vec3 REAL_MOSS_DARK = vec3(0.25, 0.34, 0.14);
+const vec3 REAL_MEADOW = vec3(0.55, 0.56, 0.34);
+const vec3 REAL_ROCK_LIGHT = vec3(0.57, 0.52, 0.44);
+const vec3 REAL_ROCK = vec3(0.43, 0.39, 0.33);
+const vec3 REAL_ROCK_DARK = vec3(0.28, 0.25, 0.21);
 const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
 const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
 const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
 const vec3 REAL_SEDIMENT_DEEP = vec3(0.14, 0.17, 0.19);
-/** Heights (m) of the vegetation bands and of the snow line */
-const float REAL_FOREST_TOP = 1700.0;
-const float REAL_MEADOW_TOP = 2400.0;
+/** Heights (m) of the meadow, of the high rock and of the snow line */
+const float REAL_MEADOW_START = 1700.0;
+const float REAL_HIGH_ROCK = 2400.0;
 const float REAL_SNOW_LINE = 2900.0;
 /** Width (m) of the beach by the ocean and the height (m) it reaches */
 const float REAL_BEACH_M = 40.0;
 const float REAL_BEACH_TOP = 6.0;
+/** Sample radius of the concavity */
+const float REAL_CURVE_WIDE = 4.0;
 
 /** Integer hash of a cell to 0..1 (no sin: stable on mobile GPUs at large coordinates) */
 float hashCell(ivec2 c) {
@@ -327,24 +332,36 @@ float fbm(vec2 p, float fw, float base) {
   return 0.5 + sum / total;
 }
 
-/** Ground color of land at height h (m), slope s (rise over run), position p (m), fw (m per pixel) */
-vec3 realisticLand(float h, float s, vec2 p, float fw) {
-  float coarse = fbm(p, fw, 1600.0);
-  float fine = fbm(p, fw, 90.0);
-  // Patches of forest in the grass, the forest thinning towards its top
-  float forest = smoothstep(0.45, 0.58, coarse + 0.1 * (fine - 0.5)) * (1.0 - smoothstep(REAL_FOREST_TOP - 300.0, REAL_FOREST_TOP + 100.0, h));
-  vec3 c = mix(REAL_GRASS, REAL_FOREST, forest);
-  c = mix(c, REAL_MEADOW, smoothstep(REAL_FOREST_TOP, REAL_MEADOW_TOP - 300.0, h + (coarse - 0.5) * 400.0));
-  // Rock: steep slopes (about 30 to 45 degrees) and high ground
-  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK_LIGHT, fine);
-  float rockW = smoothstep(0.55, 0.95, s + (fine - 0.5) * 0.3);
-  rockW = max(rockW, smoothstep(REAL_MEADOW_TOP - 200.0, REAL_MEADOW_TOP + 300.0, h + (coarse - 0.5) * 500.0));
-  c = mix(c, rock, rockW);
+/**
+ * Ground color of land at height h (m), slope s (rise over run), concavity k (mean height around minus the height,
+ * over the distance: > 0 in hollows and valleys, < 0 on ridges), position p (m), fw (m per pixel)
+ */
+vec3 realisticLand(float h, float s, float k, vec2 p, float fw) {
+  float coarse = fbm(p, fw, 1200.0);
+  float mid = fbm(p, fw, 220.0);
+  float fine = fbm(p, fw, 35.0);
+  // Mottled moss: dark and mid greens in patches of several sizes
+  vec3 c = mix(REAL_MOSS_DARK, REAL_MOSS, smoothstep(0.32, 0.68, mid + 0.6 * (fine - 0.5)));
+  // Bright grass along the hollows and on flat ground, in speckles elsewhere
+  float flatness = 1.0 - smoothstep(0.15, 0.5, s);
+  // Hollows only tint the grass a little, so that they do not read as drawn lines (user decision 2026-12-14)
+  float hollow = 0.15 * smoothstep(0.03, 0.25, k + 0.04 * (fine - 0.5));
+  float bright = max(hollow, 0.55 * flatness * smoothstep(0.5, 0.7, mid)) + 0.5 * smoothstep(0.6, 0.8, fine);
+  c = mix(c, REAL_GRASS_BRIGHT, clamp(bright, 0.0, 1.0) * (1.0 - smoothstep(0.5, 0.9, s)));
+  c = mix(c, REAL_MEADOW, smoothstep(REAL_MEADOW_START, REAL_HIGH_ROCK - 200.0, h + (coarse - 0.5) * 400.0) * 0.7);
+  // Rock: steep slopes and ridges, broken up by the noise so that green stays in patches
+  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK, smoothstep(0.3, 0.6, fine));
+  rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.55, 0.8, mid));
+  // From about 24 deg, fully rock only at about 50 deg: a gradual onset, so gully walls do not turn into lines of rock
+  float rockW = smoothstep(0.45, 1.2, s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.5 + (fine - 0.5) * 0.35);
+  rockW *= 1.0 - hollow;
+  rockW = max(rockW, smoothstep(REAL_HIGH_ROCK - 200.0, REAL_HIGH_ROCK + 300.0, h + (coarse - 0.5) * 500.0));
+  c = mix(c, rock, rockW * 0.9);
   // Snow above a ragged snow line; it does not hold on cliffs
   float line = REAL_SNOW_LINE + (coarse - 0.5) * 600.0;
   float snow = smoothstep(line - 150.0, line + 150.0, h) * (1.0 - smoothstep(0.8, 1.4, s));
   c = mix(c, REAL_SNOW, snow);
-  return c * (0.88 + 0.24 * fine);
+  return c * (0.9 + 0.2 * fine);
 }
 
 int maskAt(vec2 g) {
@@ -378,8 +395,12 @@ void main() {
   float h = finalHeightAt(g);
 
   // Hillshade from central differences at the grid resolution. x = grid i (right), y = grid j (down)
-  float dzdx = (finalHeightAt(g + vec2(1.0, 0.0)) - finalHeightAt(g - vec2(1.0, 0.0))) / (2.0 * uSpacing) * uExaggeration;
-  float dzdy = (finalHeightAt(g + vec2(0.0, 1.0)) - finalHeightAt(g - vec2(0.0, 1.0))) / (2.0 * uSpacing) * uExaggeration;
+  float hxp = finalHeightAt(g + vec2(1.0, 0.0));
+  float hxm = finalHeightAt(g - vec2(1.0, 0.0));
+  float hyp = finalHeightAt(g + vec2(0.0, 1.0));
+  float hym = finalHeightAt(g - vec2(0.0, 1.0));
+  float dzdx = (hxp - hxm) / (2.0 * uSpacing) * uExaggeration;
+  float dzdy = (hyp - hym) / (2.0 * uSpacing) * uExaggeration;
   vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
   // Light from the upper left (north-west in the output orientation), altitude 45 deg
   vec3 light = normalize(vec3(-0.5, -0.5, 0.70710678));
@@ -391,7 +412,11 @@ void main() {
     float fw = max(fwidth(pm.x), fwidth(pm.y));
     // True slope for the ground types; the shading keeps the exaggerated normal like the other modes
     float slope = length(vec2(dzdx, dzdy)) / max(uExaggeration, 1e-6);
-    vec3 ground = realisticLand(h, slope, pm, fw);
+    // Concavity over the wide radius only (valley floors and ridges): the narrow gullies would show as streaks
+    const float RW = REAL_CURVE_WIDE;
+    float kWide = (0.25 * (finalHeightAt(g + vec2(RW, 0.0)) + finalHeightAt(g - vec2(RW, 0.0))
+      + finalHeightAt(g + vec2(0.0, RW)) + finalHeightAt(g - vec2(0.0, RW))) - h) / (RW * uSpacing);
+    vec3 ground = realisticLand(h, slope, kWide, pm, fw);
     float lit = 0.3 + 0.85 * shade;
     if (uHasWater) {
       // Sand on low ground by the ocean
