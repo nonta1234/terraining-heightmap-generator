@@ -6,6 +6,7 @@ import { buildSeabedDetail, type BathymetryResult, type PreviewDemResult, type W
 import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { isCancelled } from '~/core/fetch/scheduler'
+import { bathymetrySourceOf } from '~/core/sources/definitions'
 import { bindStages, seabedDetailWeights, stagesOnDem, stagesOnWater } from '../usePipelineStages'
 import { correctionBlocked } from '../pipeline/state'
 import { seabedError, shownSnapshot } from './state'
@@ -54,7 +55,7 @@ bindStages({
 
 // The area depth correction is off while the Preview in the viewer uses Bathymetry (user decision 2026-12-12).
 // Detached: lives with the module
-effectScope(true).run(() => watch(() => !!shownSnapshot.value?.bathymetry, (on) => {
+effectScope(true).run(() => watch(() => (shownSnapshot.value?.bathymetry ?? 'none') !== 'none', (on) => {
   correctionBlocked.value = on
 }, { immediate: true }))
 
@@ -97,7 +98,8 @@ export const applySeabed = () => {
 /** Seabed detail (ADR 0006 §2): built in the worker over the map range, then upsampled to the seabed's grid */
 const requestSeabedDetail = (need: SeabedDetailNeed) => {
   const p = shownSnapshot.value
-  if (!seabed || !p) return
+  const source = p && bathymetrySourceOf(p.bathymetry)
+  if (!seabed || !source) return
   const gen = layersGen
   const grid = seabed.grid
   const keys = useApiKeys()
@@ -107,7 +109,7 @@ const requestSeabedDetail = (need: SeabedDetailNeed) => {
   }
   if (need.gullies) seabedDetailPending.gullies = true
   if (need.noise) seabedDetailPending.noise = true
-  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
+  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, source, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
     .then((r) => {
       if (gen !== layersGen) return
       settle()

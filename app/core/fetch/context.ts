@@ -16,6 +16,8 @@ import type { TilePlan } from './plan'
 
 const CACHE_BYTES = 256 * 1024 * 1024
 const VECTOR_CACHE_BYTES = 64 * 1024 * 1024
+/** No-data tiles remembered (keys of about 30 bytes) */
+const NO_DATA_LIMIT = 50_000
 
 type DecoderSlot = { remote: Comlink.Remote<DecodeWorkerType>, worker: Worker }
 type RasterLoad = { tile?: Float32Array, status: FetchOutcome['status'], decodeMs: number }
@@ -28,6 +30,14 @@ export class FetchContext {
   private nextDecoder = 0
   /** Raster tiles being fetched and decoded, shared by concurrent requests of the same tile (DL chunks overlap) */
   private tileLoads = new Map<string, { cancels: number, load: Promise<RasterLoad> }>()
+  /**
+   * 404s of sparse sources (rememberNoData): not asked again in this session (a 404 that a CDN gave by mistake stays
+   * until the page is reloaded). A sparse pyramid (Mapterhorn) sends many children of one ancestor up the same chain
+   * of missing tiles
+   */
+  private noData = new Set<string>()
+  /** Max zoom per region tile of sources with regional zooms (region.ts), for the session */
+  readonly regionMaxZoom = new Map<string, number>()
   /** Wasm modules of this thread (resample, PNG encoding; the DL stages are in the chunk workers) */
   private wasmReady?: Promise<unknown>
 
@@ -52,6 +62,7 @@ export class FetchContext {
    * response bytes of concurrent requests, and decode() transfers them, so the decode must be shared too
    */
   loadRasterTile(source: RasterDemSource, k: string, url: string) {
+    if (this.noData.has(k)) return Promise.resolve<RasterLoad>({ status: 'nodata', decodeMs: 0 })
     const cancels = this.scheduler.cancelCount
     const shared = this.tileLoads.get(k)
     // A load from before a cancel is not joined (it fails with the cancel)
@@ -59,7 +70,8 @@ export class FetchContext {
     if (!load) {
       const entry = { cancels, load: undefined as unknown as Promise<RasterLoad> }
       load = entry.load = (async (): Promise<RasterLoad> => {
-        const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url)
+        const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url, { maxConcurrency: source.maxConcurrency })
+        this.rememberNoData(source, k, outcome)
         if (outcome.status !== 'ok') return { status: outcome.status, decodeMs: 0 }
         const t = performance.now()
         const tile = await this.decode(outcome.bytes, source)
@@ -71,6 +83,28 @@ export class FetchContext {
       this.tileLoads.set(k, entry)
     }
     return load
+  }
+
+  /**
+   * Only a 404 of a sparse source (its pyramid leaves tiles out on purpose): other sources' 404s and other 4xx may be
+   * passing, and the next Preview asks them again. Bounded: a long session forgets them all at once
+   */
+  private rememberNoData(source: RasterDemSource, k: string, outcome: FetchOutcome) {
+    if (!source.sparse || outcome.status !== 'nodata' || outcome.httpStatus !== 404) return
+    if (this.noData.size >= NO_DATA_LIMIT) this.noData.clear()
+    this.noData.add(k)
+  }
+
+  /**
+   * Whether a raster tile exists, without decoding it (settleZoom: the tiles of a whole DL output may not fit the
+   * cache; the chunks fetch them again, mostly from the browser's HTTP cache)
+   */
+  async probeRasterTile(source: RasterDemSource, k: string, url: string): Promise<FetchOutcome['status']> {
+    if (this.cache.get(k)) return 'ok'
+    if (this.noData.has(k)) return 'nodata'
+    const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url, { maxConcurrency: source.maxConcurrency })
+    this.rememberNoData(source, k, outcome)
+    return outcome.status
   }
 
   initWasm() {
@@ -86,6 +120,8 @@ export class FetchContext {
     this.decoders = []
     this.cache.clear()
     this.vectorCache.clear()
+    this.noData.clear()
+    this.regionMaxZoom.clear()
   }
 }
 

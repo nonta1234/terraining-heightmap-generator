@@ -74,7 +74,9 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, keys: 
       if (bytes) {
         fromCache++
       } else {
-        const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, k, source.url(t.z, t.x, t.y, key))
+        const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, k, source.url(t.z, t.x, t.y, key), {
+          maxConcurrency: source.maxConcurrency,
+        })
         check()
         if (outcome.status === 'transient') {
           missingTiles++

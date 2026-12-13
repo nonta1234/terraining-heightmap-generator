@@ -5,6 +5,8 @@ import type { PreviewDemProgress } from '~/core/clients/fetchClient'
 import type { GbsParams } from '~/core/grid/gbs'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { AvailableSourceId } from '~/core/sources/definitions'
+import type { ZoomCaps } from '~/core/fetch/region'
+import type { Bathymetry } from '~/types/types'
 
 /** Everything a Preview fixes: the area and the settings used for fetching */
 export interface PreviewSnapshot {
@@ -18,10 +20,12 @@ export interface PreviewSnapshot {
   sampling: 'vertex' | 'cell-center'
   previewResolution: number
   sourceId: AvailableSourceId
-  /** Fetch the seabed (MapTiler Ocean); off skips the request */
-  bathymetry: boolean
+  /** Seabed source; none skips the request */
+  bathymetry: Bathymetry
   oversampling: GbsParams
   lineClasses: WaterwayClass[]
+  /** Zoom ceilings the Preview found for the area (regional zooms, ADR 0018 §4); set once it came to the end */
+  zoomCaps?: ZoomCaps
 }
 
 export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'

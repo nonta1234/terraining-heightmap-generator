@@ -1,7 +1,8 @@
 // The last project (ADR 0014, ADR 0022): localStorage `terraining-project`, in the shape of the project file. Loaded at
 // the start (plugins/storage.client.ts) and saved after each change of the area, the height conversion, the pipeline
 // or the Download tab choices.
-// First start (no schema 2 value): the Ver2 `map-settings` is read once by the same conversion as a Ver2 file and the
+// An older schema (2 or later, the layout of ADR 0022) is converted like a file and saved again at once.
+// First start (no schema 2+ value): the Ver2 `map-settings` is read once by the same conversion as a Ver2 file and the
 // result saved at once; `map-settings` is never written. The values of Ver3 builds before ADR 0022 (a pipeline-only
 // `terraining-project`, `terraining-export`) are not carried over (Ver3 was not released)
 
@@ -43,8 +44,9 @@ const defaults = (): ProjectValue => ({
 /** Load the last project (or carry the Ver2 settings over once) and save it after each change from now on */
 export const initLastProject = (ver2: unknown) => {
   const stored = readStored(STORAGE_KEY)
-  const current = !!stored && typeof stored === 'object' && (stored as { schemaVersion?: unknown }).schemaVersion === PROJECT_SCHEMA_VERSION
-  if (current) {
+  const version = !!stored && typeof stored === 'object' ? (stored as { schemaVersion?: unknown }).schemaVersion : undefined
+  const current = version === PROJECT_SCHEMA_VERSION
+  if (typeof version === 'number' && version >= 2 && version <= PROJECT_SCHEMA_VERSION) {
     const r = parseProject(stored, defaults())
     if (r.ok) applyProjectValue(r)
   } else {

@@ -4,7 +4,7 @@
 // the heightmap), its symbol layer is the rotate hit layer; resize is white squares on the other edge midpoints and
 // white circles on the corners (the hit area is the whole edge band); move is a centered square (moveArea), no mark
 import type { ExpressionSpecification, GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
-import type { Area, Grid } from '~/types/types'
+import type { Area, DemSource, Grid } from '~/types/types'
 import { frameFeatures, moveArea, type FramePart, type HandleKind } from './frame'
 import { HANDLE_IMAGE_PREFIX, LAYER, SOURCE } from './ids'
 
@@ -166,4 +166,31 @@ export const buildStyleLayers = (map: MapboxMap, grid: Grid, s: Area, o: StyleLa
   map.addLayer({ id: LAYER.gridHandles, type: 'symbol', source: SOURCE.frame, filter: ['all', partIs('handle'), ['!=', ['get', 'kind'], 'rotate']], layout: icon })
   // The rotate handle is the rotate hit layer
   map.addLayer({ id: LAYER.rotateArea, type: 'symbol', source: SOURCE.frame, filter: ['all', partIs('handle'), ['==', ['get', 'kind'], 'rotate']], layout: { ...icon, 'icon-anchor': 'bottom' } })
+}
+
+/**
+ * Attributions of the terrain sources the map itself does not show, by the map's attribution (bottom right; user
+ * decision 2026-12-12). Most of Mapterhorn's source data asks to be credited
+ */
+const DEM_ATTRIBUTION: Partial<Record<DemSource, string>> = {
+  mapterhorn: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>',
+}
+
+/** Show the attribution of the chosen terrain source in the map's attribution (on every style load and on a change) */
+export const setDemAttribution = (map: MapboxMap | undefined, demSource: DemSource) => {
+  if (!map) return
+  const attribution = DEM_ATTRIBUTION[demSource]
+  try {
+    const current = map.getSource(SOURCE.demAttribution) as { attribution?: string } | undefined
+    if (current && current.attribution === attribution) return
+    if (current) {
+      map.removeLayer(LAYER.demAttribution)
+      map.removeSource(SOURCE.demAttribution)
+    }
+    if (!attribution) return
+    map.addSource(SOURCE.demAttribution, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution })
+    map.addLayer({ id: LAYER.demAttribution, type: 'circle', source: SOURCE.demAttribution })
+  } catch {
+    // The style is still loading: its style.load sets the attribution
+  }
 }

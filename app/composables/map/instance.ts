@@ -8,8 +8,9 @@ import { ResetGridDirection } from './controls/resetDirection'
 import { StyleButton } from './controls/style'
 import { frameGeometry } from './frame'
 import { bindFrameInteraction } from './interaction'
-import { buildStyleLayers, setTerrainScale, updateMoveArea } from './layers'
+import { buildStyleLayers, setDemAttribution, setTerrainScale, updateMoveArea } from './layers'
 import { useMapbox } from './state'
+import { usableDemSource } from '~/core/sources/definitions'
 import { setGrid } from './sync'
 
 export type MapDevice = { isMobile: boolean, isIos: boolean }
@@ -38,6 +39,7 @@ const addControls = (map: Map, { isIos }: MapDevice) => {
 export const mountMap = (device: MapDevice) => {
   const mapbox = useMapbox()
   const area = useArea()
+  const apiKeys = useApiKeys()
   const hc = useHeightConversion()
   const mapView = useMapView()
   mapboxgl.workerCount = 4
@@ -66,7 +68,11 @@ export const mountMap = (device: MapDevice) => {
       heightScale: hc.heightScale,
       isMobile: device.isMobile,
     })
+    setDemAttribution(map, usableDemSource(area.demSource, apiKeys))
   })
+
+  // The attribution of the terrain source the Preview uses (Map tab, a loaded project, a key entered or removed)
+  watch(() => usableDemSource(area.demSource, apiKeys), d => setDemAttribution(map, d))
 
   // The relief follows the height scale as it is edited (Map tab, a loaded project)
   watch(() => hc.heightScale, s => setTerrainScale(map, s))

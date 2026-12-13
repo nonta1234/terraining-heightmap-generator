@@ -88,9 +88,9 @@ const thermalFields = [
 ]
 
 /** With the seabed of the Preview in the viewport the ocean depth comes from it; the field is not used (ADR 0006 §4) */
-const oceanDepthUnused = computed(() => !!session.shownSnapshot.value?.bathymetry && session.seabedStatus.value === 'ready')
+const oceanDepthUnused = computed(() => (session.shownSnapshot.value?.bathymetry ?? 'none') !== 'none' && session.seabedStatus.value === 'ready')
 /** Seabed detail works on the bathymetry only (Map tab) */
-const noBathymetry = computed(() => !session.shownSnapshot.value?.bathymetry)
+const noBathymetry = computed(() => (session.shownSnapshot.value?.bathymetry ?? 'none') === 'none')
 const detailOptions = [
   { value: 'none', label: 'None' },
   { value: 'low', label: 'Low' },
@@ -304,7 +304,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <h3 class="section-title"><SectionIcon name="verticalAlignBottom" />Depth</h3>
-            <HelpTip label="Depth">How deep the water is below its surface, for the ocean and for lakes and rivers. With Bathymetry on (Map tab), the ocean takes the measured seafloor instead.</HelpTip>
+            <HelpTip label="Depth">How deep the water is below its surface, for the ocean and for lakes and rivers. With a Bathymetry source (Map tab), the ocean takes the measured seafloor instead.</HelpTip>
             <button type="button" class="icon-button" title="Reset the depths" aria-label="Reset depths" @click="st.resetDepth()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
@@ -336,7 +336,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <SelectMenu id="seabed-noise" v-model="water.seabedNoise" class="control" :options="detailOptions" />
             </label>
           </div>
-          <p v-if="noBathymetry" class="hint notice-card">Turn on Bathymetry on the Map tab to use it.</p>
+          <p v-if="noBathymetry" class="hint notice-card">Choose a Bathymetry source on the Map tab to use it.</p>
         </div>
         <div class="section">
           <div class="section-head">
@@ -379,7 +379,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
           </div>
           <p class="hint notice-card">
             {{ !canEditPoints ? 'Press Preview on the Map tab to edit the points.'
-              : st.correctionBlocked.value ? 'The correction is off with Bathymetry. Preview without Bathymetry (Map tab) to use it.'
+              : st.correctionBlocked.value ? 'The correction is off with Bathymetry. Set Bathymetry to None (Map tab) and preview again to use it.'
               : !correction.enabled ? 'Turn the correction on to edit the points.'
                 : 'On the preview: double-click to add a point, drag to move, right-click or Delete to delete. Shift+click or Shift+drag selects several points; the depth then sets them all. Esc or a click elsewhere clears the selection. Corners stay at the corners. Contours every 10 m.' }}
           </p>

@@ -68,11 +68,13 @@ export const areaSchema = z.object({
   /** UE World Partition: the resolution follows the cells */
   worldPartition: z.boolean(),
   worldPartitionCells: z.number(),
-  demSource: z.enum(['mapbox', 'maptiler']),
-  bathymetry: z.boolean(),
+  demSource: z.enum(['mapterhorn', 'maptiler', 'mapbox']),
+  /** Seabed of the ocean: none (a fixed depth), Mapzen (no key) or MapTiler Ocean (ADR 0023) */
+  bathymetry: z.enum(['none', 'mapzen', 'maptiler']),
 })
 export type Area = z.infer<typeof areaSchema>
 export type DemSource = Area['demSource']
+export type Bathymetry = Area['bathymetry']
 
 /**
  * Height conversion of the project (ADR 0015 §7, ADR 0022): how heights become the 16-bit values. Trim: the height
@@ -100,6 +102,8 @@ export type OptionItem = {
   type?: 'header' | 'divide'
   value?: string | number
   label?: string
+  /** Listed but not selectable (e.g. a source whose key is missing) */
+  disabled?: boolean
 }
 
 export type Extent = {

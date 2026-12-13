@@ -1,4 +1,5 @@
 import type { RasterDemSource, RasterDemSourceId, SourceAuth, SourceKeys, VectorWaterSource } from './types'
+import { REGION_HEADER_RANGE, REGION_ZOOM, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
 
 /**
  * MapTiler terrain-rgb-v2 level positions (ADR 0011; dev panel Zoom alignment, 2026-12-05). Step = shift of a level
@@ -47,7 +48,7 @@ const levelShiftFromSteps = (steps: Record<number, number>, maxZoom: number) => 
 
 const maptilerLevelShift = levelShiftFromSteps(MAPTILER_LEVEL_STEPS, 14)
 
-const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, RasterDemSource> = {
+const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
   'maptiler': {
     id: 'maptiler',
     role: 'terrain',
@@ -79,6 +80,28 @@ const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, RasterD
     concurrency: 8,
     attribution: '© Mapbox © OpenStreetMap contributors',
   },
+  'mapterhorn': {
+    id: 'mapterhorn',
+    role: 'terrain',
+    label: 'Mapterhorn',
+    encoding: 'terrarium',
+    format: 'webp',
+    tileSize: 512,
+    minZoom: 0,
+    // Everywhere; regional files add z13 up to z18 (mapterhornRegions.ts, ADR 0018 §4). The pyramid is sparse: a tile
+    // that adds nothing to its ancestor is not served (404, e.g. z6+ over the open sea), so holes are filled from the
+    // nearest ancestor
+    maxZoom: 12,
+    auth: 'none',
+    url: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
+    // A community-run service without a published rate limit (2026-12-12): starts below the keyed services and stays at
+    // 8 or fewer (user decision 2026-12-12)
+    concurrency: 6,
+    maxConcurrency: 8,
+    sparse: true,
+    attribution: '© Mapterhorn',
+    regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, concurrency: 2 },
+  },
   'maptiler-ocean': {
     id: 'maptiler-ocean',
     role: 'bathymetry',
@@ -94,9 +117,46 @@ const rasterDemSources: Record<Exclude<RasterDemSourceId, 'mapterhorn'>, RasterD
     attribution: '© MapTiler',
     levelShift: levelShiftFromSteps(MAPTILER_OCEAN_LEVEL_STEPS, 7),
   },
+  'mapzen-ocean': {
+    id: 'mapzen-ocean',
+    role: 'bathymetry',
+    label: 'Mapzen',
+    encoding: 'terrarium',
+    format: 'png',
+    // Terrain Tiles on AWS Open Data: 256 px tiles, so zoom z of the 512 px world is their zoom z + 1. The seabed is
+    // ETOPO1 (1 arc-minute), so zoom 7 (their 8) samples it as finely as MapTiler Ocean's z7 (comparison 2026-12-13,
+    // ADR 0023). Land heights are in the tiles too; the seabed is used inside the water only (ADR 0006)
+    tileSize: 256,
+    minZoom: 0,
+    maxZoom: 7,
+    auth: 'none',
+    url: (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z + 1}/${x}/${y}.png`,
+    // Hosted by AWS (no published rate limit); same initial value as the other sources
+    concurrency: 8,
+    attribution: '© Mapzen, ETOPO1 (NOAA)',
+    // TODO: measure the level positions (levelShift) as for MapTiler Ocean; offsets of 0–2 px were seen at z7
+  },
 }
 
 export type AvailableSourceId = keyof typeof rasterDemSources
+
+/** The seabed sources a project can choose (Area.bathymetry other than 'none'), by their source id */
+export const BATHYMETRY_SOURCES = { mapzen: 'mapzen-ocean', maptiler: 'maptiler-ocean' } as const
+export type BathymetrySourceId = typeof BATHYMETRY_SOURCES[keyof typeof BATHYMETRY_SOURCES]
+/**
+ * The terrain source a Preview uses for a choice: one whose key is missing (its option is disabled, but a loaded
+ * project may hold it) gives way to Mapterhorn, which needs none. The panel shows the same
+ */
+export const usableDemSource = (choice: 'mapterhorn' | 'maptiler' | 'mapbox', keys: SourceKeys): 'mapterhorn' | 'maptiler' | 'mapbox' =>
+  choice !== 'mapterhorn' && !getSourceKey(rasterDemSources[choice], keys) ? 'mapterhorn' : choice
+
+/** The Bathymetry a Preview uses for a choice: MapTiler without its key gives way to None (as usableDemSource) */
+export const usableBathymetry = (choice: 'none' | keyof typeof BATHYMETRY_SOURCES, keys: SourceKeys): 'none' | keyof typeof BATHYMETRY_SOURCES =>
+  choice === 'maptiler' && !keys.maptiler ? 'none' : choice
+
+/** The seabed source of a Bathymetry choice; null for none */
+export const bathymetrySourceOf = (choice: 'none' | keyof typeof BATHYMETRY_SOURCES): BathymetrySourceId | null =>
+  choice === 'none' ? null : BATHYMETRY_SOURCES[choice]
 
 /**
  * Water polygons: MapTiler vector tiles (OpenMapTiles schema, same as Ver2). Ocean / fresh water by `class`

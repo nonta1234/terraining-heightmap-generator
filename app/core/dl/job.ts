@@ -1,11 +1,12 @@
 /**
  * The DL job handed to the coordinator (ADR 0009 / 0013), its progress and its result
  */
-import type { AvailableSourceId } from '~/core/sources/definitions'
+import type { AvailableSourceId, BathymetrySourceId } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
 import type { SampleGridInput } from '~/core/grid/sampleGrid'
 import type { GbsParams } from '~/core/grid/gbs'
 import type { SourceTally } from '~/core/fetch/scheduler'
+import type { ZoomCaps } from '~/core/fetch/region'
 import type { WaterwayClass } from '~/core/water/rasterize'
 import type { WaterProfile } from '~/core/water/profile'
 import type { DepthPoint } from '~/core/water/depthCorrection'
@@ -21,7 +22,8 @@ export interface DownloadWater {
   ocean: WaterProfile
   fresh: WaterProfile
   landOffset: number
-  useBathymetry: boolean
+  /** Seabed source, or null when the ocean takes the fixed depth */
+  bathymetry: BathymetrySourceId | null
   thinWater: boolean
   waterLines: boolean
   lineWidth: number
@@ -38,6 +40,8 @@ export interface DownloadJob {
    */
   grid: SampleGridInput
   sourceId: AvailableSourceId
+  /** Zoom ceilings of the last Preview (region.ts); absent: the source's maxZoom */
+  zoomCaps?: ZoomCaps
   keys: SourceKeys
   lineClasses: WaterwayClass[]
   /** Largest chunk core side (samples) */

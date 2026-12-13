@@ -34,7 +34,7 @@ export const buildWater = (request: WaterRequest): Promise<WaterResult> => getCo
 
 export type { WaterResult }
 
-/** Seabed from MapTiler Ocean on the sample grid (ADR 0006); call right after buildPreviewDem */
+/** Seabed from Mapzen or MapTiler Ocean on the sample grid (ADR 0006, ADR 0023); call right after buildPreviewDem */
 export const buildBathymetry = (request: BathymetryRequest): Promise<BathymetryResult> => getCoordinator().buildBathymetry(request)
 
 export type { BathymetryResult }

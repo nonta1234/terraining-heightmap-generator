@@ -8,6 +8,7 @@ import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from './o
 import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from './cs2'
 import { dlPaddingMeters } from './padding'
 import { BAND_SAMPLES, renderOutput } from './renderOutput'
+import { getSource } from '~/core/sources/definitions'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult } from './job'
 
@@ -62,8 +63,11 @@ export const runDownload = async (
         close: () => out.close(),
       }
     }
+    const demSource = getSource(job.sourceId)
     const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
-      const o = await renderOutput(ctx, pool, output, grid, outer, job, check, aborted, sink, onProgress)
+      // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
+      const maxZoom = (output === 'playable map' ? job.zoomCaps?.playable : job.zoomCaps?.world) ?? demSource.maxZoom
+      const o = await renderOutput(ctx, pool, output, grid, outer, maxZoom, job, check, aborted, sink, onProgress)
       outputs.push(o.stats)
       retries += o.retries
     }
@@ -150,7 +154,7 @@ export const runDownload = async (
         ...(job.erosion?.thermal ? ['thermal'] : []),
         ...(w ? ['water'] : []),
         ...(w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? ['depth correction'] : []),
-        ...(w?.useBathymetry && seabedDetailActive(w.seabedDetail) ? ['seabed detail'] : []),
+        ...(w?.bathymetry && seabedDetailActive(w.seabedDetail) ? ['seabed detail'] : []),
       ],
       ms: { total: now - t0, encode: now - te },
     }

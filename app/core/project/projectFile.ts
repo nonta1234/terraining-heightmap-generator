@@ -1,6 +1,6 @@
 // Project file (ADR 0014, ADR 0022): the area, the height conversion, the pipeline settings and the Download tab
 // choices, without any fetched data or API key. Written as `*.terraining.json` and kept in localStorage as the last
-// project in the same shape. Reads schema 2, schema 1 (the area under the Ver2 names) and the Ver2
+// project in the same shape. Reads schema 3, schema 2 (Bathymetry on / off), schema 1 (the area under the Ver2 names) and the Ver2
 // `terraining-settings.json` / localStorage `map-settings` (no schemaVersion).
 // Numbers are clamped into the input ranges of the panels instead of rejecting the file, and a missing key takes the
 // default, so a file from an older or newer build still loads.
@@ -21,7 +21,7 @@ import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabe
 import { clone } from '~/utils/clone'
 import { areaInRange, HEIGHT_SCALE_MAX } from '~/utils/const'
 
-export const PROJECT_SCHEMA_VERSION = 2
+export const PROJECT_SCHEMA_VERSION = 3
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
 
 export interface ProjectPipeline {
@@ -285,7 +285,7 @@ const fromLegacyArea = (raw: Record<string, unknown>): PartInput => {
       worldPartition: v.worldPartition,
       worldPartitionCells: v.wpCells,
       demSource: v.useMapbox === undefined ? undefined : v.useMapbox ? 'mapbox' : 'maptiler',
-      bathymetry: v.actualSeafloor,
+      bathymetry: v.actualSeafloor === undefined ? undefined : v.actualSeafloor ? 'maptiler' : 'none',
     }),
     heightConversion: defined({
       elevationScale: v.elevationScale,
@@ -297,11 +297,15 @@ const fromLegacyArea = (raw: Record<string, unknown>): PartInput => {
   }
 }
 
-/** Schema 2: each key checked on its own */
-const fromCurrentArea = (raw: Record<string, unknown>): PartInput => ({
-  area: pickValid(areaSchema.shape, asRecord(raw.area), AREA_KEYS),
-  heightConversion: pickValid(heightConversionSchema.shape, asRecord(raw.heightConversion), HEIGHT_KEYS),
-})
+/** Schema 2 and 3: each key checked on its own. Schema 2 had Bathymetry on / off, which was MapTiler Ocean */
+const fromCurrentArea = (raw: Record<string, unknown>, version: number): PartInput => {
+  const area = asRecord(raw.area)
+  const b = area.bathymetry
+  return {
+    area: pickValid(areaSchema.shape, version === 2 && typeof b === 'boolean' ? { ...area, bathymetry: b ? 'maptiler' : 'none' } : area, AREA_KEYS),
+    heightConversion: pickValid(heightConversionSchema.shape, asRecord(raw.heightConversion), HEIGHT_KEYS),
+  }
+}
 
 const asRecord = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
@@ -375,7 +379,7 @@ export const parseProject = (raw: unknown, defaults: ProjectValue): ParseResult 
   }
   // Key by key, like the area and the Download tab choices: a bad value takes the default instead of rejecting the file
   const pipeline = parsePipeline(obj.pipeline)
-  const part = obj.schemaVersion === 1 ? fromLegacyArea(asRecord(obj.area)) : fromCurrentArea(obj)
+  const part = obj.schemaVersion === 1 ? fromLegacyArea(asRecord(obj.area)) : fromCurrentArea(obj, obj.schemaVersion)
   return merged(defaults, 'ver3', part, pipeline, obj.exports)
 }
 

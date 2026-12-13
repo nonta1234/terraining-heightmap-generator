@@ -10,6 +10,8 @@ export const SOURCE = {
   frame: 'frame',
   terrain: 'terrain-dem',
   hillshade: 'hillshade-dem',
+  /** Empty: carries the attribution of the chosen terrain source when the map does not show it (Mapterhorn) */
+  demAttribution: 'dem-attribution',
 } as const
 
 export const LAYER = {
@@ -22,6 +24,8 @@ export const LAYER = {
   playArea: 'playArea',
   gridHandles: 'gridHandles',
   rotateArea: 'rotateArea',
+  /** Empty layer that puts SOURCE.demAttribution in use (the attribution control lists the sources in use) */
+  demAttribution: 'demAttribution',
 } as const
 
 /** Handle images: this prefix and the HandleKind */

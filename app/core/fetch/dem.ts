@@ -7,10 +7,11 @@ import * as Comlink from 'comlink'
 import { getSource, getSourceKey, type AvailableSourceId } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
 import { createSampleGrid, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import { blendParentEdges, fillMissing, writeFromParent, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
+import { blendParentEdges, fillMissing, writeFromAncestor, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
 import { resampleToGridWasm, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
 import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/grid/gbs'
 import { planTiles } from './plan'
+import type { ZoomCaps } from './region'
 import { AuthError, sleep, type FetchOutcome, type SchedulerStats } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
 
@@ -20,6 +21,8 @@ export interface PreviewDemRequest {
   keys: SourceKeys
   /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
   oversampling?: GbsParams
+  /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */
+  cs2?: boolean
 }
 
 export interface PreviewDemProgress {
@@ -35,7 +38,7 @@ interface PreviewDemStats {
   targetZoom: number
   tiles: number
   fromCache: number
-  /** Tiles with no data, filled from the parent zoom */
+  /** Tiles with no data, filled from an ancestor zoom */
   fromParent: number
   /** Tiles still missing after delayed refetch, filled from the surroundings */
   missingTiles: number
@@ -51,6 +54,8 @@ export interface PreviewDemResult {
   /** True while transient failures are being refetched; a final result follows */
   interim: boolean
   stats: PreviewDemStats
+  /** Preview only: the zoom ceilings of the area, kept for its DL (region.ts) */
+  zoomCaps?: ZoomCaps
 }
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
@@ -59,15 +64,15 @@ const REFETCH_DELAYS_MS = [5_000, 10_000]
 /**
  * Fetch zoom of a preview with GBS Oversampling: the DL's zoom (the steps below the output's), subdivided up to the
  * preview's zoom only. GBS levels depend on the world position alone, so the preview shows the level the DL passes
- * through (ADR 0011). undefined without Oversampling (the required zoom)
+ * through (ADR 0011). maxZoom: the area's world ceiling (ZoomCaps). undefined without Oversampling (the required zoom)
  */
-export const previewFetchZoom = (request: PreviewDemRequest, grid: SampleGrid): number | undefined => {
+export const previewFetchZoom = (request: PreviewDemRequest, grid: SampleGrid, maxZoom: number): number | undefined => {
   const gbs = request.oversampling
   if (!gbs || gbs.steps <= 0) return undefined
   const source = getSource(request.sourceId)
   const output = createSampleGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
-  const dlFetch = requiredZoom(output, source.maxZoom, source.minZoom) - gbs.steps
-  return Math.max(Math.min(requiredZoom(grid, source.maxZoom, source.minZoom), dlFetch), source.minZoom)
+  const dlFetch = requiredZoom(output, maxZoom, source.minZoom) - gbs.steps
+  return Math.max(Math.min(requiredZoom(grid, maxZoom, source.minZoom), dlFetch), source.minZoom)
 }
 
 /**
@@ -89,6 +94,8 @@ export const assembleDem = async (
     keepMosaic?: boolean
     fetchZoom?: number
     gbs?: GbsParams
+    /** Zoom ceiling of the area (ZoomCaps); absent: the source's maxZoom */
+    maxZoom?: number
   } = {},
 ): Promise<PreviewDemResult & { mosaic?: Mosaic }> => {
   const { onProgress, onInterim, keepMosaic = false, gbs } = opts
@@ -100,7 +107,7 @@ export const assembleDem = async (
 
   const source = getSource(sourceId)
   const key = getSourceKey(source, keys)
-  const targetZoom = requiredZoom(grid, source.maxZoom, source.minZoom)
+  const targetZoom = requiredZoom(grid, opts.maxZoom ?? source.maxZoom, source.minZoom)
   const zoom = Math.min(opts.fetchZoom ?? targetZoom, targetZoom)
   const plan = planTiles(grid, zoom, source.tileSize, zoom < targetZoom ? GBS_PLAN_MARGIN_PX : 0)
   const ts = source.tileSize
@@ -127,9 +134,9 @@ export const assembleDem = async (
 
   type PlannedTile = (typeof plan.tiles)[number]
   const transient: PlannedTile[] = []
-  /** Tiles with no data whose parent failed for now: the refetch asks for the parent only */
+  /** Tiles with no data whose ancestor failed for now: the refetch asks for the ancestors only */
   const noData = new Set<PlannedTile>()
-  /** Tiles written from their parent (their edges are blended once the neighbours are in) */
+  /** Tiles written from an ancestor (their edges are blended once the neighbours are in) */
   const parentFilled: ParentFilledTile[] = []
 
   const loadOne = async (t: PlannedTile) => {
@@ -139,15 +146,18 @@ export const assembleDem = async (
       writeTile(mosaic, tile, ts, t.col, t.row)
       if (wasCached) fromCache++
     } else if (outcome === 'nodata') {
-      // No data at this zoom: use the parent tile of the same source (ADR 0018 §2)
-      if (t.z > source.minZoom) {
-        const parent = await getTile(t.z - 1, t.x >> 1, t.y >> 1)
-        if (parent.tile) {
-          writeFromParent(mosaic, parent.tile, ts, t.x, t.y, t.col, t.row)
-          parentFilled.push(t)
+      // No data at this zoom: use the nearest ancestor tile of the same source that has data (ADR 0018 §2). A sparse
+      // pyramid (Mapterhorn) has no tile where a coarser one already holds the data, e.g. z13+ over the sea
+      for (let depth = 1; t.z - depth >= source.minZoom; depth++) {
+        const ancestor = await getTile(t.z - depth, t.x >> depth, t.y >> depth)
+        if (ancestor.tile) {
+          writeFromAncestor(mosaic, ancestor.tile, ts, t.x, t.y, depth, t.col, t.row)
+          parentFilled.push({ ...t, depth })
           fromParent++
-        } else if (parent.outcome === 'transient') {
-          // The parent failed for now: refetched with the other transient failures
+          break
+        }
+        if (ancestor.outcome === 'transient') {
+          // The ancestor failed for now: refetched with the other transient failures
           noData.add(t)
           transient.push(t)
           return

@@ -9,6 +9,7 @@ import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, s
 import { dropNextLayers, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers, type SavedLayers } from './layers'
 import { disposeView, ensureView } from './view'
 import { clearHeightRange, setupDisplay } from './display'
+import { bathymetrySourceOf, getSource, usableBathymetry, usableDemSource } from '~/core/sources/definitions'
 import { describe } from './describe'
 
 /** What the viewer showed before the running Preview's terrain replaced it, to put back if that one does not finish */
@@ -31,6 +32,7 @@ let statusBefore: {
 /** The area being edited as a snapshot */
 const takeSnapshot = (): PreviewSnapshot => {
   const s = useArea()
+  const keys = useApiKeys()
   return {
     lng: s.lng,
     lat: s.lat,
@@ -42,8 +44,9 @@ const takeSnapshot = (): PreviewSnapshot => {
     // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
     previewResolution: sessionSettings.app!.previewResolution.value,
     // Map tab inputs
-    sourceId: s.demSource,
-    bathymetry: s.bathymetry,
+    // A source whose key is missing gives way, as the Map tab shows (usableDemSource)
+    sourceId: usableDemSource(s.demSource, keys),
+    bathymetry: usableBathymetry(s.bathymetry, keys),
     oversampling: { ...sessionSettings.app!.oversampling },
     lineClasses: [...LINE_CLASSES],
   }
@@ -127,7 +130,8 @@ export const start = async () => {
   progress.value = undefined
   demStatus.value = 'fetching'
   waterStatus.value = 'fetching'
-  seabedStatus.value = p.bathymetry ? 'fetching' : 'idle'
+  const bathymetrySource = bathymetrySourceOf(p.bathymetry)
+  seabedStatus.value = bathymetrySource ? 'fetching' : 'idle'
 
   const apiKeys = useApiKeys()
   const keys = { maptiler: apiKeys.maptiler, mapbox: apiKeys.mapbox }
@@ -136,7 +140,7 @@ export const start = async () => {
   // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
   // must be asked after it, or they are cancelled
   const demPromise = buildPreviewDem(
-    { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling },
+    { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling, cs2: p.gridType === 'cs2' },
     (pr) => {
       if (id === runIds.run) progress.value = pr
     },
@@ -159,9 +163,10 @@ export const start = async () => {
       waterStatus.value = isCancelled(e) ? 'idle' : 'error'
       if (!isCancelled(e)) waterError.value = describe(e, 'MapTiler', 'Water')
     })
-  // Seabed from MapTiler Ocean (ADR 0006), only when Bathymetry is on
-  if (p.bathymetry) {
-    buildBathymetry({ grid, keys })
+  // Seabed from Mapzen or MapTiler Ocean (ADR 0006, ADR 0023), unless Bathymetry is None
+  if (bathymetrySource) {
+    const label = getSource(bathymetrySource).label
+    buildBathymetry({ grid, source: bathymetrySource, keys })
       .then((b) => {
         if (id !== runIds.run) return
         seabedStatus.value = 'ready'
@@ -170,7 +175,7 @@ export const start = async () => {
       .catch((e: unknown) => {
         if (id !== runIds.run) return
         seabedStatus.value = isCancelled(e) ? 'idle' : 'error'
-        if (!isCancelled(e)) seabedError.value = describe(e, 'MapTiler', 'Seabed')
+        if (!isCancelled(e)) seabedError.value = describe(e, label, 'Seabed')
       })
   }
 
@@ -179,8 +184,8 @@ export const start = async () => {
     if (id !== runIds.run) return
     await showRunDem(r, id, p)
     if (id !== runIds.run) return
-    // Came to the end: this is now the last Preview
-    snapshot.value = p
+    // Came to the end: this is now the last Preview, with the zoom ceilings its DL uses
+    snapshot.value = { ...p, zoomCaps: r.zoomCaps }
     runSnapshot.value = undefined
     backup = undefined
     demStatus.value = 'ready'
@@ -197,7 +202,8 @@ export const start = async () => {
     putBack()
     const before = statusBefore
     demStatus.value = 'error'
-    errorMessage.value = describe(e, p.sourceId === 'mapbox' ? 'Mapbox' : 'MapTiler')
+    const source = getSource(p.sourceId)
+    errorMessage.value = describe(e, source.label, undefined, source.auth === 'none')
     waterStatus.value = before?.water ?? 'idle'
     seabedStatus.value = before?.seabed ?? 'idle'
     waterError.value = ''
