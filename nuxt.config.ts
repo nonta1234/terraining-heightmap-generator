@@ -62,6 +62,13 @@ export default defineNuxtConfig({
               priority: 1,
             },
             {
+              // OpenFreeMap map images (ADR 0023): loaded with a dynamic import when one is made, out of the index chunk
+              name: 'maplibre',
+              test: (id: string) => /[\\/]node_modules[\\/]maplibre-gl[\\/]/.test(id) && !id.endsWith('.css'),
+              includeDependenciesRecursively: false,
+              priority: 1,
+            },
+            {
               // Terrain preview: loaded with a dynamic import, keep it out of the index chunk (ADR 0008). A static import
               // of any module of this chunk loads all of it (Three.js included) at start, so it holds only the modules
               // the dynamic import alone reaches: not their dependencies the app also uses (turf, the stage parameters,

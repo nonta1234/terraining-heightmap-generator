@@ -1,6 +1,6 @@
 /**
  * Hourly tile limit of the keyless sources of small providers (Mapterhorn, OpenFreeMap; ADR 0023, user decision
- * 2026-12-13). The DLs of this browser (all tabs) note what they take from each such source; a DL whose estimate
+ * 2026-12-13). The DLs and the OpenFreeMap map images of this browser (all tabs) note what they take from each such source; a DL whose estimate
  * would bring the last hour's total over the source's hourlyTileLimit is refused. A DL notes its estimate when it
  * starts (an upper bound: a failed or cancelled DL keeps it) and its real request count when it ends.
  * Previews are not counted
@@ -73,6 +73,15 @@ export const checkKeylessQuota = (estimates: TileEstimate[], now = Date.now()): 
     return { id: e.id, label: e.label, need: e.tiles, used, limit: e.hourlyLimit, waitMinutes }
   }
   return null
+}
+
+const count = (n: number) => n.toLocaleString('en-US')
+/** User-facing text for a refusal; `instead`: the way round it (a keyed source), lower case, no period */
+export const describeQuotaRefusal = (r: QuotaRefusal, instead: string) => {
+  const head = `To spare ${r.label}, downloads without a key take at most ${count(r.limit)} of its tiles an hour.`
+  return r.waitMinutes === null
+    ? `${head} This download needs about ${count(r.need)}: ${instead}.`
+    : `${head} This download needs about ${count(r.need)}, and ${count(r.used)} were taken in the last hour. Try again in ${r.waitMinutes} min, or ${instead}.`
 }
 
 /** Note a DL's estimate for its limited sources at its start; returns its start time (for settleKeylessUsage) */
