@@ -134,7 +134,10 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     // Hosted by AWS (no published rate limit); same initial value as the other sources
     concurrency: 8,
     attribution: '© Mapzen, ETOPO1 (NOAA)',
-    // TODO: measure the level positions (levelShift) as for MapTiler Ocean; offsets of 0–2 px were seen at z7
+    // No levelShift (measured 2026-12-13, 7 sea regions, ADR 0011 method): z6 sits on z7 within ±0.025 px and a
+    // correction leaves the rms as it is. From z5 down the levels are offset by 0.03–0.48 px away from 0° longitude /
+    // 0° latitude (the sign follows the hemisphere), which a levelShift per zoom cannot express; the seabed is fetched
+    // at z7 except for a few dozen px over the largest areas
   },
 }
 
