@@ -81,6 +81,29 @@ const layers = computed(() => {
   return items.filter(i => i.state !== '')
 })
 
+/**
+ * Zooms of the Preview's terrain: the effective zoom its resolution and size call for (fractional), and the zoom of the
+ * tiles fetched (with GBS Oversampling, subdivided up to the required one). With Oversampling on but nothing to
+ * subdivide in the preview (its resolution needs no more than the DL fetches), the zoom the DL subdivides up to.
+ * The running Preview's while it fetches, else the last one's
+ */
+const zoomText = computed(() => {
+  const s = session.demStatus.value
+  const p = session.progress.value
+  const running = s === 'fetching' || s === 'interim'
+  const z = running
+    ? p && { effective: p.effectiveZoom, fetched: p.zoom, target: p.targetZoom, download: p.downloadZoom }
+    : s === 'ready' ? session.snapshot.value?.zoom : undefined
+  if (!z) return ''
+  const steps = (running ? session.runSnapshot.value : session.snapshot.value)?.oversampling.steps ?? 0
+  const fetched = z.fetched < z.target
+    ? `z${z.fetched} (oversampled to z${z.target})`
+    : steps > 0 && z.download !== undefined && z.download > z.fetched
+      ? `z${z.fetched} (Oversampling x${2 ** steps}: z${z.download} in the download)`
+      : `z${z.fetched}`
+  return `Effective zoom ${z.effective.toFixed(2)} / Fetch zoom ${fetched}`
+})
+
 const error = computed(() =>
   session.demStatus.value === 'error'
     ? session.errorMessage.value
@@ -252,6 +275,10 @@ onBeforeUnmount(() => {
     <template v-for="l in layers" :key="l.name">
       <span class="sep" aria-hidden="true">·</span>
       <span :class="{ error: l.state === 'failed' }">{{ l.name }}: {{ l.state }}</span>
+    </template>
+    <template v-if="zoomText">
+      <span class="sep" aria-hidden="true">·</span>
+      <span>{{ zoomText }}</span>
     </template>
     <span
       v-if="messages.length"

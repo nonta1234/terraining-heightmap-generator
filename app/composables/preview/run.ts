@@ -187,7 +187,11 @@ export const start = async () => {
     await showRunDem(r, id, p)
     if (id !== runIds.run) return
     // Came to the end: this is now the last Preview, with the zoom ceilings its DL uses
-    snapshot.value = { ...p, zoomCaps: r.zoomCaps }
+    snapshot.value = {
+      ...p,
+      zoomCaps: r.zoomCaps,
+      zoom: { effective: r.stats.effectiveZoom, fetched: r.stats.zoom, target: r.stats.targetZoom, download: r.downloadZoom },
+    }
     runSnapshot.value = undefined
     backup = undefined
     demStatus.value = 'ready'
