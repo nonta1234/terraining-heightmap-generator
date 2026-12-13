@@ -28,6 +28,17 @@ export interface PreviewSnapshot {
   lineClasses: WaterwayClass[]
   /** Zoom ceilings the Preview found for the area (regional zooms, ADR 0018 §4); set once it came to the end */
   zoomCaps?: ZoomCaps
+  /** Zooms of its terrain (status bar); set once it came to the end */
+  zoom?: PreviewZoom
+}
+
+/** Zooms of a Preview's terrain: what the grid calls for (fractional), the fetched one and the resampled one */
+export interface PreviewZoom {
+  effective: number
+  fetched: number
+  target: number
+  /** With GBS Oversampling: the zoom the DL subdivides up to */
+  download?: number
 }
 
 export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'

@@ -6,7 +6,7 @@
 import * as Comlink from 'comlink'
 import { getSource, getSourceKey, type AvailableSourceId } from '~/core/sources/definitions'
 import type { SourceKeys } from '~/core/sources/types'
-import { createSampleGrid, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
+import { createSampleGrid, effectiveZoom, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromAncestor, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
 import { resampleToGridWasm, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
 import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/grid/gbs'
@@ -29,6 +29,14 @@ export interface PreviewDemProgress {
   phase: 'fetching' | 'refetching' | 'assembling' | 'done'
   done: number
   total: number
+  /** Fetched zoom */
+  zoom: number
+  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivides it */
+  targetZoom: number
+  /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
+  effectiveZoom: number
+  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
+  downloadZoom?: number
 }
 
 interface PreviewDemStats {
@@ -36,6 +44,8 @@ interface PreviewDemStats {
   zoom: number
   /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */
   targetZoom: number
+  /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
+  effectiveZoom: number
   tiles: number
   fromCache: number
   /** Tiles with no data, filled from an ancestor zoom */
@@ -56,6 +66,8 @@ export interface PreviewDemResult {
   stats: PreviewDemStats
   /** Preview only: the zoom ceilings of the area, kept for its DL (region.ts) */
   zoomCaps?: ZoomCaps
+  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
+  downloadZoom?: number
 }
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
@@ -73,6 +85,16 @@ export const previewFetchZoom = (request: PreviewDemRequest, grid: SampleGrid, m
   const output = createSampleGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
   const dlFetch = requiredZoom(output, maxZoom, source.minZoom) - gbs.steps
   return Math.max(Math.min(requiredZoom(grid, maxZoom, source.minZoom), dlFetch), source.minZoom)
+}
+
+/**
+ * Zoom the DL of a preview with GBS Oversampling subdivides up to: the output's required zoom under the area's world
+ * ceiling (ZoomCaps), as the DL takes it. undefined without Oversampling
+ */
+export const previewDownloadZoom = (request: PreviewDemRequest, maxZoom: number): number | undefined => {
+  if (!request.oversampling || request.oversampling.steps <= 0) return undefined
+  const output = createSampleGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
+  return requiredZoom(output, maxZoom, getSource(request.sourceId).minZoom)
 }
 
 /**
@@ -117,7 +139,9 @@ export const assembleDem = async (
   let done = 0
   let fromCache = 0
   let fromParent = 0
-  const report = (phase: PreviewDemProgress['phase']) => onProgress?.({ phase, done, total })
+  const exactZoom = effectiveZoom(grid)
+  const report = (phase: PreviewDemProgress['phase']) =>
+    onProgress?.({ phase, done, total, zoom, targetZoom, effectiveZoom: exactZoom })
   report('fetching')
 
   const cacheKey = (z: number, x: number, y: number) => `${source.id}/${z}/${x}/${y}`
@@ -193,6 +217,7 @@ export const assembleDem = async (
         stats: {
           zoom,
           targetZoom,
+          effectiveZoom: exactZoom,
           tiles: total,
           fromCache,
           fromParent,

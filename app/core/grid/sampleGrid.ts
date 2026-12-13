@@ -111,12 +111,18 @@ export const gridToWorld = (grid: SampleGrid, zoom: number) => {
 const ZOOM_FLOOR_THRESHOLD = 0.05
 
 /**
+ * Zoom at which the source pixels are exactly as fine as the grid pixels (fractional, no cap): the zoom the grid's
+ * resolution and size call for
+ */
+export const effectiveZoom = (grid: SampleGrid) => Math.log2(1 / (grid.spacing * grid.worldPxPerMeter))
+
+/**
  * Zoom to fetch, capped by the source.
  * Normally the smallest zoom whose source pixels are at least as fine as the grid pixels (the required zoom rounded up);
  * the lower zoom is used when the fractional part is below ZOOM_FLOOR_THRESHOLD.
  */
 export const requiredZoom = (grid: SampleGrid, maxZoom: number, minZoom = 0) => {
-  const exact = Math.log2(1 / (grid.spacing * grid.worldPxPerMeter))
+  const exact = effectiveZoom(grid)
   const floor = Math.floor(exact)
   const z = exact - floor < ZOOM_FLOOR_THRESHOLD ? floor : Math.ceil(exact)
   return Math.min(Math.max(z, minZoom), maxZoom)

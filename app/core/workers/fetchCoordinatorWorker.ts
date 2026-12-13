@@ -9,7 +9,7 @@ import { getSource } from '~/core/sources/definitions'
 import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
-import { assembleDem, previewFetchZoom, type PreviewDemProgress, type PreviewDemRequest, type PreviewDemResult } from '~/core/fetch/dem'
+import { assembleDem, previewDownloadZoom, previewFetchZoom, type PreviewDemProgress, type PreviewDemRequest, type PreviewDemResult } from '~/core/fetch/dem'
 import { assembleWater, waterBuffers, type WaterRequest, type WaterResult } from '~/core/fetch/water'
 import {
   assembleBathymetry,
@@ -60,14 +60,15 @@ class FetchCoordinatorWorker {
     const settled = await settleZoom(this.ctx, source, grid, wanted, check)
     if (settled < wanted) caps.world -= wanted - settled
     const fetchZoom = previewFetchZoom(request, grid, caps.world)
+    const downloadZoom = previewDownloadZoom(request, caps.world)
     const result = await assembleDem(this.ctx, grid, request.sourceId, request.keys, check, {
-      onProgress,
-      onInterim,
+      onProgress: onProgress && (p => onProgress({ ...p, downloadZoom })),
+      onInterim: onInterim && (r => onInterim(Comlink.transfer({ ...r, downloadZoom }, [r.data.buffer]))),
       fetchZoom,
       gbs: request.oversampling,
       maxZoom: caps.world,
     })
-    return Comlink.transfer({ ...result, zoomCaps: caps }, [result.data.buffer])
+    return Comlink.transfer({ ...result, zoomCaps: caps, downloadZoom }, [result.data.buffer])
   }
 
   /**
