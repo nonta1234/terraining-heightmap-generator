@@ -1,4 +1,5 @@
-import { gridToWorld, type SampleGrid } from './sampleGrid'
+import { gridToWorld } from './sampleGrid'
+import type { Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
 
 type CubicKernel = (x: number) => number
 
@@ -21,21 +22,6 @@ const bcCubic = (B: number, C: number): CubicKernel => {
 
 /** Cubic B-spline (B = 1, C = 0): C2-continuous, no ringing. Bathymetry upsampling (ADR 0006 §2) */
 export const B_SPLINE = bcCubic(1, 0)
-
-export interface Mosaic {
-  data: Float32Array
-  width: number
-  height: number
-  /** World pixel (zoom z) of mosaic pixel (0, 0)'s top-left corner */
-  originX: number
-  originY: number
-  zoom: number
-  /**
-   * Sub-pixel position of the values (pixels of this zoom, both axes): pixel j stands for world j + 0.5 + shift
-   * (the source's levelShift; doubled by each GBS step). Absent: 0
-   */
-  shift?: number
-}
 
 /**
  * Affine coefficients of gridToWorld in mosaic pixel coordinates centered on pixel centers:
@@ -194,18 +180,6 @@ export const writeFromParent = (
   col: number,
   row: number,
 ) => writeFromAncestor(mosaic, parent, tileSize, childX, childY, 1, col, row)
-
-/**
- * A tile of the mosaic written from an ancestor (writeFromAncestor): tile x, y, its column / row in the mosaic and the
- * ancestor's depth (absent: 1, the parent)
- */
-export interface ParentFilledTile {
-  x: number
-  y: number
-  col: number
-  row: number
-  depth?: number
-}
 
 /**
  * After every tile is written: on the sides of an ancestor-filled tile that lie on the ancestor tile's edge,

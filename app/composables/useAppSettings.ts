@@ -7,9 +7,11 @@
 // Download: the PNG compression (lossless either way: Fast is several times quicker, Best makes smaller files)
 
 import { z } from 'zod'
-import { GBS_DEFAULTS, GBS_LIMITS, type GbsParams } from '~/core/grid/gbs'
+import { GBS_DEFAULTS, GBS_LIMITS } from '~/core/grid/gbs'
 import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 import { autoSave, readStored } from '~/core/storage/persist'
+import type { GbsParams } from '~/types/grid'
+import type { ColorStop } from '~/types/preview'
 
 const STORAGE_KEY = 'terraining-app'
 
@@ -43,11 +45,6 @@ const getMaxTextureSize = () => {
 const pct = z.number().int().min(0).max(100)
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
 
-/** A color stop: position in % of the color range (lowest to highest), user decision 2026-12-07 */
-export interface ColorStop {
-  at: number
-  color: string
-}
 /** At least 2 stops (the ramp needs both ends) */
 export const MIN_STOPS = 2
 export const MAX_STOPS = 16

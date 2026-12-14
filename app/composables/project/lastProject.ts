@@ -6,15 +6,15 @@
 // result saved at once; `map-settings` is never written. The values of Ver3 builds before ADR 0022 (a pipeline-only
 // `terraining-project`, `terraining-export`) are not carried over (Ver3 was not released)
 
-import { PROJECT_SCHEMA_VERSION, parseProject, serializeProject, type ProjectValue } from '~/core/project/projectFile'
+import { PROJECT_SCHEMA_VERSION, parseProject, serializeProject } from '~/core/project/projectFile'
 import { autoSave, readStored } from '~/core/storage/persist'
 import { applyPipeline, defaultPipeline, pipelineSources, pipelineState } from '~/composables/pipeline/snapshot'
 import { defaultArea, defaultHeightConversion } from '~/utils/const'
 import { clone } from '~/utils/clone'
+import type { ProjectValue } from '~/types/project'
 
 const STORAGE_KEY = 'terraining-project'
 const OLD_EXPORT_KEY = 'terraining-export'
-
 
 /** The current project as one value */
 export const projectValue = (): ProjectValue => ({

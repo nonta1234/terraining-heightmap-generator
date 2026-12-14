@@ -9,24 +9,11 @@
  * over [seam − B, seam + B) with smoothstep weights that sum to 1. With B = 0 every sample has one chunk of weight 1.
  */
 
+import type { Chunk, ChunkAxis } from '~/types/dl'
+
 /** Half width (m) of the crossfade band on each side of a seam. Erosion reaches 810 m (STAGE_MAX_RADIUS_M), so a
  * neighbour's value at most 500 m into its padding still has its full erosion input within the 1,780 m padding */
 export const SEAM_BLEND_M = 500
-interface ChunkAxis {
-  /** First core sample of the chunk (global index) */
-  start: number
-  /** Owned range [own0, own1) (global indices) */
-  own0: number
-  own1: number
-}
-
-export interface Chunk {
-  index: number
-  col: number
-  row: number
-  x: ChunkAxis
-  y: ChunkAxis
-}
 
 interface ChunkPlan {
   n: number

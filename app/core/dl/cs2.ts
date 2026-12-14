@@ -6,7 +6,7 @@
  * playable map inside the playable area and crossfades to its own values over CS2_RING_M outside it, so the edge the
  * game shows has no step.
  */
-import type { SampleGrid } from '~/core/grid/sampleGrid'
+import type { SampleGrid } from '~/types/grid'
 
 /** Width of the crossfade outside the playable area (m) */
 export const CS2_RING_M = 500

@@ -14,23 +14,7 @@
  * (m, land +, the union of ocean and fresh water polygons); 1 without water data.
  */
 
-export interface NoiseParams {
-  enabled: boolean
-  /** Peak amplitude (m) */
-  amplitude: number
-  /** Wavelength of the coarsest octave (m) */
-  scale: number
-  octaves: number
-  seed: number
-  /** Elevation limit (m): applies above the threshold, full from threshold + fade (as Sharpen, Ver2 get_ll_alpha) */
-  threshold: number
-  fade: number
-  /** Slope limit (deg): applies on slopes steeper than the threshold, full from threshold + fade; 0 = everywhere */
-  slope: number
-  slopeFade: number
-  /** Distance from the shoreline (m) over which the noise fades in (0 at the shoreline, smoothstep); 0 = no fade */
-  shoreFade: number
-}
+import type { NoiseParams } from '~/types/effects'
 
 /** Elevation threshold default: user decision 2026-12-09 (noise above 1000 m, 100 m fade) */
 export const NOISE_DEFAULTS: NoiseParams = {

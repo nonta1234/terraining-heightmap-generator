@@ -11,11 +11,12 @@
  * The padding is the larger of the two plus the interpolation margin
  */
 import { SEAM_BLEND_M } from './plan'
-import type { ChunkEffects } from './stages'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
-import { thermalReachM, type ErosionParams } from '~/core/effects/erosion'
+import { thermalReachM } from '~/core/effects/erosion'
 import { INTERPOLATION_MARGIN_M } from '~/core/grid/padding'
-import type { WaterProfile } from '~/core/water/profile'
+import type { ChunkEffects } from '~/types/dl'
+import type { ErosionParams } from '~/types/effects'
+import type { WaterProfile } from '~/types/water'
 
 interface PaddingStages {
   effects: ChunkEffects

@@ -1,6 +1,6 @@
 // State of the map: the mapbox Map and the area frame shapes (frameGeometry) of the area in useArea
 
-import type { Mapbox } from '~/types/types'
+import type { Mapbox } from '~/types/map'
 
 /**
  * The map and its frame shapes, one for the app. Not deep reactive (nothing watches them): the code calls the raw

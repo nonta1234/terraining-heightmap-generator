@@ -1,5 +1,5 @@
 import * as turf from '@turf/turf'
-import type { Extent } from '~/types/types'
+import type { Extent } from '~/types/geometry'
 import { lng2pixel, lat2pixel } from '~/utils/tiles'
 
 /**

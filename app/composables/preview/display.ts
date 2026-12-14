@@ -4,9 +4,9 @@
 // Module level, so the choices survive tab switches and apply to the next viewer.
 
 import type { TerrainView } from '~/core/preview/TerrainView'
-import type { ViewMode } from '~/core/preview/cameraRig'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { getView } from './view'
+import type { ViewMode } from '~/types/preview'
 
 /** Order of the colors button's cycle */
 export const COLOR_MODES = ['grayscale', 'hypsometric', 'realistic'] as const

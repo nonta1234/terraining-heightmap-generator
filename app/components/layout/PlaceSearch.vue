@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Place search in the header: type a place, press Enter, pick one of up to 5 results; the grid center and the map
 // move there (as a click on the map does). Searches only on Enter (one request each). ARIA combobox with a listbox
-import type { PlaceResult } from '~/utils/searchPlaces'
+import type { PlaceResult } from '~/types/ui'
 
 const apiKeys = useApiKeys()
 // Like the coordinate fields: only while the viewport shows the map

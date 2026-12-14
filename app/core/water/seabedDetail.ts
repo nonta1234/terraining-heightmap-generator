@@ -17,32 +17,17 @@
  * - slope weight: smoothstep(SLOPE_FROM_DEG, SLOPE_TO_DEG, slope), so flat basins stay smooth
  * Noise at a node = fBm (the Noise stage's, NOISE wavelengths) × smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth)
  */
-import { createSampleGrid, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import type { Mosaic } from '~/core/grid/resample'
+import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { fbm } from '~/core/effects/noise'
 import { correctionFromCoarse } from './depthCorrection'
 import { smoothstep } from '~/utils/math'
+import type { SeabedDetailLevel, SeabedDetailFields, SeabedDetailNeed, SeabedDetailWeights } from '~/types/water'
+import type { Mosaic, SampleGrid, SampleGridInput } from '~/types/grid'
 
-/** One choice per item, None included (user decision 2026-12-09: no separate on / off switch) */
-export const SEABED_DETAIL_LEVELS = ['none', 'low', 'medium', 'high'] as const
-export type SeabedDetailLevel = typeof SEABED_DETAIL_LEVELS[number]
 /** Gullies: D is multiplied by it (user decision 2026-12-09; low is the default) */
 export const GULLY_STRENGTH: Record<SeabedDetailLevel, number> = { none: 0, low: 0.08, medium: 0.12, high: 0.15 }
 /** Noise amplitude (m) (user decision 2026-12-09; none is the default) */
 export const SEABED_NOISE_AMPLITUDE_M: Record<SeabedDetailLevel, number> = { none: 0, low: 10, medium: 20, high: 30 }
-
-/** The fields on a grid (size² over the map range, or a preview / chunk grid) */
-export interface SeabedDetailFields {
-  /** null: not built (Gullies None) */
-  gullies: Float32Array | null
-  /** null: not built (Noise None) */
-  noise: Float32Array | null
-}
-/** Weights of the fields: the gully strength and the noise amplitude (m) */
-export interface SeabedDetailWeights {
-  gullies: number
-  noise: number
-}
 
 const DETAIL_SPACING_M = 25
 const DETAIL_MAX_SIZE = 2049
@@ -84,12 +69,6 @@ export const mosaicRelief = (m: Mosaic): Mosaic => {
     }
   }
   return { ...m, data: out }
-}
-
-/** Which fields to build: only the items that are not None (the gullies take a few seconds) */
-export interface SeabedDetailNeed {
-  gullies: boolean
-  noise: boolean
 }
 
 /**

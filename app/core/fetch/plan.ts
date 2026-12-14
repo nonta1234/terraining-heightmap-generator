@@ -1,23 +1,6 @@
-import { gridToWorld, kernelRadius, WORLD_TILE_SIZE, type SampleGrid } from '~/core/grid/sampleGrid'
-
-interface TileCoord {
-  z: number
-  x: number
-  y: number
-}
-
-export interface TilePlan {
-  zoom: number
-  tileSize: number
-  /** Tile range of the mosaic (unwrapped x; may exceed 2^z - 1 across the antimeridian) */
-  tileX0: number
-  tileY0: number
-  tileX1: number
-  tileY1: number
-  /** Tiles to fetch, nearest to the center first (ADR 0012 §4). x is wrapped. */
-  tiles: (TileCoord & { col: number, row: number })[]
-}
-
+import { gridToWorld, kernelRadius, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
+import type { TilePlan } from '~/types/fetch'
+import type { SampleGrid } from '~/types/grid'
 
 /**
  * Plan the tiles that intersect the rotated rectangle of the sample grid (range + padding).

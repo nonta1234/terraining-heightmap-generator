@@ -13,16 +13,7 @@
  * Noise: `Math.random()` of the research branch is replaced by a hash of the corner's world position at that zoom, so
  * chunks and runs agree. Its distribution is the same bell in [−1, 1] with σ = 1/3 (sum of 3 uniforms).
  */
-export interface GbsParams {
-  /** Subdivision steps: 0 (Off), 1 (x2), 2 (x4), 3 (x8) */
-  steps: number
-  /** % of tri the corner may leave the range of the extrapolations */
-  margin: number
-  /** % of tri added as noise at the first step */
-  enhance: number
-  /** % the noise decreases per step */
-  damping: number
-}
+import type { GbsParams } from '~/types/grid'
 
 /** Defaults of the research branch (subdivisionMargin / Enhance / Damping) */
 export const GBS_DEFAULTS: GbsParams = { steps: 0, margin: 25, enhance: 15, damping: 10 }

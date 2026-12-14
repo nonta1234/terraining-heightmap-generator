@@ -4,68 +4,29 @@
  * chunk takes the raster only: its chunk worker builds the fields
  */
 import { VectorTile } from 'mapbox-vector-tile'
-import { getSourceKey, getWaterSource, type WaterSourceChoice } from '~/core/sources/definitions'
-import type { SourceKeys, VectorWaterSource } from '~/core/sources/types'
-import { requiredZoom, WORLD_TILE_SIZE, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import { acceptWaterway, classifyWater, WaterRasterizer, type WaterFeature, type WaterwayClass } from '~/core/water/rasterize'
-import { WaterMeshBuilder, type WaterMesh } from '~/core/water/polygons'
-import type { WaterFields } from '~/core/water/distance'
+import { getSourceKey, getWaterSource } from '~/core/sources/definitions'
+import type { WaterSource, SourceKeys } from '~/types/sources'
+import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
+import { acceptWaterway, classifyWater, WaterRasterizer } from '~/core/water/rasterize'
+import { WaterMeshBuilder } from '~/core/water/polygons'
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import type { FetchContext } from './context'
-
-export interface WaterRequest {
-  grid: SampleGridInput
-  source: WaterSourceChoice
-  keys: SourceKeys
-  /** Waterway classes collected as water lines (ADR 0005 §26) */
-  lineClasses: WaterwayClass[]
-}
-
-export interface WaterResult extends WaterFields {
-  grid: SampleGrid
-  /** Water type mask (bit0 ocean, bit1 fresh water, bit2 unknown; ADR 0005 §20) */
-  mask: Uint8Array
-  /** Water polygons as triangles for the semi-transparent water surface (display only) */
-  mesh: WaterMesh
-  /** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
-  thinDist: Float32Array
-  thinHalf: Float32Array
-  /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
-  lineDist: Float32Array
-  stats: {
-    zoom: number
-    tiles: number
-    fromCache: number
-    /** Tiles that could not be fetched; their area is marked unknown */
-    missingTiles: number
-    /** Centerline points of thin water */
-    thinPoints: number
-    /** Waterway line segments */
-    lineSegments: number
-    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number }
-  }
-}
+import type { WaterResult, WaterTiles } from '~/types/fetch'
+import type { SampleGrid } from '~/types/grid'
+import type { WaterFeature, WaterwayClass } from '~/types/water'
 
 /** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
 export const WATER_ZOOM_OFFSET = 1
-
-/** Where the tiles of a water source come from for one Preview or DL: the source, its tile URL and the cache id */
-export interface WaterTiles {
-  source: VectorWaterSource
-  url: (z: number, x: number, y: number) => string
-  /** Id of the tiles in the vector cache: the source, and the version of a TileJSON source (no key) */
-  cacheId: string
-}
 
 /**
  * The tile URLs of a water source. A TileJSON source (OpenFreeMap) is read once here, through the scheduler like its
  * tiles; the caller keeps the result for the whole operation (a DL resolves it once for all its chunks), so one
  * operation never mixes two versions of the planet
  */
-export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSourceChoice, keys: SourceKeys, check: () => void): Promise<WaterTiles> => {
+export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, keys: SourceKeys, check: () => void): Promise<WaterTiles> => {
   const source = getWaterSource(choice)
   const key = getSourceKey(source, keys)
   if ('url' in source.tiles) {
@@ -165,7 +126,7 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
 export const assembleWater = async (
   ctx: FetchContext,
   grid: SampleGrid,
-  choice: WaterSourceChoice,
+  choice: WaterSource,
   keys: SourceKeys,
   lineClasses: WaterwayClass[],
   check: () => void,

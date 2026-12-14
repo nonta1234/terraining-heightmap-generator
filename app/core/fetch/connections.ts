@@ -9,7 +9,8 @@
  *   old browsers) only the per-thread limits apply
  */
 import { CancelledError } from './cancelled'
-import type { ConnectionId, ConnectionLimit } from '~/types/connections'
+import type { ConnectionLimit } from '~/types/fetch'
+import type { ConnectionId } from '~/types/sources'
 
 /** The scheduler's ceiling for the keyed services */
 const KEYED_MAX = 16

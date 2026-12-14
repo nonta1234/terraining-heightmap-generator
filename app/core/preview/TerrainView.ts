@@ -8,20 +8,22 @@
  * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
  */
 import { FloatType, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture } from 'three'
-import type { SampleGrid } from '~/core/grid/sampleGrid'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
-import type { WaterStageParams } from '~/core/water/stage'
-import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
+import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
-import { COLOR_PRESETS, type ColorStops } from './colors'
+import { COLOR_PRESETS } from './colors'
 import { stageReadbackFragmentShader } from './shaders'
 import { createDataTexture, createRampTexture, hexToUnit } from './textures'
 import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createWallGeometry } from './geometry'
-import { CameraRig, type ViewMode } from './cameraRig'
-import { WaterLayer, type WaterFieldsInput } from './waterLayer'
+import { CameraRig } from './cameraRig'
+import { WaterLayer } from './waterLayer'
 import { ContourLabels } from './contourLabels'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
+import type { EffectParams } from '~/types/effects'
+import type { SampleGrid } from '~/types/grid'
+import type { ColorStops, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { WaterStageParams } from '~/types/water'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS

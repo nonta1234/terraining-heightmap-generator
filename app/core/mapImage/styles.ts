@@ -2,7 +2,7 @@
 // MapTiler IDs: the v4 standard maps, as listed by @maptiler/client 3.4.0 (MapStyle). OpenFreeMap: the styles it
 // serves (`https://tiles.openfreemap.org/styles/<id>`, 2026-12-13; no imagery), drawn here by MapLibre (ADR 0023)
 
-export type MapImageSource = 'openfreemap' | 'mapbox' | 'maptiler'
+import type { MapImageSource } from '~/types/mapImage'
 
 interface MapImageStyle {
   /** Style path in the request URL (Mapbox `owner/id`, MapTiler map ID, OpenFreeMap style name) */

@@ -1,0 +1,197 @@
+// Tile fetching (ADR 0012): the scheduler's outcomes and the requests and results of the fetch coordinator worker
+
+import type { GbsParams, SampleGrid, SampleGridInput } from './grid'
+import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
+import type { SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterwayClass } from './water'
+
+/** Requests at a time of a connection (core/fetch/connections.ts) */
+export interface ConnectionLimit {
+  /** Requests at a time when a lane starts */
+  initial: number
+  /** The ceiling of the scheduler's AIMD increase; equal to initial, the lane stays there */
+  max: number
+  /** Requests at a time over every thread and tab of this origin (Web Locks). Absent: per thread only */
+  shared?: number
+}
+
+export interface BathymetryRequest {
+  grid: SampleGridInput
+  source: BathymetrySourceId
+  keys: SourceKeys
+}
+
+export interface BathymetryResult {
+  grid: SampleGrid
+  /** Seabed height B (m, ≤ 0) on the sample grid, B-spline upsampled (ADR 0006) */
+  data: Float32Array
+  stats: {
+    zoom: number
+    tiles: number
+    fromCache: number
+    fromParent: number
+    missingTiles: number
+    /** Source pixels per grid pixel (< 1: upsampling) */
+    scale: number
+    ms: { total: number, fetchDecode: number, resample: number }
+  }
+}
+
+export interface SeabedDetailRequest {
+  /** The map range (the detail grid covers it whatever the preview resolution) */
+  area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
+  source: BathymetrySourceId
+  keys: SourceKeys
+  /** Fields to build (the items that are not None) */
+  need: SeabedDetailNeed
+}
+
+export interface SeabedDetailResult {
+  /** Gullies and noise fields on a size² vertex grid over the map range (seabedDetail.ts) */
+  fields: SeabedDetailFields
+  size: number
+  ms: number
+}
+
+export interface PreviewDemRequest {
+  grid: SampleGridInput
+  sourceId: RasterDemSourceId
+  keys: SourceKeys
+  /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
+  oversampling?: GbsParams
+  /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */
+  cs2?: boolean
+}
+
+export interface PreviewDemProgress {
+  phase: 'fetching' | 'refetching' | 'assembling' | 'done'
+  done: number
+  total: number
+  /** Fetched zoom */
+  zoom: number
+  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivides it */
+  targetZoom: number
+  /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
+  effectiveZoom: number
+  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
+  downloadZoom?: number
+}
+
+export interface PreviewDemStats {
+  /** Fetched zoom */
+  zoom: number
+  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */
+  targetZoom: number
+  /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
+  effectiveZoom: number
+  tiles: number
+  fromCache: number
+  /** Tiles with no data, filled from an ancestor zoom */
+  fromParent: number
+  /** Tiles still missing after delayed refetch, filled from the surroundings */
+  missingTiles: number
+  filledPixels: number
+  scheduler: SchedulerStats
+  /** decode: sum of decode durations of this build (decode workers run in parallel) */
+  ms: { total: number, fetchDecode: number, resample: number, decode: number }
+}
+
+export interface PreviewDemResult {
+  grid: SampleGrid
+  data: Float32Array
+  /** True while transient failures are being refetched; a final result follows */
+  interim: boolean
+  stats: PreviewDemStats
+  /** Preview only: the zoom ceilings of the area, kept for its DL (region.ts) */
+  zoomCaps?: ZoomCaps
+  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
+  downloadZoom?: number
+}
+
+export interface TileCoord {
+  z: number
+  x: number
+  y: number
+}
+
+export interface TilePlan {
+  zoom: number
+  tileSize: number
+  /** Tile range of the mosaic (unwrapped x; may exceed 2^z - 1 across the antimeridian) */
+  tileX0: number
+  tileY0: number
+  tileX1: number
+  tileY1: number
+  /** Tiles to fetch, nearest to the center first (ADR 0012 §4). x is wrapped. */
+  tiles: (TileCoord & { col: number, row: number })[]
+}
+
+/** Zoom ceilings fixed by a Preview and used by its DL: the world (whole area) and the CS2 playable map */
+export interface ZoomCaps {
+  world: number
+  playable?: number
+}
+
+export type FetchOutcome =
+  | { status: 'ok', bytes: ArrayBuffer }
+  /** 404 / empty / other non-retryable 4xx: no data, refetching will not help */
+  | { status: 'nodata', httpStatus?: number }
+  /** Network error, timeout, 5xx or 429 that still failed after retries: try again later */
+  | { status: 'transient', reason: string }
+
+export interface SchedulerStats {
+  requests: number
+  retries: number
+  bytes: number
+  /** Sum of request durations (request start to body received), all attempts */
+  requestMs: number
+  concurrency: Record<string, number>
+}
+
+/** Requests of one source during a tally (DL measurement): network requests, distinct tiles, bytes, durations */
+export interface SourceTally {
+  requests: number
+  unique: number
+  bytes: number
+  requestMs: number
+}
+
+export interface WaterRequest {
+  grid: SampleGridInput
+  source: WaterSource
+  keys: SourceKeys
+  /** Waterway classes collected as water lines (ADR 0005 §26) */
+  lineClasses: WaterwayClass[]
+}
+
+export interface WaterResult extends WaterFields {
+  grid: SampleGrid
+  /** Water type mask (bit0 ocean, bit1 fresh water, bit2 unknown; ADR 0005 §20) */
+  mask: Uint8Array
+  /** Water polygons as triangles for the semi-transparent water surface (display only) */
+  mesh: WaterMesh
+  /** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
+  thinDist: Float32Array
+  thinHalf: Float32Array
+  /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
+  lineDist: Float32Array
+  stats: {
+    zoom: number
+    tiles: number
+    fromCache: number
+    /** Tiles that could not be fetched; their area is marked unknown */
+    missingTiles: number
+    /** Centerline points of thin water */
+    thinPoints: number
+    /** Waterway line segments */
+    lineSegments: number
+    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number }
+  }
+}
+
+/** Where the tiles of a water source come from for one Preview or DL: the source, its tile URL and the cache id */
+export interface WaterTiles {
+  source: VectorWaterSource
+  url: (z: number, x: number, y: number) => string
+  /** Id of the tiles in the vector cache: the source, and the version of a TileJSON source (no key) */
+  cacheId: string
+}

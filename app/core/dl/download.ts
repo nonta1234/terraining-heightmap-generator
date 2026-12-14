@@ -1,6 +1,6 @@
 import { PngStream } from '~~/wasm/png_lib/pkg'
 import { resolveWaterTiles } from '~/core/fetch/water'
-import { createSampleGrid, type SampleGrid } from '~/core/grid/sampleGrid'
+import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { CancelledError } from '~/core/fetch/scheduler'
 import type { FetchContext } from '~/core/fetch/context'
 import { seabedDetailActive } from '~/core/water/seabedDetail'
@@ -11,7 +11,8 @@ import { dlPaddingMeters } from './padding'
 import { BAND_SAMPLES, renderOutput } from './renderOutput'
 import { getSource } from '~/core/sources/definitions'
 import type { ChunkWorkerPool } from './chunkPool'
-import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult } from './job'
+import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult } from '~/types/dl'
+import type { SampleGrid } from '~/types/grid'
 
 /**
  * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled

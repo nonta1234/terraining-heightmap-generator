@@ -1,8 +1,8 @@
 import * as Comlink from 'comlink'
 import { residentWorker } from '~/core/clients/residentWorker'
 import MapImageWorker from '~/core/workers/mapImageWorker.ts?worker'
-import type { MapImageJob, MapImageProgress, MapImageResult, MapImageWorkerType, TileState } from '~/core/workers/mapImageWorker'
-import type { TileRequest } from '~/core/mapImage/plan'
+import type { MapImageWorkerType } from '~/core/workers/mapImageWorker'
+import type { MapImageJob, MapImageProgress, MapImageResult, TileRequest } from '~/types/mapImage'
 
 /** The map image worker (ADR 0016), created on first use and kept */
 const onWorker = residentWorker<MapImageWorkerType>(() => new MapImageWorker(), 'Map image worker')
@@ -30,4 +30,3 @@ export const makeMapImage = (
 /** A worker that failed has nothing to cancel */
 export const cancelMapImage = () => onWorker(w => w.cancel()).catch(() => undefined)
 
-export type { MapImageJob, MapImageProgress, MapImageResult, TileState }

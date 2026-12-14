@@ -2,32 +2,10 @@
 // in parts), then cut and moved to fit the heightmap's square (frame.ts) and written as .osm
 
 import * as Comlink from 'comlink'
-import { boxesInRange, queryBox, type OsmFrame } from '~/core/osm/frame'
-import { buildQuery, runQuery, splitBox, type OsmJsonElement } from '~/core/osm/overpass'
+import { boxesInRange, queryBox } from '~/core/osm/frame'
+import { buildQuery, runQuery, splitBox } from '~/core/osm/overpass'
 import { writeOsm } from '~/core/osm/write'
-
-export interface OsmJob {
-  frame: OsmFrame
-  excludePaths: boolean
-  /** Overpass interpreter endpoints, tried in order */
-  endpoints: string[]
-}
-
-export interface OsmProgress {
-  phase: 'querying' | 'waiting' | 'writing'
-  /** Query parts done / all */
-  done: number
-  total: number
-  /** Seconds waited for a free slot (phase waiting) */
-  wait?: number
-}
-
-export interface OsmResult {
-  blob: Blob
-  ways: number
-  nodes: number
-  ms: number
-}
+import type { OsmJob, OsmJsonElement, OsmProgress, OsmResult } from '~/types/osm'
 
 let controller: AbortController | undefined
 

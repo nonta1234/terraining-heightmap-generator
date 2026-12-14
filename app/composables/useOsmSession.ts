@@ -2,13 +2,13 @@
 // heightmap's square (frame.ts). CS2: the playable area only, as Ver2 (user decision 2026-12-07). The file is kept in
 // memory until the next one, Save or Discard, and named as the heightmap (`lng_lat_angle`, CS2 `_playable`) .osm
 
-import { cancelOsm, makeOsm, type OsmProgress } from '~/core/clients/osmClient'
-import type { OsmFrame } from '~/core/osm/frame'
+import { cancelOsm, makeOsm } from '~/core/clients/osmClient'
 import { overpassEndpoints } from '~/core/osm/overpass'
 import { CS2_PLAYABLE_OFFSET } from '~/core/mapImage/plan'
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { baseFileName } from '~/composables/useDownloadSession'
 import { isCancelled } from '~/core/fetch/scheduler'
+import type { OsmFrame, OsmProgress } from '~/types/osm'
 
 interface OsmFile {
   name: string

@@ -7,15 +7,7 @@
 //   lng' = west + u · (east − west), lat' = north − v · (north − south)
 // with west / east / north / south the sides of the unrotated square (written as <bounds>)
 
-/** The square in world units (Web Mercator, 0–1 from the top left of the world) */
-export interface OsmFrame {
-  cx: number
-  cy: number
-  /** Half the side */
-  half: number
-  /** Clockwise rotation (deg) */
-  angle: number
-}
+import type { OsmFrame } from '~/types/osm'
 
 interface OsmBounds {
   west: number

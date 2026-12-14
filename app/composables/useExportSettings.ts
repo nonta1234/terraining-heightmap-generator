@@ -2,11 +2,11 @@
 // OSM paths switch. Saved with the rest of the project (the last project and the project file); the project's import
 // sets them, its reset (Modify only) does not
 
-import { defaultExports, type ProjectExports } from '~/core/project/projectFile'
+import { defaultExports } from '~/core/project/projectFile'
 import { clone } from '~/utils/clone'
+import type { ProjectExports } from '~/types/project'
 
 const state = reactive<ProjectExports>(defaultExports())
-
 
 export const useExportSettings = () => ({
   heightmap: state.heightmap,

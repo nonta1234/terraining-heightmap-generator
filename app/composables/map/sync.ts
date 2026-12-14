@@ -2,7 +2,7 @@
 // sources (layers.ts); getGridAngle reads the area angle back from the frame
 
 import * as turf from '@turf/turf'
-import type { LngLat } from '~/types/types'
+import type { LngLat } from '~/types/map'
 import { frameGeometry } from './frame'
 import { updateFrameSources } from './layers'
 import { useMapbox } from './state'

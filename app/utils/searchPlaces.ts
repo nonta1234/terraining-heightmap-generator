@@ -2,15 +2,7 @@
 // One request per search (the UI searches on Enter, not on each keystroke), so it barely touches the free quota.
 // Never log the request URL: it carries the key
 
-export interface PlaceResult {
-  id: string
-  /** Main name, e.g. "Tokyo" */
-  name: string
-  /** Full name with the region and country */
-  fullName: string
-  /** [lng, lat] */
-  center: [number, number]
-}
+import type { PlaceResult } from '~/types/ui'
 
 export class PlaceSearchError extends Error {
   constructor(public readonly kind: 'no-key' | 'bad-key' | 'network', message: string) {

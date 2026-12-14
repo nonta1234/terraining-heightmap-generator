@@ -6,10 +6,7 @@
 // first of the Tokens API (200 with CORS and a code, measured 2026-12-10), and the TileJSON only for a valid token. A
 // valid token whose TileJSON fails is then refused for this site or this data (URL restriction, scopes)
 
-export type KeyService = 'maptiler' | 'mapbox'
-/** valid: the TileJSON came; refused: the key itself was refused; restricted (Mapbox): a valid token, but not for the
- * terrain from this site; unknown: no answer or another status (the key is not judged) */
-export type KeyCheck = 'valid' | 'refused' | 'restricted' | 'unknown'
+import type { KeyCheck, KeyService } from '~/types/sources'
 
 const PROBE: Record<KeyService, (key: string) => string> = {
   maptiler: key => `https://api.maptiler.com/tiles/terrain-rgb-v2/tiles.json?key=${encodeURIComponent(key)}`,

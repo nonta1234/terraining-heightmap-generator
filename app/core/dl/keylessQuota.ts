@@ -5,7 +5,7 @@
  * starts (an upper bound: a failed or cancelled DL keeps it) and its real request count when it ends.
  * Previews are not counted
  */
-import type { TileEstimate } from './estimate'
+import type { QuotaRefusal, TileEstimate } from '~/types/dl'
 
 const STORAGE_KEY = 'terraining-keyless-usage'
 const HOUR_MS = 60 * 60 * 1000
@@ -36,18 +36,6 @@ const write = (usage: Usage) => {
   } catch {
     // Storage full or blocked: this DL goes uncounted
   }
-}
-
-/** A source the DL may not use now */
-export interface QuotaRefusal {
-  id: string
-  label: string
-  /** Tiles the DL would take (estimate), taken in the last hour, and the limit */
-  need: number
-  used: number
-  limit: number
-  /** Minutes until the DL would fit; null: the DL alone is over the limit */
-  waitMinutes: number | null
 }
 
 /** The first limited source the DL would bring over its limit, or null */

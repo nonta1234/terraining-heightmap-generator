@@ -5,17 +5,10 @@
  * Call `await init()` of pipeline_lib before use.
  */
 import { apply_blur_sharpen, apply_noise, apply_water_stage, DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
-import type { BlurSharpenParams } from '~/core/effects/blurSharpen'
-import type { NoiseParams } from '~/core/effects/noise'
-import type { ErosionParams } from '~/core/effects/erosion'
-import type { SampleGrid } from '~/core/grid/sampleGrid'
-import type { WaterStageFields, WaterStageSettings } from '~/core/water/stage'
-
-export interface ChunkEffects {
-  blur: BlurSharpenParams
-  sharpen: BlurSharpenParams
-  noise: NoiseParams
-}
+import type { ChunkEffects } from '~/types/dl'
+import type { ErosionParams, NoiseParams } from '~/types/effects'
+import type { SampleGrid } from '~/types/grid'
+import type { WaterStageFields, WaterStageSettings } from '~/types/water'
 
 interface ChunkWater {
   fields: WaterStageFields

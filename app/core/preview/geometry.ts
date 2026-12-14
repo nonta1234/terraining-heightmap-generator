@@ -3,8 +3,8 @@
  * area edges (water sides and ground cross-section)
  */
 import { BufferAttribute, BufferGeometry } from 'three'
-import type { SampleGrid } from '~/core/grid/sampleGrid'
-import type { WaterMesh } from '~/core/water/polygons'
+import type { SampleGrid } from '~/types/grid'
+import type { WaterMesh } from '~/types/water'
 
 /** Water polygons as triangles (x, y = grid coordinates, z = 0; the vertex shader lifts them to the surface) */
 export const createWaterGeometry = (mesh: WaterMesh) => {

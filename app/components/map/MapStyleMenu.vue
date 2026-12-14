@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The menu of the map's Style control: mounted as its own Vue app by StyleButton (composables/map/controls/style.ts),
 // so the components it uses are imported here
-import type { OptionItem } from '~/types/types'
+import type { OptionItem } from '~/types/ui'
 import { styleList } from '~/utils/const'
 import SelectMenu from '~/components/elements/SelectMenu.vue'
 

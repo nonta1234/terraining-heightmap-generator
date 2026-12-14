@@ -4,24 +4,15 @@
  * bound: settleZoom may lower the terrain zoom, and the tiles the Preview left in the cache are not asked again.
  * The regional zoom headers (Mapterhorn) and the water TileJSON are a few requests more
  */
-import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE, type SampleGrid } from '~/core/grid/sampleGrid'
+import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
 import { planTiles } from '~/core/fetch/plan'
 import { WATER_ZOOM_OFFSET } from '~/core/fetch/water'
 import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { CS2_RING_M, playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
-import type { DownloadJob } from './job'
-
-/** Tiles per source of one DL */
-export interface TileEstimate {
-  /** Source id (the scheduler's lane) */
-  id: string
-  label: string
-  /** The source's hourlyTileLimit (keyless sources of small providers); absent: no limit */
-  hourlyLimit?: number
-  tiles: number
-}
+import type { DownloadJob, TileEstimate } from '~/types/dl'
+import type { SampleGrid } from '~/types/grid'
 
 type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'oversampling' | 'effects' | 'erosion' | 'water' | 'cs2'>
 

@@ -11,6 +11,7 @@
 
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { pixel2lat, pixel2lng } from '~/utils/tiles'
+import type { MapImageArea, MapImageMethod, MapImagePlan, SizingMode, TileRequest } from '~/types/mapImage'
 
 const TILE_STEP = 2000
 /** Requested size of a static image (before @2x) */
@@ -28,35 +29,11 @@ export const MAX_IMAGES = 2500
 /** CS2 playable area inside the world map: a quarter of the side, 0.375 cut off on each side */
 export const CS2_PLAYABLE_OFFSET = 0.375
 
-export type MapImageMethod = 'bearing' | 'local' | 'xyz'
-
-export interface MapImageArea {
-  lng: number
-  lat: number
-  sizeKm: number
-  angle: number
-  /** Part of the side cut off on each side (0: the whole area) */
-  offset: number
-}
-
-export type SizingMode = 'auto' | 'custom'
-
 interface MapImageSizing {
   zoomMode: SizingMode
   zoom: number
   sizeMode: SizingMode
   size: number
-}
-
-export interface MapImagePlan {
-  method: MapImageMethod
-  zoom: number
-  /** Side of the image written (px) */
-  size: number
-  /** Side at full detail of the zoom (px); scaled to size when they differ */
-  native: number
-  /** Images / tiles fetched */
-  images: number
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100
@@ -234,19 +211,6 @@ export const planMapImage = (a: MapImageArea, s: MapImageSizing, wanted: MapImag
   size = clamp(size, 1, MAX_IMAGE)
   const native = nativeAt(side, zoom)
   return { method, zoom, size, native, images: gridCount(f, a, method, zoom, native) }
-}
-
-export interface TileRequest {
-  /** Index in the grid, row by row (the progress squares) */
-  index: number
-  /** Top-left of the drawn square from the area's center (native px) */
-  x: number
-  y: number
-  /** Center (degrees): static images */
-  lng: number
-  lat: number
-  /** XYZ tile */
-  tile?: { z: number, x: number, y: number }
 }
 
 interface TileLayout {

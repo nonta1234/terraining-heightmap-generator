@@ -1,6 +1,6 @@
 // The four independent tabs (ADR 0008). Moving between them never fetches or applies anything.
 
-export type TabId = 'map' | 'modify' | 'download' | 'settings'
+import type { TabId } from '~/types/ui'
 
 /** What the viewport shows: the map (Map tab) or the preview (Modify and Download tabs) */
 type ViewportKind = 'map' | 'preview'

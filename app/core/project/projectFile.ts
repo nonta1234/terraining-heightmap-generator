@@ -6,62 +6,30 @@
 // default, so a file from an older or newer build still loads.
 
 import { z } from 'zod'
-import { areaSchema, heightConversionSchema, type Area, type HeightConversion } from '~/types/types'
-import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT, type EffectParams } from '~/core/effects/params'
+import { areaSchema, heightConversionSchema, type Area, type HeightConversion } from '~/types/area'
+import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
-import { EROSION_LIMITS, type ErosionParams } from '~/core/effects/erosion'
-import { PROFILE_LIMITS, type ProfilePoint, type WaterProfile } from '~/core/water/profile'
+import { EROSION_LIMITS } from '~/core/effects/erosion'
+import { PROFILE_LIMITS } from '~/core/water/profile'
 import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
-import { CORNER_COUNT, DEPTH_CORRECTION_LIMIT, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
-import type { WaterStageParams } from '~/core/water/stage'
-import { MAX_IMAGE, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
-import { MAP_IMAGE_STYLES, type MapImageSource } from '~/core/mapImage/styles'
-import { SEABED_DETAIL_LEVELS, type SeabedDetailLevel } from '~/core/water/seabedDetail'
+import { CORNER_COUNT, DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
+import { MAX_IMAGE, ZOOM_RANGE } from '~/core/mapImage/plan'
+import { MAP_IMAGE_STYLES } from '~/core/mapImage/styles'
+import { SEABED_DETAIL_LEVELS } from '~/types/water'
 import { clone } from '~/utils/clone'
 import { areaInRange, HEIGHT_SCALE_MAX } from '~/utils/const'
+import type { ProjectExports, ProjectPipeline, ProjectValue } from '~/types/project'
+import type { ProfilePoint, WaterProfile } from '~/types/water'
 
 export const PROJECT_SCHEMA_VERSION = 3
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
-
-export interface ProjectPipeline {
-  effects: EffectParams
-  erosion: ErosionParams
-  waterStage: WaterStageParams
-  water: { thinWater: boolean, waterLines: boolean, lineWidth: number, seabedDetail: SeabedDetailLevel, seabedNoise: SeabedDetailLevel }
-  correction: { enabled: boolean, points: DepthPoint[], contours: boolean }
-  /** Range the depth points belong to (the last Preview's), so the next Preview can carry them over (ADR 0007 §4) */
-  pointsRange?: PointRange
-}
-
-/** Choices of the Download tab (user decision 2026-12-07: kept with the project) */
-export interface ProjectExports {
-  heightmap: { format: 'raw' | 'png' }
-  mapImage: {
-    source: MapImageSource
-    style: string
-    zoomMode: SizingMode
-    zoom: number
-    sizeMode: SizingMode
-    size: number
-    fullArea: boolean
-  }
-  osm: { excludePaths: boolean }
-}
 
 export const defaultExports = (): ProjectExports => ({
   heightmap: { format: 'raw' },
   mapImage: { source: 'openfreemap', style: 'liberty', zoomMode: 'auto', zoom: 13, sizeMode: 'auto', size: 4096, fullArea: false },
   osm: { excludePaths: false },
 })
-
-/** The whole project as one value: the last project in localStorage and the file hold it as is */
-export interface ProjectValue {
-  area: Area
-  heightConversion: HeightConversion
-  pipeline: ProjectPipeline
-  exports: ProjectExports
-}
 
 interface ProjectFile extends ProjectValue {
   app: 'terraining'

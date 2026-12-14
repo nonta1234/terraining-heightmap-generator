@@ -1,47 +1,9 @@
 // State of the Preview shared by the preview modules: the snapshots, the statuses and errors of the status bar, and
 // the run ids. Module level, so it survives tab switches. Imports no other preview module.
 
-import type { PreviewDemProgress } from '~/core/clients/fetchClient'
-import type { GbsParams } from '~/core/grid/gbs'
-import type { WaterwayClass } from '~/core/water/rasterize'
-import type { AvailableSourceId } from '~/core/sources/definitions'
-import type { ZoomCaps } from '~/core/fetch/region'
-import type { Bathymetry, WaterSource } from '~/types/types'
-
-/** Everything a Preview fixes: the area and the settings used for fetching */
-export interface PreviewSnapshot {
-  lng: number
-  lat: number
-  sizeKm: number
-  angle: number
-  outputResolution: number
-  /** Map type of the area (preset) */
-  gridType: MapType
-  sampling: 'vertex' | 'cell-center'
-  previewResolution: number
-  sourceId: AvailableSourceId
-  /** Water polygons and lines */
-  waterSource: WaterSource
-  /** Seabed source; none skips the request */
-  bathymetry: Bathymetry
-  oversampling: GbsParams
-  lineClasses: WaterwayClass[]
-  /** Zoom ceilings the Preview found for the area (regional zooms, ADR 0018 §4); set once it came to the end */
-  zoomCaps?: ZoomCaps
-  /** Zooms of its terrain (status bar); set once it came to the end */
-  zoom?: PreviewZoom
-}
-
-/** Zooms of a Preview's terrain: what the grid calls for (fractional), the fetched one and the resampled one */
-export interface PreviewZoom {
-  effective: number
-  fetched: number
-  target: number
-  /** With GBS Oversampling: the zoom the DL subdivides up to */
-  download?: number
-}
-
-export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
+import type { PreviewDemProgress } from '~/types/fetch'
+import type { LoadStatus, PreviewSnapshot } from '~/types/preview'
+import type { WaterwayClass } from '~/types/water'
 
 // Fixed for now; these move to the Settings tab
 export const LINE_CLASSES: WaterwayClass[] = ['river', 'canal', 'stream']

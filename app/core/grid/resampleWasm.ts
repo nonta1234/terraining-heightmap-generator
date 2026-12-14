@@ -8,9 +8,9 @@
  * decision 2026-12-04). Indices outside the mosaic are clamped to the edge. No overshoot clamping (same as Ver2).
  */
 import { resample_to_grid, subdivide_mosaic } from '~~/wasm/pipeline_lib/pkg'
-import type { GbsParams } from './gbs'
-import { gridToWorld, type SampleGrid } from './sampleGrid'
-import { mosaicAffine, type Mosaic } from './resample'
+import { gridToWorld } from './sampleGrid'
+import { mosaicAffine } from './resample'
+import type { GbsParams, Mosaic, SampleGrid } from '~/types/grid'
 
 type ResampleKernel = 'mitchell' | 'b-spline'
 

@@ -4,71 +4,17 @@
  * Oversampling first when the fetch zoom is below the required one, ADR 0011). For the preview and the DL chunks
  */
 import * as Comlink from 'comlink'
-import { getSource, getSourceKey, type AvailableSourceId } from '~/core/sources/definitions'
-import type { SourceKeys } from '~/core/sources/types'
-import { createSampleGrid, effectiveZoom, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import { blendParentEdges, fillMissing, writeFromAncestor, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
+import { getSource, getSourceKey } from '~/core/sources/definitions'
+import type { RasterDemSourceId, SourceKeys } from '~/types/sources'
+import { createSampleGrid, effectiveZoom, requiredZoom } from '~/core/grid/sampleGrid'
+import { blendParentEdges, fillMissing, writeFromAncestor, writeTile } from '~/core/grid/resample'
 import { resampleToGridWasm, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
-import { GBS_PLAN_MARGIN_PX, type GbsParams } from '~/core/grid/gbs'
+import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
 import { planTiles } from './plan'
-import type { ZoomCaps } from './region'
-import { AuthError, sleep, type FetchOutcome, type SchedulerStats } from './scheduler'
+import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
-
-export interface PreviewDemRequest {
-  grid: SampleGridInput
-  sourceId: AvailableSourceId
-  keys: SourceKeys
-  /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
-  oversampling?: GbsParams
-  /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */
-  cs2?: boolean
-}
-
-export interface PreviewDemProgress {
-  phase: 'fetching' | 'refetching' | 'assembling' | 'done'
-  done: number
-  total: number
-  /** Fetched zoom */
-  zoom: number
-  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivides it */
-  targetZoom: number
-  /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
-  effectiveZoom: number
-  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
-  downloadZoom?: number
-}
-
-interface PreviewDemStats {
-  /** Fetched zoom */
-  zoom: number
-  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */
-  targetZoom: number
-  /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
-  effectiveZoom: number
-  tiles: number
-  fromCache: number
-  /** Tiles with no data, filled from an ancestor zoom */
-  fromParent: number
-  /** Tiles still missing after delayed refetch, filled from the surroundings */
-  missingTiles: number
-  filledPixels: number
-  scheduler: SchedulerStats
-  /** decode: sum of decode durations of this build (decode workers run in parallel) */
-  ms: { total: number, fetchDecode: number, resample: number, decode: number }
-}
-
-export interface PreviewDemResult {
-  grid: SampleGrid
-  data: Float32Array
-  /** True while transient failures are being refetched; a final result follows */
-  interim: boolean
-  stats: PreviewDemStats
-  /** Preview only: the zoom ceilings of the area, kept for its DL (region.ts) */
-  zoomCaps?: ZoomCaps
-  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
-  downloadZoom?: number
-}
+import type { FetchOutcome, PreviewDemProgress, PreviewDemRequest, PreviewDemResult } from '~/types/fetch'
+import type { GbsParams, Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
 const REFETCH_DELAYS_MS = [5_000, 10_000]
@@ -107,7 +53,7 @@ export const previewDownloadZoom = (request: PreviewDemRequest, maxZoom: number)
 export const assembleDem = async (
   ctx: FetchContext,
   grid: SampleGrid,
-  sourceId: AvailableSourceId,
+  sourceId: RasterDemSourceId,
   keys: SourceKeys,
   check: () => void,
   opts: {

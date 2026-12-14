@@ -6,16 +6,8 @@
  */
 import earcut from 'earcut'
 import { WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
-
-type Pt = { x: number, y: number }
-
-export interface WaterMesh {
-  /** x, y per vertex (grid coordinates) */
-  positions: Float32Array
-  /** Mask bit per vertex (1 = ocean, 2 = fresh water) */
-  types: Uint8Array
-  indices: Uint32Array
-}
+import type { Pt } from '~/types/geometry'
+import type { WaterMesh } from '~/types/water'
 
 export class WaterMeshBuilder {
   private positions: number[] = []

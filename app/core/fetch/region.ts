@@ -3,17 +3,13 @@
  * (zoomCap, from the regional files' headers) and what the fetch can really use (settleZoom: one zoom lower while land
  * tiles are missing at it). The whole range takes one zoom, so no level steps show inside it
  */
-import type { RasterDemSource } from '~/core/sources/types'
-import { createSampleGrid, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
+import { createSampleGrid, requiredZoom } from '~/core/grid/sampleGrid'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import type { FetchContext } from './context'
-
-/** Zoom ceilings fixed by a Preview and used by its DL: the world (whole area) and the CS2 playable map */
-export interface ZoomCaps {
-  world: number
-  playable?: number
-}
+import type { ZoomCaps } from '~/types/fetch'
+import type { SampleGrid, SampleGridInput } from '~/types/grid'
+import type { RasterDemSource } from '~/types/sources'
 
 /** A region tile without a regional file over the open sea: it holds no land, so it limits nothing */
 const OPEN_SEA = Number.POSITIVE_INFINITY

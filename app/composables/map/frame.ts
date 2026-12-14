@@ -2,7 +2,8 @@
 // handle points and the move area. The layers that show them are in layers.ts.
 import * as turf from '@turf/turf'
 import type { Feature, FeatureCollection, Point, Position } from 'geojson'
-import type { Area, Grid, GridSpec } from '~/types/types'
+import type { Area, GridSpec } from '~/types/area'
+import type { Grid } from '~/types/map'
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { pixel2lat, pixel2lng } from '~/utils/tiles'
 

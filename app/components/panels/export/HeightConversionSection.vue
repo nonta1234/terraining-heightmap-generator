@@ -2,7 +2,7 @@
 // Download tab: how heights become the 16-bit values of the file (Ver2's height conversion, ADR 0015 §7), and the
 // heights the preview shows that would not fit
 import { heightFitWarnings } from '~/composables/useDownloadSession'
-import type { ScaleMode } from '~/types/types'
+import type { ScaleMode } from '~/types/area'
 import { HEIGHT_SCALE_MAX } from '~/utils/const'
 
 const session = usePreviewSession()

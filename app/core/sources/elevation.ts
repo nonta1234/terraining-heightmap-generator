@@ -1,4 +1,4 @@
-import type { DemEncoding } from './types'
+import type { DemEncoding } from '~/types/sources'
 
 /** Terrain-RGB (Mapbox / MapTiler): h = -10000 + (R * 65536 + G * 256 + B) * 0.1 */
 const decodeTerrainRgb = (arr: Uint8ClampedArray): Float32Array => {

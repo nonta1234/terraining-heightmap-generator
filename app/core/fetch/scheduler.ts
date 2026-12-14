@@ -1,7 +1,8 @@
 import { CancelledError, isCancelled } from './cancelled'
 import { acquireSlot, CONNECTIONS } from './connections'
-import type { ConnectionId } from '~/types/connections'
+import type { ConnectionId } from '~/types/sources'
 import { maskUrl } from '~/core/sources/definitions'
+import type { FetchOutcome, SchedulerStats, SourceTally } from '~/types/fetch'
 
 /**
  * Fetch scheduler (ADR 0012 §2, §4, §6).
@@ -15,13 +16,6 @@ import { maskUrl } from '~/core/sources/definitions'
 const MAX_ATTEMPTS = 3
 const TIMEOUT_MS = 15_000
 const BACKOFF_BASE_MS = 500
-
-export type FetchOutcome =
-  | { status: 'ok', bytes: ArrayBuffer }
-  /** 404 / empty / other non-retryable 4xx: no data, refetching will not help */
-  | { status: 'nodata', httpStatus?: number }
-  /** Network error, timeout, 5xx or 429 that still failed after retries: try again later */
-  | { status: 'transient', reason: string }
 
 export class AuthError extends Error {
   constructor(public httpStatus: number) {
@@ -56,23 +50,6 @@ class SourceLane {
     this.concurrency = Math.min(initial, max)
     this.max = max
   }
-}
-
-export interface SchedulerStats {
-  requests: number
-  retries: number
-  bytes: number
-  /** Sum of request durations (request start to body received), all attempts */
-  requestMs: number
-  concurrency: Record<string, number>
-}
-
-/** Requests of one source during a tally (DL measurement): network requests, distinct tiles, bytes, durations */
-export interface SourceTally {
-  requests: number
-  unique: number
-  bytes: number
-  requestMs: number
 }
 
 export class FetchScheduler {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { OptionItem } from '~/types/types'
+import type { OptionItem } from '~/types/ui'
 
 type DisplayedOption = OptionItem & {
   index?: number

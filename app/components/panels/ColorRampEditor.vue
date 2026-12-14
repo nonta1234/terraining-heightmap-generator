@@ -3,7 +3,8 @@
 // 2026-12-07). A gradient bar with handles below it (drag or arrow keys to move, double-click the bar to add, Delete to
 // remove), the selected stop edited in the rows under it, as the profile and depth point editors (user decision
 // 2026-12-07: A)
-import { MAX_STOPS, MIN_STOPS, type ColorStop } from '~/composables/useAppSettings'
+import { MAX_STOPS, MIN_STOPS } from '~/composables/useAppSettings'
+import type { ColorStop } from '~/types/preview'
 
 const stops = defineModel<ColorStop[]>({ required: true })
 

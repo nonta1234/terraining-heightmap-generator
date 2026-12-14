@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Download tab: the map image of the last Preview's area: drawn here from OpenFreeMap, or from the static map APIs
 // (ADR 0016 / 0023)
-import { MANY_REQUESTS, MAX_IMAGE, MAX_IMAGES, ZOOM_RANGE, type SizingMode } from '~/core/mapImage/plan'
+import { MANY_REQUESTS, MAX_IMAGE, MAX_IMAGES, ZOOM_RANGE } from '~/core/mapImage/plan'
 import { MAP_IMAGE_STYLES, SOURCE_LABEL } from '~/core/mapImage/styles'
 import { countDone, DOWNLOAD_ICONS, durationParts, formatFileSize, PROGRESS_STATE_LABEL } from '~/utils/downloadFormat'
+import type { SizingMode } from '~/types/mapImage'
 
 /** Why a download cannot start while a Preview runs (ExportPanel) */
 defineProps<{ previewBlock: string }>()
