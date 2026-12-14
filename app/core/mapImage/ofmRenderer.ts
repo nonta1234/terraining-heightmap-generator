@@ -11,6 +11,7 @@
 import type { Map as MapLibreMap, RequestParameters } from 'maplibre-gl'
 import { CancelledError, sleep, withTimeout } from '~/core/fetch/scheduler'
 import { acquireSlot, CONNECTIONS } from '~/core/fetch/connections'
+import type { OfmRenderer } from '~/types/mapImage'
 
 const ORIGIN = 'https://tiles.openfreemap.org/'
 const PROTOCOL = 'terraining-ofm'
@@ -45,15 +46,6 @@ const limiter = (n: number) => {
       queue.shift()?.()
     }
   }
-}
-
-export interface OfmRenderer {
-  /** One section centered on (lng, lat): an ImageBitmap of side × side device px */
-  render(lng: number, lat: number, zoom: number, bearing: number): Promise<ImageBitmap>
-  /** Network requests so far (attempts included) */
-  requests(): number
-  retries(): number
-  dispose(): void
 }
 
 /** `side`: the section side in css px. Cancelled by `signal` (the pending section rejects with a CancelledError) */

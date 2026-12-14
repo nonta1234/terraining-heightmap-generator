@@ -3,7 +3,8 @@
 // One graph: left = water side (S from −1 to 0), right = land side (0 to 1), center = shoreline (S = 0, fixed).
 // Drag points to move them (the array is re-sorted by x on every move), double-click to add,
 // right-click or drag outside the graph to remove. The presets are in the panel's rows.
-import { MIN_GAP, profileCurve, type ProfilePoint } from '~/core/water/profile'
+import { MIN_GAP, profileCurve } from '~/core/water/profile'
+import type { ProfilePoint } from '~/types/water'
 
 type Side = 'water' | 'land'
 

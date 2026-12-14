@@ -13,7 +13,7 @@ import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
 import { runChunkStages } from '~/core/dl/stages'
-import type { ChunkTask } from '~/core/dl/chunkTask'
+import type { ChunkTask } from '~/types/dl'
 
 class DlChunkWorker {
   private ready?: Promise<unknown>

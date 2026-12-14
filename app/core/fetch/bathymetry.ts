@@ -3,53 +3,18 @@
  * holes filled (no delayed refetch), B-spline upsampled and limited to ≤ 0 m, or the mosaic itself for a DL chunk.
  * Also the seabed detail fields of a map range (ADR 0006 §2), built once and upsampled by the preview and the DL chunks
  */
-import { getSource, getSourceKey, type BathymetrySourceId } from '~/core/sources/definitions'
-import type { SourceKeys } from '~/core/sources/types'
-import { gridToWorld, requiredZoom, type SampleGrid, type SampleGridInput } from '~/core/grid/sampleGrid'
-import { blendParentEdges, fillMissing, writeFromParent, writeTile, type Mosaic, type ParentFilledTile } from '~/core/grid/resample'
+import { getSource, getSourceKey } from '~/core/sources/definitions'
+import type { BathymetrySourceId, SourceKeys } from '~/types/sources'
+import { gridToWorld, requiredZoom } from '~/core/grid/sampleGrid'
+import { blendParentEdges, fillMissing, writeFromParent, writeTile } from '~/core/grid/resample'
 import { resampleToGridWasm, seabedOnGrid } from '~/core/grid/resampleWasm'
-import { buildSeabedDetail, detailGrid, mosaicRelief, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
+import { buildSeabedDetail, detailGrid, mosaicRelief } from '~/core/water/seabedDetail'
 import { planTiles } from './plan'
-import { AuthError, type FetchOutcome } from './scheduler'
+import { AuthError } from './scheduler'
 import { emptyMosaic, type FetchContext } from './context'
-
-export interface BathymetryRequest {
-  grid: SampleGridInput
-  source: BathymetrySourceId
-  keys: SourceKeys
-}
-
-export interface BathymetryResult {
-  grid: SampleGrid
-  /** Seabed height B (m, ≤ 0) on the sample grid, B-spline upsampled (ADR 0006) */
-  data: Float32Array
-  stats: {
-    zoom: number
-    tiles: number
-    fromCache: number
-    fromParent: number
-    missingTiles: number
-    /** Source pixels per grid pixel (< 1: upsampling) */
-    scale: number
-    ms: { total: number, fetchDecode: number, resample: number }
-  }
-}
-
-export interface SeabedDetailRequest {
-  /** The map range (the detail grid covers it whatever the preview resolution) */
-  area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
-  source: BathymetrySourceId
-  keys: SourceKeys
-  /** Fields to build (the items that are not None) */
-  need: SeabedDetailNeed
-}
-
-export interface SeabedDetailResult {
-  /** Gullies and noise fields on a size² vertex grid over the map range (seabedDetail.ts) */
-  fields: SeabedDetailFields
-  size: number
-  ms: number
-}
+import type { BathymetryResult, FetchOutcome, SeabedDetailRequest } from '~/types/fetch'
+import type { Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
+import type { SeabedDetailNeed } from '~/types/water'
 
 /** Seabed on any sample grid. With `keepMosaic` the filled mosaic is returned instead (`data` is empty) */
 export const assembleBathymetry = async (

@@ -2,7 +2,7 @@
 // the last project (composables/project/lastProject.ts). Plain reactive objects, so the map code outside components can
 // use them too
 
-import type { Area, HeightConversion } from '~/types/types'
+import type { Area, HeightConversion } from '~/types/area'
 import { defaultArea, defaultHeightConversion } from '~/utils/const'
 
 const area = reactive<Area>(defaultArea())

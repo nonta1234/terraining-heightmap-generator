@@ -1,5 +1,6 @@
-import type { Area, HeightConversion, StyleList, GridSpec, MapSpec, MapType } from '~/types/types'
-import type { SamplingMode } from '~/core/grid/sampleGrid'
+import type { Area, HeightConversion, GridSpec, MapSpec, MapType } from '~/types/area'
+import type { StyleList } from '~/types/map'
+import type { SamplingMode } from '~/types/grid'
 
 /** First map style; the style control changes it on the map only (not saved) */
 export const INITIAL_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12?optimize=true'

@@ -1,8 +1,9 @@
 // Area depth correction points (ADR 0007): edited in the 2D view only, corners stay at the corners. The points follow
 // the range only when Preview is pressed (§4), and are put back when that Preview is cancelled or fails.
 
-import { CORNER_COUNT, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
+import { CORNER_COUNT, defaultDepthPoints, DEPTH_CORRECTION_LIMIT, updatePointsForRange } from '~/core/water/depthCorrection'
 import { correction, lastRange, pipelineVersion, selectedPoints } from './state'
+import type { PointRange, StagesRangeState } from '~/types/water'
 
 const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1)
 /**
@@ -62,13 +63,6 @@ export const stagesOnPreviewStart = (range: PointRange) => {
     }
   }
   lastRange.value = range
-}
-/** The points and their range before a Preview moves them, to put back when that Preview is cancelled or fails */
-export interface StagesRangeState {
-  points: DepthPoint[]
-  selected: number[]
-  range: PointRange | undefined
-  version: number
 }
 export const stagesSaveRange = (): StagesRangeState => ({
   points: correction.points.map(p => ({ ...p })),

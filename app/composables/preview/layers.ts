@@ -2,8 +2,8 @@
 // and seabed of the running Preview that came before its terrain. The pipeline stages reach the viewer through
 // bindStages here. The order of a run (when to save, reset and put back) stays with the session.
 
-import { buildSeabedDetail, type BathymetryResult, type PreviewDemResult, type WaterResult } from '~/core/clients/fetchClient'
-import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid, type SeabedDetailFields, type SeabedDetailNeed } from '~/core/water/seabedDetail'
+import { buildSeabedDetail } from '~/core/clients/fetchClient'
+import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { bathymetrySourceOf } from '~/core/sources/definitions'
@@ -13,6 +13,9 @@ import { seabedError, shownSnapshot } from './state'
 import { getView } from './view'
 import { showWater } from './display'
 import { describe } from './describe'
+import type { BathymetryResult, PreviewDemResult, WaterResult } from '~/types/fetch'
+import type { SavedLayers } from '~/types/preview'
+import type { SeabedDetailFields, SeabedDetailNeed } from '~/types/water'
 
 // Large arrays stay out of Vue's reactivity
 let dem: PreviewDemResult | undefined
@@ -34,14 +37,6 @@ let nextSeabed: BathymetryResult | undefined
 /** Bumped whenever the layers are replaced (a new terrain coming, or the last one put back): a seabed detail asked for
  * older layers is dropped. Not the run id: a run that never showed its terrain leaves the layers as they were */
 let layersGen = 0
-
-/** What the viewer shows, kept to put back */
-export interface SavedLayers {
-  dem: PreviewDemResult | undefined
-  water: WaterResult | undefined
-  seabed: BathymetryResult | undefined
-  seabedDetail: SeabedDetailFields
-}
 
 /** Water layers of the preview DEM's grid, or undefined */
 const waterOfDem = () => (dem && water && water.grid.side === dem.grid.side ? water : undefined)

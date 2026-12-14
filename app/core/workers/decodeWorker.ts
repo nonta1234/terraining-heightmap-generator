@@ -2,7 +2,7 @@ import * as Comlink from 'comlink'
 import { decode as decodeWebp } from '@jsquash/webp'
 import initPng, { decode_png } from '~~/wasm/png_lib/pkg'
 import { decodeByEncoding } from '~/core/sources/elevation'
-import type { DemEncoding, ImageFormat } from '~/core/sources/types'
+import type { DemEncoding, ImageFormat } from '~/types/sources'
 
 /**
  * Resident tile decoder (ADR 0010 preview side, ADR 0012 §1).

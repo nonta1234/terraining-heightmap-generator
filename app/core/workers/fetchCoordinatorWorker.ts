@@ -9,19 +9,13 @@ import { getSource } from '~/core/sources/definitions'
 import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
-import { assembleDem, previewDownloadZoom, previewFetchZoom, type PreviewDemProgress, type PreviewDemRequest, type PreviewDemResult } from '~/core/fetch/dem'
-import { assembleWater, waterBuffers, type WaterRequest, type WaterResult } from '~/core/fetch/water'
-import {
-  assembleBathymetry,
-  seabedDetailOf,
-  type BathymetryRequest,
-  type BathymetryResult,
-  type SeabedDetailRequest,
-  type SeabedDetailResult,
-} from '~/core/fetch/bathymetry'
+import { assembleDem, previewDownloadZoom, previewFetchZoom } from '~/core/fetch/dem'
+import { assembleWater, waterBuffers } from '~/core/fetch/water'
+import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
-import type { DownloadJob, DownloadProgress, DownloadResult } from '~/core/dl/job'
+import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
+import type { BathymetryRequest, BathymetryResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
 
 class FetchCoordinatorWorker {
   private ctx = new FetchContext()

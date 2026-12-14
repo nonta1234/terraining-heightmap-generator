@@ -1,9 +1,9 @@
 /**
- * Water distance fields with the Wasm port (wasm/pipeline_lib/src/water_fields.rs; the method is in the header of
- * distance.ts). Call `await init()` of pipeline_lib before use.
+ * Water distance fields with the Wasm port (wasm/pipeline_lib/src/water_fields.rs; the method is in the doc of
+ * WaterFields, types/water.ts). Call `await init()` of pipeline_lib before use.
  */
 import { build_water_fields } from '~~/wasm/pipeline_lib/pkg'
-import type { WaterFields } from './distance'
+import type { WaterFields } from '~/types/water'
 
 export const buildWaterFieldsWasm = (mask: Uint8Array, side: number, spacing: number, segments?: Float32Array): WaterFields => {
   const all = build_water_fields(mask, side, spacing, segments && segments.length > 0 ? segments : undefined)

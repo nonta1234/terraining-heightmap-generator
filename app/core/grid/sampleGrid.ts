@@ -1,52 +1,5 @@
 import { getExtentInWorldCoords } from '~/utils/getExtent'
-
-/** Sample positions of the output grid (ADR 0008) */
-export type SamplingMode = 'vertex' | 'cell-center'
-
-export interface SampleGridInput {
-  lng: number
-  lat: number
-  /** World side length of the output range (km) */
-  sizeKm: number
-  /** Clockwise rotation (deg) */
-  angle: number
-  outputResolution: number
-  previewResolution: number
-  sampling: SamplingMode
-  /** Padding distance H (m), the sum of the stages' maximum influence radii (ADR 0017 §3) */
-  paddingMeters: number
-}
-
-/**
- * Definition of the sample grid (ADR 0017 §2).
- * Shared by every later stage (distance field, water mask, depth correction).
- */
-export interface SampleGrid {
-  lng: number
-  lat: number
-  sizeKm: number
-  angle: number
-  sampling: SamplingMode
-  /** Inner side (px) = min(preview resolution, output resolution) */
-  n: number
-  /** Padding on each side (px) */
-  padding: number
-  /** Full side (px) = n + 2 * padding */
-  side: number
-  /** Sample spacing (m/px) */
-  spacing: number
-  /** Center of the range in z0 world pixels (512 px per tile) */
-  centerX: number
-  centerY: number
-  /** z0 world pixels per meter at this location */
-  worldPxPerMeter: number
-  /**
-   * DL chunks only (ADR 0009): the chunk's core index 0 is sample (i, j) of the whole output grid with n samples per
-   * side. Stages that depend on the position in the whole range (Noise, area depth correction) use it, so that a
-   * chunk gives exactly the values of the undivided grid. Absent for the preview and the undivided grid
-   */
-  origin?: { i: number, j: number, n: number }
-}
+import type { SampleGrid, SampleGridInput } from '~/types/grid'
 
 export const WORLD_TILE_SIZE = 512
 

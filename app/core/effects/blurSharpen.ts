@@ -15,17 +15,6 @@ export const EFFECT_MAX_RADIUS_M = 200
 /** Maximum taps on each side of a pass (GLSL loops need a constant bound); more are spread out (tapsFor) */
 export const MAX_TAPS = 256
 
-export interface BlurSharpenParams {
-  enabled: boolean
-  /** % (Blur 0–100, Sharpen 0–200) */
-  amount: number
-  /** Reach of the kernel (m) */
-  radius: number
-  /** Elevation limit (m): Blur applies below it, Sharpen above it (Ver2 get_ul_alpha / get_ll_alpha) */
-  threshold: number
-  fade: number
-}
-
 /** σ in samples for a radius (m) */
 export const sigmaPx = (radiusM: number, spacing: number) => Math.min(radiusM, EFFECT_MAX_RADIUS_M) / 3 / spacing
 

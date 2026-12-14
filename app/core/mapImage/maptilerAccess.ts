@@ -2,7 +2,7 @@
 // 403), user decision 2026-12-07. Found by one 1 × 1 px static image, kept per key in localStorage under a hash of the
 // key (never the key itself), so a key is checked once
 
-export type MapTilerAccess = 'static' | 'tiles'
+import type { MapTilerAccess } from '~/types/mapImage'
 
 const STORAGE_KEY = 'terraining-maptiler-access'
 const PROBE_URL = 'https://api.maptiler.com/maps/streets-v4/static/0,0,0/1x1.png'

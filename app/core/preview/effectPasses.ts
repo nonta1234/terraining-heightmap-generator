@@ -20,9 +20,9 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
-import { NOISE_LIMITS, SIMPLEX_SCALE, type NoiseParams } from '~/core/effects/noise'
-import type { EffectParams } from '~/core/effects/params'
-import { MAX_TAPS, sigmaPx, tapsFor, type BlurSharpenParams } from '~/core/effects/blurSharpen'
+import { NOISE_LIMITS, SIMPLEX_SCALE } from '~/core/effects/noise'
+import { MAX_TAPS, sigmaPx, tapsFor } from '~/core/effects/blurSharpen'
+import type { BlurSharpenParams, EffectParams, NoiseParams } from '~/types/effects'
 
 /** Full-screen quad vertex shader of the passes (also used by TerrainView's stage readback) */
 export const vertexShader = /* glsl */ `

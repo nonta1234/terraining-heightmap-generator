@@ -10,6 +10,8 @@
  * a few milliseconds even at 4096, so it runs on the main thread right after the read-back.
  */
 
+import type { LabelCandidates, LabelGrid } from '~/types/preview'
+
 /** Interval of the labeled contours (m): the index contours of the shader */
 export const LABEL_INTERVAL_M = 100
 /** Finest tier: 2^MAX_TIER lattice cells per side */
@@ -18,23 +20,6 @@ const MAX_TIER = 7
 const MIN_SPACING = 4
 /** Upper bound of the candidates, coarse tiers kept first */
 const MAX_CANDIDATES = 40000
-
-export interface LabelGrid {
-  /** Full side (n + 2 · padding) */
-  side: number
-  padding: number
-  /** Inner side */
-  n: number
-}
-
-export interface LabelCandidates {
-  /** Sample coordinates (continuous, padded grid) */
-  sx: Float32Array
-  sy: Float32Array
-  /** Contour height (m) */
-  level: Float32Array
-  count: number
-}
 
 /**
  * Candidates of the labels, ordered from the coarsest tier to the finest (the order is the priority when labels

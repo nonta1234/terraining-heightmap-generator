@@ -1,7 +1,8 @@
 import * as Comlink from 'comlink'
 import { residentWorker } from '~/core/clients/residentWorker'
 import OsmWorker from '~/core/workers/osmWorker.ts?worker'
-import type { OsmJob, OsmProgress, OsmResult, OsmWorkerType } from '~/core/workers/osmWorker'
+import type { OsmWorkerType } from '~/core/workers/osmWorker'
+import type { OsmJob, OsmProgress, OsmResult } from '~/types/osm'
 
 /** The OSM worker (ADR 0016), created on first use and kept */
 const onWorker = residentWorker<OsmWorkerType>(() => new OsmWorker(), 'OSM worker')
@@ -13,4 +14,3 @@ export const makeOsm = (job: OsmJob, onProgress?: (p: OsmProgress) => void): Pro
 /** A worker that failed has nothing to cancel */
 export const cancelOsm = () => onWorker(w => w.cancel()).catch(() => undefined)
 
-export type { OsmJob, OsmProgress, OsmResult }

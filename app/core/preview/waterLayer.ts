@@ -5,25 +5,12 @@
  * It writes the water uniforms of the terrain materials; the scene meshes stay with the view
  */
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
-import type { WaterMesh } from '~/core/water/polygons'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
-import type { WaterStageParams } from '~/core/water/stage'
 import { createDataTexture, createProfileTexture } from './textures'
 import { createWaterGeometry } from './geometry'
 import type { TerrainUniforms } from './materials'
-
-/** The water fields of a Preview (WaterResult without its grid and stats) */
-export interface WaterFieldsInput {
-  mask: Uint8Array
-  sdf: Float32Array
-  toOcean: Float32Array
-  toFresh: Float32Array
-  estuary: Float32Array
-  thinDist: Float32Array
-  thinHalf: Float32Array
-  lineDist: Float32Array
-  mesh: WaterMesh
-}
+import type { WaterFieldsInput } from '~/types/preview'
+import type { WaterStageParams } from '~/types/water'
 
 export class WaterLayer {
   /** Stand-ins while there is no water: no water anywhere, every distance far */

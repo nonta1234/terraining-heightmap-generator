@@ -3,8 +3,8 @@
 // New nodes on the edge and the extra parts of a cut way get negative ids (OSM's convention for new objects)
 
 import { clipWay } from './clip'
-import { boundsOf, lngLatOfUv, uvMapper, type OsmFrame } from './frame'
-import type { OsmJsonElement, OsmJsonNode, OsmJsonWay } from './overpass'
+import { boundsOf, lngLatOfUv, uvMapper } from './frame'
+import type { OsmFrame, OsmJsonElement, OsmJsonNode, OsmJsonWay } from '~/types/osm'
 
 interface OsmOutput {
   /** XML in parts (a large area is many MB) */

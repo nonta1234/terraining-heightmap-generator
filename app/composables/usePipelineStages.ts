@@ -11,15 +11,16 @@
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { correctionOnGrid } from '~/core/water/depthCorrection'
-import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M, type SeabedDetailWeights } from '~/core/water/seabedDetail'
+import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M } from '~/core/water/seabedDetail'
 import { correction, correctionBlocked, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, view, water, waterStage } from './pipeline/state'
 import { erosionActive, erosionError, erosionOnDem, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
 import { addPoint, movePoints, pointsNotice, removePoints, resetCorrection, selectedDepth, selectPoints } from './pipeline/depthPoints'
 import { applyPipeline, pipelineState, resetPipeline } from './pipeline/snapshot'
 import { clone } from '~/utils/clone'
+import type { SeabedDetailWeights } from '~/types/water'
 
 export { bindStages, defaultWaterStage, type StageContext } from './pipeline/state'
-export { stagesOnPreviewStart, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from './pipeline/depthPoints'
+export { stagesOnPreviewStart, stagesRestoreRange, stagesSaveRange } from './pipeline/depthPoints'
 export { defaultPipeline } from './pipeline/snapshot'
 
 type StageId = 'blurSharpen' | 'noise' | 'erosion' | 'seabedDepth' | 'waterSlope'

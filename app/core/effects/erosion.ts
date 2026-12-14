@@ -21,25 +21,7 @@
  *   channels the droplet had just carved (ADR 0021)
  * Output: the change of height (m) per sample, added on top of the stage input (ADR 0015 §3)
  */
-export interface ErosionParams {
-  /** Hydraulic erosion (droplets) on/off */
-  hydraulic: boolean
-  /** Droplets per area in % (100 = one droplet per REFERENCE_SPACING_M² square), independent of the grid */
-  rain: number
-  /** Maximum travel distance of a droplet (m), at most 500 (ADR 0009) */
-  maxTravel: number
-  /** Erosion brush radius (m), at most 30 (padding, findings/erosion-padding.md) */
-  brushRadius: number
-  /** Erosion speed in % of the base rate */
-  strength: number
-  /** Sediment capacity in % of CAPACITY_M: more carries more, so channels get deeper */
-  carry: number
-  seed: number
-  /** Thermal erosion (talus relaxation) on/off */
-  thermal: boolean
-  /** Talus angle (deg): slopes steeper than this collapse, unless the reference DEM is already that steep */
-  talusAngle: number
-}
+import type { ErosionParams } from '~/types/effects'
 
 export const EROSION_DEFAULTS: ErosionParams = {
   hydraulic: false,
@@ -79,8 +61,3 @@ export const THERMAL_REACH_M = THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACI
  */
 export const thermalReachM = (spacing: number) =>
   Math.max(Math.ceil(THERMAL_ITERATIONS_AT_REFERENCE * REFERENCE_SPACING_M / spacing), THERMAL_MIN_ITERATIONS) * spacing
-
-export interface ErosionGrid {
-  side: number
-  spacing: number
-}

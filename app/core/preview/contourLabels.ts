@@ -10,7 +10,7 @@
  * so that a label is either whole or gone (a depth test would cut it in half on slopes)
  */
 import { CanvasTexture, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, type Camera, type IUniform, type Scene } from 'three'
-import type { LabelCandidates, LabelGrid } from '~/core/contours/labels'
+import type { LabelCandidates, LabelGrid } from '~/types/preview'
 
 /** Most labels shown at once */
 const MAX_SHOWN = 300

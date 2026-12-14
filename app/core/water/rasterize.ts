@@ -7,29 +7,16 @@
  * an edge from y0 to y1 crosses row j when min(y0, y1) <= j < max(y0, y1),
  * and a span [xa, xb) covers columns ceil(xa) .. ceil(xb) - 1.
  */
-import type { SampleGrid } from '~/core/grid/sampleGrid'
 import { WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
+import type { Pt } from '~/types/geometry'
+import type { SampleGrid } from '~/types/grid'
+import type { WaterFeature } from '~/types/water'
 
 /** Bit flags of the water type mask (ADR 0005 §20) */
 export const WATER_OCEAN = 1
 export const WATER_FRESH = 2
 /** Water data is missing (tile failed); neither water nor land for the distance field */
 export const WATER_UNKNOWN = 4
-
-type Pt = { x: number, y: number }
-
-export interface WaterFeature {
-  properties: Record<string, unknown>
-  /** Rings in tile coordinates (0 .. extent) */
-  rings: Pt[][]
-}
-
-/**
- * Water class -> mask bit (OpenMapTiles `water` layer).
- * Returns 0 for features that are not dug (swimming pools, tunnels, intermittent water; ADR 0005 §16).
- */
-/** Waterway classes that can be drawn as water lines (OpenMapTiles `waterway` layer) */
-export type WaterwayClass = 'river' | 'canal' | 'stream' | 'drain' | 'ditch'
 
 /** Whether a waterway line is drawn: one of the chosen classes, not in a tunnel, not intermittent (like the polygons) */
 export const acceptWaterway = (properties: Record<string, unknown>, classes: readonly string[]) =>

@@ -10,21 +10,7 @@
  * straight line, kinks included (user decision 2026-12-07).
  */
 
-export interface ProfilePoint {
-  x: number
-  y: number
-}
-
-/** Profile of one water type (ocean or fresh water) */
-export interface WaterProfile {
-  /** Water side band width (m) */
-  waterWidth: number
-  /** Land side band width (m) */
-  landWidth: number
-  /** Interior control points of each side (ends are fixed) */
-  water: ProfilePoint[]
-  land: ProfilePoint[]
-}
+import type { ProfilePoint, WaterProfile } from '~/types/water'
 
 /** Upper limits of the band widths (m, ADR 0005 §13) */
 export const PROFILE_LIMITS = {

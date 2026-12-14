@@ -1,17 +1,20 @@
 // Running a Preview (ADR 0008): start, cancel, and putting the last one back when a run does not finish. A Preview
 // replaces the last one only once it comes to the end (user decision 2026-12-10).
 
-import { buildBathymetry, buildPreviewDem, buildWater, cancelFetch, type PreviewDemResult } from '~/core/clients/fetchClient'
+import { buildBathymetry, buildPreviewDem, buildWater, cancelFetch } from '~/core/clients/fetchClient'
 import { previewPaddingMeters } from '~/core/grid/padding'
 import { isCancelled } from '~/core/fetch/scheduler'
-import { stagesOnPreviewStart, stagesOnView, stagesRestoreRange, stagesSaveRange, type StagesRangeState } from '../usePipelineStages'
-import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus, type LoadStatus, type PreviewSnapshot } from './state'
-import { dropNextLayers, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers, type SavedLayers } from './layers'
+import { stagesOnPreviewStart, stagesOnView, stagesRestoreRange, stagesSaveRange } from '../usePipelineStages'
+import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './state'
+import { dropNextLayers, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers } from './layers'
 import { disposeView, ensureView } from './view'
 import { clearHeightRange, setupDisplay } from './display'
 import { bathymetrySourceOf, getSource, getWaterSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { describe } from './describe'
 import { clearUnexpectedError } from '~/composables/useUnexpectedError'
+import type { PreviewDemResult } from '~/types/fetch'
+import type { LoadStatus, PreviewSnapshot, SavedLayers } from '~/types/preview'
+import type { StagesRangeState } from '~/types/water'
 
 /** What the viewer showed before the running Preview's terrain replaced it, to put back if that one does not finish */
 let backup: {

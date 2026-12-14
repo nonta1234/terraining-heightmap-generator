@@ -12,40 +12,10 @@ import { Canvg } from 'canvg'
 import { DOMParser } from '@xmldom/xmldom'
 import logoUrl from '~/assets/svg/mapboxgl-ctrl-logo.svg'
 import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
-import { bearingOf, TILE_REQUEST, tileLayout, type MapImageArea, type MapImagePlan, type TileRequest } from '~/core/mapImage/plan'
-import type { MapImageSource } from '~/core/mapImage/styles'
+import { bearingOf, TILE_REQUEST, tileLayout } from '~/core/mapImage/plan'
 import { CancelledError, sleep, withTimeout } from '~/core/fetch/scheduler'
 import { CONNECTIONS } from '~/core/fetch/connections'
-
-export interface MapImageJob {
-  source: MapImageSource
-  /** Style path / map ID */
-  style: string
-  key: string
-  area: MapImageArea
-  plan: MapImagePlan
-  attribution: string
-  /** XYZ tiles: JPEG for imagery (smaller), PNG for the drawn maps */
-  imagery: boolean
-  /** Logo drawn at the bottom left: Mapbox always; MapTiler on the free plan (its terms) */
-  logo?: 'mapbox' | 'maptiler'
-}
-
-/** skipped: a corner of the north-up grid outside the rotated area, not fetched */
-export type TileState = 'waiting' | 'fetching' | 'retrying' | 'done' | 'retried' | 'skipped'
-
-export interface MapImageProgress {
-  phase: 'fetching' | 'encoding'
-  tiles: TileState[]
-  cols: number
-}
-
-export interface MapImageResult {
-  blob: Blob
-  size: number
-  ms: number
-  retries: number
-}
+import type { MapImageJob, MapImageProgress, MapImageResult, MapImageSource, TileRequest, TileState } from '~/types/mapImage'
 
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
 /** One tile request, body included: a stalled one is given up and retried like a network error (user decision 2026-12-11) */
@@ -65,7 +35,6 @@ class HttpError extends Error {
   }
 }
 
-
 const coord = (v: number) => v.toFixed(7)
 
 const urlOf = (job: MapImageJob, t: TileRequest) => {
@@ -80,7 +49,6 @@ const urlOf = (job: MapImageJob, t: TileRequest) => {
 }
 
 const retryable = (e: unknown) => e instanceof HttpError ? e.status === 429 || e.status >= 500 : (e as Error).name !== 'AbortError'
-
 
 let controller: AbortController | undefined
 

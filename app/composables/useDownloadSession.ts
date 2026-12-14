@@ -6,18 +6,18 @@
 // (CS2: `_world` and `_playable`), user decision 2026-12-07. The dialog needs a click, so the result shows a Save
 // button per file instead of opening it when the DL ends
 
-import { cancelFetch, download, type DownloadProgress, type DownloadResult } from '~/core/clients/fetchClient'
+import { cancelFetch, download } from '~/core/clients/fetchClient'
 import { removeOutFile } from '~/core/dl/opfs'
 import { dlStorageId } from '~/core/dl/tabStorage'
 import { encodeFit } from '~/core/dl/encode'
-import type { HeightConversion } from '~/types/types'
-import type { PreviewSnapshot } from '~/composables/usePreviewSession'
+import type { HeightConversion } from '~/types/area'
 import { bathymetrySourceOf, getSource, getWaterSource } from '~/core/sources/definitions'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
 import { estimateDownloadTiles } from '~/core/dl/estimate'
-import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage, type QuotaRefusal } from '~/core/dl/keylessQuota'
-import type { DownloadJob } from '~/core/dl/job'
+import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage } from '~/core/dl/keylessQuota'
+import type { DownloadJob, DownloadProgress, DownloadResult, QuotaRefusal } from '~/types/dl'
+import type { PreviewSnapshot } from '~/types/preview'
 
 type HeightmapFormat = 'raw' | 'png'
 
@@ -39,7 +39,6 @@ const usesOpenFreeMap = ref(false)
 const progress = ref<DownloadProgress>()
 const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
 const error = ref('')
-
 
 /** `139.76710_35.68120_15.00`: the center (5 decimals, about 1 m) and the rotation of the Preview */
 export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>

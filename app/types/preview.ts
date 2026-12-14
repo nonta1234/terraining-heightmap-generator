@@ -1,0 +1,90 @@
+// The preview: its state, the view and the display colors
+
+import type { BathymetryResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
+import type { SeabedDetailFields, WaterMesh, WaterwayClass } from './water'
+import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
+import type { GbsParams } from './grid'
+
+/** What the viewer shows, kept to put back */
+export interface SavedLayers {
+  dem: PreviewDemResult | undefined
+  water: WaterResult | undefined
+  seabed: BathymetryResult | undefined
+  seabedDetail: SeabedDetailFields
+}
+
+/** Everything a Preview fixes: the area and the settings used for fetching */
+export interface PreviewSnapshot {
+  lng: number
+  lat: number
+  sizeKm: number
+  angle: number
+  outputResolution: number
+  /** Map type of the area (preset) */
+  gridType: MapType
+  sampling: 'vertex' | 'cell-center'
+  previewResolution: number
+  sourceId: RasterDemSourceId
+  /** Water polygons and lines */
+  waterSource: WaterSource
+  /** Seabed source; none skips the request */
+  bathymetry: Bathymetry
+  oversampling: GbsParams
+  lineClasses: WaterwayClass[]
+  /** Zoom ceilings the Preview found for the area (regional zooms, ADR 0018 §4); set once it came to the end */
+  zoomCaps?: ZoomCaps
+  /** Zooms of its terrain (status bar); set once it came to the end */
+  zoom?: PreviewZoom
+}
+
+/** Zooms of a Preview's terrain: what the grid calls for (fractional), the fetched one and the resampled one */
+export interface PreviewZoom {
+  effective: number
+  fetched: number
+  target: number
+  /** With GBS Oversampling: the zoom the DL subdivides up to */
+  download?: number
+}
+
+export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'
+
+/** A color stop: position in % of the color range (lowest to highest), user decision 2026-12-07 */
+export interface ColorStop {
+  at: number
+  color: string
+}
+
+export interface LabelGrid {
+  /** Full side (n + 2 · padding) */
+  side: number
+  padding: number
+  /** Inner side */
+  n: number
+}
+
+export interface LabelCandidates {
+  /** Sample coordinates (continuous, padded grid) */
+  sx: Float32Array
+  sy: Float32Array
+  /** Contour height (m) */
+  level: Float32Array
+  count: number
+}
+
+export type ViewMode = '2d' | '3d'
+
+/** Color ramp stops: position 0..1 of the color range and #rrggbb */
+export type ColorStops = readonly (readonly [number, string])[]
+
+/** The water fields of a Preview (WaterResult without its grid and stats) */
+export interface WaterFieldsInput {
+  mask: Uint8Array
+  sdf: Float32Array
+  toOcean: Float32Array
+  toFresh: Float32Array
+  estuary: Float32Array
+  thinDist: Float32Array
+  thinHalf: Float32Array
+  lineDist: Float32Array
+  mesh: WaterMesh
+}

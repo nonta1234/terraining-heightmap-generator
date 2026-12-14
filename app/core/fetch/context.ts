@@ -6,13 +6,13 @@
 import * as Comlink from 'comlink'
 import DecodeWorker from '~/core/workers/decodeWorker.ts?worker'
 import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
-import type { RasterDemSource } from '~/core/sources/types'
-import type { Mosaic } from '~/core/grid/resample'
 import initPipeline from '~~/wasm/pipeline_lib/pkg'
 import initPng from '~~/wasm/png_lib/pkg'
-import { FetchScheduler, type FetchOutcome, type SchedulerStats } from './scheduler'
+import { FetchScheduler } from './scheduler'
 import { TileCache } from './tileCache'
-import type { TilePlan } from './plan'
+import type { FetchOutcome, SchedulerStats, TilePlan } from '~/types/fetch'
+import type { Mosaic } from '~/types/grid'
+import type { RasterDemSource } from '~/types/sources'
 
 const CACHE_BYTES = 256 * 1024 * 1024
 const VECTOR_CACHE_BYTES = 64 * 1024 * 1024

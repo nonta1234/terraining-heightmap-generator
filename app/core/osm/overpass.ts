@@ -4,6 +4,7 @@
 // self-hosted one): then only that one is used. JSON for reading; the .osm is written by write.ts.
 // Tags and shape only (out body, user decision 2026-12-07)
 import { CancelledError, sleep } from '~/core/fetch/scheduler'
+import type { OsmJsonElement } from '~/types/osm'
 
 /** Interpreter endpoints used when Settings names none, in order */
 const OVERPASS_DEFAULT_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'] as const
@@ -36,23 +37,6 @@ interface Box {
   north: number
   south: number
 }
-
-export interface OsmJsonNode {
-  type: 'node'
-  id: number
-  lat: number
-  lon: number
-  tags?: Record<string, string>
-}
-
-export interface OsmJsonWay {
-  type: 'way'
-  id: number
-  nodes: number[]
-  tags?: Record<string, string>
-}
-
-export type OsmJsonElement = OsmJsonNode | OsmJsonWay
 
 const f7 = (v: number) => v.toFixed(7)
 
@@ -88,7 +72,6 @@ class OverpassError extends Error {
     this.name = 'OverpassError'
   }
 }
-
 
 const RETRY_LIMIT = 3
 const WAIT_DEFAULT_S = 15

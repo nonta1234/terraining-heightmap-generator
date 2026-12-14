@@ -7,7 +7,7 @@
 // PNG option: the PNG compression of the heightmap (app setting)
 import { GBS_LIMITS } from '~/core/grid/gbs'
 import { isOverpassUrl } from '~/core/osm/overpass'
-import type { KeyCheck, KeyService } from '~/core/sources/keyCheck'
+import type { KeyCheck, KeyService } from '~/types/sources'
 
 const apiKeys = useApiKeys()
 const app = useAppSettings()

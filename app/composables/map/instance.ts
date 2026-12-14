@@ -8,10 +8,11 @@ import { ResetGridDirection } from './controls/resetDirection'
 import { StyleButton } from './controls/style'
 import { frameGeometry } from './frame'
 import { bindFrameInteraction } from './interaction'
-import { buildStyleLayers, setDataAttribution, setTerrainScale, updateMoveArea, type DataSources } from './layers'
+import { buildStyleLayers, setDataAttribution, setTerrainScale, updateMoveArea } from './layers'
 import { useMapbox } from './state'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { setGrid } from './sync'
+import type { DataSources } from '~/types/sources'
 
 export type MapDevice = { isMobile: boolean, isIos: boolean }
 

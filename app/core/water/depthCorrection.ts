@@ -6,15 +6,10 @@
  * Interpolation: thin-plate spline RBF with a linear term, clamped to the points' min..max,
  * computed on a coarse COARSE_SIZE² grid and upsampled to the sample grid with a cubic B-spline (ADR 0007 §1 / §2).
  */
-import { globalIndex, globalN, type SampleGrid } from '~/core/grid/sampleGrid'
+import { globalIndex, globalN } from '~/core/grid/sampleGrid'
 import { B_SPLINE } from '~/core/grid/resample'
-
-export interface DepthPoint {
-  x: number
-  y: number
-  /** Correction (m), 0..DEPTH_CORRECTION_LIMIT, deeper only */
-  depth: number
-}
+import type { SampleGrid } from '~/types/grid'
+import type { DepthPoint, PointRange } from '~/types/water'
 
 /** Upper limit of the correction input (m); the lower limit is 0 (deeper only, user decision 2026-12-07) */
 export const DEPTH_CORRECTION_LIMIT = 100
@@ -195,15 +190,6 @@ export const correctionFromCoarse = (coarse: Float32Array, grid: SampleGrid, out
     }
   }
   return result
-}
-
-/** What the points depend on: the map range (ADR 0007 §3 / §4) */
-export interface PointRange {
-  lng: number
-  lat: number
-  sizeKm: number
-  /** Clockwise rotation (deg), same as SampleGrid.angle */
-  angle: number
 }
 
 /** Tolerances for comparing ranges (floating-point noise only) */

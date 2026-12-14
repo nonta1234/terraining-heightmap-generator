@@ -4,7 +4,9 @@
 // the heightmap), its symbol layer is the rotate hit layer; resize is white squares on the other edge midpoints and
 // white circles on the corners (the hit area is the whole edge band); move is a centered square (moveArea), no mark
 import type { ExpressionSpecification, GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
-import type { Area, Bathymetry, DemSource, Grid, WaterSource } from '~/types/types'
+import type { Area } from '~/types/area'
+import type { Grid } from '~/types/map'
+import type { DataSources } from '~/types/sources'
 import { frameFeatures, moveArea, type FramePart, type HandleKind } from './frame'
 import { HANDLE_IMAGE_PREFIX, LAYER, SOURCE } from './ids'
 
@@ -176,13 +178,6 @@ const DATA_ATTRIBUTION: Record<string, string> = {
   'terrain:mapterhorn': '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>',
   'water:openfreemap': '<a href="https://openfreemap.org" target="_blank" rel="noopener">© OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>',
   'bathymetry:mapzen': '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">© Mapzen</a>',
-}
-
-/** The data sources a Preview would use, for setDataAttribution */
-export interface DataSources {
-  demSource: DemSource
-  waterSource: WaterSource
-  bathymetry: Bathymetry
 }
 
 /** Show the attributions of the chosen data sources in the map's attribution (on every style load and on a change) */

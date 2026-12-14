@@ -4,9 +4,7 @@
  * fill elevationScale); h = round((v − base) × scale / (elevationScale / 65535)), clamped to 0..65535. Bytes are
  * big-endian (RAW as is; the PNG encoder takes the same bytes).
  */
-import type { HeightConversion } from '~/types/types'
-
-export type EncodeSettings = HeightConversion
+import type { EncodeSettings } from '~/types/dl'
 
 export const encodeTransform = (s: EncodeSettings, min: number, max: number) => {
   const base = s.adjustToMin ? min : s.baseLevel

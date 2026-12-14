@@ -1,8 +1,8 @@
 import * as Comlink from 'comlink'
 import { residentWorker } from '~/core/clients/residentWorker'
 import ErosionWorker from '~/core/workers/erosionWorker.ts?worker'
-import type { ErosionGrid, ErosionParams } from '~/core/effects/erosion'
 import type { ErosionWorkerType } from '~/core/workers/erosionWorker'
+import type { ErosionGrid, ErosionParams } from '~/types/effects'
 
 /** The erosion worker (ADR 0021), created on first use */
 const onWorker = residentWorker<ErosionWorkerType>(() => new ErosionWorker(), 'Erosion worker')

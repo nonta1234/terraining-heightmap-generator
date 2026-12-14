@@ -5,8 +5,8 @@
  */
 import * as Comlink from 'comlink'
 import init, { DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
-import type { ErosionGrid, ErosionParams } from '~/core/effects/erosion'
 import { CancelledError } from '~/core/fetch/scheduler'
+import type { ErosionGrid, ErosionParams } from '~/types/effects'
 
 /** Time slice between yields (ms) */
 const SLICE_MS = 50

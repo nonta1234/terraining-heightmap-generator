@@ -7,15 +7,16 @@
 // choices are kept with the project. The file is kept in memory until the next map image, Save or Discard, and is
 // named `lng_lat_angle_style.png` (user decision 2026-12-07)
 
-import { cancelMapImage, makeMapImage, type MapImageProgress } from '~/core/clients/mapImageClient'
-import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, ofmRequestEstimate, planMapImage, TILE_REQUEST, type MapImageArea, type MapImageMethod } from '~/core/mapImage/plan'
-import { createOfmRenderer, type OfmRenderer } from '~/core/mapImage/ofmRenderer'
+import { cancelMapImage, makeMapImage } from '~/core/clients/mapImageClient'
+import { CS2_PLAYABLE_OFFSET, MAX_IMAGES, ofmRequestEstimate, planMapImage, TILE_REQUEST } from '~/core/mapImage/plan'
+import { createOfmRenderer } from '~/core/mapImage/ofmRenderer'
 import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage } from '~/core/dl/keylessQuota'
 import { getWaterSource, KEYLESS_HOURLY_TILES } from '~/core/sources/definitions'
-import { forgetMaptilerAccess, maptilerAccess, type MapTilerAccess } from '~/core/mapImage/maptilerAccess'
-import { attributionOf, MAP_IMAGE_STYLES, styleById, type MapImageSource } from '~/core/mapImage/styles'
+import { forgetMaptilerAccess, maptilerAccess } from '~/core/mapImage/maptilerAccess'
+import { attributionOf, MAP_IMAGE_STYLES, styleById } from '~/core/mapImage/styles'
 import { baseFileName } from '~/composables/useDownloadSession'
 import { isCancelled } from '~/core/fetch/scheduler'
+import type { MapImageArea, MapImageMethod, MapImageProgress, MapImageSource, MapTilerAccess, OfmRenderer } from '~/types/mapImage'
 
 interface MapImageFile {
   name: string

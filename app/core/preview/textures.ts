@@ -4,7 +4,7 @@
  */
 import { DataTexture, FloatType, LinearFilter, NearestFilter, NoColorSpace, RedFormat, RGBAFormat, UnsignedByteType } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
-import type { ColorStops } from './colors'
+import type { ColorStops } from '~/types/preview'
 
 /** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */
 export const createDataTexture = (data: Float32Array | Uint8Array, side: number, type: typeof FloatType | typeof UnsignedByteType) => {

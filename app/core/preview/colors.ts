@@ -1,7 +1,6 @@
 // Preview colors (ADR 0008), apart from TerrainView so that the settings can use them without loading Three.js
 
-/** Color ramp stops: position 0..1 of the color range and #rrggbb */
-export type ColorStops = readonly (readonly [number, string])[]
+import type { ColorStops } from '~/types/preview'
 
 /** Water display defaults: deep water color and opacity, as on satellite images (user decision 2026-12-09) */
 export const WATER_DEFAULT = { color: '#0b2545', opacity: 0.5 } as const

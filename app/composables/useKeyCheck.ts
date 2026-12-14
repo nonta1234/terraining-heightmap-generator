@@ -1,7 +1,8 @@
 // The key check (core/sources/keyCheck.ts) with its settled answers kept reactive, so the Map tab can warn about a key
 // the Settings tab found refused. Only keys checked in this page are known (nothing is asked at start)
 
-import { checkKey, type KeyCheck, type KeyService } from '~/core/sources/keyCheck'
+import { checkKey } from '~/core/sources/keyCheck'
+import type { KeyCheck, KeyService } from '~/types/sources'
 
 const known = reactive(new Map<string, KeyCheck>())
 

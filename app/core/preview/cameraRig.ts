@@ -5,8 +5,7 @@
  */
 import { OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
-
-export type ViewMode = '2d' | '3d'
+import type { ViewMode } from '~/types/preview'
 
 /** Duration of the eased camera reset (ms) */
 const CAMERA_EASE_MS = 600

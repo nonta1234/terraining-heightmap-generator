@@ -2,14 +2,15 @@
 // viewer handed over by the preview session. Module level, so it survives tab switches. usePipelineStages.ts puts
 // the pieces together; the session never needs this file directly.
 
-import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
-import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
+import { EFFECT_DEFAULTS } from '~/core/effects/params'
+import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { PROFILE_PRESETS } from '~/core/water/profile'
-import { defaultDepthPoints, type DepthPoint, type PointRange } from '~/core/water/depthCorrection'
-import type { SampleGrid } from '~/core/grid/sampleGrid'
+import { defaultDepthPoints } from '~/core/water/depthCorrection'
 import type { TerrainView } from '~/core/preview/TerrainView'
-import type { WaterStageParams } from '~/core/water/stage'
-import type { ProjectPipeline } from '~/core/project/projectFile'
+import type { EffectParams, ErosionParams } from '~/types/effects'
+import type { SampleGrid } from '~/types/grid'
+import type { ProjectPipeline } from '~/types/project'
+import type { DepthPoint, PointRange, WaterStageParams } from '~/types/water'
 
 /** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
 export const defaultWaterStage = (): WaterStageParams => ({

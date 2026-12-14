@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TabId } from '~/composables/useTab'
+import type { TabId } from '~/types/ui'
 
 const { tab: current, setTab } = useTab()
 const { previewOutdated, changesText } = usePreviewSession()

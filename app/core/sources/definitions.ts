@@ -1,5 +1,4 @@
-import type { RasterDemSource, SourceAuth, SourceKeys, VectorWaterSource } from './types'
-import type { RasterDemSourceId } from '~/types/sources'
+import type { Bathymetry, BathymetrySourceId, DemSource, RasterDemSourceId, WaterSource, RasterDemSource, SourceAuth, SourceKeys, VectorWaterSource } from '~/types/sources'
 import { REGION_HEADER_RANGE, REGION_ZOOM, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
 
 /**
@@ -141,24 +140,21 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
   },
 }
 
-export type AvailableSourceId = keyof typeof rasterDemSources
-
 /** The seabed sources a project can choose (Area.bathymetry other than 'none'), by their source id */
-export const BATHYMETRY_SOURCES = { mapzen: 'mapzen-ocean', maptiler: 'maptiler-ocean' } as const
-export type BathymetrySourceId = typeof BATHYMETRY_SOURCES[keyof typeof BATHYMETRY_SOURCES]
+export const BATHYMETRY_SOURCES = { mapzen: 'mapzen-ocean', maptiler: 'maptiler-ocean' } as const satisfies Record<Exclude<Bathymetry, 'none'>, BathymetrySourceId>
 /**
  * The terrain source a Preview uses for a choice: one whose key is missing (its option is disabled, but a loaded
  * project may hold it) gives way to Mapterhorn, which needs none. The panel shows the same
  */
-export const usableDemSource = (choice: 'mapterhorn' | 'maptiler' | 'mapbox', keys: SourceKeys): 'mapterhorn' | 'maptiler' | 'mapbox' =>
+export const usableDemSource = (choice: DemSource, keys: SourceKeys): DemSource =>
   choice !== 'mapterhorn' && !getSourceKey(rasterDemSources[choice], keys) ? 'mapterhorn' : choice
 
 /** The Bathymetry a Preview uses for a choice: MapTiler without its key gives way to None (as usableDemSource) */
-export const usableBathymetry = (choice: 'none' | keyof typeof BATHYMETRY_SOURCES, keys: SourceKeys): 'none' | keyof typeof BATHYMETRY_SOURCES =>
+export const usableBathymetry = (choice: Bathymetry, keys: SourceKeys): Bathymetry =>
   choice === 'maptiler' && !keys.maptiler ? 'none' : choice
 
 /** The seabed source of a Bathymetry choice; null for none */
-export const bathymetrySourceOf = (choice: 'none' | keyof typeof BATHYMETRY_SOURCES): BathymetrySourceId | null =>
+export const bathymetrySourceOf = (choice: Bathymetry): BathymetrySourceId | null =>
   choice === 'none' ? null : BATHYMETRY_SOURCES[choice]
 
 /**
@@ -187,16 +183,15 @@ const waterSources = {
     tiles: { url: (z, x, y, key) => `https://api.maptiler.com/tiles/v3/${z}/${x}/${y}.pbf?key=${key}` },
     attribution: '© MapTiler © OpenStreetMap contributors',
   },
-} as const satisfies Record<string, VectorWaterSource>
+} as const satisfies Record<WaterSource, VectorWaterSource>
 
-export type WaterSourceChoice = keyof typeof waterSources
-export const getWaterSource = (choice: WaterSourceChoice): VectorWaterSource => waterSources[choice]
+export const getWaterSource = (choice: WaterSource): VectorWaterSource => waterSources[choice]
 
 /** The water source a Preview uses for a choice: MapTiler without its key gives way to OpenFreeMap (as usableDemSource) */
-export const usableWaterSource = (choice: WaterSourceChoice, keys: SourceKeys): WaterSourceChoice =>
+export const usableWaterSource = (choice: WaterSource, keys: SourceKeys): WaterSource =>
   choice === 'maptiler' && !keys.maptiler ? 'openfreemap' : choice
 
-export const getSource = (id: AvailableSourceId): RasterDemSource => rasterDemSources[id]
+export const getSource = (id: RasterDemSourceId): RasterDemSource => rasterDemSources[id]
 
 export const getSourceKey = (source: { auth: SourceAuth }, keys: SourceKeys): string => {
   switch (source.auth) {

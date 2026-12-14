@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
-import type { Bathymetry, DemSource, WaterSource } from '~/types/types'
+import type { Bathymetry, DemSource, WaterSource } from '~/types/sources'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
 // then Preview. Values apply on Enter / pick (the grid on the map follows); nothing is fetched until Preview.
