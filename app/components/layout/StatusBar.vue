@@ -4,12 +4,14 @@
 // and the downloads (heightmap, map image, OSM data): their progress while they run, then "ready" until every file is
 // saved, or that one failed until its error is seen on the Download tab (user decision 2026-12-10: the Download tab
 // may be out of sight meanwhile); with none of
-// these, the conditions of the last Preview. A thin line on the top edge shows the tile or download progress
+// these, the conditions of the last Preview. An error nothing else caught shows after the Preview's until the next
+// Preview or download starts (user decision 2026-12-14). A thin line on the top edge shows the tile or download progress
 const session = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()
 const osm = useOsmSession()
 const { tab } = useTab()
+const unexpected = useUnexpectedError()
 
 // A failed download stays in the footer until its error is seen on the Download tab (the panel keeps the error until
 // the next run). A failure while the Download tab is open is seen at once
@@ -147,8 +149,12 @@ const downloadMessages = computed<Message[]>(() => {
   return out
 })
 
-/** Right side: the Preview error first, then the downloads */
-const messages = computed<Message[]>(() => [...(error.value ? [{ text: error.value, error: true }] : []), ...downloadMessages.value])
+/** Right side: the Preview error first, then an error nothing caught (useUnexpectedError.ts), then the downloads */
+const messages = computed<Message[]>(() => [
+  ...(error.value ? [{ text: error.value, error: true }] : []),
+  ...(unexpected.message.value ? [{ text: unexpected.message.value, error: true }] : []),
+  ...downloadMessages.value,
+])
 const messagesText = computed(() => messages.value.map(m => m.text).join(' · '))
 /** Read out: an error at once, "ready" politely; the counting progress not at all (it changes with every chunk) */
 const messagesRole = computed(() => messages.value.some(m => m.error) ? 'alert' : downloadMessages.value.some(m => /ready:/.test(m.text)) ? 'status' : undefined)

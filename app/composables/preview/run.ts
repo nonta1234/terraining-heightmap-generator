@@ -11,6 +11,7 @@ import { disposeView, ensureView } from './view'
 import { clearHeightRange, setupDisplay } from './display'
 import { bathymetrySourceOf, getSource, getWaterSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { describe } from './describe'
+import { clearUnexpectedError } from '~/composables/useUnexpectedError'
 
 /** What the viewer showed before the running Preview's terrain replaced it, to put back if that one does not finish */
 let backup: {
@@ -128,6 +129,7 @@ export const start = async () => {
   errorMessage.value = ''
   waterError.value = ''
   seabedError.value = ''
+  clearUnexpectedError()
   progress.value = undefined
   demStatus.value = 'fetching'
   waterStatus.value = 'fetching'

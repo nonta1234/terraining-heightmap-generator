@@ -1,15 +1,11 @@
 import * as Comlink from 'comlink'
+import { residentWorker } from '~/core/clients/residentWorker'
 import MapImageWorker from '~/core/workers/mapImageWorker.ts?worker'
 import type { MapImageJob, MapImageProgress, MapImageResult, MapImageWorkerType, TileState } from '~/core/workers/mapImageWorker'
 import type { TileRequest } from '~/core/mapImage/plan'
 
-let remote: Comlink.Remote<MapImageWorkerType> | undefined
-
 /** The map image worker (ADR 0016), created on first use and kept */
-const getWorker = () => {
-  remote ??= Comlink.wrap<MapImageWorkerType>(new MapImageWorker())
-  return remote
-}
+const onWorker = residentWorker<MapImageWorkerType>(() => new MapImageWorker(), 'Map image worker')
 
 /**
  * Rejects with a CancelledError after cancelMapImage. `render`: the sections drawn on this thread (OpenFreeMap), each
@@ -20,7 +16,7 @@ export const makeMapImage = (
   onProgress?: (p: MapImageProgress) => void,
   render?: (t: TileRequest) => Promise<ImageBitmap>,
 ): Promise<MapImageResult> =>
-  getWorker().make(
+  onWorker(w => w.make(
     job,
     onProgress ? Comlink.proxy(onProgress) : undefined,
     render
@@ -29,8 +25,9 @@ export const makeMapImage = (
           return Comlink.transfer(image, [image])
         })
       : undefined,
-  )
+  ))
 
-export const cancelMapImage = () => getWorker().cancel()
+/** A worker that failed has nothing to cancel */
+export const cancelMapImage = () => onWorker(w => w.cancel()).catch(() => undefined)
 
 export type { MapImageJob, MapImageProgress, MapImageResult, TileState }

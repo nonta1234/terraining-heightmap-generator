@@ -156,6 +156,7 @@ export const useDownloadSession = () => {
     // The hourly limit of the keyless sources (ADR 0023)
     const estimates = estimateDownloadTiles(job)
     const refusal = checkKeylessQuota(estimates)
+    clearUnexpectedError()
     error.value = refusal ? describeRefusal(refusal, refusal.id === getWaterSource(job.waterSource).id, !!keys.maptiler) : ''
     if (refusal) return
     running.value = true

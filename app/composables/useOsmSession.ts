@@ -58,6 +58,7 @@ export const useOsmSession = () => {
     if (!p || !f || running.value) return
     running.value = true
     error.value = ''
+    clearUnexpectedError()
     result.value = undefined
     progress.value = undefined
     try {
