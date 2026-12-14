@@ -66,3 +66,6 @@ export interface EffectParams {
   /** Stage 3 (ADR 0020) */
   noise: NoiseParams
 }
+
+/** The two parts of the Erosion stage, in their order (progress of the erosion worker) */
+export type ErosionPhase = 'hydraulic' | 'thermal'

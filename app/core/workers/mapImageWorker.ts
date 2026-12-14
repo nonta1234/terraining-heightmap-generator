@@ -16,6 +16,7 @@ import { bearingOf, TILE_REQUEST, tileLayout } from '~/core/mapImage/plan'
 import { CancelledError, sleep, withTimeout } from '~/core/fetch/scheduler'
 import { CONNECTIONS } from '~/core/fetch/connections'
 import type { MapImageJob, MapImageProgress, MapImageResult, MapImageSource, TileRequest, TileState } from '~/types/mapImage'
+import type { MapImageWorkerApi } from '~/types/workers'
 
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
 /** One tile request, body included: a stalled one is given up and retried like a network error (user decision 2026-12-11) */
@@ -92,7 +93,7 @@ const drawAttribution = (ctx: OffscreenCanvasRenderingContext2D, text: string, s
   ctx.fillText(text, width - pad, height - Math.round(2 * s))
 }
 
-const api = {
+const api: MapImageWorkerApi = {
   /**
    * `render`: the image of a section, made elsewhere (OpenFreeMap; one at a time, its requests retried there). Absent:
    * fetched here from the static APIs or the tiles
@@ -212,6 +213,5 @@ const api = {
   },
 }
 
-export type MapImageWorkerType = typeof api
 
 Comlink.expose(api)

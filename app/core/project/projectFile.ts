@@ -21,6 +21,8 @@ import { clone } from '~/utils/clone'
 import { areaInRange, HEIGHT_SCALE_MAX } from '~/utils/const'
 import type { ProjectExports, ProjectPipeline, ProjectValue } from '~/types/project'
 import type { ProfilePoint, WaterProfile } from '~/types/water'
+import { HEIGHTMAP_FORMATS } from '~/types/dl'
+import { MAP_IMAGE_SOURCES, SIZING_MODES } from '~/types/mapImage'
 
 export const PROJECT_SCHEMA_VERSION = 3
 export const PROJECT_FILE_SUFFIX = '.terraining.json'
@@ -125,11 +127,11 @@ const isPartial = (schema: z.ZodObject) =>
   Object.values(schema.shape as Record<string, z.ZodType>).every(f => f instanceof z.ZodOptional)
 const parsePipeline = (raw: unknown) => lenient(pipelineSchema, raw) as PipelineInput
 
-const sizing = z.enum(['auto', 'custom'])
+const sizing = z.enum(SIZING_MODES)
 const exportsSchema = z.object({
-  heightmap: z.object({ format: z.enum(['raw', 'png']) }).partial(),
+  heightmap: z.object({ format: z.enum(HEIGHTMAP_FORMATS) }).partial(),
   mapImage: z.object({
-    source: z.enum(['openfreemap', 'mapbox', 'maptiler']),
+    source: z.enum(MAP_IMAGE_SOURCES),
     // A style of either source (the session falls back to the source's default)
     style: z.string().refine(id => Object.values(MAP_IMAGE_STYLES).flat().some(x => x.id === id)),
     zoomMode: sizing,

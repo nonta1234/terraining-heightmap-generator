@@ -91,7 +91,7 @@ export interface DownloadJob {
   oversampling: GbsParams
   /** null: water stages off */
   water: DownloadWater | null
-  format: 'raw' | 'png'
+  format: HeightmapFormat
   /** PNG only: zlib level (lossless either way; Fast is several times quicker, Best gives smaller files) */
   pngCompression: 'fast' | 'best'
   encode: EncodeSettings
@@ -194,3 +194,7 @@ export interface ChunkEffects {
   sharpen: BlurSharpenParams
   noise: NoiseParams
 }
+
+/** File format of the heightmap */
+export const HEIGHTMAP_FORMATS = ['raw', 'png'] as const
+export type HeightmapFormat = typeof HEIGHTMAP_FORMATS[number]

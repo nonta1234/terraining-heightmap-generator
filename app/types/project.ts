@@ -4,6 +4,7 @@ import type { EffectParams, ErosionParams } from './effects'
 import type { DepthPoint, PointRange, SeabedDetailLevel, WaterStageParams } from './water'
 import type { MapImageSource, SizingMode } from './mapImage'
 import type { Area, HeightConversion } from './area'
+import type { HeightmapFormat } from './dl'
 
 export interface ProjectPipeline {
   effects: EffectParams
@@ -17,7 +18,7 @@ export interface ProjectPipeline {
 
 /** Choices of the Download tab (user decision 2026-12-07: kept with the project) */
 export interface ProjectExports {
-  heightmap: { format: 'raw' | 'png' }
+  heightmap: { format: HeightmapFormat }
   mapImage: {
     source: MapImageSource
     style: string

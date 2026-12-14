@@ -3,7 +3,7 @@
 import * as turf from '@turf/turf'
 import type { Feature, FeatureCollection, Point, Position } from 'geojson'
 import type { Area, GridSpec } from '~/types/area'
-import type { Grid } from '~/types/map'
+import type { Grid, FramePart, HandleKind } from '~/types/map'
 import { getExtentInWorldCoords } from '~/utils/getExtent'
 import { pixel2lat, pixel2lng } from '~/utils/tiles'
 
@@ -54,8 +54,6 @@ export const frameGeometry = (grid: GridSpec, lng: number, lat: number, size: nu
   return result
 }
 
-export type HandleKind = 'rotate' | 'resize' | 'corner'
-
 /** Handle points: kind, and the icon rotation (deg, clockwise, map aligned) */
 const gridHandles = (grid: Grid, angle: number): Feature<Point>[] => {
   const features: Feature<Point>[] = []
@@ -75,9 +73,6 @@ const frameArea = (grid: Grid) => {
   const corners = grid.sideLines.geometry.coordinates.map(l => l[0]!)
   return turf.polygon([[...corners, corners[0]!]])
 }
-
-/** Part of the frame a feature draws: the layers pick theirs with a filter on it */
-export type FramePart = 'area' | 'frame' | 'play' | 'handle'
 
 /**
  * Everything of the frame that is seen, in one collection for one GeoJSON source: one setData moves the shade, the

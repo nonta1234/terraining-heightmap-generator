@@ -6,7 +6,8 @@
 import * as Comlink from 'comlink'
 import init, { DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
 import { CancelledError } from '~/core/fetch/scheduler'
-import type { ErosionGrid, ErosionParams } from '~/types/effects'
+import type { ErosionGrid, ErosionParams, ErosionPhase } from '~/types/effects'
+import type { ErosionWorkerApi } from '~/types/workers'
 
 /** Time slice between yields (ms) */
 const SLICE_MS = 50
@@ -17,7 +18,7 @@ const yieldToEvents = () => new Promise<void>((resolve) => {
   channel.port2.postMessage(null)
 })
 
-class ErosionWorker {
+class ErosionWorker implements ErosionWorkerApi {
   private generation = 0
   private ready?: Promise<unknown>
 
@@ -32,7 +33,7 @@ class ErosionWorker {
     grid: ErosionGrid,
     params: ErosionParams,
     mask: Uint8Array | null,
-    onProgress?: (phase: 'hydraulic' | 'thermal', done: number, total: number) => void,
+    onProgress?: (phase: ErosionPhase, done: number, total: number) => void,
   ): Promise<{ delta: Float32Array, ms: number }> {
     const generation = ++this.generation
     const t0 = performance.now()
@@ -91,4 +92,3 @@ class ErosionWorker {
 }
 
 Comlink.expose(new ErosionWorker())
-export type ErosionWorkerType = InstanceType<typeof ErosionWorker>

@@ -17,6 +17,7 @@ import { attributionOf, MAP_IMAGE_STYLES, styleById } from '~/core/mapImage/styl
 import { baseFileName } from '~/composables/useDownloadSession'
 import { isCancelled } from '~/core/fetch/scheduler'
 import type { MapImageArea, MapImageMethod, MapImageProgress, MapImageSource, MapTilerAccess, OfmRenderer } from '~/types/mapImage'
+import { MAP_IMAGE_SOURCES } from '~/types/mapImage'
 
 interface MapImageFile {
   name: string
@@ -101,7 +102,7 @@ export const useMapImageSession = () => {
   const dl = useDownloadSession()
   const rotated = computed(() => !!snap.value && snap.value.angle !== 0)
   /** Every source in the panel's order; those without their key are shown disabled */
-  const allSources = ['openfreemap', 'mapbox', 'maptiler'] as const
+  const allSources = MAP_IMAGE_SOURCES
   /** Sources that can be chosen (OpenFreeMap always) */
   const sources = computed(() => allSources.filter(id => hasKey.value[id]))
   /** OpenFreeMap waits for a DL that takes its water from there (ADR 0023: at most 6 requests at a time) */
