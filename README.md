@@ -20,7 +20,7 @@
 >
 > #### Hourly limit without a key
 >
-> - Mapterhorn and OpenFreeMap are run by small providers. Downloads that use them (heightmaps and OpenFreeMap map images) may take up to 6,000 tiles an hour from each, counted in your browser across all tabs. Previews are not counted.
+> - Mapterhorn and OpenFreeMap are open data projects. Downloads that use them (heightmaps and OpenFreeMap map images) may take up to 6,000 tiles an hour from each, counted in your browser across all tabs. Previews are not counted.
 > - A download over the limit is refused with the time to wait. With a key, choose MapTiler or Mapbox instead.
 >
 > #### Migration to Ver.3
@@ -146,7 +146,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 - **Contours**&#8202;: Elevation contours every 5, 10, 20, 50 or 100&#8202;m, or off. Each click goes to the next interval.
 
 > [!NOTE]
-> The status bar shows the zoom of the last Preview&#8202;: the effective zoom of the area and the zoom the tiles were fetched at.
+> During and after a Preview, the status bar shows its zoom&#8202;: the effective zoom of the area and the zoom the tiles were fetched at.
 
 ## Download tab
 

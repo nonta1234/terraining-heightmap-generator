@@ -1,4 +1,5 @@
-import type { RasterDemSource, RasterDemSourceId, SourceAuth, SourceKeys, VectorWaterSource } from './types'
+import type { RasterDemSource, SourceAuth, SourceKeys, VectorWaterSource } from './types'
+import type { RasterDemSourceId } from '~/types/sources'
 import { REGION_HEADER_RANGE, REGION_ZOOM, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
 
 /**
@@ -67,7 +68,6 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     maxZoom: 14,
     auth: 'maptiler',
     url: (z, x, y, key) => `https://api.maptiler.com/tiles/terrain-rgb-v2/${z}/${x}/${y}.webp?key=${key}`,
-    concurrency: 8,
     attribution: '© MapTiler © OpenStreetMap contributors',
     levelShift: maptilerLevelShift,
   },
@@ -84,7 +84,6 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     auth: 'mapbox',
     url: (z, x, y, key) => `https://api.mapbox.com/v4/mapbox.mapbox-terrain-dem-v1/${z}/${x}/${y}@2x.pngraw?access_token=${key}`,
     // No levelShift: the levels are 2 × 2 averages of each other (shift 0.000 for z13…z5, measured 2026-12-05)
-    concurrency: 8,
     attribution: '© Mapbox © OpenStreetMap contributors',
   },
   'mapterhorn': {
@@ -101,14 +100,10 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     maxZoom: 12,
     auth: 'none',
     url: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
-    // A community-run service without a published rate limit (2026-12-12): starts below the keyed services and stays at
-    // 8 or fewer (user decision 2026-12-12)
-    concurrency: 6,
-    maxConcurrency: 8,
     hourlyTileLimit: KEYLESS_HOURLY_TILES,
     sparse: true,
     attribution: '© Mapterhorn',
-    regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, concurrency: 2 },
+    regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, connection: 'mapterhorn-region' },
   },
   'maptiler-ocean': {
     id: 'maptiler-ocean',
@@ -121,7 +116,6 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     maxZoom: 7,
     auth: 'maptiler',
     url: (z, x, y, key) => `https://api.maptiler.com/tiles/ocean-rgb/${z}/${x}/${y}.webp?key=${key}`,
-    concurrency: 8,
     attribution: '© MapTiler',
     levelShift: levelShiftFromSteps(MAPTILER_OCEAN_LEVEL_STEPS, 7),
   },
@@ -139,8 +133,6 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     maxZoom: 7,
     auth: 'none',
     url: (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z + 1}/${x}/${y}.png`,
-    // Hosted by AWS (no published rate limit); same initial value as the other sources
-    concurrency: 8,
     attribution: '© Mapzen, ETOPO1 (NOAA)',
     // No levelShift (measured 2026-12-13, 7 sea regions, ADR 0011 method): z6 sits on z7 within ±0.025 px and a
     // correction leaves the rms as it is. From z5 down the levels are offset by 0.03–0.48 px away from 0° longitude /
@@ -183,9 +175,6 @@ const waterSources = {
     auth: 'none',
     // The tile URLs carry the planet's version and are cached for years; the TileJSON names the current one
     tiles: { tileJson: 'https://tiles.openfreemap.org/planet' },
-    // Run by one person on donations (ADR 0023): below the keyed services, at most 6 for all OpenFreeMap requests
-    concurrency: 4,
-    maxConcurrency: 6,
     hourlyTileLimit: KEYLESS_HOURLY_TILES,
     attribution: '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors',
   },
@@ -196,7 +185,6 @@ const waterSources = {
     maxZoom: 14,
     auth: 'maptiler',
     tiles: { url: (z, x, y, key) => `https://api.maptiler.com/tiles/v3/${z}/${x}/${y}.pbf?key=${key}` },
-    concurrency: 8,
     attribution: '© MapTiler © OpenStreetMap contributors',
   },
 } as const satisfies Record<string, VectorWaterSource>

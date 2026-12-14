@@ -70,7 +70,7 @@ export class FetchContext {
     if (!load) {
       const entry = { cancels, load: undefined as unknown as Promise<RasterLoad> }
       load = entry.load = (async (): Promise<RasterLoad> => {
-        const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url, { maxConcurrency: source.maxConcurrency })
+        const outcome = await this.scheduler.fetch(source.id, k, url)
         this.rememberNoData(source, k, outcome)
         if (outcome.status !== 'ok') return { status: outcome.status, decodeMs: 0 }
         const t = performance.now()
@@ -102,7 +102,7 @@ export class FetchContext {
   async probeRasterTile(source: RasterDemSource, k: string, url: string): Promise<FetchOutcome['status']> {
     if (this.cache.get(k)) return 'ok'
     if (this.noData.has(k)) return 'nodata'
-    const outcome = await this.scheduler.fetch(source.id, source.concurrency, k, url, { maxConcurrency: source.maxConcurrency })
+    const outcome = await this.scheduler.fetch(source.id, k, url)
     this.rememberNoData(source, k, outcome)
     return outcome.status
   }
