@@ -22,7 +22,9 @@ export interface MapImageArea {
   offset: number
 }
 
-export type SizingMode = 'auto' | 'custom'
+/** Zoom and image size: Auto (fit one tile) or Custom */
+export const SIZING_MODES = ['auto', 'custom'] as const
+export type SizingMode = typeof SIZING_MODES[number]
 
 export interface MapImagePlan {
   method: MapImageMethod
@@ -48,7 +50,9 @@ export interface TileRequest {
   tile?: { z: number, x: number, y: number }
 }
 
-export type MapImageSource = 'openfreemap' | 'mapbox' | 'maptiler'
+/** Map image sources, in the order of the Source menu */
+export const MAP_IMAGE_SOURCES = ['openfreemap', 'mapbox', 'maptiler'] as const
+export type MapImageSource = typeof MAP_IMAGE_SOURCES[number]
 
 export interface MapImageJob {
   source: MapImageSource

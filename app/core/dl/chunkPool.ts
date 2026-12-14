@@ -4,10 +4,10 @@
  */
 import * as Comlink from 'comlink'
 import DlChunkWorker from '~/core/workers/dlChunkWorker.ts?worker'
-import type { DlChunkWorkerType } from '~/core/workers/dlChunkWorker'
+import type { DlChunkWorkerApi } from '~/types/workers'
 
 interface ChunkWorker {
-  remote: Comlink.Remote<DlChunkWorkerType>
+  remote: Comlink.Remote<DlChunkWorkerApi>
   worker: Worker
   /** Rejects when the worker fails outside a call (e.g. out of memory) */
   crashed: Promise<never>
@@ -20,7 +20,7 @@ const startChunkWorker = (): ChunkWorker => {
     worker.addEventListener('messageerror', () => reject(new Error('Chunk worker: message could not be read')))
   })
   crashed.catch(() => undefined)
-  return { remote: Comlink.wrap<DlChunkWorkerType>(worker), worker, crashed }
+  return { remote: Comlink.wrap<DlChunkWorkerApi>(worker), worker, crashed }
 }
 
 const stopWorker = (w: ChunkWorker) => {

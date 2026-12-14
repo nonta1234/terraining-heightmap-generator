@@ -6,6 +6,8 @@
 // may be out of sight meanwhile); with none of
 // these, the conditions of the last Preview. An error nothing else caught shows after the Preview's until the next
 // Preview or download starts (user decision 2026-12-14). A thin line on the top edge shows the tile or download progress
+import type { LoadStatus } from '~/types/preview'
+
 const session = usePreviewSession()
 const dl = useDownloadSession()
 const mi = useMapImageSession()

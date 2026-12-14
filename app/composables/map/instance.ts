@@ -13,8 +13,7 @@ import { useMapbox } from './state'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { setGrid } from './sync'
 import type { DataSources } from '~/types/sources'
-
-export type MapDevice = { isMobile: boolean, isIos: boolean }
+import type { MapDevice } from '~/types/map'
 
 /**
  * The bottom-right toolbar. addControl puts each one before the earlier ones, so the toolbar reads bottom to top in

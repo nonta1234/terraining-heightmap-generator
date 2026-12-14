@@ -10,7 +10,7 @@
  * straight line, kinks included (user decision 2026-12-07).
  */
 
-import type { ProfilePoint, WaterProfile } from '~/types/water'
+import type { ProfilePoint, WaterProfile, ProfilePreset } from '~/types/water'
 
 /** Upper limits of the band widths (m, ADR 0005 §13) */
 export const PROFILE_LIMITS = {
@@ -28,8 +28,7 @@ export const PROFILE_PRESETS = {
   quint: ver2([0.001, 0.005, 0.039, 0.164, 0.5, 0.836, 0.961, 0.995, 0.999]),
   concave: [{ x: 0.5, y: 0.25 }],
   convex: [{ x: 0.5, y: 0.75 }],
-} satisfies Record<string, ProfilePoint[]>
-export type ProfilePreset = keyof typeof PROFILE_PRESETS
+} satisfies Record<ProfilePreset, ProfilePoint[]>
 
 /** Smallest gap between control points in x, so that no interval has zero width */
 export const MIN_GAP = 0.001

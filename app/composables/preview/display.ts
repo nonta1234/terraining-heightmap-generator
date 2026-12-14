@@ -6,11 +6,9 @@
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { getView } from './view'
-import type { ViewMode } from '~/types/preview'
+import type { ViewMode, ColorMode } from '~/types/preview'
+import { COLOR_MODES } from '~/types/preview'
 
-/** Order of the colors button's cycle */
-export const COLOR_MODES = ['grayscale', 'hypsometric', 'realistic'] as const
-export type ColorMode = typeof COLOR_MODES[number]
 /** Range of the height exaggeration slider */
 export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
 

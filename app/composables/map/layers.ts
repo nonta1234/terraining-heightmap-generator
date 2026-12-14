@@ -5,9 +5,9 @@
 // white circles on the corners (the hit area is the whole edge band); move is a centered square (moveArea), no mark
 import type { ExpressionSpecification, GeoJSONSource, Map as MapboxMap, SymbolLayerSpecification } from 'mapbox-gl'
 import type { Area } from '~/types/area'
-import type { Grid } from '~/types/map'
+import type { Grid, FramePart, HandleKind } from '~/types/map'
 import type { DataSources } from '~/types/sources'
-import { frameFeatures, moveArea, type FramePart, type HandleKind } from './frame'
+import { frameFeatures, moveArea } from './frame'
 import { HANDLE_IMAGE_PREFIX, LAYER, SOURCE } from './ids'
 
 /** Frame color: a clear blue that reads on the light, dark and satellite styles */
@@ -109,7 +109,7 @@ export const setTerrainScale = (map: MapboxMap | undefined, heightScale: number)
   map.setTerrain({ source: SOURCE.terrain, exaggeration: heightScale })
 }
 
-export type StyleLayerOptions = {
+type StyleLayerOptions = {
   /** Name of the loaded style (styleList key): the hillshade goes under its labels */
   styleName: string
   hillshade: boolean

@@ -1,11 +1,11 @@
 import * as Comlink from 'comlink'
 import { residentWorker } from '~/core/clients/residentWorker'
 import MapImageWorker from '~/core/workers/mapImageWorker.ts?worker'
-import type { MapImageWorkerType } from '~/core/workers/mapImageWorker'
+import type { MapImageWorkerApi } from '~/types/workers'
 import type { MapImageJob, MapImageProgress, MapImageResult, TileRequest } from '~/types/mapImage'
 
 /** The map image worker (ADR 0016), created on first use and kept */
-const onWorker = residentWorker<MapImageWorkerType>(() => new MapImageWorker(), 'Map image worker')
+const onWorker = residentWorker<MapImageWorkerApi>(() => new MapImageWorker(), 'Map image worker')
 
 /**
  * Rejects with a CancelledError after cancelMapImage. `render`: the sections drawn on this thread (OpenFreeMap), each

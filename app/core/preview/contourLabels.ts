@@ -10,7 +10,7 @@
  * so that a label is either whole or gone (a depth test would cut it in half on slopes)
  */
 import { CanvasTexture, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, type Camera, type IUniform, type Scene } from 'three'
-import type { LabelCandidates, LabelGrid } from '~/types/preview'
+import type { LabelCandidates, LabelGrid, ViewMode } from '~/types/preview'
 
 /** Most labels shown at once */
 const MAX_SHOWN = 300
@@ -276,7 +276,7 @@ export class ContourLabels {
    * Choose the labels shown for this frame, before it is drawn. mode: the scene drawn; displace: the relief of 3D
    * (0..1); exaggeration: the vertical exaggeration
    */
-  update(mode: '2d' | '3d', camera: Camera, displace: number, exaggeration: number) {
+  update(mode: ViewMode, camera: Camera, displace: number, exaggeration: number) {
     const c = this.candidates
     const show = this.enabled && !!c && c.count > 0
     this.mesh2d.visible = show && mode === '2d'

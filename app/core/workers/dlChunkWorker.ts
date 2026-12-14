@@ -14,8 +14,9 @@ import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
 import { runChunkStages } from '~/core/dl/stages'
 import type { ChunkTask } from '~/types/dl'
+import type { DlChunkWorkerApi } from '~/types/workers'
 
-class DlChunkWorker {
+class DlChunkWorker implements DlChunkWorkerApi {
   private ready?: Promise<unknown>
 
   public async process(task: ChunkTask, onStep?: (step: string) => void): Promise<{ ms: number }> {
@@ -67,4 +68,3 @@ class DlChunkWorker {
 }
 
 Comlink.expose(new DlChunkWorker())
-export type DlChunkWorkerType = InstanceType<typeof DlChunkWorker>

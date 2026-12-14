@@ -21,3 +21,12 @@ export interface Mapbox {
   map: Map | undefined
   grid: Grid | undefined
 }
+
+/** The device the map runs on: the controls and the frame's handles follow it */
+export type MapDevice = { isMobile: boolean, isIos: boolean }
+
+/** Handles of the area frame */
+export type HandleKind = 'rotate' | 'resize' | 'corner'
+
+/** Part of the frame a feature draws: the layers pick theirs with a filter on it */
+export type FramePart = 'area' | 'frame' | 'play' | 'handle'

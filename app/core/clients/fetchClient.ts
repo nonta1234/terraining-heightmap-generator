@@ -1,12 +1,12 @@
 import * as Comlink from 'comlink'
 import { residentWorker } from '~/core/clients/residentWorker'
 import FetchCoordinatorWorker from '~/core/workers/fetchCoordinatorWorker.ts?worker'
-import type { FetchCoordinatorWorkerType } from '~/core/workers/fetchCoordinatorWorker'
+import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { BathymetryRequest, BathymetryResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
 
 /** The resident fetch coordinator (ADR 0010 preview side). Created on first use. */
-const onCoordinator = residentWorker<FetchCoordinatorWorkerType>(() => new FetchCoordinatorWorker(), 'Fetch worker')
+const onCoordinator = residentWorker<FetchCoordinatorWorkerApi>(() => new FetchCoordinatorWorker(), 'Fetch worker')
 
 export const buildPreviewDem = (
   request: PreviewDemRequest,

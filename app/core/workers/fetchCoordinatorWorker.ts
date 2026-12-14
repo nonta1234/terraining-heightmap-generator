@@ -16,8 +16,9 @@ import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { BathymetryRequest, BathymetryResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
+import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 
-class FetchCoordinatorWorker {
+class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private ctx = new FetchContext()
   private chunks = new ChunkWorkerPool()
   private generation = 0
@@ -107,4 +108,3 @@ class FetchCoordinatorWorker {
 }
 
 Comlink.expose(new FetchCoordinatorWorker())
-export type FetchCoordinatorWorkerType = InstanceType<typeof FetchCoordinatorWorker>

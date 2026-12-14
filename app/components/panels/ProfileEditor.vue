@@ -4,9 +4,8 @@
 // Drag points to move them (the array is re-sorted by x on every move), double-click to add,
 // right-click or drag outside the graph to remove. The presets are in the panel's rows.
 import { MIN_GAP, profileCurve } from '~/core/water/profile'
-import type { ProfilePoint } from '~/types/water'
+import type { ProfilePoint, ProfileSide } from '~/types/water'
 
-type Side = 'water' | 'land'
 
 const props = defineProps<{
   water: ProfilePoint[]
@@ -45,9 +44,9 @@ const fromPx = (px: number, py: number) => {
 }
 
 /** Point of one side in graph coordinates */
-const graphPoint = (side: Side, p: ProfilePoint) => (side === 'water' ? toPx(-p.x, -p.y) : toPx(p.x, p.y))
+const graphPoint = (side: ProfileSide, p: ProfilePoint) => (side === 'water' ? toPx(-p.x, -p.y) : toPx(p.x, p.y))
 
-const curvePath = (side: Side) => {
+const curvePath = (side: ProfileSide) => {
   const f = profileCurve(side === 'water' ? props.water : props.land)
   const parts: string[] = []
   for (let i = 0; i <= 100; i++) {
@@ -61,27 +60,27 @@ const waterPath = computed(() => curvePath('water'))
 const landPath = computed(() => curvePath('land'))
 
 const svgRef = ref<SVGSVGElement>()
-const drag = ref<{ side: Side, point: ProfilePoint, outside: boolean }>()
+const drag = ref<{ side: ProfileSide, point: ProfilePoint, outside: boolean }>()
 
 const localPos = (e: PointerEvent | MouseEvent) => {
   const r = svgRef.value!.getBoundingClientRect()
   return { px: (e.clientX - r.left) * W / r.width, py: (e.clientY - r.top) * H / r.height }
 }
 
-const setSide = (side: Side, points: ProfilePoint[]) => {
+const setSide = (side: ProfileSide, points: ProfilePoint[]) => {
   const sorted = [...points].sort((a, b) => a.x - b.x)
   if (side === 'water') emit('update:water', sorted)
   else emit('update:land', sorted)
 }
 
 /** Clamp to the side's open interval in x and to [0, 1] in y (the profile never crosses the shoreline height) */
-const clampToSide = (side: Side, X: number, S: number): ProfilePoint => {
+const clampToSide = (side: ProfileSide, X: number, S: number): ProfilePoint => {
   const x = side === 'water' ? -X : X
   const y = side === 'water' ? -S : S
   return { x: Math.min(Math.max(x, MIN_GAP), 1 - MIN_GAP), y: Math.min(Math.max(y, 0), 1) }
 }
 
-const onPointDown = (e: PointerEvent, side: Side, point: ProfilePoint) => {
+const onPointDown = (e: PointerEvent, side: ProfileSide, point: ProfilePoint) => {
   ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
   drag.value = { side, point, outside: false }
 }
@@ -106,14 +105,14 @@ const onPointerUp = () => {
   drag.value = undefined
 }
 
-const removePoint = (side: Side, point: ProfilePoint) => {
+const removePoint = (side: ProfileSide, point: ProfilePoint) => {
   setSide(side, (side === 'water' ? props.water : props.land).filter(p => p !== point))
 }
 
 const onDoubleClick = (e: MouseEvent) => {
   const { px, py } = localPos(e)
   const { X, S } = fromPx(px, py)
-  const side: Side = X < 0 ? 'water' : 'land'
+  const side: ProfileSide = X < 0 ? 'water' : 'land'
   setSide(side, [...(side === 'water' ? props.water : props.land), clampToSide(side, X, S)])
 }
 

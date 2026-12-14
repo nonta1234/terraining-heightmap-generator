@@ -175,3 +175,10 @@ export interface WaterStageSettings {
   /** Sample spacing (m) */
   spacing: number
 }
+
+/** The two sides of a shore profile: down into the water and up onto the land */
+export type ProfileSide = 'water' | 'land'
+
+/** Presets of the shore profile (core/water/profile.ts PROFILE_PRESETS has their points), in the order of the menu */
+export const PROFILE_PRESET_NAMES = ['linear', 'sine', 'cubic', 'quint', 'concave', 'convex'] as const
+export type ProfilePreset = typeof PROFILE_PRESET_NAMES[number]

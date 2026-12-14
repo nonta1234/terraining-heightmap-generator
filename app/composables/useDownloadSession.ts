@@ -16,10 +16,9 @@ import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
 import { estimateDownloadTiles } from '~/core/dl/estimate'
 import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage } from '~/core/dl/keylessQuota'
-import type { DownloadJob, DownloadProgress, DownloadResult, QuotaRefusal } from '~/types/dl'
+import type { DownloadJob, DownloadProgress, DownloadResult, QuotaRefusal, HeightmapFormat } from '~/types/dl'
 import type { PreviewSnapshot } from '~/types/preview'
 
-type HeightmapFormat = 'raw' | 'png'
 
 interface SavedFile {
   /** Output name from the DL: heightmap / worldmap */

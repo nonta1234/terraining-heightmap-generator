@@ -6,10 +6,11 @@ import { boxesInRange, queryBox } from '~/core/osm/frame'
 import { buildQuery, runQuery, splitBox } from '~/core/osm/overpass'
 import { writeOsm } from '~/core/osm/write'
 import type { OsmJob, OsmJsonElement, OsmProgress, OsmResult } from '~/types/osm'
+import type { OsmWorkerApi } from '~/types/workers'
 
 let controller: AbortController | undefined
 
-const api = {
+const api: OsmWorkerApi = {
   async make(job: OsmJob, onProgress?: (p: OsmProgress) => void): Promise<OsmResult> {
     controller?.abort()
     const ctl = new AbortController()
@@ -44,6 +45,5 @@ const api = {
   },
 }
 
-export type OsmWorkerType = typeof api
 
 Comlink.expose(api)

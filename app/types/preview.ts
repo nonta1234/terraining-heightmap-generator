@@ -3,7 +3,8 @@
 import type { BathymetryResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
 import type { SeabedDetailFields, WaterMesh, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
-import type { GbsParams } from './grid'
+import type { GbsParams, SamplingMode } from './grid'
+import type { MapType } from './area'
 
 /** What the viewer shows, kept to put back */
 export interface SavedLayers {
@@ -22,7 +23,7 @@ export interface PreviewSnapshot {
   outputResolution: number
   /** Map type of the area (preset) */
   gridType: MapType
-  sampling: 'vertex' | 'cell-center'
+  sampling: SamplingMode
   previewResolution: number
   sourceId: RasterDemSourceId
   /** Water polygons and lines */
@@ -88,3 +89,7 @@ export interface WaterFieldsInput {
   lineDist: Float32Array
   mesh: WaterMesh
 }
+
+/** Colors of the heights, in the order of the colors button's cycle */
+export const COLOR_MODES = ['grayscale', 'hypsometric', 'realistic'] as const
+export type ColorMode = typeof COLOR_MODES[number]

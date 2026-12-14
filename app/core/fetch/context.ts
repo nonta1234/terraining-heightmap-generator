@@ -5,7 +5,7 @@
  */
 import * as Comlink from 'comlink'
 import DecodeWorker from '~/core/workers/decodeWorker.ts?worker'
-import type { DecodeWorkerType } from '~/core/workers/decodeWorker'
+import type { DecodeWorkerApi } from '~/types/workers'
 import initPipeline from '~~/wasm/pipeline_lib/pkg'
 import initPng from '~~/wasm/png_lib/pkg'
 import { FetchScheduler } from './scheduler'
@@ -19,7 +19,7 @@ const VECTOR_CACHE_BYTES = 64 * 1024 * 1024
 /** No-data tiles remembered (keys of about 30 bytes) */
 const NO_DATA_LIMIT = 50_000
 
-type DecoderSlot = { remote: Comlink.Remote<DecodeWorkerType>, worker: Worker }
+type DecoderSlot = { remote: Comlink.Remote<DecodeWorkerApi>, worker: Worker }
 type RasterLoad = { tile?: Float32Array, status: FetchOutcome['status'], decodeMs: number }
 
 export class FetchContext {
@@ -46,7 +46,7 @@ export class FetchContext {
     const count = Math.min(Math.max((navigator.hardwareConcurrency || 4) - 2, 1), 3)
     for (let i = 0; i < count; i++) {
       const worker = new DecodeWorker()
-      this.decoders.push({ remote: Comlink.wrap<DecodeWorkerType>(worker), worker })
+      this.decoders.push({ remote: Comlink.wrap<DecodeWorkerApi>(worker), worker })
     }
   }
 

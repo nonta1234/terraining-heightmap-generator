@@ -1,0 +1,71 @@
+// What each worker offers through Comlink (ADR 0010, ADR 0012): the worker implements it, its client calls it through
+// Comlink.Remote. Results named "transferred" are moved to the caller, not copied
+import type { ChunkTask, DownloadJob, DownloadProgress, DownloadResult } from './dl'
+import type { ErosionGrid, ErosionParams, ErosionPhase } from './effects'
+import type {
+  BathymetryRequest,
+  BathymetryResult,
+  PreviewDemProgress,
+  PreviewDemRequest,
+  PreviewDemResult,
+  SeabedDetailRequest,
+  SeabedDetailResult,
+  WaterRequest,
+  WaterResult,
+} from './fetch'
+import type { MapImageJob, MapImageProgress, MapImageResult, TileRequest } from './mapImage'
+import type { OsmJob, OsmProgress, OsmResult } from './osm'
+import type { DemEncoding, ImageFormat } from './sources'
+
+/** Tile decoding (one of the coordinator's decode workers) */
+export interface DecodeWorkerApi {
+  /** One tile image into elevations (m), transferred */
+  decode(bytes: ArrayBuffer, options: { format: ImageFormat, encoding: DemEncoding }): Promise<Float32Array>
+}
+
+/** The coordinator of the fetching, the Preview layers and the DL (ADR 0012) */
+export interface FetchCoordinatorWorkerApi {
+  /** Stops what runs: the fetching, the chunks of a DL */
+  cancel(): void
+  buildPreviewDem(
+    request: PreviewDemRequest,
+    onProgress?: (p: PreviewDemProgress) => void,
+    onInterim?: (r: PreviewDemResult) => void,
+  ): Promise<PreviewDemResult>
+  buildWater(request: WaterRequest): Promise<WaterResult>
+  buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult>
+  buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult>
+  download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult>
+  dispose(): void
+}
+
+/** One chunk of a DL (ADR 0009) */
+export interface DlChunkWorkerApi {
+  process(task: ChunkTask, onStep?: (step: string) => void): Promise<{ ms: number }>
+}
+
+/** The Erosion stage of the preview (ADR 0021) */
+export interface ErosionWorkerApi {
+  /** The change of height (m) per sample, transferred */
+  erode(
+    input: Float32Array,
+    reference: Float32Array,
+    grid: ErosionGrid,
+    params: ErosionParams,
+    mask: Uint8Array | null,
+    onProgress?: (phase: ErosionPhase, done: number, total: number) => void,
+  ): Promise<{ delta: Float32Array, ms: number }>
+  cancel(): void
+}
+
+/** Map images (ADR 0016). `render`: the sections drawn on the main thread (OpenFreeMap) */
+export interface MapImageWorkerApi {
+  make(job: MapImageJob, onProgress?: (p: MapImageProgress) => void, render?: (t: TileRequest) => Promise<ImageBitmap>): Promise<MapImageResult>
+  cancel(): void
+}
+
+/** OSM data (ADR 0016) */
+export interface OsmWorkerApi {
+  make(job: OsmJob, onProgress?: (p: OsmProgress) => void): Promise<OsmResult>
+  cancel(): void
+}
