@@ -11,11 +11,17 @@
 <br>
 
 > [!WARNING]
-> #### MapTiler API Key Requirement
+> #### API keys are optional
 >
-> - A MapTiler API key is required for the terrain, the water and the place search.
-> - A Mapbox access token is optional. With it, Mapbox can be chosen as the terrain source and for map images.
+> - Without a key, the terrain, the water and the seafloor come from Mapterhorn, OpenFreeMap and Mapzen, and map images are drawn from OpenFreeMap.
+> - A MapTiler API key adds MapTiler as a source, the place search and MapTiler map images.
+> - A Mapbox access token adds Mapbox as the terrain source and Mapbox map images.
 > - The keys stay in your browser and are never written to exported files.
+>
+> #### Hourly limit without a key
+>
+> - Mapterhorn and OpenFreeMap are run by small providers. Downloads that use them (heightmaps and OpenFreeMap map images) may take up to 6,000 tiles an hour from each, counted in your browser across all tabs. Previews are not counted.
+> - A download over the limit is refused with the time to wait. With a key, choose MapTiler or Mapbox instead.
 >
 > #### Migration to Ver.3
 >
@@ -29,7 +35,8 @@
 ## Features
 
 - Fetches real terrain for any area, at any rotation, with geodesically correct distances
-- 2D and 3D preview with hypsometric colors and the water surface
+- Works without an API key (Mapterhorn, OpenFreeMap, Mapzen); MapTiler and Mapbox can be added with a key
+- 2D and 3D preview with grayscale, hypsometric or realistic colors, the water surface and elevation contours
 - A fixed-order pipeline of terrain stages, applied to the preview in real time&#8202;: Blur / Sharpen, Noise, Erosion, Seabed & Depth, Water Area Slope
 - Oversampling (pseudo super-resolution) for areas where the terrain data is coarse
 - Presets for Cities: Skylines 1 & 2, Unity, Unreal Engine, and Custom&#8202;:
@@ -39,7 +46,7 @@
 - Downloads&#8202;:
   * Heightmap in RAW (16-bit big-endian) or 16-bit grayscale PNG
   * For Cities: Skylines 2, both the playable map and the world map
-  * Map images (Mapbox or MapTiler)
+  * Map images (OpenFreeMap, Mapbox or MapTiler)
   * OSM data (roads and railways)
 - Project files to save and restore every setting
 
@@ -50,12 +57,13 @@
 1. **Download tab**&#8202;: Set the height conversion and download the heightmap, a map image or OSM data.
 
 > [!NOTE]
-> Nothing is fetched until you press Preview. Modify and Download always use the area of the last Preview.
+> Nothing is fetched until you press Preview. Modify and Download always use the area of the last Preview. A lamp on the Map tab shows that the area, the sources or the Preview settings have changed since the last Preview.
 
 ## Header
 
-- **Search place**&#8202;: Jump to a place by name.
+- **Search place**&#8202;: Jump to a place by name. Needs a MapTiler key.
 - **Coordinates**&#8202;: The longitude, latitude and rotation of the area center, and the map zoom. You can type them directly. After a Preview, the fetched center, rotation and the lowest and highest final heights are shown.
+- **Help**&#8202;: Opens this page.
 
 ## Map tab
 
@@ -66,9 +74,10 @@
 - **World Partition & Cells**&#8202;: For UE5 World Partition. The resolution follows the cells.
 - **Resolution**&#8202;: The heightmap resolution. Fixed for CS1 (1081&#8202;px) and CS2 (4096&#8202;px). Custom takes any resolution from 16 to 8193&#8202;px.
 - **Sampling**&#8202;: Custom only. **Vertex** (pixels on the grid corners, like CS1, Unity and UE) or **Cell center** (pixels in the middle of the cells, like CS2).
-- **Distance per pixel**&#8202;: The resulting meters per pixel.
-- **Terrain source**&#8202;: MapTiler, or Mapbox when a Mapbox token is set.
-- **Bathymetry**&#8202;: Use the measured seafloor for the ocean instead of a fixed depth.
+- **Distance per pixel**&#8202;: The resulting meters per pixel. For CS2, the playable map's is shown in parentheses.
+- **Terrain source**&#8202;: Where the heights come from&#8202;: **Mapterhorn** (no key; finer in some regions), **MapTiler** or **Mapbox** (with their keys).
+- **Water source**&#8202;: Where the oceans, lakes and rivers come from&#8202;: **OpenFreeMap** (no key) or **MapTiler**. Both use the same OpenStreetMap data.
+- **Bathymetry**&#8202;: The measured seafloor for the ocean instead of a fixed depth&#8202;: **None**, **Mapzen** (no key) or **MapTiler** (finer in places).
 
 ### Map controls
 
@@ -110,12 +119,13 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 ### Seabed & Depth
 
-- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With Bathymetry on, the ocean takes the measured seafloor instead.
-- **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs Bathymetry.
+- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor instead.
+- **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs a Bathymetry source.
 - **Area depth correction**&#8202;: Makes parts of the water deeper with points on the 2D preview. Each point adds 0 to 100&#8202;m, spread smoothly between the points. **Contours** show the correction every 10&#8202;m.
   * Double-click to add a point, drag to move, right-click or Delete to delete.
   * Shift+click or Shift+drag selects several points; the depth then sets them all.
   * The 4 corners always stay.
+  * Off with a Bathymetry source. Set Bathymetry to None and preview again to use it.
 
 ### Water Area Slope
 
@@ -131,8 +141,12 @@ Computed in the background. After changing an earlier stage, press **Update**.
 - **Reset camera**
 - **2D / 3D**&#8202;: Switch between the 2D and 3D views.
 - **Height exaggeration**&#8202;: Stretch the heights in the 3D view.
-- **Colors**&#8202;: Hypsometric colors or grayscale.
+- **Colors**&#8202;: Grayscale, hypsometric or realistic colors.
 - **Water surface**&#8202;: Show or hide the water surface.
+- **Contours**&#8202;: Elevation contours every 5, 10, 20, 50 or 100&#8202;m, or off. Each click goes to the next interval.
+
+> [!NOTE]
+> The status bar shows the zoom of the last Preview&#8202;: the effective zoom of the area and the zoom the tiles were fetched at.
 
 ## Download tab
 
@@ -156,12 +170,15 @@ How heights become the 16-bit values of the file.
 
 ### Map image
 
-- **Source**&#8202;: Mapbox or MapTiler. Both work with any rotation; Mapbox keeps the labels level.
+- **Source**&#8202;: OpenFreeMap, Mapbox or MapTiler. All work with any rotation.
+  * OpenFreeMap&#8202;: No key. The map is drawn in your browser from its tiles, with the labels kept level. It counts toward the hourly limit without a key.
+  * Mapbox&#8202;: Static map API. Keeps the labels level.
+  * MapTiler&#8202;: Static maps (paid plan) or map tiles (free plan), turned with the labels.
 - **Style, Zoom & Image size**&#8202;: Auto picks the zoom and the size that fit one tile. Set Custom for more detail (more tiles, more requests).
 - **Full area**&#8202;: For CS2, take the world map instead of the playable area.
 
 > [!NOTE]
-> Map images count toward the plan of your key. MapTiler counts each static map or tile as 15 requests with a paid plan; with the free plan, map tiles are used (one request each). The number of requests is shown before downloading.
+> Mapbox and MapTiler map images count toward the plan of your key. MapTiler counts each static map or tile as 15 requests with a paid plan; with the free plan, map tiles are used (one request each). The number of requests is shown before downloading.
 
 ### OSM data
 
@@ -170,7 +187,7 @@ How heights become the 16-bit values of the file.
 
 ## Settings tab
 
-- **API keys**&#8202;: MapTiler (required) and Mapbox (optional).
+- **API keys**&#8202;: MapTiler and Mapbox, both optional.
 - **Preview resolution**&#8202;: Up to the output resolution. Default&#8202;: 2048&#8202;px on desktop, 1024&#8202;px on phones and tablets. 4096&#8202;px is offered on desktop GPUs that take it.
 - **Oversampling**&#8202;: Off, x2, x4 or x8. The terrain is fetched at a lower zoom and each step subdivides it with generated detail. The detail is plausible, not measured.
 - **Land colors & Water**&#8202;: The colors of the preview. Display only.

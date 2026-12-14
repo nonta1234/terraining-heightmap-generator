@@ -5,6 +5,8 @@
 // through `render`; this worker lays them out and encodes as for the static images
 // The key goes only into the request URLs: error messages carry the status, never the URL
 
+// First: canvg needs `global` when it loads
+import './globalShim'
 import * as Comlink from 'comlink'
 import { Canvg } from 'canvg'
 import { DOMParser } from '@xmldom/xmldom'

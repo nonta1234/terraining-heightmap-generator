@@ -180,6 +180,7 @@ export const useMapImageSession = () => {
     const water = getWaterSource('openfreemap')
     const estimates = src === 'openfreemap' ? [{ id: water.id, label: water.label, hourlyLimit: KEYLESS_HOURLY_TILES, tiles: requests.value }] : []
     const refusal = checkKeylessQuota(estimates)
+    clearUnexpectedError()
     error.value = refusal
       ? describeQuotaRefusal(refusal, `${hasKey.value.mapbox || hasKey.value.maptiler ? '' : 'add a Mapbox or MapTiler key in Settings and '}choose Mapbox or MapTiler as the source`)
       : ''

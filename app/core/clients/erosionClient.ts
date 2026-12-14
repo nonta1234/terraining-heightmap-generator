@@ -1,15 +1,11 @@
 import * as Comlink from 'comlink'
+import { residentWorker } from '~/core/clients/residentWorker'
 import ErosionWorker from '~/core/workers/erosionWorker.ts?worker'
 import type { ErosionGrid, ErosionParams } from '~/core/effects/erosion'
 import type { ErosionWorkerType } from '~/core/workers/erosionWorker'
 
-let remote: Comlink.Remote<ErosionWorkerType> | undefined
-
 /** The erosion worker (ADR 0021), created on first use */
-const getWorker = () => {
-  remote ??= Comlink.wrap<ErosionWorkerType>(new ErosionWorker())
-  return remote
-}
+const onWorker = residentWorker<ErosionWorkerType>(() => new ErosionWorker(), 'Erosion worker')
 
 /** Run the erosion; the inputs are copied (not transferred) so the caller keeps them */
 export const erode = (
@@ -19,6 +15,7 @@ export const erode = (
   params: ErosionParams,
   mask: Uint8Array | null,
   onProgress?: (phase: 'hydraulic' | 'thermal', done: number, total: number) => void,
-) => getWorker().erode(input, reference, grid, params, mask, onProgress ? Comlink.proxy(onProgress) : undefined)
+) => onWorker(w => w.erode(input, reference, grid, params, mask, onProgress ? Comlink.proxy(onProgress) : undefined))
 
-export const cancelErosion = () => getWorker().cancel()
+/** A worker that failed has nothing to cancel */
+export const cancelErosion = () => onWorker(w => w.cancel()).catch(() => undefined)
