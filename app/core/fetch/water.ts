@@ -73,9 +73,7 @@ export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSourceCh
     return { source, url: (z, x, y) => url(z, x, y, key), cacheId: source.id }
   }
   const tileJsonUrl = source.tiles.tileJson
-  const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, `${source.id}/tilejson`, tileJsonUrl, {
-    maxConcurrency: source.maxConcurrency,
-  })
+  const outcome = await ctx.scheduler.fetch(source.id, `${source.id}/tilejson`, tileJsonUrl)
   check()
   if (outcome.status !== 'ok') throw new Error(`${source.label}: the tile index could not be loaded (${outcome.status})`)
   const template = (JSON.parse(new TextDecoder().decode(outcome.bytes)) as { tiles?: unknown }).tiles
@@ -110,9 +108,7 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
       if (bytes) {
         fromCache++
       } else {
-        const outcome = await ctx.scheduler.fetch(source.id, source.concurrency, k, tiles.url(t.z, t.x, t.y), {
-          maxConcurrency: source.maxConcurrency,
-        })
+        const outcome = await ctx.scheduler.fetch(source.id, k, tiles.url(t.z, t.x, t.y))
         check()
         if (outcome.status === 'transient') {
           missingTiles++

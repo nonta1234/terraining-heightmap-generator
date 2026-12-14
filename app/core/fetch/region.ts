@@ -25,15 +25,12 @@ const OPEN_SEA = Number.POSITIVE_INFINITY
  */
 const regionMaxZoom = async (ctx: FetchContext, source: RasterDemSource, x: number, y: number, check: () => void): Promise<number> => {
   const regional = source.regional!
-  const k = `${source.id}-region/${regional.zoom}/${x}/${y}`
+  const k = `${regional.connection}/${regional.zoom}/${x}/${y}`
   const known = ctx.regionMaxZoom.get(k)
   if (known !== undefined) return known
   let max: number
   try {
-    const outcome = await ctx.scheduler.fetch(`${source.id}-region`, regional.concurrency, k, regional.url(x, y), {
-      range: regional.range,
-      maxConcurrency: regional.concurrency,
-    })
+    const outcome = await ctx.scheduler.fetch(regional.connection, k, regional.url(x, y), { range: regional.range })
     check()
     if (outcome.status === 'transient') return source.maxZoom
     if (outcome.status === 'ok') {

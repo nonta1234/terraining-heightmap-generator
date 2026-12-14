@@ -1,12 +1,15 @@
 // Raster DEM source definitions (ADR 0018)
 
+import type { ConnectionId } from '~/types/connections'
+import type { RasterDemSourceId, WaterSourceId } from '~/types/sources'
+
 export type DemEncoding = 'terrain-rgb' | 'terrarium'
 export type ImageFormat = 'webp' | 'png'
 export type SourceAuth = 'maptiler' | 'mapbox' | 'none'
 type SourceRole = 'terrain' | 'bathymetry'
-export type RasterDemSourceId = 'maptiler' | 'mapbox' | 'mapterhorn' | 'maptiler-ocean' | 'mapzen-ocean'
 
 export interface RasterDemSource {
+  /** Also the scheduler lane: its requests at a time are in fetch/connections.ts */
   id: RasterDemSourceId
   role: SourceRole
   label: string
@@ -22,10 +25,6 @@ export interface RasterDemSource {
   maxZoom: number
   auth: SourceAuth
   url: (z: number, x: number, y: number, key: string) => string
-  /** Initial number of concurrent requests (ADR 0012 §2) */
-  concurrency: number
-  /** Ceiling of the concurrent requests, below the scheduler's own (16). Absent: the scheduler's */
-  maxConcurrency?: number
   /**
    * Keyless sources run on the provider's own means (ADR 0023): the tiles all DLs of this browser may take from it in
    * an hour (dl/keylessQuota.ts). Absent: no limit
@@ -58,13 +57,14 @@ export interface RegionalZooms {
   range: string
   /** Max zoom of the region; undefined when the region holds nothing above maxZoom */
   parse: (bytes: ArrayBuffer) => number | undefined
-  /** Concurrent requests (lane `<source id>-region`; fixed, no AIMD increase) */
-  concurrency: number
+  /** The scheduler lane of the regional files, and its requests at a time (fetch/connections.ts) */
+  connection: ConnectionId
 }
 
 /** Vector tile source for water polygons (ADR 0005 §17, ADR 0023) */
 export interface VectorWaterSource {
-  id: 'maptiler-vector' | 'openfreemap'
+  /** Also the scheduler lane: its requests at a time are in fetch/connections.ts */
+  id: WaterSourceId
   label: string
   minZoom: number
   maxZoom: number
@@ -74,9 +74,6 @@ export interface VectorWaterSource {
    * DL so that one operation stays on one version (fetch/water.ts resolveWaterTiles)
    */
   tiles: { url: (z: number, x: number, y: number, key: string) => string } | { tileJson: string }
-  concurrency: number
-  /** Ceiling of the concurrent requests, below the scheduler's own (16). Absent: the scheduler's */
-  maxConcurrency?: number
   /**
    * Keyless sources run on the provider's own means (ADR 0023): the tiles all DLs of this browser may take from it in
    * an hour (dl/keylessQuota.ts). Absent: no limit

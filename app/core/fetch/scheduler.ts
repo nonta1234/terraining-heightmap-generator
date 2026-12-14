@@ -1,14 +1,17 @@
+import { CancelledError, isCancelled } from './cancelled'
+import { acquireSlot, CONNECTIONS } from './connections'
+import type { ConnectionId } from '~/types/connections'
 import { maskUrl } from '~/core/sources/definitions'
 
 /**
  * Fetch scheduler (ADR 0012 §2, §4, §6).
- * - Per-source concurrency: starts at the source's initial value, AIMD up to MAX_CONCURRENCY
+ * - One lane per connection id, its requests at a time as connections.ts sets: from `initial`, AIMD up to `max`
+ * - A connection with shared slots also holds one of them per request, across threads and tabs
  * - Retries transient errors with exponential backoff and jitter
  * - Identical requests in flight are shared
  * - cancel() drops the queue and aborts running requests
  */
 
-const MAX_CONCURRENCY = 16
 const MAX_ATTEMPTS = 3
 const TIMEOUT_MS = 15_000
 const BACKOFF_BASE_MS = 500
@@ -27,15 +30,7 @@ export class AuthError extends Error {
   }
 }
 
-export class CancelledError extends Error {
-  constructor() {
-    super('Cancelled')
-    this.name = 'CancelledError'
-  }
-}
-
-/** By name: an error that came through Comlink is a plain Error with the name kept */
-export const isCancelled = (e: unknown) => (e as Error | undefined)?.name === 'CancelledError'
+export { CancelledError, isCancelled }
 
 interface Job {
   url: string
@@ -56,7 +51,8 @@ class SourceLane {
   resumeTimer: ReturnType<typeof setTimeout> | undefined
   queue: Job[] = []
 
-  constructor(initial: number, max: number) {
+  constructor(readonly id: ConnectionId) {
+    const { initial, max } = CONNECTIONS[id]
     this.concurrency = Math.min(initial, max)
     this.max = max
   }
@@ -80,7 +76,7 @@ export interface SourceTally {
 }
 
 export class FetchScheduler {
-  private lanes = new Map<string, SourceLane>()
+  private lanes = new Map<ConnectionId, SourceLane>()
   private inflight = new Map<string, Promise<FetchOutcome>>()
   private controller = new AbortController()
   private cancels = 0
@@ -111,27 +107,26 @@ export class FetchScheduler {
   }
 
   /**
-   * `key` identifies the request for de-duplication (e.g. source/z/x/y); the URL may contain an API key.
-   * opts.range: a single byte range `bytes=a-b` (the key must identify it too); opts.maxConcurrency: the source's own
-   * ceiling below MAX_CONCURRENCY, taken when its lane is made
+   * `connection`: the lane, and its requests at a time (connections.ts). `key` identifies the request for
+   * de-duplication (e.g. source/z/x/y); the URL may contain an API key.
+   * opts.range: a single byte range `bytes=a-b` (the key must identify it too)
    */
   public fetch(
-    sourceId: string,
-    initialConcurrency: number,
+    connection: ConnectionId,
     key: string,
     url: string,
-    opts: { range?: string, maxConcurrency?: number } = {},
+    opts: { range?: string } = {},
   ): Promise<FetchOutcome> {
     const { range } = opts
     const shared = this.inflight.get(key)
     if (shared) return shared
 
-    let lane = this.lanes.get(sourceId)
+    let lane = this.lanes.get(connection)
     if (!lane) {
-      lane = new SourceLane(initialConcurrency, Math.min(opts.maxConcurrency ?? MAX_CONCURRENCY, MAX_CONCURRENCY))
-      this.lanes.set(sourceId, lane)
+      lane = new SourceLane(connection)
+      this.lanes.set(connection, lane)
     }
-    const t = this.tallyOf(sourceId)
+    const t = this.tallyOf(connection)
     if (t) {
       t.requests++
       t.keys.add(key)
@@ -143,7 +138,7 @@ export class FetchScheduler {
       if (this.inflight.get(key) === promise) this.inflight.delete(key)
     })
     this.inflight.set(key, promise)
-    this.pump(sourceId, lane)
+    this.pump(lane)
     return promise
   }
 
@@ -178,12 +173,12 @@ export class FetchScheduler {
     return { ...this.stats, concurrency }
   }
 
-  private pump(sourceId: string, lane: SourceLane) {
+  private pump(lane: SourceLane) {
     const now = Date.now()
     if (lane.pausedUntil > now) {
       lane.resumeTimer ??= setTimeout(() => {
         lane.resumeTimer = undefined
-        this.pump(sourceId, lane)
+        this.pump(lane)
       }, lane.pausedUntil - now)
       return
     }
@@ -202,7 +197,7 @@ export class FetchScheduler {
         }, job.reject)
         .finally(() => {
           lane.running--
-          this.pump(sourceId, lane)
+          this.pump(lane)
         })
     }
   }
@@ -217,6 +212,8 @@ export class FetchScheduler {
         const backoff = BACKOFF_BASE_MS * 2 ** (attempt - 2) * (0.5 + Math.random())
         await sleep(Math.max(backoff, lane.pausedUntil - Date.now()), signal)
       }
+      // Waiting for a shared slot is not part of the request's timeout; a cancel ends the wait
+      const release = await acquireSlot(lane.id, signal)
       this.stats.requests++
       let response: Response
       let bytes: ArrayBuffer | undefined
@@ -234,6 +231,7 @@ export class FetchScheduler {
         continue
       } finally {
         request.dispose()
+        release()
       }
 
       if (bytes) {

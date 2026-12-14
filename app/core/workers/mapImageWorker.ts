@@ -1,5 +1,5 @@
-// Map image (ADR 0016): fetches the static images or the XYZ tiles (at most 4 at a time, retried on network errors,
-// 429 and 5xx), draws each on one canvas as it arrives, adds the logo and the attribution and encodes the PNG.
+// Map image (ADR 0016): fetches the static images or the XYZ tiles (requests at a time from fetch/connections.ts,
+// retried on network errors, 429 and 5xx), draws each on one canvas as it arrives, adds the logo and the attribution and encodes the PNG.
 // Composition and encoding are Ver2's (getCustomMapImageWorker); images fetched north up are drawn turned (plan.ts).
 // OpenFreeMap: the sections are drawn by MapLibre on the main thread (ofmRenderer.ts) and handed over one by one
 // through `render`; this worker lays them out and encodes as for the static images
@@ -15,6 +15,7 @@ import initPng, { encode_png } from '~~/wasm/png_lib/pkg'
 import { bearingOf, TILE_REQUEST, tileLayout, type MapImageArea, type MapImagePlan, type TileRequest } from '~/core/mapImage/plan'
 import type { MapImageSource } from '~/core/mapImage/styles'
 import { CancelledError, sleep, withTimeout } from '~/core/fetch/scheduler'
+import { CONNECTIONS } from '~/core/fetch/connections'
 
 export interface MapImageJob {
   source: MapImageSource
@@ -46,7 +47,6 @@ export interface MapImageResult {
   retries: number
 }
 
-const CONCURRENCY = 4
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
 /** One tile request, body included: a stalled one is given up and retried like a network error (user decision 2026-12-11) */
 const TILE_TIMEOUT_MS = 30_000
@@ -205,7 +205,8 @@ const api = {
         while (next < tiles.length && !signal.aborted) await (render ? renderTile : fetchTile)(tiles[next++]!)
       }
       // The first failure stops the others
-      await Promise.all(Array.from({ length: Math.min(render ? 1 : CONCURRENCY, tiles.length) }, run)).catch((e) => {
+      const concurrency = render ? 1 : CONNECTIONS[job.source === 'mapbox' ? 'mapbox-map-image' : 'maptiler-map-image'].max
+      await Promise.all(Array.from({ length: Math.min(concurrency, tiles.length) }, run)).catch((e) => {
         ctl.abort()
         throw e
       })

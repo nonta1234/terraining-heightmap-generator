@@ -4,17 +4,18 @@
  * worker lays them out as it does the static images. The spike found 2 × 2 sections identical to one image (0 px,
  * experiments/20261213-openfreemap.md). It runs on the main thread (MapLibre needs the DOM and WebGL) and is loaded
  * only when used.
- * Every OpenFreeMap request goes through addProtocol to this module's limiter (CONCURRENCY at a time, retried on
- * network errors, 429 and 5xx, a timeout each): MapLibre's own fetching is never left to itself. A request that still
- * fails ends the map image: a missing tile would leave a hole
+ * Every OpenFreeMap request goes through addProtocol to this module's limiter (the `openfreemap` connection's
+ * requests at a time, each holding one of its slots shared with the water tiles and the other tabs; retried on network
+ * errors, 429 and 5xx, a timeout each): MapLibre's own fetching is never left to itself. A request that still fails ends the map image: a missing tile would leave a hole
  */
 import type { Map as MapLibreMap, RequestParameters } from 'maplibre-gl'
 import { CancelledError, sleep, withTimeout } from '~/core/fetch/scheduler'
+import { acquireSlot, CONNECTIONS } from '~/core/fetch/connections'
 
 const ORIGIN = 'https://tiles.openfreemap.org/'
 const PROTOCOL = 'terraining-ofm'
-/** ADR 0023: at most 6 for all OpenFreeMap requests; a map image does not start while a DL takes OpenFreeMap water */
-const CONCURRENCY = 4
+/** A map image also does not start while a DL takes OpenFreeMap water (useMapImageSession) */
+const CONCURRENCY = CONNECTIONS.openfreemap.max
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
 const REQUEST_TIMEOUT_MS = 15_000
 const RETRY_AFTER_MAX_MS = 60_000
@@ -85,6 +86,8 @@ export const createOfmRenderer = async (styleId: string, side: number, signal: A
       try {
         const res = await limit(async () => {
           if (abort.signal.aborted) throw new CancelledError()
+          // Waiting for a shared slot is not part of the timeout
+          const release = await acquireSlot('openfreemap', abort.signal)
           requests++
           const request = withTimeout(abort.signal, REQUEST_TIMEOUT_MS)
           try {
@@ -101,6 +104,7 @@ export const createOfmRenderer = async (styleId: string, side: number, signal: A
             throw e
           } finally {
             request.dispose()
+            release()
           }
         })
         return res
