@@ -50,8 +50,8 @@ const maptilerLevelShift = levelShiftFromSteps(MAPTILER_LEVEL_STEPS, 14)
 
 /**
  * Tiles an hour that the DLs of one browser may take from a keyless source run by a small provider (OpenFreeMap; user
- * decision 2026-12-13, ADR 0023; not Mapterhorn, user decision 2026-12-15). A standard CS2 DL takes about 1000 water
- * tiles, so this allows 5 or 6 of them an hour; one DL within the app's ranges takes at most about 2700
+ * decision 2026-12-13, ADR 0023; not Mapterhorn, user decision 2026-12-15). A standard CS2 DL takes about 100 water
+ * tiles, so only map images and many DLs in a row come near it
  */
 export const KEYLESS_HOURLY_TILES = 6000
 

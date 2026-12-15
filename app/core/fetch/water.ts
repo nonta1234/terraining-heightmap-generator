@@ -18,8 +18,17 @@ import type { WaterResult, WaterTiles } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterFeature, WaterwayClass } from '~/types/water'
 
-/** Vector tiles: DEM zoom + 1 for less generalized shorelines (same as Ver2 `waterside` default) */
-export const WATER_ZOOM_OFFSET = 1
+/** A vector tile holds 4096 positions a side where a raster tile has 512 pixels: as fine as 3 zooms further in */
+const VECTOR_TILE_ZOOMS = Math.log2(4096 / WORLD_TILE_SIZE)
+/**
+ * Zooms above what the positions need (Ver2's `waterside` High; user decision 2026-12-15): lower tiles leave out small
+ * water and merge narrow channels, so that land between them turns into water
+ */
+const WATER_ZOOM_OFFSET = 2
+
+/** Zoom of the water tiles for a grid (as Ver2: from the 4096 positions of a tile, not from 512 px) */
+export const waterZoom = (grid: SampleGrid, source: { minZoom: number, maxZoom: number }) =>
+  Math.min(Math.max(requiredZoom(grid, Number.POSITIVE_INFINITY) - VECTOR_TILE_ZOOMS + WATER_ZOOM_OFFSET, source.minZoom), source.maxZoom)
 
 /**
  * The tile URLs of a water source. A TileJSON source (OpenFreeMap) is read once here, through the scheduler like its
@@ -49,7 +58,7 @@ export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, 
 
 /** The water tiles of a sample grid */
 const planWater = (grid: SampleGrid, { source }: WaterTiles) => {
-  const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
+  const zoom = waterZoom(grid, source)
   return { zoom, plan: planTiles(grid, zoom, WORLD_TILE_SIZE) }
 }
 
