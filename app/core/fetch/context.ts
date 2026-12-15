@@ -59,9 +59,10 @@ export class FetchContext {
 
   /**
    * Fetch and decode one raster tile once, however many callers ask for it at the same time. The scheduler shares the
-   * response bytes of concurrent requests, and decode() transfers them, so the decode must be shared too
+   * response bytes of concurrent requests, and decode() transfers them, so the decode must be shared too.
+   * `request`: where the bytes come from instead of the URL (a DL's archive)
    */
-  loadRasterTile(source: RasterDemSource, k: string, url: string) {
+  loadRasterTile(source: RasterDemSource, k: string, url: string, request?: () => Promise<FetchOutcome>) {
     if (this.noData.has(k)) return Promise.resolve<RasterLoad>({ status: 'nodata', decodeMs: 0 })
     const cancels = this.scheduler.cancelCount
     const shared = this.tileLoads.get(k)
@@ -70,7 +71,7 @@ export class FetchContext {
     if (!load) {
       const entry = { cancels, load: undefined as unknown as Promise<RasterLoad> }
       load = entry.load = (async (): Promise<RasterLoad> => {
-        const outcome = await this.scheduler.fetch(source.id, k, url)
+        const outcome = await (request ? request() : this.scheduler.fetch(source.id, k, url))
         this.rememberNoData(source, k, outcome)
         if (outcome.status !== 'ok') return { status: outcome.status, decodeMs: 0 }
         const t = performance.now()
@@ -97,12 +98,12 @@ export class FetchContext {
 
   /**
    * Whether a raster tile exists, without decoding it (settleZoom: the tiles of a whole DL output may not fit the
-   * cache; the chunks fetch them again, mostly from the browser's HTTP cache)
+   * cache; the chunks fetch them again, mostly from the browser's HTTP cache). `request`: as in loadRasterTile
    */
-  async probeRasterTile(source: RasterDemSource, k: string, url: string): Promise<FetchOutcome['status']> {
+  async probeRasterTile(source: RasterDemSource, k: string, url: string, request?: () => Promise<FetchOutcome>): Promise<FetchOutcome['status']> {
     if (this.cache.get(k)) return 'ok'
     if (this.noData.has(k)) return 'nodata'
-    const outcome = await this.scheduler.fetch(source.id, k, url)
+    const outcome = await (request ? request() : this.scheduler.fetch(source.id, k, url))
     this.rememberNoData(source, k, outcome)
     return outcome.status
   }

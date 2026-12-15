@@ -2,10 +2,11 @@ import { PngStream } from '~~/wasm/png_lib/pkg'
 import { resolveWaterTiles } from '~/core/fetch/water'
 import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { CancelledError } from '~/core/fetch/scheduler'
+import { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
 import { seabedDetailActive } from '~/core/water/seabedDetail'
 import { encodeRow, encodeTransform } from './encode'
-import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from './opfs'
+import { clearDlDir, openAppender, openDlDir, openOutDir, openScratch, readFloats } from './opfs'
 import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from './cs2'
 import { dlPaddingMeters } from './padding'
 import { BAND_SAMPLES, renderOutput } from './renderOutput'
@@ -36,6 +37,7 @@ export const runDownload = async (
   const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
   const world = createSampleGrid({ ...worldInput, paddingMeters })
   ctx.scheduler.startTally()
+  let archive: ArchiveTiles | null = null
   try {
     // One version of the water tiles for every output and chunk of this DL
     const waterTiles = await resolveWaterTiles(ctx, job.waterSource, job.keys, check)
@@ -68,10 +70,11 @@ export const runDownload = async (
       }
     }
     const demSource = getSource(job.sourceId)
+    if (demSource.archives) archive = new ArchiveTiles(ctx.scheduler, demSource, demSource.archives, await openScratch(dir, 'tiles.bin'))
     const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
       // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
       const maxZoom = (output === 'playable map' ? job.zoomCaps?.playable : job.zoomCaps?.world) ?? demSource.maxZoom
-      const o = await renderOutput(ctx, pool, output, grid, outer, maxZoom, job, waterTiles, check, aborted, sink, onProgress)
+      const o = await renderOutput(ctx, pool, output, grid, outer, maxZoom, job, waterTiles, archive, check, aborted, sink, onProgress)
       outputs.push(o.stats)
       retries += o.retries
     }
@@ -167,6 +170,7 @@ export const runDownload = async (
     pool.abort(new CancelledError())
     pool.close()
     ctx.scheduler.takeTally()
+    archive?.close()
     await clearDlDir(job.storage)
   }
 }

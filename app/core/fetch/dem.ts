@@ -13,6 +13,7 @@ import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
 import { planTiles } from './plan'
 import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
+import type { ArchiveTiles } from './archiveTiles'
 import type { FetchOutcome, PreviewDemProgress, PreviewDemRequest, PreviewDemResult } from '~/types/fetch'
 import type { GbsParams, Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
 
@@ -64,9 +65,11 @@ export const assembleDem = async (
     gbs?: GbsParams
     /** Zoom ceiling of the area (ZoomCaps); absent: the source's maxZoom */
     maxZoom?: number
+    /** DL: the tiles come from the source's archives */
+    archive?: ArchiveTiles | null
   } = {},
 ): Promise<PreviewDemResult & { mosaic?: Mosaic }> => {
-  const { onProgress, onInterim, keepMosaic = false, gbs } = opts
+  const { onProgress, onInterim, keepMosaic = false, gbs, archive } = opts
   await ctx.initWasm()
   const t0 = performance.now()
   const statsAtStart = ctx.scheduler.getStats()
@@ -96,7 +99,7 @@ export const assembleDem = async (
     const k = cacheKey(z, x, y)
     const cached = ctx.cache.get(k)
     if (cached) return { tile: cached, outcome: 'ok' }
-    const loaded = await ctx.loadRasterTile(source, k, source.url(z, x, y, key))
+    const loaded = await ctx.loadRasterTile(source, k, source.url(z, x, y, key), archive ? () => archive.fetch({ z, x, y }) : undefined)
     check()
     decodeMs += loaded.decodeMs
     return { tile: loaded.tile, outcome: loaded.status }

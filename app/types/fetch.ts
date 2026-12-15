@@ -132,7 +132,8 @@ export interface ZoomCaps {
 }
 
 export type FetchOutcome =
-  | { status: 'ok', bytes: ArrayBuffer }
+  /** lastModified: the response's Last-Modified (byte ranges of one file must agree on it) */
+  | { status: 'ok', bytes: ArrayBuffer, lastModified?: string }
   /** 404 / empty / other non-retryable 4xx: no data, refetching will not help */
   | { status: 'nodata', httpStatus?: number }
   /** Network error, timeout, 5xx or 429 that still failed after retries: try again later */
@@ -150,6 +151,8 @@ export interface SchedulerStats {
 /** Requests of one source during a tally (DL measurement): network requests, distinct tiles, bytes, durations */
 export interface SourceTally {
   requests: number
+  /** Tiles the requests carried: more than the requests when byte ranges of an archive hold several */
+  tiles: number
   unique: number
   bytes: number
   requestMs: number
