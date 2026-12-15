@@ -15,6 +15,7 @@ import { bathymetrySourceOf, getSource, getWaterSource } from '~/core/sources/de
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
 import { estimateDownloadTiles } from '~/core/dl/estimate'
+import { downloadZooms } from '~/core/dl/zoom'
 import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage } from '~/core/dl/keylessQuota'
 import type { DownloadJob, DownloadProgress, DownloadResult, QuotaRefusal, HeightmapFormat } from '~/types/dl'
 import type { PreviewSnapshot } from '~/types/preview'
@@ -38,6 +39,8 @@ const usesOpenFreeMap = ref(false)
 const progress = ref<DownloadProgress>()
 const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
 const error = ref('')
+/** Zooms the DL of a Preview really fetches, per output, once known (settleZoom may lower the expected ones) */
+const settledZooms = shallowRef<{ of: object, zooms: Record<string, { target: number, fetched: number }> }>()
 
 /** `139.76710_35.68120_15.00`: the center (5 decimals, about 1 m) and the rotation of the Preview */
 export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>
@@ -57,6 +60,18 @@ export const heightFitWarnings = (hc: HeightConversion, range: { min: number, ma
   return out
 }
 
+/** The output grid of a Preview's DL */
+const gridOf = (p: Omit<PreviewSnapshot, 'lineClasses'>): DownloadJob['grid'] => ({
+  lng: p.lng,
+  lat: p.lat,
+  sizeKm: p.sizeKm,
+  angle: p.angle,
+  outputResolution: p.outputResolution,
+  previewResolution: p.previewResolution,
+  sampling: p.sampling,
+  paddingMeters: 0,
+})
+
 const suffixOf = (output: string, cs2: boolean) =>
   output === 'worldmap' ? '_world' : cs2 ? '_playable' : ''
 
@@ -74,10 +89,9 @@ const releaseScreen = () => {
   wakeLock = undefined
 }
 
-/** User-facing text for a DL over a keyless source's hourly limit, with the way round it */
-const describeRefusal = (r: QuotaRefusal, water: boolean, maptilerKey: boolean) => describeQuotaRefusal(r, water
-  ? `${maptilerKey ? '' : 'add a MapTiler key in Settings and '}choose MapTiler as the water source`
-  : `${maptilerKey ? '' : 'add a MapTiler or Mapbox key in Settings and '}choose it as the terrain source`)
+/** User-facing text for a DL over OpenFreeMap's hourly limit (the one source with a limit), with the way round it */
+const describeRefusal = (r: QuotaRefusal, maptilerKey: boolean) =>
+  describeQuotaRefusal(r, `${maptilerKey ? '' : 'add a MapTiler key in Settings and '}choose MapTiler as the water source`)
 
 /** User-facing text for a failed DL */
 const describe = (e: Error, keylessTerrain: boolean) => {
@@ -106,22 +120,22 @@ export const useDownloadSession = () => {
   // The last Preview came to the end (its terrain is the one shown) and nothing else runs
   const canStart = computed(() => !!session.snapshot.value && session.previewDone.value && !running.value)
 
+  /** Terrain zooms of the last Preview's DL, per output: the expected ones, then those of the DL itself */
+  const zooms = computed(() => {
+    const p = session.snapshot.value
+    if (!p) return []
+    const settled = settledZooms.value?.of === p ? settledZooms.value.zooms : {}
+    return downloadZooms({ grid: gridOf(p), sourceId: p.sourceId, zoomCaps: p.zoomCaps, oversampling: p.oversampling, cs2: p.gridType === 'cs2' })
+      .map(z => ({ ...z, ...settled[z.output] }))
+  })
+
   const start = async () => {
     const p = session.snapshot.value
     if (!p || running.value) return
     const keys = useApiKeys()
     const cs2 = p.gridType === 'cs2'
     const job: DownloadJob = {
-      grid: {
-        lng: p.lng,
-        lat: p.lat,
-        sizeKm: p.sizeKm,
-        angle: p.angle,
-        outputResolution: p.outputResolution,
-        previewResolution: p.previewResolution,
-        sampling: p.sampling,
-        paddingMeters: 0,
-      },
+      grid: gridOf(p),
       sourceId: p.sourceId,
       ...(p.zoomCaps ? { zoomCaps: { ...p.zoomCaps } } : {}),
       keys: { maptiler: keys.maptiler, mapbox: keys.mapbox },
@@ -151,11 +165,11 @@ export const useDownloadSession = () => {
       mobile: isMobileOrTablet(),
       storage: dlStorageId(),
     }
-    // The hourly limit of the keyless sources (ADR 0023)
+    // The hourly limit of OpenFreeMap (ADR 0023)
     const estimates = estimateDownloadTiles(job)
     const refusal = checkKeylessQuota(estimates)
     clearUnexpectedError()
-    error.value = refusal ? describeRefusal(refusal, refusal.id === getWaterSource(job.waterSource).id, !!keys.maptiler) : ''
+    error.value = refusal ? describeRefusal(refusal, !!keys.maptiler) : ''
     if (refusal) return
     running.value = true
     usesOpenFreeMap.value = getWaterSource(job.waterSource).id === 'openfreemap'
@@ -166,6 +180,11 @@ export const useDownloadSession = () => {
     try {
       const res = await download(job, (pr) => {
         progress.value = pr
+        const known = settledZooms.value?.of === p ? settledZooms.value.zooms : {}
+        const last = known[pr.output]
+        if (pr.zoom && (last?.fetched !== pr.zoom.fetched || last.target !== pr.zoom.target)) {
+          settledZooms.value = { of: p, zooms: { ...known, [pr.output]: pr.zoom } }
+        }
       })
       settleKeylessUsage(estimates, started, res.requests)
       const base = baseFileName(p)
@@ -226,6 +245,7 @@ export const useDownloadSession = () => {
     error: readonly(error),
     format,
     canStart,
+    zooms,
     start,
     cancel,
     save,

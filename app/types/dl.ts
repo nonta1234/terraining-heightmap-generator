@@ -112,6 +112,19 @@ export interface DownloadProgress {
   chunks: ('waiting' | 'fetching' | 'processing' | 'retrying' | 'done' | 'retried')[]
   /** Step of the running chunk */
   step: string
+  /** Chunks and assembling: the output's DEM zoom, settled (DownloadOutputStats.zoom) */
+  zoom?: { target: number, fetched: number }
+}
+
+/** Terrain zooms of one output of a DL (zoom.ts) */
+export interface DownloadZoom {
+  /** As DownloadProgress.output */
+  output: string
+  /** Zoom the output's resolution and size call for, fractional and uncapped (effectiveZoom) */
+  effective: number
+  /** Required zoom, and the fetched one (lower by the oversampling steps) */
+  target: number
+  fetched: number
 }
 
 /** One output grid of a DL (pass 1) */

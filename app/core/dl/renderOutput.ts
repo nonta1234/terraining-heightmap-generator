@@ -3,8 +3,8 @@
  * then blended into rows. See renderOutput
  */
 import * as Comlink from 'comlink'
-import { getSource } from '~/core/sources/definitions'
-import { chunkGrid, requiredZoom } from '~/core/grid/sampleGrid'
+import { getSource, getSourceKey } from '~/core/sources/definitions'
+import { chunkGrid } from '~/core/grid/sampleGrid'
 import { AuthError, CancelledError } from '~/core/fetch/scheduler'
 import type { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
@@ -21,9 +21,10 @@ import { axisWeight, blendSamples, planChunks, storedRange } from './plan'
 import { readFloats, openDlDir } from './opfs'
 import { chunkTaskBuffers } from './chunkTask'
 import { chunkBytes, memoryBudget, parallelChunks } from './budget'
+import { outputZoom } from './zoom'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { Chunk, ChunkTask, DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater } from '~/types/dl'
-import type { WaterTiles } from '~/types/fetch'
+import type { TileCoord, WaterTiles } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterStageSettings } from '~/types/water'
 
@@ -47,6 +48,52 @@ const waterSettings = (w: DownloadWater, spacing: number): WaterStageSettings =>
   lineWidth: w.lineWidth,
   spacing,
 })
+
+/** Decoded tiles fetched ahead (512 px: 1 MB each; the cache holds 256 MB) */
+const MAX_TILES_AHEAD = 200
+
+/** Terrain zoom and tiles of one output, settled and grouped into ranges */
+export interface OutputTerrain {
+  zoom: { target: number, fetched: number }
+  tiles: TileCoord[]
+}
+
+/** Settle the terrain zoom of an output and plan its tiles: before its chunks, or ahead while another output is processed */
+export const prepareTerrain = async (
+  ctx: FetchContext,
+  whole: SampleGrid,
+  maxZoom: number,
+  job: DownloadJob,
+  archive: ArchiveTiles | null,
+  check: () => void,
+): Promise<OutputTerrain> => {
+  const source = getSource(job.sourceId)
+  const wanted = outputZoom(whole, maxZoom, source, job.oversampling.steps)
+  // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts); the ceiling
+  // comes down with it, so Oversampling keeps its steps. The tiles fetched here are the chunks' (cached)
+  const fetched = await settleZoom(ctx, source, whole, wanted.fetched, check, archive)
+  const target = wanted.target - (wanted.fetched - fetched)
+  const { tiles } = planTiles(whole, fetched, source.tileSize, fetched < target ? GBS_PLAN_MARGIN_PX : 0)
+  // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
+  await archive?.plan(tiles)
+  return { zoom: { target, fetched }, tiles }
+}
+
+/**
+ * Fetch the terrain of an output ahead of its chunks: the archive's ranges into its scratch file, or the tiles into the
+ * cache. Never rejects: failures are left to the chunks
+ */
+export const prefetchTerrain = async (ctx: FetchContext, tiles: TileCoord[], job: DownloadJob, archive: ArchiveTiles | null): Promise<void> => {
+  const source = getSource(job.sourceId)
+  const key = getSourceKey(source, job.keys)
+  // No more than the cache holds beside the tiles in use: the first ones would be gone again
+  const ahead = archive ? tiles : tiles.slice(0, MAX_TILES_AHEAD)
+  await Promise.allSettled(ahead.map(async (t) => {
+    if (archive) return archive.prefetch(t)
+    const k = `${source.id}/${t.z}/${t.x}/${t.y}`
+    if (!ctx.cache.get(k)) await ctx.loadRasterTile(source, k, source.url(t.z, t.x, t.y, key))
+  }))
+}
 
 /**
  * One output grid of a DL. Pass 1: chunks in parallel; this worker fetches each chunk (one scheduler keeps the API
@@ -72,19 +119,18 @@ export const renderOutput = async (
   aborted: Promise<never>,
   sink: (y: number, row: Float32Array) => void,
   onProgress?: (p: DownloadProgress) => void,
+  ahead: {
+    /** The terrain of this output, when it was prepared ahead */
+    terrain?: () => Promise<OutputTerrain> | undefined
+    /** Every chunk has its data: the network is free */
+    onFetched?: () => void
+  } = {},
 ): Promise<{ stats: DownloadOutputStats, retries: number }> => {
   const plan = planChunks(whole.n, job.maxChunk)
   const chunkSide = plan.core + 2 * whole.padding
   const parallel = parallelChunks(chunkSide, plan.chunks.length, job.parallel, job.mobile)
   const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
   const steps = new Map<number, string>()
-  const report = (phase: DownloadProgress['phase'], step?: string) => onProgress?.({
-    phase,
-    output,
-    cols: plan.cols,
-    chunks: [...states],
-    step: step ?? [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
-  })
   const w = job.water
   const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints) : null
   const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
@@ -96,17 +142,19 @@ export const renderOutput = async (
   const n = whole.n
   const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
   const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
-  const demSource = getSource(job.sourceId)
-  const wantedTarget = requiredZoom(whole, maxZoom, demSource.minZoom)
-  const wantedFetch = Math.max(wantedTarget - job.oversampling.steps, demSource.minZoom)
-  // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts); the ceiling
-  // comes down with it, so Oversampling keeps its steps. The tiles fetched here are the chunks' (cached)
-  const fetchedZoom = await settleZoom(ctx, demSource, whole, wantedFetch, check, archive)
-  const targetZoom = wantedTarget - (wantedFetch - fetchedZoom)
-  // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
-  await archive?.plan(planTiles(whole, fetchedZoom, demSource.tileSize, fetchedZoom < targetZoom ? GBS_PLAN_MARGIN_PX : 0).tiles)
+  const { zoom } = await (ahead.terrain?.() ?? prepareTerrain(ctx, whole, maxZoom, job, archive, check))
+  const { target: targetZoom, fetched: fetchedZoom } = zoom
+  const report = (phase: DownloadProgress['phase'], step?: string) => onProgress?.({
+    phase,
+    output,
+    cols: plan.cols,
+    chunks: [...states],
+    step: step ?? [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
+    zoom,
+  })
   check()
   let fetchMs = 0
+  const fetched = new Set<number>()
   let stagesMs = 0
   let retries = 0
   let rasterizeMs = 0
@@ -136,6 +184,10 @@ export const renderOutput = async (
     const tProcess = performance.now()
     fetchMs += tProcess - tf
     rasterizeMs += water.stats.rasterizeMs
+    if (!fetched.has(c.index)) {
+      fetched.add(c.index)
+      if (fetched.size === plan.chunks.length) ahead.onFetched?.()
+    }
     if (attempt === 0) states[c.index] = 'processing'
     report('chunks')
     const task: ChunkTask = {
@@ -253,7 +305,7 @@ export const renderOutput = async (
       chunks: plan.chunks.length,
       core: plan.core,
       padding: whole.padding,
-      zoom: { target: targetZoom, fetched: fetchedZoom },
+      zoom,
       parallel,
       memory: { perChunk: chunkBytes(chunkSide), budget: memoryBudget(job.mobile) },
       blend,

@@ -16,6 +16,10 @@ import type { FetchOutcome, SchedulerStats, SourceTally } from '~/types/fetch'
 const MAX_ATTEMPTS = 3
 const TIMEOUT_MS = 15_000
 const BACKOFF_BASE_MS = 500
+/** A request with `backup` that receives nothing for this long is sent a second time (user decision 2026-12-15) */
+const BACKUP_AFTER_MS = 4000
+/** Second requests of a lane at a time: when everything is slow, asking twice only makes it slower */
+const MAX_BACKUPS = 8
 
 export class AuthError extends Error {
   constructor(public httpStatus: number) {
@@ -31,8 +35,9 @@ interface Job {
   /** Single byte range (`bytes=a-b`): the only header a request may carry, being CORS-safelisted (no preflight) */
   range?: string
   noStore?: boolean
+  backup?: boolean
   resolve: (o: FetchOutcome) => void
-  tally: { bytes: number, requestMs: number } | null
+  tally: { requests: number, bytes: number, requestMs: number } | null
   reject: (e: unknown) => void
 }
 
@@ -41,7 +46,11 @@ class SourceLane {
   /** Ceiling of the AIMD increase */
   max: number
   running = 0
+  /** Second requests running (Job.backup) */
+  backups = 0
   successStreak = 0
+  /** When the concurrency was last halved (performance.now) */
+  decreasedAt = 0
   pausedUntil = 0
   resumeTimer: ReturnType<typeof setTimeout> | undefined
   queue: Job[] = []
@@ -89,15 +98,16 @@ export class FetchScheduler {
    * de-duplication (e.g. source/z/x/y); the URL may contain an API key.
    * opts.range: a single byte range `bytes=a-b` (the key must identify it too)
    * opts.noStore: bypass the browser's HTTP cache
+   * opts.backup: when nothing arrives for a while, send it once more and take the answer that is complete first
    * opts.tiles: tiles the response carries, for the tally (1 when absent)
    */
   public fetch(
     connection: ConnectionId,
     key: string,
     url: string,
-    opts: { range?: string, noStore?: boolean, tiles?: number } = {},
+    opts: { range?: string, noStore?: boolean, backup?: boolean, tiles?: number } = {},
   ): Promise<FetchOutcome> {
-    const { range, noStore, tiles = 1 } = opts
+    const { range, noStore, backup, tiles = 1 } = opts
     const shared = this.inflight.get(key)
     if (shared) return shared
 
@@ -113,7 +123,7 @@ export class FetchScheduler {
       t.keys.add(key)
     }
     const promise: Promise<FetchOutcome> = new Promise<FetchOutcome>((resolve, reject) => {
-      lane.queue.push({ url, range, noStore, resolve, reject, tally: t })
+      lane.queue.push({ url, range, noStore, backup, resolve, reject, tally: t })
     }).finally(() => {
       // Only this request's entry: after a cancel a new request of the key may be there
       if (this.inflight.get(key) === promise) this.inflight.delete(key)
@@ -183,7 +193,85 @@ export class FetchScheduler {
     }
   }
 
-  private async run({ url, range, noStore }: Job, lane: SourceLane, signal: AbortSignal): Promise<FetchOutcome> {
+  /**
+   * One request with its body. The timeout and the cancel cover the body too: a body that stalls or breaks off is
+   * retried like a network error. A range may hold megabytes: its timeout starts again with every piece that arrives.
+   * `onStart` gets the function that aborts it
+   */
+  private async send({ url, range, noStore }: Job, signal: AbortSignal, onData?: () => void, onStart?: (abort: () => void) => void) {
+    this.stats.requests++
+    const request = withTimeout(signal, TIMEOUT_MS)
+    onStart?.(request.abort)
+    const progress = () => {
+      request.restart()
+      onData?.()
+    }
+    try {
+      const response = await fetch(url, {
+        signal: request.signal,
+        ...(range ? { headers: { Range: range } } : {}),
+        ...(noStore ? { cache: 'no-store' as const } : {}),
+      })
+      // The body has the whole timeout to itself: with many requests at a time the answer may take a while to begin
+      progress()
+      const bytes = !response.ok ? undefined : range ? await readRange(response, range, progress) : await response.arrayBuffer()
+      return { response, bytes }
+    } catch (e) {
+      throw request.timedOut() ? new Error('timeout') : e
+    } finally {
+      request.dispose()
+    }
+  }
+
+  /**
+   * send(), and once more when nothing arrives for BACKUP_AFTER_MS: single answers of Mapterhorn's archives stall for
+   * up to minutes while the same range asked again comes in seconds (measured 2026-12-15). The first complete answer
+   * wins and the other request is aborted; it fails only when both have
+   */
+  private sendWithBackup(job: Job, lane: SourceLane, signal: AbortSignal) {
+    type Answer = Awaited<ReturnType<FetchScheduler['send']>>
+    return new Promise<Answer>((resolve, reject) => {
+      const aborts: (() => void)[] = []
+      let open = 0
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settle = () => {
+        settled = true
+        clearTimeout(timer)
+        for (const abort of aborts) abort()
+      }
+      const launch = (onData?: () => void) => {
+        open++
+        return this.send(job, signal, onData, abort => aborts.push(abort)).then((answer) => {
+          if (settled) return
+          settle()
+          resolve(answer)
+        }, (e) => {
+          open--
+          if (settled || open > 0) return
+          settle()
+          reject(e)
+        })
+      }
+      const watch = () => {
+        clearTimeout(timer)
+        if (settled || aborts.length > 1) return
+        timer = setTimeout(() => {
+          if (lane.backups >= MAX_BACKUPS) return watch()
+          lane.backups++
+          if (job.tally) job.tally.requests++
+          void launch().finally(() => {
+            lane.backups--
+          })
+        }, BACKUP_AFTER_MS)
+      }
+      void launch(watch)
+      watch()
+    })
+  }
+
+  private async run(job: Job, lane: SourceLane, signal: AbortSignal): Promise<FetchOutcome> {
+    const { url } = job
     let lastReason = ''
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       if (signal.aborted) throw new CancelledError()
@@ -195,28 +283,18 @@ export class FetchScheduler {
       }
       // Waiting for a shared slot is not part of the request's timeout; a cancel ends the wait
       const release = await acquireSlot(lane.id, signal)
-      this.stats.requests++
       let response: Response
       let bytes: ArrayBuffer | undefined
-      // The timeout and the cancel cover the body too: a body that stalls or breaks off is retried like a network error.
-      // A range may hold megabytes: its timeout starts again with every piece that arrives
-      const request = withTimeout(signal, TIMEOUT_MS)
       const tRequest = performance.now()
       try {
-        response = await fetch(url, {
-          signal: request.signal,
-          ...(range ? { headers: { Range: range } } : {}),
-          ...(noStore ? { cache: 'no-store' as const } : {}),
-        })
-        if (response.ok) bytes = range ? await readRange(response, range, request.restart) : await response.arrayBuffer()
-      } catch {
+        ;({ response, bytes } = await (job.backup ? this.sendWithBackup(job, lane, signal) : this.send(job, signal)))
+      } catch (e) {
         if (signal.aborted) throw new CancelledError()
         this.stats.requestMs += performance.now() - tRequest
-        lastReason = request.timedOut() ? 'timeout' : 'network error'
-        this.decrease(lane)
+        lastReason = e instanceof Error && e.message === 'timeout' ? 'timeout' : 'network error'
+        this.decrease(lane, tRequest)
         continue
       } finally {
-        request.dispose()
         release()
       }
 
@@ -236,12 +314,12 @@ export class FetchScheduler {
         const retryAfter = Number(response.headers.get('Retry-After'))
         lane.pausedUntil = Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2000)
         lastReason = 'rate limited (429)'
-        this.decrease(lane)
+        this.decrease(lane, tRequest)
         continue
       }
       if (status >= 500) {
         lastReason = `server error (${status})`
-        this.decrease(lane)
+        this.decrease(lane, tRequest)
         continue
       }
       // 404 and other 4xx: no data
@@ -260,8 +338,11 @@ export class FetchScheduler {
     }
   }
 
-  private decrease(lane: SourceLane) {
+  // Requests that failed together halve it once: those sent before the last decrease say nothing about the new value
+  private decrease(lane: SourceLane, sentAt: number) {
     lane.successStreak = 0
+    if (sentAt < lane.decreasedAt) return
+    lane.decreasedAt = performance.now()
     lane.concurrency = Math.max(1, Math.floor(lane.concurrency / 2))
   }
 }
@@ -280,6 +361,7 @@ export const withTimeout = (parent: AbortSignal, ms: number) => {
   return {
     signal: controller.signal,
     timedOut: () => timedOut,
+    abort: onAbort,
     /** Count `ms` from now on */
     restart: () => {
       clearTimeout(id)

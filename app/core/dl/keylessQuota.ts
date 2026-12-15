@@ -1,6 +1,6 @@
 /**
- * Hourly tile limit of the keyless sources of small providers (Mapterhorn, OpenFreeMap; ADR 0023, user decision
- * 2026-12-13). The DLs and the OpenFreeMap map images of this browser (all tabs) note what they take from each such source; a DL whose estimate
+ * Hourly tile limit of the keyless sources of small providers (OpenFreeMap; ADR 0023, user decision
+ * 2026-12-13; Mapterhorn has none since 2026-12-15). The DLs and the OpenFreeMap map images of this browser (all tabs) note what they take from each such source; a DL whose estimate
  * would bring the last hour's total over the source's hourlyTileLimit is refused. A DL notes its estimate when it
  * starts (an upper bound: a failed or cancelled DL keeps it) and its real tile count when it ends.
  * Previews are not counted
@@ -84,16 +84,13 @@ export const noteKeylessUsage = (estimates: TileEstimate[], now = Date.now()): n
 }
 
 /**
- * Replace a finished DL's estimates with what it really took (scheduler tally per lane: the source's own lane, its
- * regional headers `<id>-region` and its archives `<id>-archive`). The limit is on tiles, so a byte range counts as
- * the tiles it carries (`tiles`; absent: one per request)
+ * Replace a finished DL's estimates with what it really took (scheduler tally of the source's lane)
  */
 export const settleKeylessUsage = (estimates: TileEstimate[], started: number, requests: Record<string, { requests: number, tiles?: number }>) => {
-  const taken = (id: string) => requests[id]?.tiles ?? requests[id]?.requests ?? 0
   const usage = read(Date.now())
   for (const e of estimates) {
     if (!e.hourlyLimit) continue
-    const real = taken(e.id) + taken(`${e.id}-region`) + taken(`${e.id}-archive`)
+    const real = requests[e.id]?.tiles ?? requests[e.id]?.requests ?? 0
     const list = (usage[e.id] ?? []).filter(([t]) => t !== started)
     usage[e.id] = real > 0 ? [...list, [started, real]] : list
   }

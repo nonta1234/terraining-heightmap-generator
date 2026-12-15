@@ -117,6 +117,14 @@ export class ArchiveTiles {
     }
   }
 
+  /** Fetch the range of a planned tile ahead of its use. Failures are left to fetch(), which deals with them */
+  async prefetch(t: TileCoord): Promise<void> {
+    const l = await this.locate(t)
+    if (!l || l === 'direct') return
+    const range = l.archive.ranges.get(l.offset)
+    if (range && !range.failed) await (range.stored ??= this.store(l.archive, range))
+  }
+
   close() {
     this.closed = true
     this.scratch.close()
@@ -201,6 +209,6 @@ export class ArchiveTiles {
 
   private request(url: string, start: number, end: number, tiles: number) {
     const range = `bytes=${start}-${end - 1}`
-    return this.scheduler.fetch(this.config.connection, `${url}#${range}`, url, { range, noStore: true, tiles })
+    return this.scheduler.fetch(this.config.connection, `${url}#${range}`, url, { range, noStore: true, backup: true, tiles })
   }
 }

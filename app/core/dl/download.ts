@@ -1,5 +1,5 @@
 import { PngStream } from '~~/wasm/png_lib/pkg'
-import { resolveWaterTiles } from '~/core/fetch/water'
+import { prefetchWater, resolveWaterTiles } from '~/core/fetch/water'
 import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { ArchiveTiles } from '~/core/fetch/archiveTiles'
@@ -9,7 +9,8 @@ import { encodeRow, encodeTransform } from './encode'
 import { clearDlDir, openAppender, openDlDir, openOutDir, openScratch, readFloats } from './opfs'
 import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from './cs2'
 import { dlPaddingMeters } from './padding'
-import { BAND_SAMPLES, renderOutput } from './renderOutput'
+import { BAND_SAMPLES, prefetchTerrain, prepareTerrain, renderOutput } from './renderOutput'
+import type { OutputTerrain } from './renderOutput'
 import { getSource } from '~/core/sources/definitions'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult } from '~/types/dl'
@@ -29,18 +30,23 @@ export const runDownload = async (
   onProgress?: (p: DownloadProgress) => void,
 ): Promise<DownloadResult> => {
   const t0 = performance.now()
+  const worldInput = { ...job.grid, previewResolution: job.grid.outputResolution }
+  const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
+  const world = createSampleGrid({ ...worldInput, paddingMeters })
+  // The ring beyond the playable edge must be complete as well: it is inside the padding, so add its width
+  const playable = job.cs2 ? playableGrid(world, paddingMeters + CS2_RING_M) : null
+  ctx.scheduler.startTally()
+  // The water before everything else: few requests at a time (OpenFreeMap), so it runs through the whole DL, the world
+  // map's tiles after the playable map's. One version of the tiles for every output and chunk of this DL
+  const waterReady = resolveWaterTiles(ctx, job.waterSource, job.keys, check)
+  void prefetchWater(ctx, playable ? [playable, world] : [world], waterReady)
   await ctx.initWasm()
   await clearDlDir(job.storage)
   const outDir = await openOutDir(job.storage)
   const aborted = pool.open()
-  const worldInput = { ...job.grid, previewResolution: job.grid.outputResolution }
-  const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
-  const world = createSampleGrid({ ...worldInput, paddingMeters })
-  ctx.scheduler.startTally()
   let archive: ArchiveTiles | null = null
   try {
-    // One version of the water tiles for every output and chunk of this DL
-    const waterTiles = await resolveWaterTiles(ctx, job.waterSource, job.keys, check)
+    const waterTiles = await waterReady
     const dir = await openDlDir(job.storage)
     const images: { name: string, file: string, n: number }[] = []
     const outputs: DownloadOutputStats[] = []
@@ -71,18 +77,26 @@ export const runDownload = async (
     }
     const demSource = getSource(job.sourceId)
     if (demSource.archives) archive = new ArchiveTiles(ctx.scheduler, demSource, demSource.archives, await openScratch(dir, 'tiles.bin'))
+    // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
+    const worldCap = job.zoomCaps?.world ?? demSource.maxZoom
+    const playableCap = job.zoomCaps?.playable ?? demSource.maxZoom
+    /** CS2: the world map's terrain, fetched while the playable map is processed */
+    let worldTerrain: Promise<OutputTerrain> | undefined
+    const fetchWorldAhead = () => {
+      worldTerrain = prepareTerrain(ctx, world, worldCap, job, archive, check)
+      // A failure is reported by the world map's own run, which waits for the same promise
+      worldTerrain.then(t => prefetchTerrain(ctx, t.tiles, job, archive)).catch(() => undefined)
+    }
     const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
-      // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
-      const maxZoom = (output === 'playable map' ? job.zoomCaps?.playable : job.zoomCaps?.world) ?? demSource.maxZoom
-      const o = await renderOutput(ctx, pool, output, grid, outer, maxZoom, job, waterTiles, archive, check, aborted, sink, onProgress)
+      const isPlayable = grid === playable
+      const ahead = isPlayable ? { onFetched: fetchWorldAhead } : { terrain: () => worldTerrain }
+      const o = await renderOutput(ctx, pool, output, grid, outer, isPlayable ? playableCap : worldCap, job, waterTiles, archive, check, aborted, sink, onProgress, ahead)
       outputs.push(o.stats)
       retries += o.retries
     }
 
     let cs2Ring: number | undefined
-    if (job.cs2) {
-      // The ring beyond the playable edge must be complete as well: it is inside the padding, so add its width
-      const playable = playableGrid(world, paddingMeters + CS2_RING_M)
+    if (playable) {
       const ring = ringWorldPixels(world, playable)
       cs2Ring = ring
       const outer = 4 * ring

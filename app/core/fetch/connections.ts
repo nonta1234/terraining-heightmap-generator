@@ -12,26 +12,29 @@ import { CancelledError } from './cancelled'
 import type { ConnectionLimit } from '~/types/fetch'
 import type { ConnectionId } from '~/types/sources'
 
-/** The scheduler's ceiling for the keyed services */
-const KEYED_MAX = 16
+/** Tile services without a limit of their own on parallel requests (user decision 2026-12-15) */
+const TILES: ConnectionLimit = { initial: 16, max: 32 }
+/**
+ * Mapterhorn: no limit of ours (user decision 2026-12-15; none is published, and Cloudflare carries it). 100 is what
+ * one HTTP/2 connection carries at a time: more would only wait inside the browser, with their timeouts running
+ */
+const UNLIMITED: ConnectionLimit = { initial: 100, max: 100 }
 
 export const CONNECTIONS: Record<ConnectionId, ConnectionLimit> = {
-  'maptiler': { initial: 8, max: KEYED_MAX },
-  'mapbox': { initial: 8, max: KEYED_MAX },
-  // A community-run service without a published rate limit (2026-12-12): starts below the keyed services and stays at
-  // 8 or fewer (user decision 2026-12-12)
-  'mapterhorn': { initial: 6, max: 8 },
-  'mapterhorn-region': { initial: 2, max: 2 },
-  // Byte ranges of up to 4 MB for a DL (measured at 6, 2026-12-15). The tile lane above rests meanwhile, so Mapterhorn
-  // stays at 8 or fewer but for an archive given up in the middle of a DL
-  'mapterhorn-archive': { initial: 6, max: 6 },
-  'maptiler-ocean': { initial: 8, max: KEYED_MAX },
-  // Hosted by AWS (no published rate limit); same initial value as the other sources
-  'mapzen-ocean': { initial: 8, max: KEYED_MAX },
+  'maptiler': TILES,
+  'mapbox': TILES,
+  'mapterhorn': UNLIMITED,
+  'mapterhorn-region': UNLIMITED,
+  // Byte ranges of up to 4 MB for a DL
+  'mapterhorn-archive': UNLIMITED,
+  'maptiler-ocean': TILES,
+  // Hosted by AWS (no published rate limit)
+  'mapzen-ocean': TILES,
   // Run by one person on donations (ADR 0023). Its terms allow at most 4 parallel requests: the water tiles and their
   // TileJSON (scheduler) and the map images (mapImage/ofmRenderer.ts) share the same 4 over all threads and tabs
   'openfreemap': { initial: 4, max: 4, shared: 4 },
-  'maptiler-vector': { initial: 8, max: KEYED_MAX },
+  'maptiler-vector': TILES,
+  // Images rendered by the services, up to 2560 px each in memory: not tiles
   'mapbox-map-image': { initial: 4, max: 4 },
   'maptiler-map-image': { initial: 4, max: 4 },
 }
