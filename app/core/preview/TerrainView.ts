@@ -18,6 +18,7 @@ import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials
 import { createWallGeometry } from './geometry'
 import { CameraRig } from './cameraRig'
 import { WaterLayer } from './waterLayer'
+import { treeLineAt } from './treeLine'
 import { ContourLabels } from './contourLabels'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
@@ -145,6 +146,7 @@ export class TerrainView {
       u.uPadding.value = grid.padding
       u.uInner.value = grid.n
       u.uSpacing.value = grid.spacing
+      u.uTreeLine.value = treeLineAt(grid.lat)
       u.uMinHeight.value = min
       u.uMaxHeight.value = max
     }

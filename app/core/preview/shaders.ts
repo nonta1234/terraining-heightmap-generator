@@ -234,7 +234,7 @@ uniform float uMaxHeight;
 uniform bool uLandRamp;
 /** Lowest land height (m) inside the area, outside the water */
 uniform float uLandMin;
-/** Realistic colors: a procedural ground (vegetation, rock, snow, sand) from the heights instead of the ramp */
+/** Realistic colors: a procedural ground (forest, grass, rock, snow, sand) from the heights instead of the ramp */
 uniform bool uRealistic;
 /** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
 uniform bool uHasWater;
@@ -270,26 +270,40 @@ const float CONTOUR_INDEX_WIDTH = 1.5;
 const float CONTOUR_INDEX_M = 100.0;
 
 /**
- * Realistic colors (display only). Absolute heights (m), the true slope (rise over run, without the exaggeration) and
- * the concavity pick the ground: mottled moss and grass, bright yellow-green along the hollows and valley floors,
- * brownish rock on steep slopes and ridges with patches of green left on it, alpine meadow and rock on high ground,
- * snow above a snow line, sand on low ground by the ocean, wet sediment under the water
+ * Realistic colors (display only), like the terrain in a transport game (user decision 2026-12-15): forest drawn as
+ * single trees with clearings of grass, pale rock breaking through in patches on steep slopes and ridges, bare bluish
+ * rock above the tree line, snow well above it, sand on low ground by the ocean, wet sediment under the water.
+ * Picked from the absolute heights (m), the true slope (rise over run, without the exaggeration) and the concavity
  */
-const vec3 REAL_GRASS_BRIGHT = vec3(0.61, 0.71, 0.29);
-const vec3 REAL_MOSS = vec3(0.42, 0.54, 0.21);
-const vec3 REAL_MOSS_DARK = vec3(0.25, 0.34, 0.14);
-const vec3 REAL_MEADOW = vec3(0.55, 0.56, 0.34);
-const vec3 REAL_ROCK_LIGHT = vec3(0.57, 0.52, 0.44);
-const vec3 REAL_ROCK = vec3(0.43, 0.39, 0.33);
-const vec3 REAL_ROCK_DARK = vec3(0.28, 0.25, 0.21);
+const vec3 REAL_GRASS = vec3(0.35, 0.42, 0.21);
+const vec3 REAL_GRASS_DRY = vec3(0.46, 0.49, 0.28);
+const vec3 REAL_FOREST_FLOOR = vec3(0.24, 0.31, 0.17);
+const vec3 REAL_TREE_DARK = vec3(0.09, 0.15, 0.10);
+const vec3 REAL_TREE_LIGHT = vec3(0.23, 0.31, 0.18);
+const vec3 REAL_ROCK_DARK = vec3(0.40, 0.38, 0.35);
+const vec3 REAL_ROCK = vec3(0.62, 0.60, 0.55);
+const vec3 REAL_ROCK_LIGHT = vec3(0.78, 0.76, 0.72);
+const vec3 REAL_ROCK_HIGH = vec3(0.78, 0.78, 0.82);
 const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
 const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
 const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
 const vec3 REAL_SEDIMENT_DEEP = vec3(0.14, 0.17, 0.19);
-/** Heights (m) of the meadow, of the high rock and of the snow line */
-const float REAL_MEADOW_START = 1700.0;
-const float REAL_HIGH_ROCK = 2400.0;
-const float REAL_SNOW_LINE = 2900.0;
+/** Light on the ground in full shade (bluish) and in full light (warm) */
+const vec3 REAL_LIT_SHADE = vec3(0.34, 0.39, 0.48);
+const vec3 REAL_LIT_SUN = vec3(1.20, 1.17, 1.09);
+/** Height (m) of the tree line at the latitude of the area (treeLine.ts) */
+uniform float uTreeLine;
+/** The snow line above the tree line (m) */
+const float REAL_SNOW_ABOVE_TREES = 1000.0;
+/** Share of the ground the trees take in a forest; below the noise level REAL_CLEARING there are none */
+const float REAL_FOREST_DENSITY = 0.9;
+const float REAL_CLEARING = 0.36;
+/** Slope (rise over run, plus noise) from which the rock shows */
+const float REAL_ROCK_SLOPE = 0.46;
+/** Smallest tree cell (m), and its size in screen pixels when zoomed out: near and over wide areas */
+const float REAL_TREE_M = 12.0;
+const float REAL_TREE_PX = 3.8;
+const float REAL_TREE_PX_WIDE = 2.5;
 /** Width (m) of the beach by the ocean and the height (m) it reaches */
 const float REAL_BEACH_M = 40.0;
 const float REAL_BEACH_TOP = 6.0;
@@ -332,36 +346,84 @@ float fbm(vec2 p, float fw, float base) {
   return 0.5 + sum / total;
 }
 
+/** Trees in square cells of a side (m), one at most in each: x = cover, y = light on the crown 0..1, z = shadow on the ground */
+vec3 treeLayer(vec2 p, float cell, float density) {
+  vec2 q = p / cell + 4096.0;
+  ivec2 c = ivec2(floor(q));
+  vec2 f = q - floor(q);
+  float top = 0.0;
+  float light = 0.5;
+  float shadow = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      ivec2 o = ivec2(x, y);
+      float r0 = hashCell(c + o);
+      float r1 = fract(r0 * 61.7);
+      float r2 = fract(r0 * 823.3);
+      if (fract(r0 * 7919.1) > density) continue;
+      vec2 d = f - vec2(o) - vec2(0.15 + 0.7 * r1, 0.15 + 0.7 * r2);
+      float r = 0.3 + 0.45 * fract(r0 * 97.3);
+      float t = 1.0 - length(d) / r;
+      if (t > top) {
+        top = t;
+        // Lit from the upper left like the hillshade
+        light = 0.5 - 0.5 * dot(d / r, vec2(0.7071)) + 0.25 * (r1 - 0.5);
+      }
+      shadow = max(shadow, 1.0 - length(d - 0.3) / r);
+    }
+  }
+  return vec3(smoothstep(0.0, 0.3, top), clamp(light, 0.0, 1.0), smoothstep(0.0, 0.4, shadow));
+}
+
+/**
+ * Trees at position p (m): the cells double with the distance so that a tree keeps a size of a few screen pixels
+ * (fw: m per pixel), and two sizes blend in between so that they do not jump while zooming
+ */
+vec3 trees(vec2 p, float fw, float density) {
+  float l = max(log2(fw * mix(REAL_TREE_PX, REAL_TREE_PX_WIDE, smoothstep(12.0, 50.0, fw)) / REAL_TREE_M), 0.0);
+  float l0 = floor(l);
+  float cell = REAL_TREE_M * exp2(l0);
+  return mix(treeLayer(p, cell, density), treeLayer(p, cell * 2.0, density), smoothstep(0.25, 0.75, l - l0));
+}
+
+/** Grain that keeps a size of a few screen pixels at any zoom */
+float grain(vec2 p, float fw) {
+  float l = max(log2(fw * 3.0 / 4.0), 0.0);
+  float f = exp2(-floor(l)) / 4.0;
+  return mix(valueNoise(p * f + 4096.0), valueNoise(p * f * 0.5 + 4096.0), l - floor(l));
+}
+
 /**
  * Ground color of land at height h (m), slope s (rise over run), concavity k (mean height around minus the height,
  * over the distance: > 0 in hollows and valleys, < 0 on ridges), position p (m), fw (m per pixel)
  */
 vec3 realisticLand(float h, float s, float k, vec2 p, float fw) {
-  float coarse = fbm(p, fw, 1200.0);
-  float mid = fbm(p, fw, 220.0);
-  float fine = fbm(p, fw, 35.0);
-  // Mottled moss: dark and mid greens in patches of several sizes
-  vec3 c = mix(REAL_MOSS_DARK, REAL_MOSS, smoothstep(0.32, 0.68, mid + 0.6 * (fine - 0.5)));
-  // Bright grass along the hollows and on flat ground, in speckles elsewhere
-  float flatness = 1.0 - smoothstep(0.15, 0.5, s);
-  // Hollows only tint the grass a little, so that they do not read as drawn lines (user decision 2026-12-14)
-  float hollow = 0.15 * smoothstep(0.03, 0.25, k + 0.04 * (fine - 0.5));
-  float bright = max(hollow, 0.55 * flatness * smoothstep(0.5, 0.7, mid)) + 0.5 * smoothstep(0.6, 0.8, fine);
-  c = mix(c, REAL_GRASS_BRIGHT, clamp(bright, 0.0, 1.0) * (1.0 - smoothstep(0.5, 0.9, s)));
-  c = mix(c, REAL_MEADOW, smoothstep(REAL_MEADOW_START, REAL_HIGH_ROCK - 200.0, h + (coarse - 0.5) * 400.0) * 0.7);
-  // Rock: steep slopes and ridges, broken up by the noise so that green stays in patches
-  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK, smoothstep(0.3, 0.6, fine));
-  rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.55, 0.8, mid));
-  // From about 24 deg, fully rock only at about 50 deg: a gradual onset, so gully walls do not turn into lines of rock
-  float rockW = smoothstep(0.45, 1.2, s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.5 + (fine - 0.5) * 0.35);
-  rockW *= 1.0 - hollow;
-  rockW = max(rockW, smoothstep(REAL_HIGH_ROCK - 200.0, REAL_HIGH_ROCK + 300.0, h + (coarse - 0.5) * 500.0));
-  c = mix(c, rock, rockW * 0.9);
-  // Snow above a ragged snow line; it does not hold on cliffs
-  float line = REAL_SNOW_LINE + (coarse - 0.5) * 600.0;
-  float snow = smoothstep(line - 150.0, line + 150.0, h) * (1.0 - smoothstep(0.8, 1.4, s));
-  c = mix(c, REAL_SNOW, snow);
-  return c * (0.9 + 0.2 * fine);
+  float coarse = fbm(p, fw, 1600.0);
+  float mid = fbm(p + 7000.0, fw, 320.0);
+  float fine = fbm(p, fw, 60.0);
+  float grit = grain(p, fw);
+  // Height above the tree line, ragged
+  float alt = h - uTreeLine + (coarse - 0.5) * 700.0 + (mid - 0.5) * 300.0;
+  vec3 c = mix(REAL_GRASS, REAL_GRASS_DRY, smoothstep(0.4, 0.7, mid) * 0.6 + 0.4 * smoothstep(-500.0, 100.0, alt));
+  // Rock breaks through in patches with clear edges on steep ground, and takes over above the tree line
+  float rs = s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8 + (grit - 0.5) * 0.25;
+  float rockW = max(smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs), smoothstep(0.0, 260.0, alt + (s - 0.4) * 500.0 + (fine - 0.5) * 300.0));
+  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK, smoothstep(0.25, 0.6, 0.5 * fine + 0.5 * grit));
+  rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.4, 0.7, 0.6 * mid + 0.4 * grit) * 0.7);
+  rock = mix(rock, REAL_ROCK_HIGH * (0.8 + 0.3 * grit), 0.75 * smoothstep(0.0, 500.0, alt));
+  c = mix(c, rock, rockW);
+  float line = uTreeLine + REAL_SNOW_ABOVE_TREES + (coarse - 0.5) * 600.0;
+  c = mix(c, REAL_SNOW, smoothstep(line - 150.0, line + 150.0, h) * (1.0 - smoothstep(0.8, 1.4, s)));
+  // Forest up to the tree line, with clearings; thinner on rock
+  float forest = REAL_FOREST_DENSITY * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(s, 0.6) - 0.04);
+  forest *= (1.0 - smoothstep(-250.0, 80.0, alt)) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s));
+  if (forest > 0.01) {
+    vec3 t = trees(p, fw, forest);
+    c = mix(c, REAL_FOREST_FLOOR, forest * 0.5 * (1.0 - rockW));
+    c *= 1.0 - 0.5 * t.z;
+    c = mix(c, mix(REAL_TREE_DARK, REAL_TREE_LIGHT, t.y), t.x);
+  }
+  return c * (0.92 + 0.16 * fine);
 }
 
 int maskAt(vec2 g) {
@@ -417,7 +479,7 @@ void main() {
     float kWide = (0.25 * (finalHeightAt(g + vec2(RW, 0.0)) + finalHeightAt(g - vec2(RW, 0.0))
       + finalHeightAt(g + vec2(0.0, RW)) + finalHeightAt(g - vec2(0.0, RW))) - h) / (RW * uSpacing);
     vec3 ground = realisticLand(h, slope, kWide, pm, fw);
-    float lit = 0.3 + 0.85 * shade;
+    vec3 lit = mix(REAL_LIT_SHADE, REAL_LIT_SUN, shade);
     if (uHasWater) {
       // Sand on low ground by the ocean
       float toOcean = bilinear(uToOcean, g);

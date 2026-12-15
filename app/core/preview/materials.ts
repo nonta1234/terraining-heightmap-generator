@@ -32,6 +32,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uLandRamp: { value: false },
   uLandMin: { value: 0 },
   uRealistic: { value: false },
+  uTreeLine: { value: 2000 },
   uHasWater: { value: false },
   uExaggeration: { value: 1 },
   uUnitsPerMeter: { value: UNITS_PER_METER },
