@@ -9,8 +9,8 @@ import { getView } from './view'
 import type { ViewMode, ColorMode } from '~/types/preview'
 import { COLOR_MODES } from '~/types/preview'
 
-/** Range of the height exaggeration slider */
-export const EXAGGERATION = { min: 1, max: 10, step: 0.5 } as const
+/** Values of the height exaggeration slider, evenly spaced on it: ×0.1, then ×0.5 to ×10 in steps of 0.5 */
+export const EXAGGERATION_STEPS: readonly number[] = [0.1, ...Array.from({ length: 20 }, (_, i) => (i + 1) / 2)]
 
 export const viewMode = ref<ViewMode>('3d')
 /** Bumped on every frame the viewer draws: overlays in screen coordinates (depth points) follow the camera with it */
@@ -101,8 +101,8 @@ export const setColorMode = (m: ColorMode) => {
 }
 /** The colors button: the next mode of COLOR_MODES */
 export const cycleColorMode = () => setColorMode(COLOR_MODES[(COLOR_MODES.indexOf(colorMode.value) + 1) % COLOR_MODES.length]!)
-export const setExaggeration = (v: number) => {
-  const x = Math.min(Math.max(Math.round(v / EXAGGERATION.step) * EXAGGERATION.step, EXAGGERATION.min), EXAGGERATION.max)
+/** x: one of EXAGGERATION_STEPS */
+export const setExaggeration = (x: number) => {
   exaggeration.value = x
   getView()?.setExaggeration(x)
 }

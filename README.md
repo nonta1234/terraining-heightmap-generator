@@ -140,7 +140,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 - **Reset camera**
 - **2D / 3D**&#8202;: Switch between the 2D and 3D views.
-- **Height exaggeration**&#8202;: Stretch the heights in the 3D view.
+- **Height exaggeration**&#8202;: Stretch or flatten the heights in the 3D view (×0.1 to ×10).
 - **Colors**&#8202;: Grayscale, hypsometric or realistic colors.
 - **Water surface**&#8202;: Show or hide the water surface.
 - **Contours**&#8202;: Elevation contours every 5, 10, 20, 50 or 100&#8202;m, or off. Each click goes to the next interval.

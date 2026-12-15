@@ -5,7 +5,7 @@
 // realistic) | water surface on / off |
 // elevation contours (each click: none, 5, 10, 20, 50, 100 m).
 // Display only: nothing here changes the output
-import { EXAGGERATION } from '~/composables/usePreviewSession'
+import { EXAGGERATION_STEPS } from '~/composables/usePreviewSession'
 
 const session = usePreviewSession()
 
@@ -27,7 +27,10 @@ const contourLabel = computed(() => session.contourStep.value ? `Contours every 
 /** Off on the correction point editing screen (the choice comes back after it) */
 const contoursShown = computed(() => !session.contourSuppressed.value && session.contourStep.value > 0)
 const formatX = (v: number) => `×${Number.isInteger(v) ? v : v.toFixed(1)}`
-const onSlider = (e: Event) => session.setExaggeration(Number((e.target as HTMLInputElement).value))
+// The slider moves over the indices of the steps, as they are not evenly spaced (×0.1, ×0.5, ×1, ...)
+const sliderMax = EXAGGERATION_STEPS.length - 1
+const sliderIndex = computed(() => EXAGGERATION_STEPS.indexOf(session.exaggeration.value))
+const onSlider = (e: Event) => session.setExaggeration(EXAGGERATION_STEPS[Number((e.target as HTMLInputElement).value)]!)
 
 // Opening focuses the slider (by click or keyboard), so the arrow keys move it at once (user decision 2026-12-09).
 // The focus ring only when opened from the keyboard (a click without a pointer has detail 0)
@@ -88,13 +91,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         ref="sliderRef"
         class="slider"
         type="range"
-        :min="EXAGGERATION.min"
-        :max="EXAGGERATION.max"
-        :step="EXAGGERATION.step"
-        :value="session.exaggeration.value"
+        min="0"
+        :max="sliderMax"
+        step="1"
+        :value="sliderIndex"
         aria-label="Height exaggeration"
         :aria-valuetext="formatX(session.exaggeration.value)"
-        :style="{ '--fill': `${(session.exaggeration.value - EXAGGERATION.min) / (EXAGGERATION.max - EXAGGERATION.min) * 100}%` }"
+        :style="{ '--fill': `${sliderIndex / sliderMax * 100}%` }"
         @input="onSlider"
       >
       <button ref="resetRef" type="button" class="slider-reset" title="Back to ×1" :disabled="session.exaggeration.value === 1" @click="session.setExaggeration(1)">×1</button>
@@ -300,7 +303,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   font-variant-numeric: tabular-nums;
 }
 
-// M3 slider, vertical (bottom = ×1)
+// M3 slider, vertical (bottom = ×0.1)
 .slider {
   --track: 4px;
 
