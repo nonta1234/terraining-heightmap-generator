@@ -10,7 +10,7 @@ import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
 import { assembleDem, previewDownloadZoom, previewFetchZoom } from '~/core/fetch/dem'
-import { assembleWater, waterBuffers } from '~/core/fetch/water'
+import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
@@ -47,6 +47,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     this.cancel()
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
+    if (request.waterSource) void prefetchWater(this.ctx, [grid], resolveWaterTiles(this.ctx, request.waterSource, request.keys, check))
     const source = getSource(request.sourceId)
     // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
     // the zoom the preview fetches; the DL gets the ceilings through the snapshot

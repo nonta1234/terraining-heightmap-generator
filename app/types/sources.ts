@@ -68,11 +68,6 @@ export interface RasterDemSource {
   maxZoom: number
   auth: SourceAuth
   url: (z: number, x: number, y: number, key: string) => string
-  /**
-   * Keyless sources run on the provider's own means (ADR 0023): the tiles all DLs of this browser may take from it in
-   * an hour (dl/keylessQuota.ts). Absent: no limit
-   */
-  hourlyTileLimit?: number
   attribution: string
   /**
    * The pyramid leaves out tiles that add nothing to their ancestor (404, e.g. over the sea): its 404s are remembered

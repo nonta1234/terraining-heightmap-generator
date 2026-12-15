@@ -47,6 +47,33 @@ export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, 
   }
 }
 
+/** The water tiles of a sample grid */
+const planWater = (grid: SampleGrid, { source }: WaterTiles) => {
+  const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
+  return { zoom, plan: planTiles(grid, zoom, WORLD_TILE_SIZE) }
+}
+
+const waterTileKey = (tiles: WaterTiles, t: { z: number, x: number, y: number }) => `${tiles.cacheId}/${t.z}/${t.x}/${t.y}`
+
+/**
+ * Ask for the water tiles of grids ahead of their use, in the order of the grids: OpenFreeMap allows few requests at a
+ * time, so they start before everything else (user decision 2026-12-15). rasterizeWater joins the requests still
+ * running and takes the others from the cache. Never rejects: failures are left to rasterizeWater
+ */
+export const prefetchWater = async (ctx: FetchContext, grids: SampleGrid[], ready: Promise<WaterTiles>): Promise<void> => {
+  try {
+    const tiles = await ready
+    await Promise.all(grids.flatMap(grid => planWater(grid, tiles).plan.tiles).map(async (t) => {
+      const k = waterTileKey(tiles, t)
+      if (ctx.vectorCache.get(k)) return
+      const outcome = await ctx.scheduler.fetch(tiles.source.id, k, tiles.url(t.z, t.x, t.y))
+      if (outcome.status !== 'transient') ctx.vectorCache.set(k, outcome.status === 'ok' ? new Uint8Array(outcome.bytes) : new Uint8Array(0))
+    }))
+  } catch {
+    // Cancelled, refused or no tile index: the caller of rasterizeWater gets the error
+  }
+}
+
 /**
  * Water vector tiles of a sample grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
  * water surface mesh when `mesh` (preview only). The distance fields are built from this by the caller: on this
@@ -54,8 +81,7 @@ export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, 
  */
 export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles: WaterTiles, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) => {
   const { source } = tiles
-  const zoom = Math.min(requiredZoom(grid, source.maxZoom, source.minZoom) + WATER_ZOOM_OFFSET, source.maxZoom)
-  const plan = planTiles(grid, zoom, WORLD_TILE_SIZE)
+  const { zoom, plan } = planWater(grid, tiles)
   const rasterizer = new WaterRasterizer(grid, zoom)
   const meshBuilder = mesh ? new WaterMeshBuilder(rasterizer.toGrid) : null
   let fromCache = 0
@@ -64,7 +90,7 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
 
   try {
     await Promise.all(plan.tiles.map(async (t) => {
-      const k = `${tiles.cacheId}/${t.z}/${t.x}/${t.y}`
+      const k = waterTileKey(tiles, t)
       let bytes = ctx.vectorCache.get(k)
       if (bytes) {
         fromCache++

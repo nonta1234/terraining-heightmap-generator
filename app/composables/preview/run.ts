@@ -146,7 +146,7 @@ export const start = async () => {
   // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
   // must be asked after it, or they are cancelled
   const demPromise = buildPreviewDem(
-    { grid, sourceId: p.sourceId, keys, oversampling: p.oversampling, cs2: p.gridType === 'cs2' },
+    { grid, sourceId: p.sourceId, waterSource: p.waterSource, keys, oversampling: p.oversampling, cs2: p.gridType === 'cs2' },
     (pr) => {
       if (id === runIds.run) progress.value = pr
     },

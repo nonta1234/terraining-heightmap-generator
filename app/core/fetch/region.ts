@@ -79,8 +79,8 @@ export const zoomCaps = async (
   return playable === undefined ? { world } : { world, playable }
 }
 
-/** Tiles checked at a time by settleZoom (the source's concurrency stays at 8 or fewer) */
-const SETTLE_BATCH = 16
+/** Tiles checked at a time by settleZoom: what may be asked for nothing when a land tile is missing */
+const SETTLE_BATCH = 64
 
 /** Share of land (non-zero) pixels the source needs before a missing tile counts as land */
 const LAND_SHARE = 0.1

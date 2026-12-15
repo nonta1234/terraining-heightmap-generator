@@ -3,7 +3,7 @@
  * output grids (the chunks' plans overlap in their padding only, and the overlap comes from the cache). An upper
  * bound: settleZoom may lower the terrain zoom, and the tiles the Preview left in the cache are not asked again.
  * The regional zoom headers (Mapterhorn) and the water TileJSON are a few requests more. Mapterhorn's tiles come many
- * in one request (archiveTiles.ts), but are counted one by one here and in the hourly limit
+ * in one request (archiveTiles.ts), but are counted one by one here
  */
 import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
@@ -12,6 +12,7 @@ import { WATER_ZOOM_OFFSET } from '~/core/fetch/water'
 import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { CS2_RING_M, playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
+import { outputZoom } from './zoom'
 import type { DownloadJob, TileEstimate } from '~/types/dl'
 import type { SampleGrid } from '~/types/grid'
 
@@ -34,9 +35,8 @@ export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   }
   for (const { grid, cap } of outputs) {
     // renderOutput: the fetch zoom lies the Oversampling steps below the required one
-    const target = requiredZoom(grid, cap ?? dem.maxZoom, dem.minZoom)
-    const fetch = Math.max(target - job.oversampling.steps, dem.minZoom)
-    add(sets.dem, grid, fetch, dem.tileSize, fetch < target ? GBS_PLAN_MARGIN_PX : 0)
+    const { target, fetched } = outputZoom(grid, cap ?? dem.maxZoom, dem, job.oversampling.steps)
+    add(sets.dem, grid, fetched, dem.tileSize, fetched < target ? GBS_PLAN_MARGIN_PX : 0)
     // rasterizeWater
     add(sets.water, grid, Math.min(requiredZoom(grid, water.maxZoom, water.minZoom) + WATER_ZOOM_OFFSET, water.maxZoom), WORLD_TILE_SIZE)
     // assembleBathymetry (the seabed detail field reads a coarser grid of the same area)

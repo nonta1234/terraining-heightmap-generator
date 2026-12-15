@@ -56,6 +56,8 @@ export interface PreviewDemRequest {
   grid: SampleGridInput
   sourceId: RasterDemSourceId
   keys: SourceKeys
+  /** Water of the same Preview (buildWater follows): its tiles are asked for before the terrain */
+  waterSource?: WaterSource
   /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
   oversampling?: GbsParams
   /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */

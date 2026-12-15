@@ -49,9 +49,9 @@ const levelShiftFromSteps = (steps: Record<number, number>, maxZoom: number) => 
 const maptilerLevelShift = levelShiftFromSteps(MAPTILER_LEVEL_STEPS, 14)
 
 /**
- * Tiles an hour that the DLs of one browser may take from a keyless source run by a small provider (Mapterhorn,
- * OpenFreeMap; user decision 2026-12-13, ADR 0023). A standard CS2 DL takes about 1000 water tiles and 100–550 terrain
- * tiles, so this allows 5 or 6 of them an hour; one DL within the app's ranges takes at most about 2700 from a source
+ * Tiles an hour that the DLs of one browser may take from a keyless source run by a small provider (OpenFreeMap; user
+ * decision 2026-12-13, ADR 0023; not Mapterhorn, user decision 2026-12-15). A standard CS2 DL takes about 1000 water
+ * tiles, so this allows 5 or 6 of them an hour; one DL within the app's ranges takes at most about 2700
  */
 export const KEYLESS_HOURLY_TILES = 6000
 
@@ -99,7 +99,6 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     maxZoom: PLANET_MAX_ZOOM,
     auth: 'none',
     url: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
-    hourlyTileLimit: KEYLESS_HOURLY_TILES,
     sparse: true,
     attribution: '© Mapterhorn',
     regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, connection: 'mapterhorn-region' },
