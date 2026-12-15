@@ -12,6 +12,8 @@ export type ConnectionId =
   | WaterSourceId
   /** Mapterhorn's regional files (the max zoom of a region, one byte range each) */
   | 'mapterhorn-region'
+  /** Mapterhorn's PMTiles archives: the tiles of a DL, many in one byte range */
+  | 'mapterhorn-archive'
   /** Map images from the static map APIs or MapTiler's raster tiles (map image worker) */
   | 'mapbox-map-image'
   | 'maptiler-map-image'
@@ -79,6 +81,8 @@ export interface RasterDemSource {
   sparse?: boolean
   /** Zooms above maxZoom that exist only in some regions (ADR 0018 §4). Absent: none */
   regional?: RegionalZooms
+  /** The same tiles in PMTiles archives, which a DL reads instead of the tile URLs (ADR 0018 §3b). Absent: none */
+  archives?: TileArchives
   /**
    * Sub-pixel position of the zoom levels relative to maxZoom (pixels of that zoom, both axes; + = a pixel's value
    * belongs further right / down than its center). The provider's pyramid is not made by 2 × 2 averaging, so the
@@ -99,6 +103,14 @@ export interface RegionalZooms {
   /** Max zoom of the region; undefined when the region holds nothing above maxZoom */
   parse: (bytes: ArrayBuffer) => number | undefined
   /** The scheduler lane of the regional files, and its requests at a time (fetch/connections.ts) */
+  connection: ConnectionId
+}
+
+/** PMTiles archives that hold the tiles of a source (fetch/archiveTiles.ts). No key */
+export interface TileArchives {
+  /** URL of the archive that holds a tile; a missing file (404) means that its tiles do not exist */
+  url: (z: number, x: number, y: number) => string
+  /** The scheduler lane of the archives, and its requests at a time (fetch/connections.ts) */
   connection: ConnectionId
 }
 

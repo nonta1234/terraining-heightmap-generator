@@ -1,5 +1,5 @@
 import type { Bathymetry, BathymetrySourceId, DemSource, RasterDemSourceId, WaterSource, RasterDemSource, SourceAuth, SourceKeys, VectorWaterSource } from '~/types/sources'
-import { REGION_HEADER_RANGE, REGION_ZOOM, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
+import { PLANET_MAX_ZOOM, REGION_HEADER_RANGE, REGION_ZOOM, archiveUrl, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
 
 /**
  * MapTiler terrain-rgb-v2 level positions (ADR 0011; dev panel Zoom alignment, 2026-12-05). Step = shift of a level
@@ -96,13 +96,14 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     // Everywhere; regional files add z13 up to z18 (mapterhornRegions.ts, ADR 0018 §4). The pyramid is sparse: a tile
     // that adds nothing to its ancestor is not served (404, e.g. z6+ over the open sea), so holes are filled from the
     // nearest ancestor
-    maxZoom: 12,
+    maxZoom: PLANET_MAX_ZOOM,
     auth: 'none',
     url: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
     hourlyTileLimit: KEYLESS_HOURLY_TILES,
     sparse: true,
     attribution: '© Mapterhorn',
     regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, connection: 'mapterhorn-region' },
+    archives: { url: archiveUrl, connection: 'mapterhorn-archive' },
   },
   'maptiler-ocean': {
     id: 'maptiler-ocean',

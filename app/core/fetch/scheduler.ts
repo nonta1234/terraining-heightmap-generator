@@ -30,6 +30,7 @@ interface Job {
   url: string
   /** Single byte range (`bytes=a-b`): the only header a request may carry, being CORS-safelisted (no preflight) */
   range?: string
+  noStore?: boolean
   resolve: (o: FetchOutcome) => void
   tally: { bytes: number, requestMs: number } | null
   reject: (e: unknown) => void
@@ -58,7 +59,7 @@ export class FetchScheduler {
   private controller = new AbortController()
   private cancels = 0
   private stats: SchedulerStats = { requests: 0, retries: 0, bytes: 0, requestMs: 0, concurrency: {} }
-  private tally: Map<string, { requests: number, keys: Set<string>, bytes: number, requestMs: number }> | null = null
+  private tally: Map<string, { requests: number, tiles: number, keys: Set<string>, bytes: number, requestMs: number }> | null = null
 
   /** Start counting requests per source (keys only, never URLs) */
   public startTally() {
@@ -68,7 +69,7 @@ export class FetchScheduler {
   /** Counts since startTally, then stop counting */
   public takeTally(): Record<string, SourceTally> {
     const out: Record<string, SourceTally> = {}
-    for (const [id, t] of this.tally ?? []) out[id] = { requests: t.requests, unique: t.keys.size, bytes: t.bytes, requestMs: t.requestMs }
+    for (const [id, t] of this.tally ?? []) out[id] = { requests: t.requests, tiles: t.tiles, unique: t.keys.size, bytes: t.bytes, requestMs: t.requestMs }
     this.tally = null
     return out
   }
@@ -77,7 +78,7 @@ export class FetchScheduler {
     if (!this.tally) return null
     let t = this.tally.get(sourceId)
     if (!t) {
-      t = { requests: 0, keys: new Set(), bytes: 0, requestMs: 0 }
+      t = { requests: 0, tiles: 0, keys: new Set(), bytes: 0, requestMs: 0 }
       this.tally.set(sourceId, t)
     }
     return t
@@ -87,14 +88,16 @@ export class FetchScheduler {
    * `connection`: the lane, and its requests at a time (connections.ts). `key` identifies the request for
    * de-duplication (e.g. source/z/x/y); the URL may contain an API key.
    * opts.range: a single byte range `bytes=a-b` (the key must identify it too)
+   * opts.noStore: bypass the browser's HTTP cache
+   * opts.tiles: tiles the response carries, for the tally (1 when absent)
    */
   public fetch(
     connection: ConnectionId,
     key: string,
     url: string,
-    opts: { range?: string } = {},
+    opts: { range?: string, noStore?: boolean, tiles?: number } = {},
   ): Promise<FetchOutcome> {
-    const { range } = opts
+    const { range, noStore, tiles = 1 } = opts
     const shared = this.inflight.get(key)
     if (shared) return shared
 
@@ -106,10 +109,11 @@ export class FetchScheduler {
     const t = this.tallyOf(connection)
     if (t) {
       t.requests++
+      t.tiles += tiles
       t.keys.add(key)
     }
     const promise: Promise<FetchOutcome> = new Promise<FetchOutcome>((resolve, reject) => {
-      lane.queue.push({ url, range, resolve, reject, tally: t })
+      lane.queue.push({ url, range, noStore, resolve, reject, tally: t })
     }).finally(() => {
       // Only this request's entry: after a cancel a new request of the key may be there
       if (this.inflight.get(key) === promise) this.inflight.delete(key)
@@ -164,7 +168,7 @@ export class FetchScheduler {
       lane.running++
       const signal = this.controller.signal
       const t0 = performance.now()
-      this.run(job.url, job.range, lane, signal)
+      this.run(job, lane, signal)
         .then((o) => {
           if (job.tally) {
             job.tally.requestMs += performance.now() - t0
@@ -179,7 +183,7 @@ export class FetchScheduler {
     }
   }
 
-  private async run(url: string, range: string | undefined, lane: SourceLane, signal: AbortSignal): Promise<FetchOutcome> {
+  private async run({ url, range, noStore }: Job, lane: SourceLane, signal: AbortSignal): Promise<FetchOutcome> {
     let lastReason = ''
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       if (signal.aborted) throw new CancelledError()
@@ -194,12 +198,17 @@ export class FetchScheduler {
       this.stats.requests++
       let response: Response
       let bytes: ArrayBuffer | undefined
-      // The timeout and the cancel cover the body too: a body that stalls or breaks off is retried like a network error
+      // The timeout and the cancel cover the body too: a body that stalls or breaks off is retried like a network error.
+      // A range may hold megabytes: its timeout starts again with every piece that arrives
       const request = withTimeout(signal, TIMEOUT_MS)
       const tRequest = performance.now()
       try {
-        response = await fetch(url, range ? { signal: request.signal, headers: { Range: range } } : { signal: request.signal })
-        if (response.ok) bytes = range ? await readRange(response, range) : await response.arrayBuffer()
+        response = await fetch(url, {
+          signal: request.signal,
+          ...(range ? { headers: { Range: range } } : {}),
+          ...(noStore ? { cache: 'no-store' as const } : {}),
+        })
+        if (response.ok) bytes = range ? await readRange(response, range, request.restart) : await response.arrayBuffer()
       } catch {
         if (signal.aborted) throw new CancelledError()
         this.stats.requestMs += performance.now() - tRequest
@@ -216,7 +225,7 @@ export class FetchScheduler {
         if (bytes.byteLength === 0) return { status: 'nodata', httpStatus: response.status }
         this.stats.bytes += bytes.byteLength
         this.increase(lane)
-        return { status: 'ok', bytes }
+        return { status: 'ok', bytes, lastModified: response.headers.get('Last-Modified') ?? undefined }
       }
 
       const status = response.status
@@ -263,13 +272,19 @@ export const withTimeout = (parent: AbortSignal, ms: number) => {
   let timedOut = false
   const onAbort = () => controller.abort()
   parent.addEventListener('abort', onAbort, { once: true })
-  const id = setTimeout(() => {
+  const start = () => setTimeout(() => {
     timedOut = true
     controller.abort()
   }, ms)
+  let id = start()
   return {
     signal: controller.signal,
     timedOut: () => timedOut,
+    /** Count `ms` from now on */
+    restart: () => {
+      clearTimeout(id)
+      id = start()
+    },
     dispose: () => {
       clearTimeout(id)
       parent.removeEventListener('abort', onAbort)
@@ -278,15 +293,15 @@ export const withTimeout = (parent: AbortSignal, ms: number) => {
 }
 
 /**
- * The body of a range request: as it is for a 206; for a 200 (the server ignored the range and sends the whole file,
+ * The body of a range request (`onData` is called with every piece): as it is for a 206; for a 200 (the server ignored the range and sends the whole file,
  * e.g. a regional PMTiles file of tens of GB) only up to the range's end is read, then the stream is cancelled
  */
-const readRange = async (response: Response, range: string): Promise<ArrayBuffer> => {
-  if (response.status === 206) return response.arrayBuffer()
+const readRange = async (response: Response, range: string, onData: () => void): Promise<ArrayBuffer> => {
   const m = /^bytes=(\d+)-(\d+)$/.exec(range)
   if (!m || !response.body) throw new Error(`Unsupported range: ${range}`)
-  const start = Number(m[1])
-  const end = Number(m[2]) + 1
+  // Where the range starts in the body
+  const start = response.status === 206 ? 0 : Number(m[1])
+  const end = start + Number(m[2]) + 1 - Number(m[1])
   const out = new Uint8Array(end)
   let filled = 0
   const reader = response.body.getReader()
@@ -294,6 +309,7 @@ const readRange = async (response: Response, range: string): Promise<ArrayBuffer
     while (filled < end) {
       const { done, value } = await reader.read()
       if (done) break
+      onData()
       const n = Math.min(value.length, end - filled)
       out.set(value.subarray(0, n), filled)
       filled += n
@@ -301,7 +317,7 @@ const readRange = async (response: Response, range: string): Promise<ArrayBuffer
   } finally {
     void reader.cancel().catch(() => {})
   }
-  return out.slice(Math.min(start, filled), filled).buffer
+  return start === 0 && filled === end ? out.buffer : out.slice(Math.min(start, filled), filled).buffer
 }
 
 export const sleep = (ms: number, signal?: AbortSignal) =>

@@ -72,6 +72,33 @@ export const openAppender = async (dir: FileSystemDirectoryHandle, name: string)
 }
 
 /**
+ * A file written and read in turn by this worker while it stays open (the tile ranges of a DL, archiveTiles.ts);
+ * close() must be called before the folder is cleared
+ */
+export const openScratch = async (dir: FileSystemDirectoryHandle, name: string) => {
+  const file = await dir.getFileHandle(name, { create: true })
+  const handle = await file.createSyncAccessHandle()
+  handle.truncate(0)
+  let end = 0
+  return {
+    append(bytes: ArrayBuffer) {
+      const at = end
+      const written = handle.write(bytes, { at })
+      if (written !== bytes.byteLength) throw new Error(`OPFS: wrote ${written} of ${bytes.byteLength} bytes to ${name}`)
+      end += written
+      return at
+    },
+    read(at: number, length: number) {
+      const out = new ArrayBuffer(length)
+      const read = handle.read(out, { at })
+      if (read !== length) throw new Error(`OPFS: read ${read} of ${length} bytes from ${name}`)
+      return out
+    },
+    close: () => handle.close(),
+  }
+}
+
+/**
  * Finished files are kept in the page's `out` folder: the File handed to the page reads from it, so it is cleared at
  * the start of the page's next DL (not when this one ends), or by the cleanup once the page is gone
  */

@@ -22,6 +22,9 @@ export const CONNECTIONS: Record<ConnectionId, ConnectionLimit> = {
   // 8 or fewer (user decision 2026-12-12)
   'mapterhorn': { initial: 6, max: 8 },
   'mapterhorn-region': { initial: 2, max: 2 },
+  // Byte ranges of up to 4 MB for a DL (measured at 6, 2026-12-15). The tile lane above rests meanwhile, so Mapterhorn
+  // stays at 8 or fewer but for an archive given up in the middle of a DL
+  'mapterhorn-archive': { initial: 6, max: 6 },
   'maptiler-ocean': { initial: 8, max: KEYED_MAX },
   // Hosted by AWS (no published rate limit); same initial value as the other sources
   'mapzen-ocean': { initial: 8, max: KEYED_MAX },

@@ -6,6 +6,7 @@
 import { createSampleGrid, requiredZoom } from '~/core/grid/sampleGrid'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
+import type { ArchiveTiles } from './archiveTiles'
 import type { FetchContext } from './context'
 import type { ZoomCaps } from '~/types/fetch'
 import type { SampleGrid, SampleGridInput } from '~/types/grid'
@@ -104,7 +105,7 @@ const landShare = (ancestor: Float32Array, tileSize: number, x: number, y: numbe
  * zoom does not cover its whole region (Switzerland: z18 in the header, z17 at Zermatt), and a land tile filled from a
  * coarser ancestor would mix levels. Over the sea, missing tiles are expected (0 m in the ancestor) and do not count.
  * Only above the source's maxZoom. The tiles are only checked (not decoded); the ancestors of missing ones are
- * decoded and cached for the fetch that follows
+ * decoded and cached for the fetch that follows. With a DL's `archive` its directories answer, without tile requests
  */
 export const settleZoom = async (
   ctx: FetchContext,
@@ -112,6 +113,7 @@ export const settleZoom = async (
   grid: SampleGrid,
   zoom: number,
   check: () => void,
+  archive?: ArchiveTiles | null,
 ): Promise<number> => {
   const ts = source.tileSize
   for (let z = zoom; z > source.maxZoom; z--) {
@@ -122,13 +124,13 @@ export const settleZoom = async (
       const k = `${source.id}/${tz}/${x}/${y}`
       const cached = ctx.cache.get(k)
       if (cached) return { tile: cached, status: 'ok' as const }
-      const loaded = await ctx.loadRasterTile(source, k, source.url(tz, x, y, ''))
+      const loaded = await ctx.loadRasterTile(source, k, source.url(tz, x, y, ''), archive ? () => archive.fetch({ z: tz, x, y }) : undefined)
       check()
       return loaded
     }
     const settleOne = async (t: (typeof tiles)[number]) => {
       // Existence only: the tile itself is not decoded (a whole output may not fit the cache)
-      const own = await ctx.probeRasterTile(source, `${source.id}/${t.z}/${t.x}/${t.y}`, source.url(t.z, t.x, t.y, ''))
+      const own = await ctx.probeRasterTile(source, `${source.id}/${t.z}/${t.x}/${t.y}`, source.url(t.z, t.x, t.y, ''), archive ? () => archive.probe(t) : undefined)
       check()
       // A transient failure tells nothing: the fetch refetches it later
       if (own !== 'nodata') return

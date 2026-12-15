@@ -1,17 +1,26 @@
 /**
  * Mapterhorn regional zooms (ADR 0018 §4). Everywhere: z0–12. Above that, per z6 tile, a regional PMTiles file
  * `6-{x}-{y}.pmtiles` holds z13 up to its own max zoom (13–18, measured 2026-12-12). The XYZ endpoint serves those
- * zooms too, so only the max zoom is read here: from the 127-byte PMTiles v3 header, with a single-range request
+ * zooms too (the Preview uses it; a DL reads the archives, archiveUrl). The max zoom is read from the 127-byte PMTiles v3 header, with a single-range request
  * (the download host answers a preflight with 403; Range alone is CORS-safelisted).
  */
 
 /** Zoom of the tiles a regional file covers */
 export const REGION_ZOOM = 6
 
+/** The highest zoom that is guaranteed everywhere */
+export const PLANET_MAX_ZOOM = 12
+
 /** Bytes of the PMTiles v3 header */
 export const REGION_HEADER_RANGE = 'bytes=0-126'
 
 export const regionUrl = (x: number, y: number) => `https://download.mapterhorn.com/${REGION_ZOOM}-${x}-${y}.pmtiles`
+
+/** The archive that holds a tile: one file for the zooms found everywhere, the regional files above them */
+export const archiveUrl = (z: number, x: number, y: number) => {
+  const depth = z - REGION_ZOOM
+  return z <= PLANET_MAX_ZOOM ? 'https://download.mapterhorn.com/planet.pmtiles' : regionUrl(x >> depth, y >> depth)
+}
 
 const HEADER_BYTES = 127
 const MAGIC = 'PMTiles'

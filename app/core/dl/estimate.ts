@@ -2,7 +2,8 @@
  * Tiles a DL will ask each source for (ADR 0023): the same grids, zooms and tile plans as runDownload, on the whole
  * output grids (the chunks' plans overlap in their padding only, and the overlap comes from the cache). An upper
  * bound: settleZoom may lower the terrain zoom, and the tiles the Preview left in the cache are not asked again.
- * The regional zoom headers (Mapterhorn) and the water TileJSON are a few requests more
+ * The regional zoom headers (Mapterhorn) and the water TileJSON are a few requests more. Mapterhorn's tiles come many
+ * in one request (archiveTiles.ts), but are counted one by one here and in the hourly limit
  */
 import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'

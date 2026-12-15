@@ -1,0 +1,206 @@
+/**
+ * Tiles of a DL read from the source's PMTiles archives (ADR 0018 §3b; Mapterhorn): neighbouring tiles come together
+ * in one byte range, which takes far fewer requests than a tile each. The directories also tell which tiles exist, so
+ * settleZoom asks for none.
+ * - plan() groups the tiles of an output into ranges; a range is fetched when its first tile is asked for
+ * - Archive requests bypass the browser's HTTP cache (Chrome handles the ranges of one URL in turn there), so fetched
+ *   ranges are kept in a scratch file until the DL ends: overlapping chunks and chunks run again read them from it
+ * - Whatever goes wrong with an archive (refused, not readable, replaced meanwhile), its tiles are fetched one by one
+ *   from the source's tile URL
+ */
+import { ARCHIVE_HEAD_BYTES, archiveTileId, findEntry, parseArchiveHeader, parseDirectory } from '~/core/sources/pmtiles'
+import type { ArchiveEntry, ArchiveHeader } from '~/core/sources/pmtiles'
+import { CancelledError, isCancelled } from './cancelled'
+import type { FetchScheduler } from './scheduler'
+import type { FetchOutcome, TileCoord } from '~/types/fetch'
+import type { RasterDemSource, TileArchives } from '~/types/sources'
+
+/** Tiles this far apart or less (bytes) share a range */
+const MERGE_GAP_BYTES = 64 * 1024
+/** Longest range: what one failed request costs */
+const MERGE_MAX_BYTES = 4 * 1024 * 1024
+
+/** Where the fetched ranges are kept (opfs.ts openScratch) */
+export interface TileScratch {
+  /** Returns where the bytes went */
+  append: (bytes: ArrayBuffer) => number
+  read: (at: number, length: number) => ArrayBuffer
+  close: () => void
+}
+
+interface Range {
+  start: number
+  end: number
+  tiles: number
+  /** The fetch, once asked for: where the range lies in the scratch file, or null when it failed for now */
+  stored?: Promise<number | null>
+  /** Failed after the scheduler's retries: its tiles are then asked for one by one */
+  failed?: boolean
+}
+
+interface Archive {
+  url: string
+  header: ArchiveHeader
+  root: ArchiveEntry[]
+  leaves: Map<number, Promise<ArchiveEntry[]>>
+  /** Of the first response: another one later means that the file was replaced and the offsets no longer hold */
+  lastModified?: string
+  /** Range of each planned tile content, by its offset */
+  ranges: Map<number, Range>
+}
+
+type Located = { archive: Archive, offset: number, length: number }
+
+export class ArchiveTiles {
+  /** By URL; null: the source has no such file (a region without detail) */
+  private archives = new Map<string, Promise<Archive | null>>()
+  /** URLs of archives given up */
+  private broken = new Set<string>()
+  private closed = false
+
+  constructor(
+    private scheduler: FetchScheduler,
+    private source: RasterDemSource,
+    private config: TileArchives,
+    private scratch: TileScratch,
+  ) {}
+
+  /** Group the tiles of an output into ranges. Tiles that are not planned (ancestors) get a range of their own */
+  async plan(tiles: TileCoord[]) {
+    const located = await Promise.all(tiles.map(t => this.locate(t)))
+    const perArchive = new Map<Archive, Map<number, number>>()
+    for (const l of located) {
+      if (!l || l === 'direct' || l.archive.ranges.has(l.offset)) continue
+      let contents = perArchive.get(l.archive)
+      if (!contents) perArchive.set(l.archive, contents = new Map())
+      contents.set(l.offset, l.length)
+    }
+    for (const [archive, contents] of perArchive) {
+      let range: Range | undefined
+      for (const [offset, length] of [...contents].sort((a, b) => a[0] - b[0])) {
+        const end = offset + length
+        if (range && offset - range.end <= MERGE_GAP_BYTES && end - range.start <= MERGE_MAX_BYTES) {
+          range.end = Math.max(range.end, end)
+          range.tiles++
+        } else {
+          range = { start: offset, end, tiles: 1 }
+        }
+        archive.ranges.set(offset, range)
+      }
+    }
+  }
+
+  /** Whether a tile exists, from the directories */
+  async probe(t: TileCoord): Promise<FetchOutcome> {
+    const l = await this.locate(t)
+    if (l === 'direct') return this.direct(t)
+    return l ? { status: 'ok', bytes: new ArrayBuffer(0) } : { status: 'nodata', httpStatus: 404 }
+  }
+
+  async fetch(t: TileCoord): Promise<FetchOutcome> {
+    const l = await this.locate(t)
+    if (l === 'direct') return this.direct(t)
+    if (!l) return { status: 'nodata', httpStatus: 404 }
+    const { archive, offset, length } = l
+    let range = archive.ranges.get(offset)
+    if (!range) archive.ranges.set(offset, range = { start: offset, end: offset + length, tiles: 1 })
+    // Only after the delayed refetch of dem.ts, so the retries do not multiply at once
+    if (range.failed) return this.direct(t)
+    try {
+      const at = await (range.stored ??= this.store(archive, range))
+      if (at === null) return { status: 'transient', reason: 'archive range failed' }
+      if (this.closed) throw new CancelledError()
+      return { status: 'ok', bytes: this.scratch.read(at + offset - range.start, length) }
+    } catch (error) {
+      this.giveUp(archive.url, error)
+      return this.direct(t)
+    }
+  }
+
+  close() {
+    this.closed = true
+    this.scratch.close()
+  }
+
+  private direct({ z, x, y }: TileCoord) {
+    return this.scheduler.fetch(this.source.id, `${this.source.id}/${z}/${x}/${y}`, this.source.url(z, x, y, ''))
+  }
+
+  /** Give an archive up, unless the DL itself ended (then the error goes on) */
+  private giveUp(url: string, error: unknown) {
+    if (isCancelled(error)) throw error
+    if (this.closed) throw new CancelledError()
+    if (this.broken.has(url)) return
+    this.broken.add(url)
+    console.warn(`Tile archive not usable, fetching single tiles: ${url} (${error instanceof Error ? error.message : String(error)})`)
+  }
+
+  /** undefined: no such tile; 'direct': its archive is given up */
+  private async locate({ z, x, y }: TileCoord): Promise<Located | undefined | 'direct'> {
+    const url = this.config.url(z, x, y)
+    if (this.broken.has(url)) return 'direct'
+    try {
+      let opened = this.archives.get(url)
+      if (!opened) this.archives.set(url, opened = this.open(url))
+      const archive = await opened
+      if (!archive) return undefined
+      const id = archiveTileId(z, x, y)
+      let entry = findEntry(archive.root, id)
+      // Leaves may point to further leaves (the spec allows it; no more than a few levels)
+      for (let depth = 0; entry?.run === 0; depth++) {
+        if (depth >= 4) throw new Error('PMTiles: directories too deep')
+        entry = findEntry(await this.leaf(archive, entry), id)
+      }
+      return entry && { archive, offset: archive.header.dataOffset + entry.offset, length: entry.length }
+    } catch (error) {
+      this.giveUp(url, error)
+      return 'direct'
+    }
+  }
+
+  private async open(url: string): Promise<Archive | null> {
+    const outcome = await this.request(url, 0, ARCHIVE_HEAD_BYTES, 1)
+    if (outcome.status === 'nodata' && outcome.httpStatus === 404) return null
+    if (outcome.status !== 'ok') throw new Error('header request failed')
+    const header = parseArchiveHeader(outcome.bytes)
+    const rootEnd = header.rootOffset + header.rootLength
+    if (rootEnd > outcome.bytes.byteLength) throw new Error('PMTiles: root directory cut off')
+    const root = await parseDirectory(outcome.bytes.slice(header.rootOffset, rootEnd), header.gzip)
+    return { url, header, root, leaves: new Map(), lastModified: outcome.lastModified, ranges: new Map() }
+  }
+
+  private leaf(archive: Archive, entry: ArchiveEntry) {
+    let leaf = archive.leaves.get(entry.offset)
+    if (!leaf) {
+      const start = archive.header.leavesOffset + entry.offset
+      leaf = this.part(archive, start, start + entry.length, 1).then((bytes) => {
+        if (!bytes) throw new Error('directory request failed')
+        return parseDirectory(bytes, archive.header.gzip)
+      })
+      archive.leaves.set(entry.offset, leaf)
+    }
+    return leaf
+  }
+
+  private async store(archive: Archive, range: Range): Promise<number | null> {
+    const bytes = await this.part(archive, range.start, range.end, range.tiles)
+    if (this.closed) throw new CancelledError()
+    if (bytes) return this.scratch.append(bytes)
+    range.failed = true
+    return null
+  }
+
+  /** Bytes [start, end) of an opened archive; null when the request failed for now */
+  private async part(archive: Archive, start: number, end: number, tiles: number): Promise<ArrayBuffer | null> {
+    const outcome = await this.request(archive.url, start, end, tiles)
+    if (outcome.status === 'transient') return null
+    if (outcome.status !== 'ok' || outcome.bytes.byteLength !== end - start) throw new Error('range not served')
+    if (outcome.lastModified !== archive.lastModified) throw new Error('file replaced during the download')
+    return outcome.bytes
+  }
+
+  private request(url: string, start: number, end: number, tiles: number) {
+    const range = `bytes=${start}-${end - 1}`
+    return this.scheduler.fetch(this.config.connection, `${url}#${range}`, url, { range, noStore: true, tiles })
+  }
+}

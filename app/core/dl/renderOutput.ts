@@ -6,7 +6,10 @@ import * as Comlink from 'comlink'
 import { getSource } from '~/core/sources/definitions'
 import { chunkGrid, requiredZoom } from '~/core/grid/sampleGrid'
 import { AuthError, CancelledError } from '~/core/fetch/scheduler'
+import type { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
+import { planTiles } from '~/core/fetch/plan'
+import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
 import { assembleDem } from '~/core/fetch/dem'
 import { settleZoom } from '~/core/fetch/region'
 import { rasterizeWater } from '~/core/fetch/water'
@@ -63,6 +66,8 @@ export const renderOutput = async (
   job: DownloadJob,
   /** Water tiles of the whole DL (resolveWaterTiles) */
   waterTiles: WaterTiles,
+  /** The terrain tiles come from the source's archives (null: from its tile URL) */
+  archive: ArchiveTiles | null,
   check: () => void,
   aborted: Promise<never>,
   sink: (y: number, row: Float32Array) => void,
@@ -96,8 +101,11 @@ export const renderOutput = async (
   const wantedFetch = Math.max(wantedTarget - job.oversampling.steps, demSource.minZoom)
   // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts); the ceiling
   // comes down with it, so Oversampling keeps its steps. The tiles fetched here are the chunks' (cached)
-  const fetchedZoom = await settleZoom(ctx, demSource, whole, wantedFetch, check)
+  const fetchedZoom = await settleZoom(ctx, demSource, whole, wantedFetch, check, archive)
   const targetZoom = wantedTarget - (wantedFetch - fetchedZoom)
+  // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
+  await archive?.plan(planTiles(whole, fetchedZoom, demSource.tileSize, fetchedZoom < targetZoom ? GBS_PLAN_MARGIN_PX : 0).tiles)
+  check()
   let fetchMs = 0
   let stagesMs = 0
   let retries = 0
@@ -120,7 +128,7 @@ export const renderOutput = async (
     const g = chunkGrid(whole, c.x.start, c.y.start, plan.core)
     const tf = performance.now()
     const [dem, water, bathymetry] = await Promise.all([
-      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom }),
+      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom, archive }),
       rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false),
       bathymetrySource ? assembleBathymetry(ctx, g, bathymetrySource, job.keys, check, true) : null,
     ])
