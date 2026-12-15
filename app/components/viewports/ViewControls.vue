@@ -142,8 +142,15 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         :aria-label="`Colors: ${colorName}, switch to ${nextColorName}`"
         @click="session.cycleColorMode()"
       >
-        <!-- The current colors: a gray, a colored or a realistic disc -->
-        <span class="swatch" :class="session.colorMode.value" aria-hidden="true"></span>
+        <!-- The current colors: a gray or a colored disc, or a small landscape in the same disc for realistic -->
+        <span class="swatch" :class="session.colorMode.value" aria-hidden="true">
+          <svg v-if="session.colorMode.value === 'realistic'" viewBox="0 0 18 18">
+            <path d="M0 0h18v18H0z" fill="#2f78b7" />
+            <path d="M1 15 9 3.5 17 15z" fill="#625e5a" />
+            <path d="M9 3.5 5.9 8l1.7 1 1.4-1.2L10.4 9l1.7-1z" fill="#f0f2f5" />
+            <path d="M0 12.5q4.5-2 9-.5t9-.5V18H0z" fill="#23531f" />
+          </svg>
+        </span>
       </button>
       <button
         type="button"
@@ -277,9 +284,26 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
     background: linear-gradient(135deg, #a8d16a 50%, #9a6b45 50%);
   }
 
-  // Realistic (provisional, for the user to decide): forest / rock / snow
+  // Realistic: a landscape instead of the two halves (user decision 2026-12-15), under the same ring
   &.realistic {
-    background: linear-gradient(135deg, #4a6b2f 40%, #8a8378 40% 70%, #f0f2f5 70%);
+    position: relative;
+    overflow: hidden;
+    background: none;
+    box-shadow: none;
+
+    svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 1.5px var(--md-sys-color-on-surface-variant);
+    }
   }
 }
 
