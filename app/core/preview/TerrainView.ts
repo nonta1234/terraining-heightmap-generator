@@ -7,15 +7,15 @@
  * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
  * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
  */
-import { FloatType, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture } from 'three'
+import { FloatType, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
-import { stageReadbackFragmentShader } from './shaders'
-import { createDataTexture, createRampTexture, hexToUnit } from './textures'
-import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
-import { createWallGeometry } from './geometry'
+import { stageReadbackFragmentShader, treeDensityFragmentShader } from './shaders'
+import { createByteTarget, createDataTexture, createEmptyRockTexture, createRampTexture, hexToUnit, loadRockTexture } from './textures'
+import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
+import { createWallGeometry, MAX_SEGMENTS } from './geometry'
 import { CameraRig } from './cameraRig'
 import { WaterLayer } from './waterLayer'
 import { treeLineAt } from './treeLine'
@@ -29,9 +29,6 @@ import type { WaterStageParams } from '~/types/water'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
-
-/** Maximum mesh segments along the longer side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
-const MAX_SEGMENTS = 511
 
 /** Mesh segments of a grid: cells as square as the count allows */
 const meshSegments = ({ nx, ny }: SampleGrid): MeshSegments => {
@@ -61,6 +58,14 @@ export class TerrainView {
   /** Called when stage 2 cannot run (message), or with '' when it runs again */
   public onEffectError?: (message: string) => void
   private rampTexture: DataTexture
+  /** Rock pattern of the realistic colors: mid-gray until the image is loaded */
+  private rockTexture: Texture = createEmptyRockTexture()
+  private rockRequested = false
+  /** Share of the ground that trees take at each sample (realistic colors); drawn again when the heights or the water change */
+  private treeDensity?: WebGLRenderTarget
+  private treeMaterial?: ShaderMaterial
+  private treesDirty = true
+  private disposed = false
   private grid?: SampleGrid
   /** Called after each render (camera or content changed); used by overlays */
   public onRender?: () => void
@@ -100,7 +105,7 @@ export class TerrainView {
 
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
-    this.materials = createMaterials({ ramp: this.rampTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture })
+    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture })
     this.effects = new EffectPipeline(this.renderer)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
@@ -277,6 +282,7 @@ export class TerrainView {
   /** Run stages 2–4 and point every material at their output */
   private updateEffects() {
     this.effectsDirty = false
+    this.treesDirty = true
     const raw = this.heightTexture
     const g = this.grid
     if (!raw || !g) return
@@ -290,6 +296,26 @@ export class TerrainView {
       }
     }
     for (const m of this.terrainMaterials) m.uniforms.uHeight.value = out
+  }
+
+  /** Draw the tree density of the current heights and water */
+  private updateTrees() {
+    const g = this.grid
+    if (!g) return
+    this.treesDirty = false
+    if (!this.treeDensity || !sameSize(this.treeDensity, g)) {
+      this.treeDensity?.dispose()
+      this.treeDensity = createByteTarget(g)
+      for (const m of this.terrainMaterials) m.uniforms.uTreeDensity.value = this.treeDensity.texture
+    }
+    this.treeMaterial ??= new ShaderMaterial({
+      vertexShader: passVertexShader,
+      fragmentShader: treeDensityFragmentShader,
+      uniforms: this.materials.terrain2d.uniforms,
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.effects.renderInto(this.treeMaterial, this.treeDensity)
   }
 
   /**
@@ -472,6 +498,7 @@ export class TerrainView {
     const m = this.materials
     for (const wm of [m.water2d, m.water3d]) wm.uniforms.uCorrectionShade.value = this.water.correctionShadeOn
     const visible = this.water.showWater
+    setWaterOverMesh(m, visible && !!this.water.geometry)
     if (this.water2d) this.water2d.visible = visible
     if (this.water3d) this.water3d.visible = visible
     if (this.wall3d) this.wall3d.visible = visible
@@ -499,17 +526,34 @@ export class TerrainView {
     this.requestRender()
   }
 
-  /**
-   * Color ramp. landRange: the stops span the lowest land height to the highest height, and anything lower (the
-   * carved seabed and lake beds) is rock (the land colors); otherwise they span the lowest to the highest height
-   * (grayscale)
-   */
   /** Realistic colors (a procedural ground from the heights) over the ramp, or back to the ramp */
   public setRealistic(on: boolean) {
     for (const m of this.terrainMaterials) m.uniforms.uRealistic.value = on
     this.requestRender()
   }
 
+  /** Rock pattern image of the realistic colors, loaded once; the rock stays plain until then, or if it fails */
+  public async setRockImage(url: string) {
+    if (this.rockRequested) return
+    this.rockRequested = true
+    try {
+      const texture = await loadRockTexture(url)
+      if (this.disposed) return texture.dispose()
+      this.rockTexture.dispose()
+      this.rockTexture = texture
+      for (const m of this.terrainMaterials) m.uniforms.uRockTexture.value = texture
+      this.requestRender()
+    } catch {
+      // Tried again the next time the realistic colors are chosen
+      this.rockRequested = false
+    }
+  }
+
+  /**
+   * Color ramp. landRange: the stops span the lowest land height to the highest height, and anything lower (the
+   * carved seabed and lake beds) is rock (the land colors); otherwise they span the lowest to the highest height
+   * (grayscale)
+   */
   public setColorStops(stops: ColorStops, landRange = false) {
     const old = this.rampTexture
     this.rampTexture = createRampTexture(stops)
@@ -523,6 +567,7 @@ export class TerrainView {
   }
 
   public dispose() {
+    this.disposed = true
     cancelAnimationFrame(this.frame)
     this.rig.dispose()
     this.resizeObserver.disconnect()
@@ -535,6 +580,9 @@ export class TerrainView {
     this.erosionTexture?.dispose()
     this.effects.dispose()
     this.rampTexture.dispose()
+    this.rockTexture.dispose()
+    this.treeDensity?.dispose()
+    this.treeMaterial?.dispose()
     this.labels.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
@@ -559,6 +607,7 @@ export class TerrainView {
       this.frame = 0
       if (!this.heightTexture) return
       if (this.effectsDirty) this.updateEffects()
+      if (this.treesDirty && this.materials.terrain2d.uniforms.uRealistic.value) this.updateTrees()
       this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
       if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
       else this.renderer.render(this.scene3d, this.rig.camera3d)

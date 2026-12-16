@@ -7,6 +7,9 @@ import type { SampleGrid } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 import type { WaterMesh } from '~/types/water'
 
+/** Maximum mesh segments along the longer side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
+export const MAX_SEGMENTS = 511
+
 /** Water polygons as triangles (x, y = grid coordinates, z = 0; the vertex shader lifts them to the surface) */
 export const createWaterGeometry = (mesh: WaterMesh) => {
   const count = mesh.positions.length / 2
