@@ -6,6 +6,8 @@
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { getView } from './view'
+// Poly Haven marble_cliff_02 (CC0, https://polyhaven.com/a/marble_cliff_02), reduced to an even grayscale pattern
+import rockImage from '~/assets/textures/rock.webp'
 import type { ViewMode, ColorMode } from '~/types/preview'
 import { COLOR_MODES } from '~/types/preview'
 
@@ -66,7 +68,9 @@ const applyColors = () => {
   const d = displaySettings()
   if (colorMode.value === 'grayscale') view.setColorStops(COLOR_PRESETS.grayscale)
   else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
-  view.setRealistic(colorMode.value === 'realistic')
+  const realistic = colorMode.value === 'realistic'
+  view.setRealistic(realistic)
+  if (realistic) void view.setRockImage(rockImage)
   view.setWaterColor(d.waterColor, d.waterOpacity / 100)
 }
 

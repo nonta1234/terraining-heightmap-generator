@@ -2,7 +2,7 @@
  * Textures of the preview: the single-channel data textures the shaders read with texelFetch, the water profile
  * table and the color ramp
  */
-import { DataTexture, FloatType, LinearFilter, NearestFilter, NoColorSpace, RedFormat, RGBAFormat, UnsignedByteType } from 'three'
+import { DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, TextureLoader, UnsignedByteType, WebGLRenderTarget } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
 import type { RasterSize } from '~/types/grid'
 import type { ColorStops } from '~/types/preview'
@@ -52,6 +52,37 @@ export const createRampTexture = (stops: ColorStops) => {
   texture.magFilter = LinearFilter
   texture.colorSpace = NoColorSpace
   texture.needsUpdate = true
+  return texture
+}
+
+/** One 8-bit value per sample, drawn on the GPU (the tree density), read with texelFetch */
+export const createByteTarget = ({ width, height }: RasterSize) => new WebGLRenderTarget(width, height, {
+  format: RedFormat,
+  type: UnsignedByteType,
+  internalFormat: 'R8',
+  minFilter: NearestFilter,
+  magFilter: NearestFilter,
+  depthBuffer: false,
+  generateMipmaps: false,
+})
+
+/** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
+export const createEmptyRockTexture = () => {
+  const texture = new DataTexture(new Uint8Array([128]), 1, 1, RedFormat, UnsignedByteType)
+  texture.needsUpdate = true
+  return texture
+}
+
+/** Seamless grayscale rock pattern: one channel, repeating, with mipmaps */
+export const loadRockTexture = async (url: string) => {
+  const texture = await new TextureLoader().loadAsync(url)
+  texture.format = RedFormat
+  texture.colorSpace = NoColorSpace
+  texture.wrapS = RepeatWrapping
+  texture.wrapT = RepeatWrapping
+  texture.minFilter = LinearMipmapLinearFilter
+  texture.magFilter = LinearFilter
+  texture.anisotropy = 8
   return texture
 }
 

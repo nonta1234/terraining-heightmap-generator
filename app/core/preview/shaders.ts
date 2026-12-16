@@ -5,6 +5,7 @@
  */
 
 import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
+import { MAX_SEGMENTS } from './geometry'
 import { THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
 /** Number as a GLSL float literal */
@@ -200,6 +201,29 @@ void main() {
 }
 `
 
+/**
+ * Water surface height (m) at continuous sample index g: the sea at 0 m (ocean base, user decision 2026-12-04); fresh
+ * water at the preview DEM height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary over the ocean
+ * band width like the carving base (user decision 2026-12-05)
+ */
+const waterSurface = /* glsl */ `
+/** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
+float estuaryAt(vec2 g) {
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
+  ivec2 i0 = ivec2(floor(c));
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
+  return min(min(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r),
+    min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
+}
+
+float surfaceAt(vec2 g, bool fresh) {
+  if (!fresh) return 0.0;
+  float s = heightAt(g);
+  if (uWaterStage && uWidthOcean > 0.0) s *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
+  return s;
+}
+`
+
 export const terrainVertexShader = /* glsl */ `
 ${common}
 ${waterStage}
@@ -211,64 +235,23 @@ uniform float uExaggeration;
 uniform float uUnitsPerMeter;
 
 varying vec2 vUv;
+/** Height of the view (m) at the distance of the vertex: the scale of the rock texture */
+varying float vViewMeters;
+/** Height (m) of the mesh itself, which is coarser than the heights (3D only: the 2D quad has 4 vertices) */
+varying float vMeshHeight;
 
 void main() {
   vUv = uv;
   vec3 p = position;
-  p.z += finalHeightAt(uvToSample(uv)) * uExaggeration * uUnitsPerMeter * uDisplace;
+  vMeshHeight = finalHeightAt(uvToSample(uv));
+  p.z += vMeshHeight * uExaggeration * uUnitsPerMeter * uDisplace;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  vViewMeters = 2.0 * gl_Position.w / (projectionMatrix[1][1] * uUnitsPerMeter);
 }
 `
 
-export const terrainFragmentShader = /* glsl */ `
-${common}
-${waterStage}
-uniform sampler2D uRamp;
-uniform float uMinHeight;
-uniform float uMaxHeight;
-/**
- * Land colors (the color mode): the ramp spans the lowest land height to the highest height, and anything lower
- * (the carved seabed and lake beds) takes the rock color. Off (grayscale): the ramp spans the lowest to the highest
- * height, like the output heightmap
- */
-uniform bool uLandRamp;
-/** Lowest land height (m) inside the area, outside the water */
-uniform float uLandMin;
-/** Realistic colors: a procedural ground (forest, grass, rock, snow, sand) from the heights instead of the ramp */
-uniform bool uRealistic;
-/** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
-uniform bool uHasWater;
-uniform float uExaggeration;
-uniform bool uShowWater;
-uniform bool uShowDistance;
-/** Interval of the distance lines (m) */
-uniform float uDistanceStep;
-/** Contour lines of the area depth correction C every 10 m over the whole area, land, fresh water and ocean alike (check display) */
-uniform bool uShowCorrection;
-/** Interval (m) of the elevation contour lines of the final heights; 0 = none (view controls, display only) */
-uniform float uContourStep;
-
-varying vec2 vUv;
-
-/** Rock below the lowest land in the color mode: the color just under it and the color it darkens to with depth */
-const vec3 ROCK_SHALLOW = vec3(0.50, 0.48, 0.44);
-const vec3 ROCK_DEEP = vec3(0.12, 0.12, 0.13);
-/** Depth (m) over which the land color at 0 % turns into the rock color, so that the shore does not change abruptly */
-const float ROCK_BLEND_M = 10.0;
-/**
- * Elevation contour lines (user decision 2026-12-12): thin lines every step and thicker index lines every 100 m, brown
- * over the land colors and white over grayscale, where dark lines sink into the shading
- */
-const vec3 CONTOUR_COLOR_LAND = vec3(0.42, 0.27, 0.14);
-const float CONTOUR_ALPHA_LAND = 0.8;
-const vec3 CONTOUR_COLOR_GRAY = vec3(1.0);
-const float CONTOUR_ALPHA_GRAY = 0.55;
-/** Line widths (lineAt widthPx) of the contours and of the index contours */
-const float CONTOUR_WIDTH = 0.75;
-const float CONTOUR_INDEX_WIDTH = 1.5;
-/** Interval of the index contours (m); with a contour step of 100 m or more every line is a plain one */
-const float CONTOUR_INDEX_M = 100.0;
-
+/** Constants and noise of the realistic colors, shared by the terrain and the tree density */
+const realisticCommon = /* glsl */ `
 /**
  * Realistic colors (display only), like the terrain in a transport game (user decision 2026-12-15): forest drawn as
  * single trees with clearings of grass, gray-brown rock breaking through in patches on steep slopes and ridges, bare gray
@@ -300,13 +283,24 @@ const float REAL_FOREST_DENSITY = 0.9;
 const float REAL_CLEARING = 0.36;
 /** Slope (rise over run, plus noise) from which the rock shows */
 const float REAL_ROCK_SLOPE = 0.46;
+/** Smallest tile of the rock texture (m), and its size as a share of the view height when zoomed out */
+const float REAL_ROCK_TILE_M = 80.0;
+const float REAL_ROCK_TILE_VIEW = 0.35;
+/** Strength of the rock texture: weaker on the light side, so that the rock does not turn white in the sun */
+const float REAL_ROCK_TEX_LIGHT = 0.4;
+const float REAL_ROCK_TEX_DARK = 0.9;
 /** Smallest tree cell (m), and its size in screen pixels when zoomed out: near and over wide areas */
 const float REAL_TREE_M = 12.0;
 const float REAL_TREE_PX = 3.8;
 const float REAL_TREE_PX_WIDE = 2.5;
-/** Width (m) of the beach by the ocean and the height (m) it reaches */
+/** Beach by the ocean: width (m) and height (m) over which the sand fades out into the grass or the rock */
 const float REAL_BEACH_M = 40.0;
 const float REAL_BEACH_TOP = 6.0;
+/** Rock and sand go on under the water and turn into the bottom color over this depth (m) or distance from the shore (m) */
+const float REAL_BED_BLEND_M = 25.0;
+const float REAL_BED_BLEND_SHORE_M = 150.0;
+/** Mean rise of the land over that distance from which the coast is rock instead of sand (blended up to 4 times as much) */
+const float REAL_ROCKY_COAST = 0.1;
 /** Sample radius of the concavity */
 const float REAL_CURVE_WIDE = 4.0;
 
@@ -345,12 +339,131 @@ float fbm(vec2 p, float fw, float base) {
   }
   return 0.5 + sum / total;
 }
+`
+
+/**
+ * Tree density of every sample into a render target, drawn once when the heights or the water change (TerrainView).
+ * The terrain shader reads it at the foot of each tree, so that a tree is drawn whole or not at all
+ */
+export const treeDensityFragmentShader = /* glsl */ `
+${common}
+uniform sampler2D uSdf;
+uniform sampler2D uToOcean;
+uniform float uSpacing;
+uniform bool uHasWater;
+${realisticCommon}
+/**
+ * Share of the ground that trees take at position p (m): forest up to the tree line with clearings, thinner on rock, none on steep ground, by the water
+ * and on the beach. From the heights before the water stages, which matter only where no tree stands anyway
+ */
+float treeDensity(vec2 p) {
+  vec2 g = p / uSpacing + uPadding;
+  float cover = 1.0;
+  float h = heightAt(g);
+  float slope = length(vec2(heightAt(g + vec2(1.0, 0.0)) - heightAt(g - vec2(1.0, 0.0)), heightAt(g + vec2(0.0, 1.0)) - heightAt(g - vec2(0.0, 1.0)))) / (2.0 * uSpacing);
+  if (uHasWater) {
+    cover = smoothstep(uSpacing, 2.0 * uSpacing, bilinear(uSdf, g));
+    if (cover <= 0.0) return 0.0;
+    float toOcean = bilinear(uToOcean, g);
+    float beachWidth = max(REAL_BEACH_M, 2.5 * uSpacing);
+    float sand = (1.0 - smoothstep(0.1, 1.0, toOcean / beachWidth)) * (1.0 - smoothstep(0.15, 1.0, h / REAL_BEACH_TOP)) * (1.0 - smoothstep(0.2, 0.7, slope));
+    float low = (1.0 - smoothstep(0.5, 2.0, h)) * (1.0 - smoothstep(beachWidth, 2.0 * beachWidth, toOcean));
+    cover *= (1.0 - smoothstep(0.02, 0.3, sand)) * (1.0 - low);
+  }
+  cover *= 1.0 - smoothstep(0.9, 1.4, slope);
+  if (cover <= 0.0) return 0.0;
+  // The noise as in realisticLand, in full detail: the zoom does not matter here
+  float coarse = fbm(p, 0.0, 1600.0);
+  float mid = fbm(p + 7000.0, 0.0, 320.0);
+  float alt = h - uTreeLine + (coarse - 0.5) * 700.0 + (mid - 0.5) * 300.0;
+  cover *= 1.0 - smoothstep(-250.0, 80.0, alt);
+  if (cover <= 0.0) return 0.0;
+  float rs = slope + (mid - 0.5) * 0.9 + (fbm(p, 0.0, 60.0) - 0.5) * 0.8;
+  float rockW = smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs);
+  return REAL_FOREST_DENSITY * cover * (1.0 - 0.7 * rockW)
+    * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(slope, 0.6) - 0.04);
+}
+
+void main() {
+  gl_FragColor = vec4(treeDensity((floor(gl_FragCoord.xy) - uPadding) * uSpacing), 0.0, 0.0, 1.0);
+}
+`
+
+export const terrainFragmentShader = /* glsl */ `
+${common}
+${waterStage}
+${waterSurface}
+uniform sampler2D uRamp;
+uniform float uMinHeight;
+uniform float uMaxHeight;
+/**
+ * Land colors (the color mode): the ramp spans the lowest land height to the highest height, and anything lower
+ * (the carved seabed and lake beds) takes the rock color. Off (grayscale): the ramp spans the lowest to the highest
+ * height, like the output heightmap
+ */
+uniform bool uLandRamp;
+/** Lowest land height (m) inside the area, outside the water */
+uniform float uLandMin;
+/** Realistic colors: a procedural ground (forest, grass, rock, snow, sand) from the heights instead of the ramp */
+uniform bool uRealistic;
+/** Seamless rock pattern around 0.5 (brightness only); a single 0.5 texel until it is loaded */
+uniform sampler2D uRockTexture;
+/** 1 in 3D, 0 in 2D, in between while switching */
+uniform float uDisplace;
+/** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
+uniform bool uHasWater;
+uniform float uExaggeration;
+uniform bool uShowWater;
+uniform bool uShowDistance;
+/** Interval of the distance lines (m) */
+uniform float uDistanceStep;
+/** Contour lines of the area depth correction C every 10 m over the whole area, land, fresh water and ocean alike (check display) */
+uniform bool uShowCorrection;
+/** Interval (m) of the elevation contour lines of the final heights; 0 = none (view controls, display only) */
+uniform float uContourStep;
+
+varying vec2 vUv;
+varying float vViewMeters;
+varying float vMeshHeight;
+
+/** Rock below the lowest land in the color mode: the color just under it and the color it darkens to with depth */
+const vec3 ROCK_SHALLOW = vec3(0.50, 0.48, 0.44);
+const vec3 ROCK_DEEP = vec3(0.12, 0.12, 0.13);
+/** Depth (m) over which the land color at 0 % turns into the rock color, so that the shore does not change abruptly */
+const float ROCK_BLEND_M = 10.0;
+/**
+ * Elevation contour lines (user decision 2026-12-12): thin lines every step and thicker index lines every 100 m, brown
+ * over the land colors and white over grayscale, where dark lines sink into the shading
+ */
+const vec3 CONTOUR_COLOR_LAND = vec3(0.42, 0.27, 0.14);
+const float CONTOUR_ALPHA_LAND = 0.8;
+const vec3 CONTOUR_COLOR_GRAY = vec3(1.0);
+const float CONTOUR_ALPHA_GRAY = 0.55;
+/** Line widths (lineAt widthPx) of the contours and of the index contours */
+const float CONTOUR_WIDTH = 0.75;
+const float CONTOUR_INDEX_WIDTH = 1.5;
+/** Interval of the index contours (m); with a contour step of 100 m or more every line is a plain one */
+const float CONTOUR_INDEX_M = 100.0;
+
+${realisticCommon}
+/** Share of the ground that trees take at each sample (treeDensityFragmentShader) */
+uniform sampler2D uTreeDensity;
+
+/** Tree density at position p (m) */
+float densityAt(vec2 p) {
+  return texelFetch(uTreeDensity, ivec2(clamp(p / uSpacing + uPadding + 0.5, vec2(0.0), uSide - 1.0)), 0).r;
+}
 
 /** Trees in square cells of a side (m), one at most in each: x = cover, y = light on the crown 0..1, z = shadow on the ground */
-vec3 treeLayer(vec2 p, float cell, float density) {
+vec3 treeLayer(vec2 p, float cell) {
   vec2 q = p / cell + 4096.0;
   ivec2 c = ivec2(floor(q));
   vec2 f = q - floor(q);
+  // Highest density around, with a margin for what lies between: most trees that are not there drop out early
+  float most = max(max(densityAt(p + vec2(cell, 0.0)), densityAt(p - vec2(cell, 0.0))), max(densityAt(p + vec2(0.0, cell)), densityAt(p - vec2(0.0, cell))));
+  most = max(most, densityAt(p));
+  if (most <= 0.0) return vec3(0.0, 0.5, 0.0);
+  most = min(most + 0.25, REAL_FOREST_DENSITY);
   float top = 0.0;
   float light = 0.5;
   float shadow = 0.0;
@@ -358,18 +471,23 @@ vec3 treeLayer(vec2 p, float cell, float density) {
     for (int x = -1; x <= 1; x++) {
       ivec2 o = ivec2(x, y);
       float r0 = hashCell(c + o);
+      float chance = fract(r0 * 7919.1);
+      if (chance > most) continue;
       float r1 = fract(r0 * 61.7);
       float r2 = fract(r0 * 823.3);
-      if (fract(r0 * 7919.1) > density) continue;
       vec2 d = f - vec2(o) - vec2(0.15 + 0.7 * r1, 0.15 + 0.7 * r2);
       float r = 0.3 + 0.45 * fract(r0 * 97.3);
       float t = 1.0 - length(d) / r;
+      float dark = 1.0 - length(d - 0.3) / r;
+      // Only a tree that shows here needs the density at its foot
+      if (t <= top && dark <= shadow) continue;
+      if (chance > densityAt(p - d * cell)) continue;
       if (t > top) {
         top = t;
         // Lit from the upper left like the hillshade
         light = 0.5 - 0.5 * dot(d / r, vec2(0.7071)) + 0.25 * (r1 - 0.5);
       }
-      shadow = max(shadow, 1.0 - length(d - 0.3) / r);
+      shadow = max(shadow, dark);
     }
   }
   return vec3(smoothstep(0.0, 0.3, top), clamp(light, 0.0, 1.0), smoothstep(0.0, 0.4, shadow));
@@ -379,11 +497,12 @@ vec3 treeLayer(vec2 p, float cell, float density) {
  * Trees at position p (m): the cells double with the distance so that a tree keeps a size of a few screen pixels
  * (fw: m per pixel), and two sizes blend in between so that they do not jump while zooming
  */
-vec3 trees(vec2 p, float fw, float density) {
+vec3 trees(vec2 p, float fw) {
   float l = max(log2(fw * mix(REAL_TREE_PX, REAL_TREE_PX_WIDE, smoothstep(12.0, 50.0, fw)) / REAL_TREE_M), 0.0);
   float l0 = floor(l);
   float cell = REAL_TREE_M * exp2(l0);
-  return mix(treeLayer(p, cell, density), treeLayer(p, cell * 2.0, density), smoothstep(0.25, 0.75, l - l0));
+  float t = smoothstep(0.25, 0.75, l - l0);
+  return mix(treeLayer(p, cell), treeLayer(p, cell * 2.0), t);
 }
 
 /** Grain that keeps a size of a few screen pixels at any zoom */
@@ -393,11 +512,50 @@ float grain(vec2 p, float fw) {
   return mix(valueNoise(p * f + 4096.0), valueNoise(p * f * 0.5 + 4096.0), l - floor(l));
 }
 
+/** Rock texture on one plane (dx, dy: screen derivatives of p): two unrelated scales and angles hide the repeats */
+float rockPlane(vec2 p, vec2 dx, vec2 dy, float tile) {
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8) / (tile * 2.7);
+  float a = textureGrad(uRockTexture, p / tile, dx / tile, dy / tile).r;
+  float b = textureGrad(uRockTexture, r * p + 0.37, r * dx, r * dy).r;
+  return 0.5 + 0.65 * (a - 0.5) + 0.6 * (b - 0.5);
+}
+
+/** Rock texture from the three axes with the weights w, so that it does not stretch on cliffs */
+float rockTriplanar(vec3 q, vec3 dx, vec3 dy, vec3 w, float tile) {
+  float sum = w.z * rockPlane(q.xy, dx.xy, dy.xy, tile);
+  if (w.x > 0.01) sum += w.x * rockPlane(q.yz, dx.yz, dy.yz, tile);
+  if (w.y > 0.01) sum += w.y * rockPlane(q.xz, dx.xz, dy.xz, tile);
+  // Weights left out above count as the mean
+  return sum + 0.5 * ((w.x > 0.01 ? 0.0 : w.x) + (w.y > 0.01 ? 0.0 : w.y));
+}
+
+/**
+ * Rock pattern around 0.5 at position q (m, as shown: with the exaggeration), normal n. The tiles double with the
+ * distance like the trees. 2D looks straight down: from the top only
+ */
+float rockPattern(vec3 q, vec3 dx, vec3 dy, vec3 n) {
+  vec3 w = pow(abs(n), vec3(4.0));
+  w.xy *= uDisplace;
+  w /= w.x + w.y + w.z;
+  float l = max(log2(vViewMeters * REAL_ROCK_TILE_VIEW / REAL_ROCK_TILE_M), 0.0);
+  float l0 = floor(l);
+  float tile = REAL_ROCK_TILE_M * exp2(l0);
+  float t = smoothstep(0.3, 0.7, l - l0);
+  if (t <= 0.0) return rockTriplanar(q, dx, dy, w, tile);
+  if (t >= 1.0) return rockTriplanar(q, dx, dy, w, tile * 2.0);
+  return mix(rockTriplanar(q, dx, dy, w, tile), rockTriplanar(q, dx, dy, w, tile * 2.0), t);
+}
+
 /**
  * Ground color of land at height h (m), slope s (rise over run), concavity k (mean height around minus the height,
- * over the distance: > 0 in hollows and valleys, < 0 on ridges), position p (m), fw (m per pixel)
+ * over the distance: > 0 in hollows and valleys, < 0 on ridges), position p (m), fw (m per pixel), normal n (as shown),
+ * treeCover: 0 where no trees may grow (by and under the water), else 1; bare: 1 under the water, where no grass grows either
  */
-vec3 realisticLand(float h, float s, float k, vec2 p, float fw) {
+vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float treeCover, float bare) {
+  // Derivatives outside the branches below (undefined inside them)
+  vec3 q = vec3(p, h * uExaggeration);
+  vec3 qdx = dFdx(q);
+  vec3 qdy = dFdy(q);
   float coarse = fbm(p, fw, 1600.0);
   float mid = fbm(p + 7000.0, fw, 320.0);
   float fine = fbm(p, fw, 60.0);
@@ -408,23 +566,60 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw) {
   // Rock breaks through in patches with clear edges on steep ground, and takes over above the tree line
   float rs = s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8 + (grit - 0.5) * 0.25;
   float rockW = max(smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs), smoothstep(0.0, 260.0, alt + (s - 0.4) * 500.0 + (fine - 0.5) * 300.0));
-  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK, smoothstep(0.25, 0.6, 0.5 * fine + 0.5 * grit));
-  rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.4, 0.7, 0.6 * mid + 0.4 * grit) * 0.7);
-  rock = mix(rock, REAL_ROCK_HIGH * (0.8 + 0.3 * grit), 0.75 * smoothstep(0.0, 500.0, alt));
+  rockW = max(rockW, bare);
+  vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK, smoothstep(0.25, 0.6, 0.5 * fine + 0.25));
+  rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.4, 0.7, 0.6 * mid + 0.2) * 0.7);
+  rock = mix(rock, REAL_ROCK_HIGH * 0.95, 0.75 * smoothstep(0.0, 500.0, alt));
+  if (rockW > 0.0) {
+    float e = 2.0 * rockPattern(q, qdx, qdy, n) - 1.0;
+    rock *= max(1.0 + e * (e > 0.0 ? REAL_ROCK_TEX_LIGHT : REAL_ROCK_TEX_DARK), 0.3);
+  }
   c = mix(c, rock, rockW);
   float line = uTreeLine + REAL_SNOW_ABOVE_TREES + (coarse - 0.5) * 600.0;
   c = mix(c, REAL_SNOW, smoothstep(line - 150.0, line + 150.0, h) * (1.0 - smoothstep(0.8, 1.4, s)));
   // Forest up to the tree line, with clearings; thinner on rock
   float forest = REAL_FOREST_DENSITY * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(s, 0.6) - 0.04);
-  forest *= (1.0 - smoothstep(-250.0, 80.0, alt)) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s));
-  if (forest > 0.01) {
-    vec3 t = trees(p, fw, forest);
-    c = mix(c, REAL_FOREST_FLOOR, forest * 0.5 * (1.0 - rockW));
-    c *= 1.0 - 0.5 * t.z;
-    c = mix(c, mix(REAL_TREE_DARK, REAL_TREE_LIGHT, t.y), t.x);
-  }
+  forest *= (1.0 - smoothstep(-250.0, 80.0, alt)) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s)) * treeCover;
+  // The floor under the trees; the trees themselves are drawn over it later (drawTrees)
+  c = mix(c, REAL_FOREST_FLOOR, forest * 0.5 * (1.0 - rockW));
   return c * (0.92 + 0.16 * fine);
 }
+
+/** Trees with their shadows over the ground color c */
+vec3 drawTrees(vec3 c, vec2 p, float fw) {
+  vec3 t = trees(p, fw);
+  c *= 1.0 - 0.5 * t.z;
+  return mix(c, mix(REAL_TREE_DARK, REAL_TREE_LIGHT, t.y), t.x);
+}
+
+#ifdef WATER_OVER_MESH
+/** The camera's projection (set by Three.js) and world units per meter */
+uniform mat4 projectionMatrix;
+uniform float uUnitsPerMeter;
+/** How far over the surface (m) ground just outside the mapped water may be to give way to it (see waterDepth) */
+const float WATER_BANK_M = 10.0;
+
+/**
+ * Depth of the fragment in 3D. The mesh is coarser than the water: over a harbor or a river of a few samples it spans
+ * from bank to bank above the surface and would hide it, while 2D shows it. There the depth moves along the view ray to
+ * just below the water surface, so that the water polygons show in their exact shape and the ground stays where there
+ * are none. Half a sample beyond the shoreline too, where water narrower than the samples is missing in the mask
+ */
+float waterDepth(vec2 g, float h) {
+  if (!uShowWater || !uHasWater || uDisplace <= 0.0) return gl_FragCoord.z;
+  float d = bilinear(uSdf, g);
+  if (d > 0.5 * uSpacing) return gl_FragCoord.z;
+  float surface = surfaceAt(g, bilinear(uToOcean, g) > bilinear(uToFresh, g));
+  if (vMeshHeight <= surface || (d > 0.0 && h > surface + WATER_BANK_M)) return gl_FragCoord.z;
+  // Along the ray the distance grows with the height below the camera (world y is up)
+  float scale = uExaggeration * uUnitsPerMeter * uDisplace;
+  float below = cameraPosition.y - vMeshHeight * scale;
+  if (below <= 0.0) return gl_FragCoord.z;
+  float w = (cameraPosition.y - surface * scale) / below / gl_FragCoord.w;
+  float z = (projectionMatrix[3][2] - projectionMatrix[2][2] * w) / w;
+  return clamp(0.5 * z + 0.5 + 1e-6, gl_FragCoord.z, 1.0);
+}
+#endif
 
 int maskAt(vec2 g) {
   return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)));
@@ -478,22 +673,73 @@ void main() {
     const float RW = REAL_CURVE_WIDE;
     float kWide = (0.25 * (finalHeightAt(g + vec2(RW, 0.0)) + finalHeightAt(g - vec2(RW, 0.0))
       + finalHeightAt(g + vec2(0.0, RW)) + finalHeightAt(g - vec2(0.0, RW))) - h) / (RW * uSpacing);
-    vec3 ground = realisticLand(h, slope, kWide, pm, fw);
+    // No trees in the water and over the last samples by the shore, where the ground already drops to the bottom, nor
+    // on the land by the sea that lies below the sea level
+    float treeCover = 1.0;
+    float under = 0.0;
+    float bySea = 0.0;
+    float toOcean = 1e9;
+    float shore = 1e9;
+    float shown = h;
+    float sand = 0.0;
+    float flatness = 1.0;
+    float offshore = REAL_BED_BLEND_SHORE_M;
+    if (uHasWater) {
+      shore = bilinear(uSdf, g);
+      toOcean = bilinear(uToOcean, g);
+      // In 3D the coarse mesh may dip into the sea where the heights do not yet: the lower of the two, within reach
+      // of a mesh cell from the sea
+      float cell = max((max(uInner.x, uInner.y) - 1.0) / ${glsl(MAX_SEGMENTS)}, 1.0) * uSpacing;
+      bySea = 1.0 - smoothstep(cell, max(2.0 * cell, REAL_BEACH_M), toOcean);
+      if (uDisplace > 0.5) shown = mix(h, min(h, vMeshHeight), bySea);
+      // Under the water: from the shoreline on (shore < 0 in the water), and land by the sea below the sea level
+      float inWater = 1.0 - smoothstep(0.0, 0.5 * uSpacing, shore);
+      float lowLand = bySea * (1.0 - smoothstep(-1.0, 1.0, shown));
+      under = max(inWater, lowLand);
+      treeCover = smoothstep(uSpacing, 2.0 * uSpacing, shore) * mix(1.0, smoothstep(0.5, 2.0, shown), bySea);
+      // Sand on low ground by the ocean, going on under the water; the flat bottom of fresh water is sediment. Steep
+      // ground stays rock in both. At the sea the land around decides instead of the slope: the last samples drop to
+      // the bottom even at a flat beach, and the bottom is flat even at the foot of a cliff. The land is looked for as
+      // far as rock and sand reach out, so that neither ends with an edge
+      offshore = max(REAL_BED_BLEND_SHORE_M, 4.0 * uSpacing);
+      flatness = 1.0 - smoothstep(0.2, 0.7, slope);
+      float atSea = bySea * max(under, 1.0 - smoothstep(uSpacing, 3.0 * uSpacing, toOcean));
+      if (atSea > 0.0 && shore > -offshore) {
+        float highest = 0.0;
+        float total = 0.0;
+        for (int k = 0; k < 12; k++) {
+          float a = float(k) * 0.5235988;
+          float land = max(finalHeightAt(g + vec2(cos(a), sin(a)) * offshore / uSpacing), 0.0);
+          highest = max(highest, land);
+          total += land;
+        }
+        // Between the highest and the mean, so that single directions do not show as steps
+        float coast = mix(highest, total / 6.0, 0.5);
+        flatness = mix(flatness, 1.0 - smoothstep(REAL_ROCKY_COAST, 4.0 * REAL_ROCKY_COAST, coast / offshore), atSea);
+      }
+      float beach = (1.0 - smoothstep(0.1, 1.0, toOcean / max(REAL_BEACH_M, 2.5 * uSpacing))) * (1.0 - smoothstep(0.15, 1.0, h / REAL_BEACH_TOP));
+      sand = max(beach, max(inWater * bySea, lowLand)) * flatness;
+      // Ragged where it fades out; full sand and bare ground stay as they are
+      sand = clamp(sand + 5.0 * (fbm(pm + 3000.0, fw, 70.0) - 0.5) * sand * (1.0 - sand), 0.0, 1.0);
+      // The trees end before the sand, not half buried in it
+      treeCover *= 1.0 - smoothstep(0.02, 0.3, sand);
+    }
+    vec3 ground = realisticLand(h, slope, kWide, pm, fw, normal, treeCover, under);
     vec3 lit = mix(REAL_LIT_SHADE, REAL_LIT_SUN, shade);
     if (uHasWater) {
-      // Sand on low ground by the ocean
-      float toOcean = bilinear(uToOcean, g);
-      float beach = (1.0 - smoothstep(0.5 * REAL_BEACH_M, REAL_BEACH_M, toOcean)) * (1.0 - smoothstep(0.5 * REAL_BEACH_TOP, REAL_BEACH_TOP, h)) * (1.0 - smoothstep(0.3, 0.6, slope));
-      ground = mix(ground, REAL_SAND, beach);
-      // Wet sediment under any water (d < 0 in the water)
-      float wet = smoothstep(0.0, uSpacing, -bilinear(uSdf, g));
-      ground = mix(ground, REAL_SEDIMENT_SHALLOW, wet);
+      ground = mix(ground, REAL_SAND, sand);
+      ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * (1.0 - bySea) * flatness);
+      // Into the bottom color with the depth, or with the distance from the shore where the bottom is not carved
+      float depth = max(mix(heightAt(g), 0.0, bySea) - shown, 0.0);
+      ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * max(smoothstep(0.0, REAL_BED_BLEND_M, depth), smoothstep(0.0, offshore, -shore)));
     }
+    // After the sand, which would cover the crowns at its edge. None far out on the water or far above the tree line
+    if (shore > -40.0 - 8.0 * fw && h < uTreeLine + 800.0) ground = drawTrees(ground, pm, fw);
     // Below the lowest land: sediment darkening with depth, like the rock of the color mode
     float below = uLandMin - h;
     float depthT = clamp(below / max(uLandMin - uMinHeight, 1.0), 0.0, 1.0);
     vec3 bed = mix(REAL_SEDIMENT_SHALLOW, REAL_SEDIMENT_DEEP, pow(depthT, 0.7));
-    rgb = mix(ground, bed, smoothstep(0.0, ROCK_BLEND_M, below)) * lit;
+    rgb = mix(ground, bed, smoothstep(0.0, REAL_BED_BLEND_M, below)) * lit;
   } else if (uLandRamp) {
     float landT = clamp((h - uLandMin) / max(uMaxHeight - uLandMin, 1.0), 0.0, 1.0);
     vec3 land = texture(uRamp, vec2(landT, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
@@ -536,29 +782,9 @@ void main() {
     rgb = mix(rgb, lc, correctionContour(c, 2.0) * 0.9);
   }
   gl_FragColor = vec4(rgb, 1.0);
-}
-`
-
-/**
- * Water surface height (m) at continuous sample index g: the sea at 0 m (ocean base, user decision 2026-12-04); fresh
- * water at the preview DEM height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary over the ocean
- * band width like the carving base (user decision 2026-12-05)
- */
-const waterSurface = /* glsl */ `
-/** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
-float estuaryAt(vec2 g) {
-  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
-  ivec2 i0 = ivec2(floor(c));
-  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
-  return min(min(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r),
-    min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
-}
-
-float surfaceAt(vec2 g, bool fresh) {
-  if (!fresh) return 0.0;
-  float s = heightAt(g);
-  if (uWaterStage && uWidthOcean > 0.0) s *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
-  return s;
+#ifdef WATER_OVER_MESH
+  gl_FragDepth = waterDepth(g, h);
+#endif
 }
 `
 

@@ -14,6 +14,7 @@ export const UNITS_PER_METER = 1 / 1000
 /** Textures the uniforms start with */
 interface UniformTextures {
   ramp: DataTexture
+  rock: Texture
   emptyMask: DataTexture
   emptySdf: DataTexture
   profile: DataTexture
@@ -32,6 +33,8 @@ const terrainUniforms = (t: UniformTextures) => ({
   uLandRamp: { value: false },
   uLandMin: { value: 0 },
   uRealistic: { value: false },
+  uRockTexture: { value: t.rock },
+  uTreeDensity: { value: t.emptyMask as Texture },
   uTreeLine: { value: 2000 },
   uHasWater: { value: false },
   uExaggeration: { value: 1 },
@@ -171,6 +174,17 @@ export const createMaterials = (textures: UniformTextures): SceneMaterials => {
     side: DoubleSide,
   })
   return { terrain2d, terrain3d, water2d, water3d, wall, strata }
+}
+
+/**
+ * Keep small water from being hidden by the coarse 3D mesh (waterDepth in shaders.ts). Writing the depth turns off the
+ * early depth test of the GPU, so it is compiled in only while a water surface is shown
+ */
+export const setWaterOverMesh = (m: SceneMaterials, on: boolean) => {
+  const material = m.terrain3d
+  if (on === ('WATER_OVER_MESH' in (material.defines ?? {}))) return
+  material.defines = on ? { WATER_OVER_MESH: '' } : {}
+  material.needsUpdate = true
 }
 
 export const disposeMaterials = (m: SceneMaterials) => {

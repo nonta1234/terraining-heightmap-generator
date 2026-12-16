@@ -418,19 +418,27 @@ export class EffectPipeline {
       depthBuffer: false,
       generateMipmaps: false,
     })
-    const previous = this.renderer.getRenderTarget()
     try {
-      this.quad.material = material
-      this.renderer.setRenderTarget(target)
-      this.renderer.render(this.scene, this.camera)
+      this.renderInto(material, target)
       const rgba = new Float32Array(width * height * 4)
       this.renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba)
       const out = new Float32Array(width * height)
       for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4]!
       return out
     } finally {
-      this.renderer.setRenderTarget(previous)
       target.dispose()
+    }
+  }
+
+  /** Render a material over the whole of a target */
+  public renderInto(material: ShaderMaterial, target: WebGLRenderTarget) {
+    const previous = this.renderer.getRenderTarget()
+    try {
+      this.quad.material = material
+      this.renderer.setRenderTarget(target)
+      this.renderer.render(this.scene, this.camera)
+    } finally {
+      this.renderer.setRenderTarget(previous)
     }
   }
 
