@@ -4,6 +4,7 @@
  */
 import { BufferAttribute, BufferGeometry } from 'three'
 import type { SampleGrid } from '~/types/grid'
+import type { MeshSegments } from '~/types/preview'
 import type { WaterMesh } from '~/types/water'
 
 /** Water polygons as triangles (x, y = grid coordinates, z = 0; the vertex shader lifts them to the surface) */
@@ -26,22 +27,24 @@ export const createWaterGeometry = (mesh: WaterMesh) => {
  * bottom of the strip follows the terrain's edge exactly), each as a pair (x, y = grid coordinates, z = 0 bottom /
  * 1 top). The vertex shader raises the top to the water surface where the edge is in water
  */
-export const createWallGeometry = (grid: SampleGrid, segments: number) => {
+export const createWallGeometry = (grid: SampleGrid, segments: MeshSegments) => {
   const a = grid.padding
-  const b = grid.padding + grid.n - 1
-  const edges: [number, number, number, number][] = [[a, a, b, a], [b, a, b, b], [b, b, a, b], [a, b, a, a]]
+  const bx = grid.padding + grid.nx - 1
+  const by = grid.padding + grid.ny - 1
+  const edges: [number, number, number, number][] = [[a, a, bx, a], [bx, a, bx, by], [bx, by, a, by], [a, by, a, a]]
   const positions: number[] = []
   const faces: number[] = []
   const indices: number[] = []
   for (const [f, [x0, y0, x1, y1]] of edges.entries()) {
     const base = positions.length / 3
-    for (let k = 0; k <= segments; k++) {
-      const t = k / segments
+    const count = y0 === y1 ? segments.x : segments.y
+    for (let k = 0; k <= count; k++) {
+      const t = k / count
       const x = x0 + (x1 - x0) * t
       const y = y0 + (y1 - y0) * t
       positions.push(x, y, 0, x, y, 1)
       faces.push(f, f)
-      if (k < segments) {
+      if (k < count) {
         const i = base + k * 2
         indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3)
       }

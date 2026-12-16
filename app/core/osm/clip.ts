@@ -1,4 +1,4 @@
-// Ways cut to the output square in (u, v) space (0–1). A way that leaves and comes back becomes several ways; where it
+// Ways cut to the output area in (u, v) space (0–1). A way that leaves and comes back becomes several ways; where it
 // crosses the edge a new node is made. Nodes outside are dropped with the parts outside
 
 /** A point of a cut way: a node of the input, or a new node on the edge */
@@ -27,7 +27,7 @@ const clipSegment = (pu: number, pv: number, qu: number, qv: number): [number, n
   return t1 - t0 > 1e-12 ? [t0, t1] : undefined
 }
 
-/** The parts of a way (node ids with their (u, v)) inside the square, each with at least two points */
+/** The parts of a way (node ids with their (u, v)) inside the area, each with at least two points */
 export const clipWay = (ids: number[], uv: (id: number) => [number, number]): ClipPoint[][] => {
   const parts: ClipPoint[][] = []
   let cur: ClipPoint[] = []

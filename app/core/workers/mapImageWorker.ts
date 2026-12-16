@@ -111,11 +111,11 @@ const api: MapImageWorkerApi = {
     const report = (phase: MapImageProgress['phase']) => onProgress?.({ phase, tiles: [...states], cols })
     let retries = 0
 
-    const canvas = new OffscreenCanvas(plan.size, plan.size)
+    const canvas = new OffscreenCanvas(plan.width, plan.height)
     const ctx = canvas.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D
     ctx.imageSmoothingQuality = 'high'
     // Tile offsets from the center (native px) to the image: scaled, and turned unless the bearing did it
-    ctx.setTransform(...transform, plan.size / 2, plan.size / 2)
+    ctx.setTransform(...transform, plan.width / 2, plan.height / 2)
 
     const renderTile = async (t: TileRequest) => {
       states[t.index] = 'fetching'
@@ -183,23 +183,23 @@ const api: MapImageWorkerApi = {
 
       report('encoding')
       ctx.resetTransform()
-      // Small images get a smaller logo and text
-      const s = Math.min(1, Math.max(0.5, plan.size / 2000))
+      // Narrow images get a smaller logo and text
+      const s = Math.min(1, Math.max(0.5, plan.width / 2000))
       if (job.logo) await drawLogo(ctx, job.logo, s, signal)
       drawAttribution(ctx, job.attribution, s)
 
-      const pixels = ctx.getImageData(0, 0, plan.size, plan.size)
+      const pixels = ctx.getImageData(0, 0, plan.width, plan.height)
       await initPng()
       const png = encode_png(
         new Uint8Array(pixels.data.buffer),
-        plan.size,
-        plan.size,
+        plan.width,
+        plan.height,
         'Rgba',
         'Eight',
         plan.size > 4096 ? 'Best' : 'Default',
       )
       if (signal.aborted) throw new CancelledError()
-      return { blob: new Blob([png as BlobPart], { type: 'image/png' }), size: plan.size, ms: performance.now() - t0, retries }
+      return { blob: new Blob([png as BlobPart], { type: 'image/png' }), width: plan.width, height: plan.height, ms: performance.now() - t0, retries }
     } finally {
       // Free the canvas memory now (16384² is 1 GiB)
       canvas.width = 0

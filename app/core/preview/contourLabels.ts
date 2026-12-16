@@ -10,7 +10,8 @@
  * so that a label is either whole or gone (a depth test would cut it in half on slopes)
  */
 import { CanvasTexture, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, type Camera, type IUniform, type Scene } from 'three'
-import type { LabelCandidates, LabelGrid, ViewMode } from '~/types/preview'
+import type { RasterSize } from '~/types/grid'
+import type { LabelCandidates, LabelGrid, MeshSegments, ViewMode } from '~/types/preview'
 
 /** Most labels shown at once */
 const MAX_SHOWN = 300
@@ -120,8 +121,9 @@ export class ContourLabels {
   private planeX = new Float32Array(0)
   private planeY = new Float32Array(0)
   private heights?: Float32Array
-  private segments = 1
-  private sizeKm = 1
+  private segments: MeshSegments = { x: 1, y: 1 }
+  /** Plane (km) */
+  private plane: RasterSize = { width: 1, height: 1 }
   private enabled = false
   /** State of the last thinning out, to skip frames whose view did not change */
   private lastKey = ''
@@ -183,10 +185,10 @@ export class ContourLabels {
     this.invalidate()
   }
 
-  /** New candidates from a read-back; heights: the 3D mesh heights ((segments + 1)²) */
-  setCandidates(grid: LabelGrid, sizeKm: number, candidates: LabelCandidates, heights: Float32Array, segments: number) {
+  /** New candidates from a read-back; plane: km; heights: the 3D mesh heights (meshHeights) */
+  setCandidates(grid: LabelGrid, plane: RasterSize, candidates: LabelCandidates, heights: Float32Array, segments: MeshSegments) {
     this.grid = grid
-    this.sizeKm = sizeKm
+    this.plane = plane
     this.candidates = candidates
     this.heights = heights
     this.segments = segments
@@ -194,8 +196,8 @@ export class ContourLabels {
     this.planeX = new Float32Array(count)
     this.planeY = new Float32Array(count)
     for (let i = 0; i < count; i++) {
-      this.planeX[i] = ((sx[i]! - grid.padding) / (grid.n - 1) - 0.5) * sizeKm
-      this.planeY[i] = -((sy[i]! - grid.padding) / (grid.n - 1) - 0.5) * sizeKm
+      this.planeX[i] = ((sx[i]! - grid.padding) / (grid.nx - 1) - 0.5) * plane.width
+      this.planeY[i] = -((sy[i]! - grid.padding) / (grid.ny - 1) - 0.5) * plane.height
     }
     this.buildAtlas()
     this.invalidate()
@@ -362,13 +364,13 @@ export class ContourLabels {
     const g = this.grid
     if (!heights || !g || zScale <= 0) return false
     const seg = this.segments
-    const size = this.sizeKm
+    const { width, height } = this.plane
     const dx = ax - cam.x
     const dy = ay - cam.y
     const dz = az - cam.z
     // Leave out the end near the label, where the ray meets the terrain it stands on
     const length = Math.hypot(dx, dz)
-    const skip = length > 0 ? Math.min(RAY_SKIP_CELLS * size / seg / length, 1) : 1
+    const skip = length > 0 ? Math.min(RAY_SKIP_CELLS * width / seg.x / length, 1) : 1
     const tolerance = RAY_TOLERANCE_M * zScale
     for (let s = 1; s < RAY_STEPS; s++) {
       const t = s / RAY_STEPS
@@ -377,14 +379,14 @@ export class ContourLabels {
       const y = cam.y + dy * t
       const z = cam.z + dz * t
       // World (x, z) -> mesh cell coordinates: plane x = x, plane y = -z; row 0 is the north edge
-      const u = (x / size + 0.5) * seg
-      const v = (0.5 + z / size) * seg
-      if (u < 0 || v < 0 || u > seg || v > seg) continue
-      const i0 = Math.min(Math.floor(u), seg - 1)
-      const j0 = Math.min(Math.floor(v), seg - 1)
+      const u = (x / width + 0.5) * seg.x
+      const v = (0.5 + z / height) * seg.y
+      if (u < 0 || v < 0 || u > seg.x || v > seg.y) continue
+      const i0 = Math.min(Math.floor(u), seg.x - 1)
+      const j0 = Math.min(Math.floor(v), seg.y - 1)
       const tu = u - i0
       const tv = v - j0
-      const r = seg + 1
+      const r = seg.x + 1
       const top = heights[j0 * r + i0]! * (1 - tu) + heights[j0 * r + i0 + 1]! * tu
       const bottom = heights[(j0 + 1) * r + i0]! * (1 - tu) + heights[(j0 + 1) * r + i0 + 1]! * tu
       if ((top * (1 - tv) + bottom * tv) * zScale > y + tolerance) return true

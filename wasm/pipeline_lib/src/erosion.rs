@@ -64,7 +64,8 @@ fn js_round(v: f64) -> f64 {
 #[wasm_bindgen]
 pub struct DropletEroder {
     heights: Vec<f32>,
-    side: usize,
+    width: usize,
+    height: usize,
     spacing: f64,
     seed: u32,
     mask: Option<Box<[u8]>>,
@@ -81,15 +82,16 @@ pub struct DropletEroder {
     brush_dx: Vec<isize>,
     brush_dy: Vec<isize>,
     brush_w: Vec<f32>,
-    /// brush_w as f64 (exact), the brush offsets dy × side + dx, and the brush reach in samples
+    /// brush_w as f64 (exact), the brush offsets dy × width + dx, and the brush reach in samples
     brush_w64: Vec<f64>,
     brush_off: Vec<isize>,
     brush_reach: isize,
     /// k = spacing / REFERENCE_SPACING_M and rain (%), for the droplet count of set_frame
     k: f64,
     rain: f64,
-    /// Spawn frame (set_frame): positions are drawn over [0, frame_max]² of the frame, then shifted by (−ox, −oy)
-    frame_max: f64,
+    /// Spawn frame (set_frame): positions are drawn over [0, frame_max_x] × [0, frame_max_y] of the frame, then shifted by (−ox, −oy)
+    frame_max_x: f64,
+    frame_max_y: f64,
     ox: f64,
     oy: f64,
 }
@@ -101,7 +103,8 @@ impl DropletEroder {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         input: &[f32],
-        side: usize,
+        width: usize,
+        height: usize,
         spacing: f64,
         rain: f64,
         max_travel: f64,
@@ -112,8 +115,8 @@ impl DropletEroder {
         mask: Option<Box<[u8]>>,
     ) -> DropletEroder {
         let k = spacing / REFERENCE_SPACING_M;
-        let s1 = (side - 1) as f64;
-        let total = js_round(s1 * s1 * k * k * rain / 100.0) as u32;
+        let (sx, sy) = ((width - 1) as f64, (height - 1) as f64);
+        let total = js_round(sx * sy * k * k * rain / 100.0) as u32;
         let steps = (js_round(max_travel.min(MAX_TRAVEL_LIMIT) / spacing) as u32).max(1);
         let evaporation = (EVAPORATION_PER_10M * spacing / 10.0).min(0.5);
         let erode_speed = (ERODE_SPEED * strength / 100.0 * k).min(1.0);
@@ -147,11 +150,12 @@ impl DropletEroder {
         let brush_off = brush_dx
             .iter()
             .zip(&brush_dy)
-            .map(|(x, y)| y * side as isize + x)
+            .map(|(x, y)| y * width as isize + x)
             .collect();
         DropletEroder {
             heights: input.to_vec(),
-            side,
+            width,
+            height,
             spacing,
             seed,
             mask,
@@ -173,20 +177,23 @@ impl DropletEroder {
             brush_reach: reach,
             k,
             rain,
-            frame_max: s1,
+            frame_max_x: sx,
+            frame_max_y: sy,
             ox: 0.0,
             oy: 0.0,
         }
     }
 
-    /// DL chunks (ADR 0009 / 0021): draw the droplets over the whole grid (`whole_side` samples per side, padding
-    /// included) whose sample (ox, oy) is this grid's sample (0, 0). Droplets that start outside this grid are
+    /// DL chunks (ADR 0009 / 0021): draw the droplets over the whole grid (`whole_width` × `whole_height` samples,
+    /// padding included) whose sample (ox, oy) is this grid's sample (0, 0). Droplets that start outside this grid are
     /// skipped, so every chunk runs the same droplets as the undivided grid, in the same order. Sets `total` to the
     /// whole grid's count (the same expression as new(), so a frame equal to the grid changes nothing)
-    pub fn set_frame(&mut self, whole_side: usize, ox: usize, oy: usize) {
-        let (k, s1) = (self.k, (whole_side - 1) as f64);
-        self.total = js_round(s1 * s1 * k * k * self.rain / 100.0) as u32;
-        self.frame_max = s1;
+    pub fn set_frame(&mut self, whole_width: usize, whole_height: usize, ox: usize, oy: usize) {
+        let k = self.k;
+        let (sx, sy) = ((whole_width - 1) as f64, (whole_height - 1) as f64);
+        self.total = js_round(sx * sy * k * k * self.rain / 100.0) as u32;
+        self.frame_max_x = sx;
+        self.frame_max_y = sy;
         self.ox = ox as f64;
         self.oy = oy as f64;
     }
@@ -204,22 +211,22 @@ impl DropletEroder {
 
     /// Run droplets [from, to)
     pub fn run(&mut self, from: u32, to: u32) {
-        let side = self.side;
+        let width = self.width;
         let spacing = self.spacing;
-        let max = (side - 1) as f64;
-        let maxi = side as isize - 1;
+        let (max_x, max_y) = ((width - 1) as f64, (self.height - 1) as f64);
+        let (maxi_x, maxi_y) = (width as isize - 1, self.height as isize - 1);
         let seed = pcg(self.seed);
         for n in from..to {
             let r1 = pcg(n ^ seed);
             let r2 = pcg(r1 ^ 0x9E37_79B9);
-            let mut x = (r1 as f64 / 4_294_967_296.0) * self.frame_max - self.ox;
-            let mut y = (r2 as f64 / 4_294_967_296.0) * self.frame_max - self.oy;
-            if x < 0.0 || y < 0.0 || x > max || y > max {
+            let mut x = (r1 as f64 / 4_294_967_296.0) * self.frame_max_x - self.ox;
+            let mut y = (r2 as f64 / 4_294_967_296.0) * self.frame_max_y - self.oy;
+            if x < 0.0 || y < 0.0 || x > max_x || y > max_y {
                 continue;
             }
             if is_water(
                 &self.mask,
-                js_round(y) as usize * side + js_round(x) as usize,
+                js_round(y) as usize * width + js_round(x) as usize,
             ) {
                 continue;
             }
@@ -234,15 +241,15 @@ impl DropletEroder {
                 let fx = x - cxf;
                 let fy = y - cyf;
                 let (cx, cy) = (cxf as isize, cyf as isize);
-                let i = cy as usize * side + cx as usize;
+                let i = cy as usize * width + cx as usize;
                 if is_water(&self.mask, i) {
                     break;
                 }
                 let h = &mut self.heights;
                 let h00 = h[i] as f64;
                 let h10 = h[i + 1] as f64;
-                let h01 = h[i + side] as f64;
-                let h11 = h[i + side + 1] as f64;
+                let h01 = h[i + width] as f64;
+                let h11 = h[i + width + 1] as f64;
                 let gx = (h10 - h00) * (1.0 - fy) + (h11 - h01) * fy;
                 let gy = (h01 - h00) * (1.0 - fx) + (h11 - h10) * fx;
                 let height = h00 * (1.0 - fx) * (1.0 - fy)
@@ -259,18 +266,18 @@ impl DropletEroder {
                 dir_y /= len;
                 let nx = x + dir_x;
                 let ny = y + dir_y;
-                if nx < 0.0 || ny < 0.0 || nx >= max || ny >= max {
+                if nx < 0.0 || ny < 0.0 || nx >= max_x || ny >= max_y {
                     break;
                 }
                 let ncxf = nx.floor();
                 let ncyf = ny.floor();
                 let nfx = nx - ncxf;
                 let nfy = ny - ncyf;
-                let j = ncyf as usize * side + ncxf as usize;
+                let j = ncyf as usize * width + ncxf as usize;
                 let new_height = h[j] as f64 * (1.0 - nfx) * (1.0 - nfy)
                     + h[j + 1] as f64 * nfx * (1.0 - nfy)
-                    + h[j + side] as f64 * (1.0 - nfx) * nfy
-                    + h[j + side + 1] as f64 * nfx * nfy;
+                    + h[j + width] as f64 * (1.0 - nfx) * nfy
+                    + h[j + width + 1] as f64 * nfx * nfy;
                 let dh = new_height - height;
                 let slope = -dh / spacing;
                 let capacity = fmax(slope * speed * water * self.capacity, self.min_capacity);
@@ -287,8 +294,8 @@ impl DropletEroder {
                         let h = &mut self.heights;
                         h[i] = (h00 + amount * (1.0 - fx) * (1.0 - fy)) as f32;
                         h[i + 1] = (h10 + amount * fx * (1.0 - fy)) as f32;
-                        h[i + side] = (h01 + amount * (1.0 - fx) * fy) as f32;
-                        h[i + side + 1] = (h11 + amount * fx * fy) as f32;
+                        h[i + width] = (h01 + amount * (1.0 - fx) * fy) as f32;
+                        h[i + width + 1] = (h11 + amount * fx * fy) as f32;
                     }
                 } else {
                     let drop = -dh * self.floor_steps;
@@ -299,11 +306,11 @@ impl DropletEroder {
                     let reach = self.brush_reach;
                     if cx - reach >= border
                         && cy - reach >= border
-                        && cx + reach <= maxi - border
-                        && cy + reach <= maxi - border
+                        && cx + reach <= maxi_x - border
+                        && cy + reach <= maxi_y - border
                     {
                         // The whole brush is inside the border: no bounds test per sample (same samples, same order)
-                        let base = cy as usize * side + cx as usize;
+                        let base = cy as usize * width + cx as usize;
                         for b in 0..self.brush_w.len() {
                             let k = (base as isize + self.brush_off[b]) as usize;
                             if is_water(&self.mask, k) {
@@ -320,12 +327,12 @@ impl DropletEroder {
                             let by = cy + self.brush_dy[b];
                             if bx < border
                                 || by < border
-                                || bx > maxi - border
-                                || by > maxi - border
+                                || bx > maxi_x - border
+                                || by > maxi_y - border
                             {
                                 continue;
                             }
-                            let k = by as usize * side + bx as usize;
+                            let k = by as usize * width + bx as usize;
                             if is_water(&self.mask, k) {
                                 continue;
                             }
@@ -349,15 +356,15 @@ impl DropletEroder {
 impl DropletEroder {
     /// Deposit over a cone of radius REFERENCE_SPACING_M around (x, y) (weights normalized)
     fn deposit_cone(&mut self, x: f64, y: f64, amount: f64) {
-        let side = self.side as isize;
+        let (width, height) = (self.width as isize, self.height as isize);
         let rad = REFERENCE_SPACING_M / self.spacing;
         let reach = rad.ceil() as isize;
         let cx = js_round(x) as isize;
         let cy = js_round(y) as isize;
         let x0 = (cx - reach).max(0);
-        let x1 = (cx + reach).min(side - 1);
+        let x1 = (cx + reach).min(width - 1);
         let y0 = (cy - reach).max(0);
-        let y1 = (cy + reach).min(side - 1);
+        let y1 = (cy + reach).min(height - 1);
         let mut sum = 0.0;
         for by in y0..=y1 {
             for bx in x0..=x1 {
@@ -374,7 +381,7 @@ impl DropletEroder {
                 let (dx, dy) = (bx as f64 - x, by as f64 - y);
                 let w = rad - (dx * dx + dy * dy).sqrt();
                 if w > 0.0 {
-                    let i = (by * side + bx) as usize;
+                    let i = (by * width + bx) as usize;
                     self.heights[i] = (self.heights[i] as f64 + w * scale) as f32;
                 }
             }
@@ -398,7 +405,8 @@ pub struct ThermalRelaxer {
     a: Vec<f32>,
     b: Vec<f32>,
     reference: Vec<f32>,
-    side: usize,
+    width: usize,
+    height: usize,
     mask: Option<Box<[u8]>>,
     iterations: u32,
     tan: f64,
@@ -418,7 +426,8 @@ impl ThermalRelaxer {
     pub fn new(
         heights: &[f32],
         reference: &[f32],
-        side: usize,
+        width: usize,
+        height: usize,
         spacing: f64,
         talus_angle: f64,
         mask: Option<Box<[u8]>>,
@@ -433,7 +442,8 @@ impl ThermalRelaxer {
             a: heights.to_vec(),
             b: vec![0.0; heights.len()],
             reference: reference.to_vec(),
-            side,
+            width,
+            height,
             mask,
             iterations: thermal_iterations(spacing),
             tan: (angle * std::f64::consts::PI / 180.0).tan(),
@@ -456,8 +466,8 @@ impl ThermalRelaxer {
 
     /// One iteration
     pub fn step(&mut self) {
-        let side = self.side;
-        let s = side as isize;
+        let width = self.width;
+        let s = width as isize;
         let mut offsets = [0isize; 8];
         for k in 0..8 {
             offsets[k] = NEIGHBOR_DY[k] * s + NEIGHBOR_DX[k];
@@ -477,11 +487,11 @@ impl ThermalRelaxer {
             &mut self.active,
         );
         let mut excess = [0.0f64; 8];
-        for y in 1..side - 1 {
-            for x in 1..side - 1 {
-                let i = y * side + x;
+        for y in 1..self.height - 1 {
+            for x in 1..width - 1 {
+                let i = y * width + x;
                 if !first {
-                    let (u, d) = (i - side, i + side);
+                    let (u, d) = (i - width, i + width);
                     if ch[u - 1]
                         | ch[u]
                         | ch[u + 1]

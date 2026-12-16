@@ -71,7 +71,7 @@ export const zoomCaps = async (
 ): Promise<ZoomCaps> => {
   const capFor = async (sizeKm: number) => {
     if (!source.regional) return source.maxZoom
-    const output = createSampleGrid({ ...input, sizeKm, previewResolution: input.outputResolution })
+    const output = createSampleGrid({ ...input, sizeKm, previewResolution: Number.POSITIVE_INFINITY })
     if (requiredZoom(output, Number.POSITIVE_INFINITY, source.minZoom) <= source.maxZoom) return source.maxZoom
     return capOf(ctx, source, output, check)
   }

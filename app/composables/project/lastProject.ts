@@ -9,7 +9,7 @@
 import { PROJECT_SCHEMA_VERSION, parseProject, serializeProject } from '~/core/project/projectFile'
 import { autoSave, readStored } from '~/core/storage/persist'
 import { applyPipeline, defaultPipeline, pipelineSources, pipelineState } from '~/composables/pipeline/snapshot'
-import { defaultArea, defaultHeightConversion } from '~/utils/const'
+import { areaHeightKm, defaultArea, defaultHeightConversion } from '~/utils/const'
 import { clone } from '~/utils/clone'
 import type { ProjectValue } from '~/types/project'
 
@@ -30,7 +30,7 @@ export const applyProjectValue = (p: ProjectValue) => {
   Object.assign(useHeightConversion(), p.heightConversion)
   // The points belong to the loaded area unless the value says otherwise
   const { lng, lat, sizeKm, angle } = p.area
-  applyPipeline({ ...p.pipeline, pointsRange: p.pipeline.pointsRange ?? { lng, lat, sizeKm, angle } })
+  applyPipeline({ ...p.pipeline, pointsRange: p.pipeline.pointsRange ?? { lng, lat, sizeKm, heightKm: areaHeightKm(p.area), angle } })
   useExportSettings().applyExports(p.exports)
 }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
+import { areaHeightKm, CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
+import { aspectText } from '~/utils/areaShape'
 import type { Bathymetry, DemSource, WaterSource } from '~/types/sources'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
@@ -9,7 +10,7 @@ const session = usePreviewSession()
 const stages = usePipelineStages()
 /** What Preview will do to the depth correction points (warning only when points are lost, ADR 0007 §4) */
 const pointsNotice = computed(() => session.snapshot.value
-  ? stages.pointsNotice({ lng: area.lng, lat: area.lat, sizeKm: area.sizeKm, angle: area.angle })
+  ? stages.pointsNotice({ lng: area.lng, lat: area.lat, sizeKm: area.sizeKm, heightKm: areaHeightKm(area), angle: area.angle })
   : undefined)
 const { setTab } = useTab()
 const download = useDownloadSession()
@@ -45,6 +46,8 @@ const presetOptions = [
 ]
 
 const isCustom = computed(() => area.preset === 'custom')
+/** Custom: the shape of the area, from the resolutions */
+const aspect = computed(() => aspectText(area.resolution, area.resolutionH, samplingOf(area)))
 const samplingOptions = [
   { value: 'vertex', label: 'Vertex' },
   { value: 'cell-center', label: 'Cell center' },
@@ -129,21 +132,21 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Terrain source: where the heights come from. Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
+    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. With Custom, the two resolutions set the shape (up to 8:1) and the pixels stay square: changing one world size changes the other. Terrain source: where the heights come from. Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
       <label class="row" for="preset">
         <span class="label">Preset</span>
         <SelectMenu id="preset" v-model="area.preset" class="control" :options="presetOptions" @change="edit.changePreset()" />
       </label>
       <div class="row">
-        <label class="label" for="size">World size</label>
+        <label class="label" for="size">{{ isCustom ? 'World size (w)' : 'World size' }}</label>
         <div class="control with-action">
           <NumberInput
             v-model="area.sizeKm"
             input-id="size"
             class="field"
-            :min="edit.minSize.value"
-            :max="edit.maxSize.value"
+            :min="edit.sizeRange.value.min"
+            :max="edit.sizeRange.value.max"
             :step="0.001"
             unit="km"
             @change="edit.changeSize"
@@ -152,6 +155,19 @@ const onPreview = () => {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
         </div>
+      </div>
+      <div v-if="isCustom" class="row">
+        <label class="label" for="size-h">World size (h)</label>
+        <NumberInput
+          :model-value="edit.heightKm.value"
+          input-id="size-h"
+          class="control field"
+          :min="edit.heightRange.value.min"
+          :max="edit.heightRange.value.max"
+          :step="0.001"
+          unit="km"
+          @change="edit.changeHeight"
+        />
       </div>
       <template v-if="area.preset === 'ue'">
         <div class="row">
@@ -164,9 +180,9 @@ const onPreview = () => {
         </div>
       </template>
       <template v-if="isCustom">
-        <!-- Custom: any resolution and pixel placement (user decision 2026-12-06) -->
+        <!-- Custom: any resolution and pixel placement (user decision 2026-12-06), a rectangle too (2026-12-16) -->
         <div class="row">
-          <label class="label" for="resolution">Resolution</label>
+          <label class="label" for="resolution">Resolution (w)</label>
           <NumberInput
             v-model="area.resolution"
             input-id="resolution"
@@ -175,11 +191,29 @@ const onPreview = () => {
             :max="CUSTOM_RESOLUTION.max"
             :step="1"
             unit="px"
+            @change="edit.changeResolutionW()"
           />
+        </div>
+        <div class="row">
+          <label class="label" for="resolution-h">Resolution (h)</label>
+          <NumberInput
+            v-model="area.resolutionH"
+            input-id="resolution-h"
+            class="control field"
+            :min="CUSTOM_RESOLUTION.min"
+            :max="CUSTOM_RESOLUTION.max"
+            :step="1"
+            unit="px"
+            @change="edit.changeResolutionH()"
+          />
+        </div>
+        <div class="row">
+          <span class="label">Aspect ratio</span>
+          <span class="control readout num">{{ aspect }}</span>
         </div>
         <label class="row" for="sampling">
           <span class="label">Sampling</span>
-          <SelectMenu id="sampling" v-model="area.customSampling" class="control" :options="samplingOptions" />
+          <SelectMenu id="sampling" v-model="area.customSampling" class="control" :options="samplingOptions" @change="edit.reshape()" />
         </label>
       </template>
       <div v-else class="row">

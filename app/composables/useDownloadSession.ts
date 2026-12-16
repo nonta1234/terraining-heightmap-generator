@@ -67,6 +67,7 @@ const gridOf = (p: Omit<PreviewSnapshot, 'lineClasses'>): DownloadJob['grid'] =>
   sizeKm: p.sizeKm,
   angle: p.angle,
   outputResolution: p.outputResolution,
+  outputResolutionH: p.outputResolutionH,
   previewResolution: p.previewResolution,
   sampling: p.sampling,
   paddingMeters: 0,

@@ -3,7 +3,7 @@
 import type { BathymetryResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
 import type { SeabedDetailFields, WaterMesh, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
-import type { GbsParams, SamplingMode } from './grid'
+import type { GbsParams, RasterSize, SamplingMode } from './grid'
 import type { MapType } from './area'
 
 /** What the viewer shows, kept to put back */
@@ -18,9 +18,15 @@ export interface SavedLayers {
 export interface PreviewSnapshot {
   lng: number
   lat: number
+  /** Width of the area (km) */
   sizeKm: number
+  /** Height of the area (km), from the width and the resolutions */
+  heightKm: number
   angle: number
+  /** Output width (px) */
   outputResolution: number
+  /** Output height (px) */
+  outputResolutionH: number
   /** Map type of the area (preset) */
   gridType: MapType
   sampling: SamplingMode
@@ -55,12 +61,18 @@ export interface ColorStop {
   color: string
 }
 
-export interface LabelGrid {
-  /** Full side (n + 2 · padding) */
-  side: number
+/** Grid of the contour labels: the full size (inner + 2 · padding) */
+export interface LabelGrid extends RasterSize {
   padding: number
-  /** Inner side */
-  n: number
+  /** Inner width and height */
+  nx: number
+  ny: number
+}
+
+/** Segments of the 3D terrain mesh along the width and the height */
+export interface MeshSegments {
+  x: number
+  y: number
 }
 
 export interface LabelCandidates {

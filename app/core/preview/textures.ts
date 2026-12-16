@@ -4,11 +4,12 @@
  */
 import { DataTexture, FloatType, LinearFilter, NearestFilter, NoColorSpace, RedFormat, RGBAFormat, UnsignedByteType } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
+import type { RasterSize } from '~/types/grid'
 import type { ColorStops } from '~/types/preview'
 
 /** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */
-export const createDataTexture = (data: Float32Array | Uint8Array, side: number, type: typeof FloatType | typeof UnsignedByteType) => {
-  const texture = new DataTexture(data, side, side, RedFormat, type)
+export const createDataTexture = (data: Float32Array | Uint8Array, size: RasterSize, type: typeof FloatType | typeof UnsignedByteType) => {
+  const texture = new DataTexture(data, size.width, size.height, RedFormat, type)
   texture.internalFormat = type === FloatType ? 'R32F' : 'R8'
   texture.minFilter = NearestFilter
   texture.magFilter = NearestFilter

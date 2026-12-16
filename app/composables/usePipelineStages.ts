@@ -52,9 +52,9 @@ const pushCorrection = () => {
     const active = correctionActive.value && correction.points.some(p => p.depth !== 0)
     if (active) {
       correctionBuffer = correctionOnGrid(correction.points, g, correctionBuffer)
-      v.setDepthCorrection(g.side, correctionBuffer)
+      v.setDepthCorrection(g, correctionBuffer)
     } else {
-      v.setDepthCorrection(g.side, null)
+      v.setDepthCorrection(g, null)
     }
   })
 }

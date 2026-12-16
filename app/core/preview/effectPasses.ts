@@ -16,13 +16,19 @@ import {
   RedFormat,
   Scene,
   ShaderMaterial,
+  Vector2,
   WebGLRenderTarget,
   type Texture,
   type WebGLRenderer,
 } from 'three'
 import { NOISE_LIMITS, SIMPLEX_SCALE } from '~/core/effects/noise'
 import { MAX_TAPS, sigmaPx, tapsFor } from '~/core/effects/blurSharpen'
+import { sameSize } from '~/utils/areaShape'
 import type { BlurSharpenParams, EffectParams, NoiseParams } from '~/types/effects'
+import type { RasterSize, SampleGrid } from '~/types/grid'
+
+/** What the passes need of the grid */
+type PassGrid = Pick<SampleGrid, 'width' | 'height' | 'padding' | 'nx' | 'ny' | 'spacing'>
 
 /** Full-screen quad vertex shader of the passes (also used by TerrainView's stage readback) */
 export const vertexShader = /* glsl */ `
@@ -36,14 +42,14 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 uniform sampler2D uInput;
-uniform float uSide;
+uniform vec2 uSide;
 uniform vec2 uDir;
 uniform float uSigma;
 uniform int uTaps;
 uniform int uStride;
 
 float at(ivec2 p) {
-  return texelFetch(uInput, clamp(p, ivec2(0), ivec2(int(uSide) - 1)), 0).r;
+  return texelFetch(uInput, clamp(p, ivec2(0), ivec2(uSide) - 1), 0).r;
 }
 
 void main() {
@@ -114,9 +120,9 @@ uniform bool uHasMask;
 uniform sampler2D uSdf;
 uniform bool uHasSdf;
 uniform float uShoreFade;
-uniform float uSide;
+uniform vec2 uSide;
 uniform float uPadding;
-uniform float uInner;
+uniform vec2 uInner;
 uniform float uSpacing;
 uniform float uAmplitude;
 uniform float uScale;
@@ -179,7 +185,7 @@ float fbm(vec2 m) {
 }
 
 float at(ivec2 p) {
-  return texelFetch(uInput, clamp(p, ivec2(0), ivec2(int(uSide) - 1)), 0).r;
+  return texelFetch(uInput, clamp(p, ivec2(0), ivec2(uSide) - 1), 0).r;
 }
 
 void main() {
@@ -202,7 +208,7 @@ void main() {
   }
   float v = h;
   if (a > 0.0) {
-    float half_ = (uInner - 1.0) / 2.0;
+    vec2 half_ = (uInner - 1.0) / 2.0;
     vec2 m = (vec2(p) - uPadding - half_) * uSpacing;
     v += uAmplitude * a * fbm(m);
   }
@@ -242,13 +248,13 @@ export class EffectPipeline {
   private add: ShaderMaterial
   private copy: ShaderMaterial
   private targets: WebGLRenderTarget[] = []
-  private side = 0
+  private size: RasterSize = { width: 0, height: 0 }
 
   constructor(private renderer: WebGLRenderer) {
     this.gaussian = new ShaderMaterial({
       vertexShader,
       fragmentShader: gaussianShader,
-      uniforms: { uInput: { value: null }, uSide: { value: 1 }, uDir: { value: [1, 0] }, uSigma: { value: 1 }, uTaps: { value: 1 }, uStride: { value: 1 } },
+      uniforms: { uInput: { value: null }, uSide: { value: new Vector2(1, 1) }, uDir: { value: [1, 0] }, uSigma: { value: 1 }, uTaps: { value: 1 }, uStride: { value: 1 } },
       depthTest: false,
       depthWrite: false,
     })
@@ -269,9 +275,9 @@ export class EffectPipeline {
         uSdf: { value: null },
         uHasSdf: { value: false },
         uShoreFade: { value: 0 },
-        uSide: { value: 1 },
+        uSide: { value: new Vector2(1, 1) },
         uPadding: { value: 0 },
-        uInner: { value: 1 },
+        uInner: { value: new Vector2(1, 1) },
         uSpacing: { value: 1 },
         uAmplitude: { value: 0 },
         uScale: { value: 1 },
@@ -301,26 +307,26 @@ export class EffectPipeline {
    * Run the stage. Returns the texture for the later stages: the source itself when nothing is enabled.
    * spacing: sample spacing (m) of the grid
    */
-  public run(source: Texture, grid: { side: number, padding: number, n: number, spacing: number }, params: EffectParams, water: { mask: Texture, sdf: Texture } | null, erosionDelta: Texture | null = null): Texture {
-    const { side, spacing } = grid
+  public run(source: Texture, grid: PassGrid, params: EffectParams, water: { mask: Texture, sdf: Texture } | null, erosionDelta: Texture | null = null): Texture {
+    const { spacing } = grid
     const blur = params.blur.enabled && params.blur.amount > 0 ? sigmaPx(params.blur.radius, spacing) : 0
     const sharpen = params.sharpen.enabled && params.sharpen.amount > 0 ? sigmaPx(params.sharpen.radius, spacing) : 0
     const noise = params.noise.enabled && params.noise.amplitude > 0
     if (blur <= 0 && sharpen <= 0 && !noise && !erosionDelta) return source
     if (!this.supported) throw new Error('This device cannot render float textures, so Blur / Sharpen cannot be previewed.')
-    this.ensureTargets(side)
+    this.ensureTargets(grid)
     const [t0, t1, t2, t3] = this.targets as [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget]
     const previous = this.renderer.getRenderTarget()
     let current: Texture = source
     if (blur > 0) {
-      this.gauss(current, t0, [1, 0], blur, side)
-      this.gauss(t0.texture, t1, [0, 1], blur, side)
+      this.gauss(current, t0, [1, 0], blur, grid)
+      this.gauss(t0.texture, t1, [0, 1], blur, grid)
       this.mix(current, t1.texture, params.blur, 0, t2)
       current = t2.texture
     }
     if (sharpen > 0) {
-      this.gauss(current, t0, [1, 0], sharpen, side)
-      this.gauss(t0.texture, t1, [0, 1], sharpen, side)
+      this.gauss(current, t0, [1, 0], sharpen, grid)
+      this.gauss(t0.texture, t1, [0, 1], sharpen, grid)
       const out = current === t2.texture ? t3 : t2
       this.mix(current, t1.texture, params.sharpen, 1, out)
       current = out.texture
@@ -344,10 +350,10 @@ export class EffectPipeline {
     return current
   }
 
-  private gauss(input: Texture, target: WebGLRenderTarget, dir: [number, number], sigma: number, side: number) {
+  private gauss(input: Texture, target: WebGLRenderTarget, dir: [number, number], sigma: number, size: RasterSize) {
     const u = this.gaussian.uniforms
     u.uInput!.value = input
-    u.uSide!.value = side
+    u.uSide!.value.set(size.width, size.height)
     u.uDir!.value = dir
     u.uSigma!.value = sigma
     const { taps, stride } = tapsFor(sigma)
@@ -371,7 +377,7 @@ export class EffectPipeline {
     this.renderer.render(this.scene, this.camera)
   }
 
-  private applyNoise(input: Texture, water: { mask: Texture, sdf: Texture } | null, grid: { side: number, padding: number, n: number, spacing: number }, p: NoiseParams, target: WebGLRenderTarget) {
+  private applyNoise(input: Texture, water: { mask: Texture, sdf: Texture } | null, grid: PassGrid, p: NoiseParams, target: WebGLRenderTarget) {
     const u = this.noise.uniforms
     u.uInput!.value = input
     u.uMask!.value = water?.mask ?? input
@@ -379,9 +385,9 @@ export class EffectPipeline {
     u.uSdf!.value = water?.sdf ?? input
     u.uHasSdf!.value = !!water
     u.uShoreFade!.value = Math.max(p.shoreFade, 0)
-    u.uSide!.value = grid.side
+    u.uSide!.value.set(grid.width, grid.height)
     u.uPadding!.value = grid.padding
-    u.uInner!.value = grid.n
+    u.uInner!.value.set(grid.nx, grid.ny)
     u.uSpacing!.value = grid.spacing
     u.uAmplitude!.value = p.amplitude
     u.uScale!.value = p.scale
@@ -396,16 +402,16 @@ export class EffectPipeline {
     this.renderer.render(this.scene, this.camera)
   }
 
-  /** Read a single-channel float texture (side²) back to the CPU */
-  public readback(texture: Texture, side: number): Float32Array {
+  /** Read a single-channel float texture (width × height) back to the CPU */
+  public readback(texture: Texture, size: RasterSize): Float32Array {
     this.copy.uniforms.uA!.value = texture
-    return this.renderAndRead(this.copy, side)
+    return this.renderAndRead(this.copy, size)
   }
 
-  /** Render a material that writes vec4(v, 0, 0, 1) over the side² grid and read v back */
-  public renderAndRead(material: ShaderMaterial, side: number): Float32Array {
+  /** Render a material that writes vec4(v, 0, 0, 1) over the whole grid and read v back */
+  public renderAndRead(material: ShaderMaterial, { width, height }: RasterSize): Float32Array {
     if (!this.supported) throw new Error('This device cannot read float textures back.')
-    const target = new WebGLRenderTarget(side, side, {
+    const target = new WebGLRenderTarget(width, height, {
       type: FloatType,
       minFilter: NearestFilter,
       magFilter: NearestFilter,
@@ -417,9 +423,9 @@ export class EffectPipeline {
       this.quad.material = material
       this.renderer.setRenderTarget(target)
       this.renderer.render(this.scene, this.camera)
-      const rgba = new Float32Array(side * side * 4)
-      this.renderer.readRenderTargetPixels(target, 0, 0, side, side, rgba)
-      const out = new Float32Array(side * side)
+      const rgba = new Float32Array(width * height * 4)
+      this.renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba)
+      const out = new Float32Array(width * height)
       for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4]!
       return out
     } finally {
@@ -428,10 +434,10 @@ export class EffectPipeline {
     }
   }
 
-  private ensureTargets(side: number) {
-    if (this.side === side && this.targets.length === 4) return
+  private ensureTargets({ width, height }: RasterSize) {
+    if (sameSize(this.size, { width, height }) && this.targets.length === 4) return
     for (const t of this.targets) t.dispose()
-    this.targets = Array.from({ length: 4 }, () => new WebGLRenderTarget(side, side, {
+    this.targets = Array.from({ length: 4 }, () => new WebGLRenderTarget(width, height, {
       type: FloatType,
       format: RedFormat,
       minFilter: NearestFilter,
@@ -439,7 +445,7 @@ export class EffectPipeline {
       depthBuffer: false,
       generateMipmaps: false,
     }))
-    this.side = side
+    this.size = { width, height }
   }
 
   public dispose() {

@@ -20,17 +20,26 @@ import { CameraRig } from './cameraRig'
 import { WaterLayer } from './waterLayer'
 import { treeLineAt } from './treeLine'
 import { ContourLabels } from './contourLabels'
+import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
-import type { SampleGrid } from '~/types/grid'
-import type { ColorStops, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { RasterSize, SampleGrid } from '~/types/grid'
+import type { ColorStops, MeshSegments, ViewMode, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
 
-/** Maximum mesh segments per side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
+/** Maximum mesh segments along the longer side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
 const MAX_SEGMENTS = 511
+
+/** Mesh segments of a grid: cells as square as the count allows */
+const meshSegments = ({ nx, ny }: SampleGrid): MeshSegments => {
+  const long = Math.max(nx, ny) - 1
+  const segments = Math.min(long, MAX_SEGMENTS)
+  const along = (n: number) => Math.max(1, Math.round(segments * (n - 1) / long))
+  return { x: along(nx), y: along(ny) }
+}
 
 export class TerrainView {
   private renderer: WebGLRenderer
@@ -117,17 +126,18 @@ export class TerrainView {
   /** Show a preview DEM. The data is kept by reference (do not transfer it away afterwards). */
   public setDem(grid: SampleGrid, data: Float32Array) {
     const maxSize = this.renderer.capabilities.maxTextureSize
-    if (grid.side > maxSize) {
-      throw new Error(`The preview (${grid.side} px) exceeds this device's maximum texture size (${maxSize} px). Lower the preview resolution.`)
+    const longest = Math.max(grid.width, grid.height)
+    if (longest > maxSize) {
+      throw new Error(`The preview (${longest} px) exceeds this device's maximum texture size (${maxSize} px). Lower the preview resolution.`)
     }
 
-    if (this.erosionTexture && this.grid?.side !== grid.side) {
+    if (this.erosionTexture && !(this.grid && sameSize(this.grid, grid))) {
       this.erosionTexture.dispose()
       this.erosionTexture = undefined
     }
     this.grid = grid
     this.heightTexture?.dispose()
-    const texture = createDataTexture(data, grid.side, FloatType)
+    const texture = createDataTexture(data, grid, FloatType)
     this.heightTexture = texture
 
     const { min, max } = innerRange(grid, data)
@@ -136,39 +146,41 @@ export class TerrainView {
     this.demData = data
     this.updateLandMin()
     const m = this.materials
-    // The plane spans the inner samples: (n - 1) * spacing
-    const sizeKm = (grid.n - 1) * grid.spacing * UNITS_PER_METER
-    for (const wm of [m.water2d, m.water3d]) wm.uniforms.uSize.value = sizeKm
+    // The plane spans the inner samples: (n - 1) * spacing on each axis
+    const plane: RasterSize = {
+      width: (grid.nx - 1) * grid.spacing * UNITS_PER_METER,
+      height: (grid.ny - 1) * grid.spacing * UNITS_PER_METER,
+    }
+    for (const wm of [m.water2d, m.water3d, m.wall, m.strata]) wm.uniforms.uSize!.value.set(plane.width, plane.height)
     for (const tm of this.terrainMaterials) {
       const u = tm.uniforms
       u.uHeight.value = texture
-      u.uSide.value = grid.side
+      u.uSide.value.set(grid.width, grid.height)
       u.uPadding.value = grid.padding
-      u.uInner.value = grid.n
+      u.uInner.value.set(grid.nx, grid.ny)
       u.uSpacing.value = grid.spacing
       u.uTreeLine.value = treeLineAt(grid.lat)
       u.uMinHeight.value = min
       u.uMaxHeight.value = max
     }
 
-    const sizeChanged = Math.abs(sizeKm - this.rig.sizeKm) > 1e-9 || !this.mesh2d
-    this.rig.sizeKm = sizeKm
-    const segments = Math.min(grid.n - 1, MAX_SEGMENTS)
+    const last = this.rig.plane
+    const sizeChanged = Math.abs(plane.width - last.width) > 1e-9 || Math.abs(plane.height - last.height) > 1e-9 || !this.mesh2d
+    this.rig.plane = plane
+    const segments = meshSegments(grid)
 
     this.mesh2d?.geometry.dispose()
     this.mesh3d?.geometry.dispose()
     this.scene2d.clear()
     this.scene3d.clear()
-    this.mesh2d = new Mesh(new PlaneGeometry(sizeKm, sizeKm, 1, 1), m.terrain2d)
-    this.mesh3d = new Mesh(new PlaneGeometry(sizeKm, sizeKm, segments, segments), m.terrain3d)
+    this.mesh2d = new Mesh(new PlaneGeometry(plane.width, plane.height, 1, 1), m.terrain2d)
+    this.mesh3d = new Mesh(new PlaneGeometry(plane.width, plane.height, segments.x, segments.y), m.terrain3d)
     this.mesh3d.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
     this.mesh3d.frustumCulled = false // displaced in the vertex shader
     this.scene2d.add(this.mesh2d)
     this.scene3d.add(this.mesh3d)
     this.wallGeometry?.dispose()
     this.wallGeometry = createWallGeometry(grid, segments)
-    m.wall.uniforms.uSize.value = sizeKm
-    m.strata.uniforms.uSize!.value = sizeKm
     this.strata3d = new Mesh(this.wallGeometry, m.strata)
     this.strata3d.rotation.x = -Math.PI / 2
     this.strata3d.frustumCulled = false
@@ -190,17 +202,17 @@ export class TerrainView {
     this.requestRender()
   }
 
-  /** Erosion delta (m per sample, side²) or null; kept by reference */
-  public setErosionDelta(side: number, data: Float32Array | null) {
+  /** Erosion delta (m per sample) on a grid of this size, or null; kept by reference */
+  public setErosionDelta(size: RasterSize | null, data: Float32Array | null) {
     this.erosionTexture?.dispose()
-    this.erosionTexture = data && this.grid && side === this.grid.side ? createDataTexture(data, side, FloatType) : undefined
+    this.erosionTexture = data && size && this.grid && sameSize(size, this.grid) ? createDataTexture(data, size, FloatType) : undefined
     this.effectsDirty = true
     this.onHeightsChange?.()
     this.requestRender()
   }
 
   /** The heights after every stage as shown (the terrain shader's staged height), read back from the GPU */
-  private readStagedHeights(side: number) {
+  private readStagedHeights(size: RasterSize) {
     const material = new ShaderMaterial({
       vertexShader: passVertexShader,
       fragmentShader: stageReadbackFragmentShader,
@@ -209,7 +221,7 @@ export class TerrainView {
       depthWrite: false,
     })
     try {
-      return this.effects.renderAndRead(material, side)
+      return this.effects.renderAndRead(material, size)
     } finally {
       material.dispose()
     }
@@ -224,13 +236,13 @@ export class TerrainView {
     const g = this.grid
     if (!this.heightTexture || !g || !this.effects.supported) return null
     if (this.effectsDirty) this.updateEffects()
-    const data = this.readStagedHeights(g.side)
+    const data = this.readStagedHeights(g)
     const range = innerRange(g, data)
     if (!Number.isFinite(range.min)) return null
     // The contour labels follow the same read-back (until the next one they stay as they were)
     if (this.contourStep > 0) {
-      const segments = Math.min(g.n - 1, MAX_SEGMENTS)
-      this.labels.setCandidates(g, this.rig.sizeKm, labelCandidates(g, data), meshHeights(g, data, segments), segments)
+      const segments = meshSegments(g)
+      this.labels.setCandidates(g, this.rig.plane, labelCandidates(g, data), meshHeights(g, data, segments), segments)
     }
     // The colors span the same range as the header shows
     this.finalRange = range
@@ -259,7 +271,7 @@ export class TerrainView {
     this.effectsDirty = true
     this.requestRender()
     const reference = (raw.image.data as Float32Array).slice()
-    return { input: tex === raw ? reference.slice() : this.effects.readback(tex, g.side), reference }
+    return { input: tex === raw ? reference.slice() : this.effects.readback(tex, g), reference }
   }
 
   /** Run stages 2–4 and point every material at their output */
@@ -284,8 +296,8 @@ export class TerrainView {
    * Water type mask, signed distance field (same grid as the preview DEM; ADR 0005 §20 / §21)
    * and the water polygons for the semi-transparent water surface
    */
-  public setWater(side: number, water: WaterFieldsInput) {
-    this.water.setFields(side, water)
+  public setWater(size: RasterSize, water: WaterFieldsInput) {
+    this.water.setFields(size, water)
     this.updateLandMin()
     this.addWaterMeshes()
     this.effectsDirty = true // noise is land only
@@ -301,34 +313,40 @@ export class TerrainView {
   }
 
   /** Seabed on the sample grid (ADR 0006); null removes it */
-  public setBathymetry(side: number, data: Float32Array | null) {
-    this.water.setBathymetry(side, data)
+  public setBathymetry(size: RasterSize, data: Float32Array | null) {
+    this.water.setBathymetry(size, data)
     this.applyWaterUniforms()
   }
 
   /** Area depth correction on the sample grid (ADR 0007); null removes it. Kept by reference; called on every drag frame */
-  public setDepthCorrection(side: number, data: Float32Array | null) {
-    this.water.setDepthCorrection(side, data)
+  public setDepthCorrection(size: RasterSize, data: Float32Array | null) {
+    this.water.setDepthCorrection(size, data)
     this.applyWaterUniforms()
   }
 
   /**
    * 2D view only: normalized map coordinates (x right, y down, 0..1; ADR 0007 §3) <-> CSS pixels in the container.
-   * The 2D plane spans the inner samples, sample padding + k at plane offset (k / (n − 1) − 0.5) × size.
+   * The 2D plane spans the inner samples, sample padding + k at plane offset (k / (n − 1) − 0.5) × size (each axis).
    */
   public normalizedToScreen(x: number, y: number): { x: number, y: number } | undefined {
     const g = this.grid
     if (!g) return undefined
-    const toPlane = (u: number) => ((normalizedToSample(g, u) - g.padding) / (g.n - 1) - 0.5) * this.rig.sizeKm
-    return this.rig.planeToScreen(toPlane(x), -toPlane(y))
+    const { width, height } = this.rig.plane
+    return this.rig.planeToScreen(
+      ((normalizedToSample(g, x, 'x') - g.padding) / (g.nx - 1) - 0.5) * width,
+      -((normalizedToSample(g, y, 'y') - g.padding) / (g.ny - 1) - 0.5) * height,
+    )
   }
 
   public screenToNormalized(px: number, py: number): { x: number, y: number } | undefined {
     const g = this.grid
     const p = g ? this.rig.screenToPlane(px, py) : undefined
     if (!g || !p) return undefined
-    const fromPlane = (v: number) => sampleToNormalized(g, g.padding + (v / this.rig.sizeKm + 0.5) * (g.n - 1))
-    return { x: fromPlane(p.x), y: fromPlane(-p.y) }
+    const { width, height } = this.rig.plane
+    return {
+      x: sampleToNormalized(g, g.padding + (p.x / width + 0.5) * (g.nx - 1), 'x'),
+      y: sampleToNormalized(g, g.padding + (-p.y / height + 0.5) * (g.ny - 1), 'y'),
+    }
   }
 
   /** Water color (#rrggbb) and opacity (0..1), the same for ocean and fresh water */
@@ -403,9 +421,9 @@ export class TerrainView {
     const maskData = this.water.maskData
     const mask = maskData && maskData.length === data.length ? maskData : undefined
     let min = Infinity
-    for (let y = g.padding; y < g.padding + g.n; y++) {
-      const row = y * g.side
-      for (let x = g.padding; x < g.padding + g.n; x++) {
+    for (let y = g.padding; y < g.padding + g.ny; y++) {
+      const row = y * g.width
+      for (let x = g.padding; x < g.padding + g.nx; x++) {
         if (mask && (mask[row + x]! & 3) !== 0) continue
         const v = data[row + x]!
         if (v < min) min = v
@@ -559,13 +577,13 @@ export class TerrainView {
   }
 }
 
-/** Min / max of the inner n x n (padding excluded) */
+/** Min / max of the inner samples (padding excluded) */
 const innerRange = (grid: SampleGrid, data: Float32Array) => {
   let min = Infinity
   let max = -Infinity
-  for (let y = grid.padding; y < grid.padding + grid.n; y++) {
-    const row = y * grid.side
-    for (let x = grid.padding; x < grid.padding + grid.n; x++) {
+  for (let y = grid.padding; y < grid.padding + grid.ny; y++) {
+    const row = y * grid.width
+    for (let x = grid.padding; x < grid.padding + grid.nx; x++) {
       const v = data[row + x]!
       if (v < min) min = v
       if (v > max) max = v

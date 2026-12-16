@@ -19,7 +19,7 @@ import type { SampleGrid } from '~/types/grid'
 type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'oversampling' | 'effects' | 'erosion' | 'water' | 'cs2'>
 
 export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
-  const worldInput = { ...job.grid, previewResolution: job.grid.outputResolution }
+  const worldInput = { ...job.grid, previewResolution: Number.POSITIVE_INFINITY }
   const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
   const world = createSampleGrid({ ...worldInput, paddingMeters })
   const outputs: { grid: SampleGrid, cap: number | undefined }[] = job.cs2

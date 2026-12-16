@@ -8,7 +8,7 @@ import type { BathymetrySourceId, SourceKeys } from '~/types/sources'
 import { gridToWorld, requiredZoom } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromParent, writeTile } from '~/core/grid/resample'
 import { resampleToGridWasm, seabedOnGrid } from '~/core/grid/resampleWasm'
-import { buildSeabedDetail, detailGrid, mosaicRelief } from '~/core/water/seabedDetail'
+import { buildSeabedDetail, detailGrid, detailNodes, mosaicRelief } from '~/core/water/seabedDetail'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import { emptyMosaic, type FetchContext } from './context'
@@ -115,5 +115,5 @@ export const seabedDetailOf = async (
   check()
   const fields = buildSeabedDetail(base, relief, g, need)
   check()
-  return { fields, size: g.n }
+  return { fields, nodes: detailNodes(g, area) }
 }

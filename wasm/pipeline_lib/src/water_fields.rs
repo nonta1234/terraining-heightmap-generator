@@ -81,37 +81,38 @@ fn edt1d(f: &[f64], d: &mut [f64], arg: &mut [i32], v: &mut [usize], z: &mut [f6
 }
 
 /// Squared distance to the nearest seed and its index
-fn transform(seeds: &[u8], n: usize) -> (Vec<f64>, Vec<i32>) {
-    let mut col_dist = vec![0f64; n * n];
-    let mut col_row = vec![0i32; n * n];
-    let mut f = vec![0f64; n];
-    let mut d = vec![0f64; n];
-    let mut arg = vec![0i32; n];
-    let mut v = vec![0usize; n];
-    let mut z = vec![0f64; n + 1];
-    for x in 0..n {
-        for y in 0..n {
-            f[y] = if seeds[y * n + x] != 0 { 0.0 } else { INF };
+fn transform(seeds: &[u8], w: usize, h: usize) -> (Vec<f64>, Vec<i32>) {
+    let mut col_dist = vec![0f64; w * h];
+    let mut col_row = vec![0i32; w * h];
+    let long = w.max(h);
+    let mut f = vec![0f64; long];
+    let mut d = vec![0f64; long];
+    let mut arg = vec![0i32; long];
+    let mut v = vec![0usize; long];
+    let mut z = vec![0f64; long + 1];
+    for x in 0..w {
+        for y in 0..h {
+            f[y] = if seeds[y * w + x] != 0 { 0.0 } else { INF };
         }
-        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, n);
-        for y in 0..n {
-            col_dist[y * n + x] = d[y];
-            col_row[y * n + x] = arg[y];
+        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, h);
+        for y in 0..h {
+            col_dist[y * w + x] = d[y];
+            col_row[y * w + x] = arg[y];
         }
     }
-    let mut dist2 = vec![0f64; n * n];
-    let mut nearest = vec![0i32; n * n];
-    for y in 0..n {
-        let row = y * n;
-        f[..n].copy_from_slice(&col_dist[row..row + n]);
-        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, n);
-        for x in 0..n {
+    let mut dist2 = vec![0f64; w * h];
+    let mut nearest = vec![0i32; w * h];
+    for y in 0..h {
+        let row = y * w;
+        f[..w].copy_from_slice(&col_dist[row..row + w]);
+        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, w);
+        for x in 0..w {
             dist2[row + x] = d[x];
             let c = arg[x];
             nearest[row + x] = if d[x] >= INF || c < 0 {
                 -1
             } else {
-                col_row[row + c as usize] * n as i32 + c
+                col_row[row + c as usize] * w as i32 + c
             };
         }
     }
@@ -119,9 +120,9 @@ fn transform(seeds: &[u8], n: usize) -> (Vec<f64>, Vec<i32>) {
 }
 
 /// Euclidean distance (px) to the nearest sample where `is_seed`; ∞ without seeds
-fn edt(mask: &[u8], side: usize, is_seed: impl Fn(u8) -> bool) -> Vec<f32> {
+fn edt(mask: &[u8], w: usize, h: usize, is_seed: impl Fn(u8) -> bool) -> Vec<f32> {
     let seeds: Vec<u8> = mask.iter().map(|&m| is_seed(m) as u8).collect();
-    let (dist2, _) = transform(&seeds, side);
+    let (dist2, _) = transform(&seeds, w, h);
     dist2
         .iter()
         .map(|&d| {
@@ -225,8 +226,8 @@ const STEP_XY: [(i32, i32); 16] = [
 ];
 
 /// Distance within water to the ocean / fresh boundary
-fn estuary_distance(mask: &[u8], side: usize, spacing: f64, limit_m: f64) -> Vec<f32> {
-    let n = side * side;
+fn estuary_distance(mask: &[u8], w: usize, h: usize, spacing: f64, limit_m: f64) -> Vec<f32> {
+    let n = w * h;
     let mut dist = vec![f64::INFINITY; n];
     let ty = |m: u8| -> u8 {
         if m & WATER_OCEAN != 0 {
@@ -241,18 +242,18 @@ fn estuary_distance(mask: &[u8], side: usize, spacing: f64, limit_m: f64) -> Vec
         keys: Vec::with_capacity(1024),
         vals: Vec::with_capacity(1024),
     };
-    for y in 0..side {
-        for x in 0..side {
-            let i = y * side + x;
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
             let t = ty(mask[i]);
             if t == 0 {
                 continue;
             }
             let other = 3 - t;
             if (x > 0 && ty(mask[i - 1]) == other)
-                || (x < side - 1 && ty(mask[i + 1]) == other)
-                || (y > 0 && ty(mask[i - side]) == other)
-                || (y < side - 1 && ty(mask[i + side]) == other)
+                || (x < w - 1 && ty(mask[i + 1]) == other)
+                || (y > 0 && ty(mask[i - w]) == other)
+                || (y < h - 1 && ty(mask[i + w]) == other)
             {
                 dist[i] = 0.5;
                 heap.push(0.5, i);
@@ -264,18 +265,18 @@ fn estuary_distance(mask: &[u8], side: usize, spacing: f64, limit_m: f64) -> Vec
         .map(|&(dx, dy)| (dx, dy, ((dx * dx + dy * dy) as f64).sqrt()))
         .collect();
     let limit = limit_m / spacing;
-    let s = side as i32;
+    let (s, rows) = (w as i32, h as i32);
     while !heap.keys.is_empty() {
         let (d, i) = heap.pop();
         if d > dist[i] || d > limit {
             continue;
         }
-        let x = (i % side) as i32;
-        let y = (i / side) as i32;
+        let x = (i % w) as i32;
+        let y = (i / w) as i32;
         for &(dx, dy, len) in &steps {
             let nx = x + dx;
             let ny = y + dy;
-            if nx < 0 || nx >= s || ny < 0 || ny >= s {
+            if nx < 0 || nx >= s || ny < 0 || ny >= rows {
                 continue;
             }
             let j = (ny * s + nx) as usize;
@@ -322,12 +323,17 @@ struct Segments<'a> {
     count: usize,
 }
 
-/// Part [t0, t1] of the segment (x0, y0) + t (dx, dy), t in [0, 1], inside the square [lo, hi]² (Liang-Barsky);
-/// None when it misses the square
-fn clip_to_square(x0: f64, y0: f64, dx: f64, dy: f64, lo: f64, hi: f64) -> Option<(f64, f64)> {
+/// Part [t0, t1] of the segment (x0, y0) + t (dx, dy), t in [0, 1], inside the rectangle
+/// [lo, hi.0] × [lo, hi.1] (Liang-Barsky); None when it misses the rectangle
+fn clip_to_rect(x0: f64, y0: f64, dx: f64, dy: f64, lo: f64, hi: (f64, f64)) -> Option<(f64, f64)> {
     let mut t0 = 0.0f64;
     let mut t1 = 1.0f64;
-    for (p, q) in [(-dx, x0 - lo), (dx, hi - x0), (-dy, y0 - lo), (dy, hi - y0)] {
+    for (p, q) in [
+        (-dx, x0 - lo),
+        (dx, hi.0 - x0),
+        (-dy, y0 - lo),
+        (dy, hi.1 - y0),
+    ] {
         if p == 0.0 {
             if q < 0.0 {
                 return None;
@@ -347,16 +353,16 @@ fn clip_to_square(x0: f64, y0: f64, dx: f64, dy: f64, lo: f64, hi: f64) -> Optio
 /// Edges with water on one side and land on the other, probed on both sides of the edge's middle. The edges are
 /// clipped to their tiles only, so a long edge that enters the grid may have its middle outside it: it is probed at
 /// the middle of its part inside instead, as it must still count where it runs inside (the distance uses the whole edge)
-fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a> {
+fn classify_segments<'a>(mask: &[u8], w: usize, h: usize, xy: &'a [f32]) -> Segments<'a> {
     let count = xy.len() / 4;
     let mut ty = vec![0u8; count];
     let at = |x: f64, y: f64| -> i32 {
         let i = js_round(x);
         let j = js_round(y);
-        if i < 0.0 || j < 0.0 || i >= side as f64 || j >= side as f64 {
+        if i < 0.0 || j < 0.0 || i >= w as f64 || j >= h as f64 {
             return -1;
         }
-        mask[j as usize * side + i as usize] as i32
+        mask[j as usize * w + i as usize] as i32
     };
     for s in 0..count {
         let x0 = xy[s * 4] as f64;
@@ -369,13 +375,13 @@ fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a
         }
         let nx = -(y1 - y0) / len * 0.75;
         let ny = (x1 - x0) / len * 0.75;
-        // The square `at` reads (samples round to 0 … side − 1). An edge whose middle is inside is probed there as
+        // The rectangle `at` reads (samples round to 0 … w − 1, 0 … h − 1). An edge whose middle is inside is probed there as
         // before; otherwise at the middle of its part inside
-        let hi = side as f64 - 0.5;
-        let inside = |x: f64, y: f64| x >= -0.5 && y >= -0.5 && x < hi && y < hi;
+        let hi = (w as f64 - 0.5, h as f64 - 0.5);
+        let inside = |x: f64, y: f64| x >= -0.5 && y >= -0.5 && x < hi.0 && y < hi.1;
         let (mut mx, mut my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         if !inside(mx, my) {
-            let Some((t0, t1)) = clip_to_square(x0, y0, x1 - x0, y1 - y0, -0.5, hi) else {
+            let Some((t0, t1)) = clip_to_rect(x0, y0, x1 - x0, y1 - y0, -0.5, hi) else {
                 continue;
             };
             let tm = (t0 + t1) / 2.0;
@@ -388,17 +394,17 @@ fn classify_segments<'a>(mask: &[u8], side: usize, xy: &'a [f32]) -> Segments<'a
             continue;
         }
         let (a, b) = (a as u8, b as u8);
-        let w = if is_land(a) {
+        let water = if is_land(a) {
             b
         } else if is_land(b) {
             a
         } else {
             0
         };
-        if w == 0 || (is_land(a) && is_land(b)) {
+        if water == 0 || (is_land(a) && is_land(b)) {
             continue;
         }
-        ty[s] = if w & WATER_OCEAN != 0 {
+        ty[s] = if water & WATER_OCEAN != 0 {
             SEG_OCEAN
         } else {
             SEG_FRESH
@@ -429,19 +435,21 @@ fn point_segment2(xy: &[f32], s: usize, x: f64, y: f64) -> f64 {
 /// Uniform grid of shoreline segments
 struct SegmentIndex {
     cols: i64,
+    rows: i64,
     start: Vec<i32>,
     items: Vec<i32>,
 }
 
 impl SegmentIndex {
-    fn new(segs: &Segments, side: usize) -> SegmentIndex {
-        let cols = (side as f64 / CELL).ceil() as i64 + 1;
-        let clamp = |c: f64| -> i64 {
+    fn new(segs: &Segments, w: usize, h: usize) -> SegmentIndex {
+        let cols = (w as f64 / CELL).ceil() as i64 + 1;
+        let rows = (h as f64 / CELL).ceil() as i64 + 1;
+        let clamp = |c: f64, count: i64| -> i64 {
             let c = c as i64;
             if c < 0 {
                 0
-            } else if c >= cols {
-                cols - 1
+            } else if c >= count {
+                count - 1
             } else {
                 c
             }
@@ -454,13 +462,13 @@ impl SegmentIndex {
                 xy[s * 4 + 2] as f64,
                 xy[s * 4 + 3] as f64,
             );
-            let cx0 = clamp((a.min(c) / CELL).floor());
-            let cx1 = clamp((a.max(c) / CELL).floor());
-            let cy0 = clamp((b.min(d) / CELL).floor());
-            let cy1 = clamp((b.max(d) / CELL).floor());
+            let cx0 = clamp((a.min(c) / CELL).floor(), cols);
+            let cx1 = clamp((a.max(c) / CELL).floor(), cols);
+            let cy0 = clamp((b.min(d) / CELL).floor(), rows);
+            let cy1 = clamp((b.max(d) / CELL).floor(), rows);
             (cx0, cx1, cy0, cy1)
         };
-        let nc = (cols * cols) as usize;
+        let nc = (cols * rows) as usize;
         let mut counts = vec![0i32; nc + 1];
         for s in 0..segs.count {
             if segs.ty[s] == 0 {
@@ -493,6 +501,7 @@ impl SegmentIndex {
         }
         SegmentIndex {
             cols,
+            rows,
             start: counts,
             items,
         }
@@ -505,7 +514,7 @@ impl SegmentIndex {
         let mut best = -1i32;
         let mut best_d = f64::INFINITY;
         for j in cy - 1..=cy + 1 {
-            if j < 0 || j >= self.cols {
+            if j < 0 || j >= self.rows {
                 continue;
             }
             for i in cx - 1..=cx + 1 {
@@ -530,11 +539,13 @@ impl SegmentIndex {
     }
 }
 
-/// Segment assigned to every sample for the exact distance (as the exact distance, without the writes):
+/// Segment assigned to every sample (`n` columns × `rows`) for the exact distance (as the exact distance, without the writes):
 /// the caller writes sqrt(point_segment2) for active samples with a segment
+#[allow(clippy::too_many_arguments)]
 fn exact_assign(
     mask: &[u8],
     n: usize,
+    rows: usize,
     segs: &Segments,
     index: &SegmentIndex,
     types: u8,
@@ -553,9 +564,9 @@ fn exact_assign(
             }
         })
         .collect();
-    let mut seg_of = vec![-1i32; n * n];
-    let mut seed = vec![0u8; n * n];
-    for y in 0..n {
+    let mut seg_of = vec![-1i32; n * rows];
+    let mut seed = vec![0u8; n * rows];
+    for y in 0..rows {
         for x in 0..n {
             let i = y * n + x;
             let c = cls[i];
@@ -566,7 +577,7 @@ fn exact_assign(
             if (x > 0 && cls[i - 1] == o)
                 || (x < n - 1 && cls[i + 1] == o)
                 || (y > 0 && cls[i - n] == o)
-                || (y < n - 1 && cls[i + n] == o)
+                || (y < rows - 1 && cls[i + n] == o)
             {
                 let s = index.nearest(segs, types, x as f64, y as f64);
                 if s >= 0 {
@@ -576,9 +587,9 @@ fn exact_assign(
             }
         }
     }
-    let (_, nearest_seed) = transform(&seed, n);
-    let mut assigned = vec![-1i32; n * n];
-    for i in 0..n * n {
+    let (_, nearest_seed) = transform(&seed, n, rows);
+    let mut assigned = vec![-1i32; n * rows];
+    for i in 0..n * rows {
         let k = nearest_seed[i];
         if k >= 0 {
             assigned[i] = seg_of[k as usize];
@@ -594,7 +605,7 @@ fn exact_assign(
         let mut best_d = point_segment2(segs.xy, best as usize, xf, yf);
         for dy in -1i64..=1 {
             let yy = y as i64 + dy;
-            if yy < 0 || yy >= n as i64 {
+            if yy < 0 || yy >= rows as i64 {
                 continue;
             }
             for dx in -1i64..=1 {
@@ -629,12 +640,12 @@ fn exact_assign(
         }
         assigned[i] = best;
     };
-    for y in 0..n {
+    for y in 0..rows {
         for x in 0..n {
             refine(&mut assigned, x, y);
         }
     }
-    for y in (0..n).rev() {
+    for y in (0..rows).rev() {
         for x in (0..n).rev() {
             refine(&mut assigned, x, y);
         }
@@ -654,10 +665,16 @@ fn exact_px(assigned: &[i32], active: &[u8], xy: &[f32], n: usize, i: usize) -> 
 }
 
 /// sdf, toOcean, toFresh, estuary
-pub fn build(mask: &[u8], side: usize, spacing: f64, segments: Option<&[f32]>) -> [Vec<f32>; 4] {
-    let mut to_ocean = to_meters(&edt(mask, side, |m| m & WATER_OCEAN != 0), spacing);
-    let mut to_fresh = to_meters(&edt(mask, side, |m| m & WATER_FRESH != 0), spacing);
-    let to_land = to_meters(&edt(mask, side, is_land), spacing);
+pub fn build(
+    mask: &[u8],
+    w: usize,
+    h: usize,
+    spacing: f64,
+    segments: Option<&[f32]>,
+) -> [Vec<f32>; 4] {
+    let mut to_ocean = to_meters(&edt(mask, w, h, |m| m & WATER_OCEAN != 0), spacing);
+    let mut to_fresh = to_meters(&edt(mask, w, h, |m| m & WATER_FRESH != 0), spacing);
+    let to_land = to_meters(&edt(mask, w, h, is_land), spacing);
     let mut sdf: Vec<f32> = (0..mask.len())
         .map(|i| {
             if mask[i] & WATER != 0 {
@@ -669,14 +686,14 @@ pub fn build(mask: &[u8], side: usize, spacing: f64, segments: Option<&[f32]>) -
             }
         })
         .collect();
-    let estuary = estuary_distance(mask, side, spacing, ESTUARY_LIMIT_M);
+    let estuary = estuary_distance(mask, w, h, spacing, ESTUARY_LIMIT_M);
     let xy = match segments {
         Some(s) if !s.is_empty() => s,
         _ => return [sdf, to_ocean, to_fresh, estuary],
     };
-    let segs = classify_segments(mask, side, xy);
-    let index = SegmentIndex::new(&segs, side);
-    let n = side;
+    let segs = classify_segments(mask, w, h, xy);
+    let index = SegmentIndex::new(&segs, w, h);
+    let count = w * h;
     let limit_sdf = EXACT_LIMIT_SDF_M / spacing;
     let limit_land = EXACT_LIMIT_LAND_M / spacing;
 
@@ -687,15 +704,16 @@ pub fn build(mask: &[u8], side: usize, spacing: f64, segments: Option<&[f32]>) -
         .collect();
     let assigned = exact_assign(
         mask,
-        n,
+        w,
+        h,
         &segs,
         &index,
         SEG_OCEAN | SEG_FRESH,
         |m| m & WATER != 0,
         &active,
     );
-    for i in 0..n * n {
-        if let Some(d) = exact_px(&assigned, &active, xy, n, i) {
+    for i in 0..count {
+        if let Some(d) = exact_px(&assigned, &active, xy, w, i) {
             sdf[i] = ((if mask[i] & WATER != 0 { -d } else { d }) * spacing) as f32;
         }
     }
@@ -704,12 +722,12 @@ pub fn build(mask: &[u8], side: usize, spacing: f64, segments: Option<&[f32]>) -
         (SEG_OCEAN, WATER_OCEAN, &mut to_ocean),
         (SEG_FRESH, WATER_FRESH, &mut to_fresh),
     ] {
-        let active: Vec<u8> = (0..n * n)
+        let active: Vec<u8> = (0..count)
             .map(|i| ((field[i] as f64) / spacing <= limit_land && is_land(mask[i])) as u8)
             .collect();
-        let assigned = exact_assign(mask, n, &segs, &index, types, |m| m & bit != 0, &active);
-        for i in 0..n * n {
-            if let Some(d) = exact_px(&assigned, &active, xy, n, i) {
+        let assigned = exact_assign(mask, w, h, &segs, &index, types, |m| m & bit != 0, &active);
+        for i in 0..count {
+            if let Some(d) = exact_px(&assigned, &active, xy, w, i) {
                 if is_land(mask[i]) {
                     field[i] = (d * spacing) as f32;
                 }
@@ -719,17 +737,19 @@ pub fn build(mask: &[u8], side: usize, spacing: f64, segments: Option<&[f32]>) -
     [sdf, to_ocean, to_fresh, estuary]
 }
 
-/// Wasm entry: the four fields concatenated (sdf, toOcean, toFresh, estuary; side² each).
+/// Wasm entry: the four fields concatenated (sdf, toOcean, toFresh, estuary; width × height each).
 /// `segments`: polygon edges in grid coordinates (x0, y0, x1, y1 per edge), or omitted for the binary version
 #[wasm_bindgen]
 pub fn build_water_fields(
     mask: &[u8],
-    side: usize,
+    width: usize,
+    height: usize,
     spacing: f64,
     segments: Option<Box<[f32]>>,
 ) -> Vec<f32> {
-    let [sdf, to_ocean, to_fresh, estuary] = build(mask, side, spacing, segments.as_deref());
-    let mut out = Vec::with_capacity(4 * side * side);
+    let [sdf, to_ocean, to_fresh, estuary] =
+        build(mask, width, height, spacing, segments.as_deref());
+    let mut out = Vec::with_capacity(4 * width * height);
     out.extend_from_slice(&sdf);
     out.extend_from_slice(&to_ocean);
     out.extend_from_slice(&to_fresh);

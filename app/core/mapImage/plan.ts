@@ -1,16 +1,17 @@
 // Map image size, zoom and tiles (Ver2 CustomizeMapImagePanel / getCustomMapImageWorker, ADR 0016).
 // The zoom is the static APIs' zoom (512 px tiles). Images are fetched at @2x, so the image at full detail has
-// (side of the area at zoom 0 in 512 px tiles) · 2^(zoom + 1) pixels ("native" px). Three ways to fetch (method):
+// (sides of the area at zoom 0 in 512 px tiles) · 2^(zoom + 1) pixels ("native" px). Three ways to fetch (method):
 // - bearing: static images turned by the bearing (Mapbox; labels stay level). Requested at 1005 × 1005 @2x (2010 px,
 //   under MapTiler's 2048 px and Mapbox's 1280 @2x) and laid every 2000 px: the 5 px overlap hides the seams.
 //   Auto / Auto takes one image (one request)
-// - local: the same static images north up (MapTiler's static API has no bearing), over the square around the rotated
+// - local: the same static images north up (MapTiler's static API has no bearing), over the box around the rotated
 //   area, turned when drawn; labels turn with the map (user decision 2026-12-07). Images that miss the area are skipped
 // - xyz: MapTiler raster tiles (256 px @2x = 512 px, one request each, free plan), for a key without static maps
 //   (user decision 2026-12-07). The tile zoom is the next whole one at or above full detail; turned when drawn
 
-import { getExtentInWorldCoords } from '~/utils/getExtent'
+import { areaInWorldCoords } from '~/utils/areaShape'
 import { pixel2lat, pixel2lng } from '~/utils/tiles'
+import type { RasterSize } from '~/types/grid'
 import type { MapImageArea, MapImageMethod, MapImagePlan, SizingMode, TileRequest } from '~/types/mapImage'
 
 const TILE_STEP = 2000
@@ -33,6 +34,7 @@ interface MapImageSizing {
   zoomMode: SizingMode
   zoom: number
   sizeMode: SizingMode
+  /** Longer side (px) */
   size: number
 }
 
@@ -43,10 +45,12 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const nativeAt = (side: number, zoom: number) => side * 2 ** (zoom + 1)
 const zoomFor = (side: number, px: number) => Math.log2(px / side) - 1
 
-/** Side of the north-up square around the rotated one, per unit of side */
-const spread = (angle: number) => {
+/** The north-up box around the rotated area */
+const boxAround = ({ width, height }: RasterSize, angle: number): RasterSize => {
   const r = angle * Math.PI / 180
-  return Math.abs(Math.cos(r)) + Math.abs(Math.sin(r))
+  const c = Math.abs(Math.cos(r))
+  const s = Math.abs(Math.sin(r))
+  return { width: width * c + height * s, height: width * s + height * c }
 }
 
 /**
@@ -58,10 +62,11 @@ const turnOf = (angle: number) => {
   return { cos: Math.cos(r), sin: Math.sin(r) }
 }
 
-/** A world rectangle touches the rotated square of half side h (separating axes: world axes, then the square's) */
-const touches = (x0: number, y0: number, x1: number, y1: number, h: number, cos: number, sin: number) => {
-  const reach = h * (Math.abs(cos) + Math.abs(sin))
-  if (x1 <= -reach || x0 >= reach || y1 <= -reach || y0 >= reach) return false
+/** A world rectangle touches the rotated area of half sides hw, hh (separating axes: world axes, then the area's) */
+const touches = (x0: number, y0: number, x1: number, y1: number, hw: number, hh: number, cos: number, sin: number) => {
+  const reachX = hw * Math.abs(cos) + hh * Math.abs(sin)
+  const reachY = hw * Math.abs(sin) + hh * Math.abs(cos)
+  if (x1 <= -reachX || x0 >= reachX || y1 <= -reachY || y0 >= reachY) return false
   let u0 = Infinity
   let u1 = -Infinity
   let v0 = Infinity
@@ -74,20 +79,20 @@ const touches = (x0: number, y0: number, x1: number, y1: number, h: number, cos:
     v0 = Math.min(v0, v)
     v1 = Math.max(v1, v)
   }
-  return !(u1 <= -h || u0 >= h || v1 <= -h || v0 >= h)
+  return !(u1 <= -hw || u0 >= hw || v1 <= -hh || v0 >= hh)
 }
 
-interface Frame {
+interface Frame extends RasterSize {
   /** Center in the 1024 px world at zoom 0 */
   cx: number
   cy: number
-  /** Side at zoom 0 in 512 px tiles */
-  side: number
 }
 
 const frameOf = (a: MapImageArea): Frame => {
-  const { topleft, topright, centerX, centerY } = getExtentInWorldCoords(a.lng, a.lat, a.sizeKm, a.offset, 1024)
-  return { cx: centerX, cy: centerY, side: (topright.x - topleft.x) / 2 }
+  const w = areaInWorldCoords(a.lng, a.lat, a.sizeKm, a.heightKm, 1024)
+  // Width and height at zoom 0 in 512 px tiles
+  const k = (1 - 2 * a.offset) / 2
+  return { cx: w.centerX, cy: w.centerY, width: w.width * k, height: w.height * k }
 }
 
 /** Whole tile zoom with at least the detail of the zoom */
@@ -115,8 +120,16 @@ interface Grid {
   cells: Cell[]
 }
 
-const gridOf = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number, native: number): Grid => {
-  const h = native / 2
+/** Static images across a range (native px) */
+const staticGrid = ({ width, height }: RasterSize) => {
+  const count = (px: number) => Math.max(1, Math.ceil(px / TILE_STEP - 1e-9))
+  return { cols: count(width), rows: count(height) }
+}
+
+const gridOf = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number, native: RasterSize): Grid => {
+  const hw = native.width / 2
+  const hh = native.height / 2
+  const box = boxAround(native, a.angle)
   const { cos, sin } = turnOf(a.angle)
   const out: Cell[] = []
   if (method === 'xyz') {
@@ -125,20 +138,21 @@ const gridOf = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number,
     // Native px per tile, and half a tile pixel of overlap: rotated edges are antialiased and would show the seams
     const side = 1024 * 2 ** (zoom - tz)
     const bleed = side / XYZ_TILE_PX / 2
-    const reach = h * spread(a.angle)
+    const reachX = box.width / 2
+    const reachY = box.height / 2
     const cx = f.cx * 2 ** zoom
     const cy = f.cy * 2 ** zoom
-    const kx0 = Math.floor((cx - reach) / side)
-    const kx1 = Math.ceil((cx + reach) / side) - 1
-    const ky0 = Math.max(0, Math.floor((cy - reach) / side))
-    const ky1 = Math.min(n - 1, Math.ceil((cy + reach) / side) - 1)
+    const kx0 = Math.floor((cx - reachX) / side)
+    const kx1 = Math.ceil((cx + reachX) / side) - 1
+    const ky0 = Math.max(0, Math.floor((cy - reachY) / side))
+    const ky1 = Math.min(n - 1, Math.ceil((cy + reachY) / side) - 1)
     const cols = kx1 - kx0 + 1
     const rows = ky1 - ky0 + 1
     for (let ky = ky0; ky <= ky1; ky++) {
       for (let kx = kx0; kx <= kx1; kx++) {
         const x = kx * side - cx
         const y = ky * side - cy
-        if (!touches(x, y, x + side, y + side, h, cos, sin)) continue
+        if (!touches(x, y, x + side, y + side, hw, hh, cos, sin)) continue
         out.push({
           index: (ky - ky0) * cols + (kx - kx0),
           x: x - bleed,
@@ -153,14 +167,15 @@ const gridOf = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number,
     return { cols, rows, drawSide: side + bleed * 2, cells: out }
   }
   const local = method === 'local'
-  const cols = Math.max(1, Math.ceil(native * (local ? spread(a.angle) : 1) / TILE_STEP - 1e-9))
+  const { cols, rows } = staticGrid(local ? box : native)
   // Bearing: from the image's top-left corner; local: centered on the area
-  const o = local ? -cols * TILE_STEP / 2 : -h
-  for (let row = 0; row < cols; row++) {
+  const ox = local ? -cols * TILE_STEP / 2 : -hw
+  const oy = local ? -rows * TILE_STEP / 2 : -hh
+  for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
-      const x = o + col * TILE_STEP
-      const y = o + row * TILE_STEP
-      if (local && !touches(x - TILE_MARGIN, y - TILE_MARGIN, x + TILE_STEP + TILE_MARGIN, y + TILE_STEP + TILE_MARGIN, h, cos, sin)) continue
+      const x = ox + col * TILE_STEP
+      const y = oy + row * TILE_STEP
+      if (local && !touches(x - TILE_MARGIN, y - TILE_MARGIN, x + TILE_STEP + TILE_MARGIN, y + TILE_STEP + TILE_MARGIN, hw, hh, cos, sin)) continue
       const mx = x + TILE_STEP / 2
       const my = y + TILE_STEP / 2
       out.push({
@@ -173,15 +188,15 @@ const gridOf = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number,
       })
     }
   }
-  return { cols, rows: cols, drawSide: TILE_REQUEST * 2, cells: out }
+  return { cols, rows, drawSide: TILE_REQUEST * 2, cells: out }
 }
 
 /** Tiles of a grid far over the limit are not listed (the plan is refused anyway) */
-const gridCount = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number, native: number) => {
-  const reach = native / 2 * (method === 'bearing' ? 1 : spread(a.angle))
+const gridCount = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: number, native: RasterSize) => {
+  const range = method === 'bearing' ? native : boxAround(native, a.angle)
   const step = method === 'xyz' ? 1024 * 2 ** (zoom - xyzZoomOf(zoom)) : TILE_STEP
-  const perSide = Math.ceil(reach * 2 / step) + 1
-  return perSide * perSide > MAX_IMAGES * 4 ? perSide * perSide : gridOf(f, a, method, zoom, native).cells.length
+  const count = (Math.ceil(range.width / step) + 1) * (Math.ceil(range.height / step) + 1)
+  return count > MAX_IMAGES * 4 ? count : gridOf(f, a, method, zoom, native).cells.length
 }
 
 /**
@@ -191,13 +206,14 @@ const gridCount = (f: Frame, a: MapImageArea, method: MapImageMethod, zoom: numb
 export const planMapImage = (a: MapImageArea, s: MapImageSizing, wanted: MapImageMethod = 'bearing'): MapImagePlan => {
   const method: MapImageMethod = wanted === 'local' && a.angle === 0 ? 'bearing' : wanted
   const f = frameOf(a)
-  const side = f.side
+  const side = Math.max(f.width, f.height)
   let zoom: number
   let size: number
   if (s.zoomMode === 'auto' && s.sizeMode === 'auto') {
-    // Static images: down, so that the area (for local, the square around it) fits one request. Tiles: about the same
+    // Static images: down, so that the area (for local, the box around it) fits one request. Tiles: about the same
     // image size as a static one
-    zoom = clamp(floor2(zoomFor(side, TILE_STEP / (method === 'local' ? spread(a.angle) : 1))), ZOOM_RANGE.min, ZOOM_RANGE.max)
+    const { width, height } = method === 'local' ? boxAround(f, a.angle) : f
+    zoom = clamp(floor2(zoomFor(Math.max(width, height), TILE_STEP)), ZOOM_RANGE.min, ZOOM_RANGE.max)
     size = Math.round(nativeAt(side, zoom))
   } else if (s.zoomMode === 'auto') {
     size = clamp(Math.round(s.size), 1, MAX_IMAGE)
@@ -209,8 +225,9 @@ export const planMapImage = (a: MapImageArea, s: MapImageSizing, wanted: MapImag
       : Math.round(s.size)
   }
   size = clamp(size, 1, MAX_IMAGE)
-  const native = nativeAt(side, zoom)
-  return { method, zoom, size, native, images: gridCount(f, a, method, zoom, native) }
+  const native = { width: nativeAt(f.width, zoom), height: nativeAt(f.height, zoom) }
+  const px = (v: number) => Math.max(1, Math.round(size * v / side))
+  return { method, zoom, size, width: px(f.width), height: px(f.height), native, images: gridCount(f, a, method, zoom, native) }
 }
 
 interface TileLayout {
@@ -229,7 +246,7 @@ export const tileLayout = (a: MapImageArea, plan: MapImagePlan): TileLayout => {
   const g = gridOf(f, a, plan.method, plan.zoom, plan.native)
   const zs = 2 ** plan.zoom
   const { cos, sin } = turnOf(a.angle)
-  const k = plan.size / plan.native
+  const k = plan.size / Math.max(plan.native.width, plan.native.height)
   return {
     cols: g.cols,
     rows: g.rows,
@@ -256,27 +273,28 @@ const OFM_STYLE_REQUESTS = 10
 
 /**
  * OpenFreeMap: requests of a map image (an estimate). MapLibre draws the sections of the `bearing` grid with 512 px
- * vector tiles at the whole zoom below the plan's (at most 14); together they cover the sections' square, turned in
+ * vector tiles at the whole zoom below the plan's (at most 14); together they cover the sections' rectangle, turned in
  * the world as the bearing turns it
  */
 export const ofmRequestEstimate = (a: MapImageArea, plan: MapImagePlan) => {
   const f = frameOf(a)
   const tz = clamp(Math.floor(plan.zoom), 0, OFM_MAX_TILE_ZOOM)
-  // Native px per tile, and the half side of the square the sections cover
+  // Native px per tile, and the half sides of the rectangle the sections cover
   const side = 1024 * 2 ** (plan.zoom - tz)
-  const cols = Math.max(1, Math.ceil(plan.native / TILE_STEP - 1e-9))
-  const h = cols * TILE_STEP / 2 + TILE_MARGIN
+  const { cols, rows } = staticGrid(plan.native)
+  const hw = cols * TILE_STEP / 2 + TILE_MARGIN
+  const hh = rows * TILE_STEP / 2 + TILE_MARGIN
   const { cos, sin } = turnOf(a.angle)
-  const reach = h * spread(a.angle)
+  const box = boxAround({ width: hw, height: hh }, a.angle)
   const cx = f.cx * 2 ** plan.zoom
   const cy = f.cy * 2 ** plan.zoom
   const n = 2 ** tz
   let tiles = 0
-  for (let ky = Math.max(0, Math.floor((cy - reach) / side)); ky <= Math.min(n - 1, Math.ceil((cy + reach) / side) - 1); ky++) {
-    for (let kx = Math.floor((cx - reach) / side); kx <= Math.ceil((cx + reach) / side) - 1; kx++) {
+  for (let ky = Math.max(0, Math.floor((cy - box.height) / side)); ky <= Math.min(n - 1, Math.ceil((cy + box.height) / side) - 1); ky++) {
+    for (let kx = Math.floor((cx - box.width) / side); kx <= Math.ceil((cx + box.width) / side) - 1; kx++) {
       const x = kx * side - cx
       const y = ky * side - cy
-      if (touches(x, y, x + side, y + side, h, cos, sin)) tiles++
+      if (touches(x, y, x + side, y + side, hw, hh, cos, sin)) tiles++
     }
   }
   return tiles + OFM_STYLE_REQUESTS

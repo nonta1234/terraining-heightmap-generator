@@ -106,12 +106,14 @@ pub struct NoiseParams {
 }
 
 /// Placement of the grid in the whole range: `padding` samples around the core, core index 0 at global core index
-/// (origin_i, origin_j), `n` samples per side of the whole grid
+/// (origin_i, origin_j), `nx` × `ny` core samples of the whole grid
 #[derive(Clone, Copy)]
 pub struct NoiseGrid {
-    pub side: usize,
+    pub width: usize,
+    pub height: usize,
     pub padding: f64,
-    pub n: f64,
+    pub nx: f64,
+    pub ny: f64,
     pub spacing: f64,
     pub origin_i: f64,
     pub origin_j: f64,
@@ -125,22 +127,24 @@ pub fn apply(
     water: Option<(&[u8], &[f32])>,
 ) -> Vec<f32> {
     let NoiseGrid {
-        side,
+        width,
+        height,
         padding,
-        n,
+        nx,
+        ny,
         spacing,
         origin_i,
         origin_j,
     } = *g;
     let mut out = vec![0f32; input.len()];
-    let half = (n - 1.0) / 2.0;
-    let last = side as isize - 1;
+    let (half_x, half_y) = ((nx - 1.0) / 2.0, (ny - 1.0) / 2.0);
+    let (last_x, last_y) = (width as isize - 1, height as isize - 1);
     let at = |x: isize, y: isize| {
-        input[(y.clamp(0, last) as usize) * side + x.clamp(0, last) as usize] as f64
+        input[(y.clamp(0, last_y) as usize) * width + x.clamp(0, last_x) as usize] as f64
     };
-    for y in 0..side {
-        for x in 0..side {
-            let i = y * side + x;
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * width + x;
             let h = input[i] as f64;
             let mut a = 1.0;
             if let Some((mask, sdf)) = water {
@@ -173,8 +177,8 @@ pub fn apply(
             }
             let mut v = h;
             if a > 0.0 {
-                let mx = (x as f64 - padding + origin_i - half) * spacing;
-                let my = (y as f64 - padding + origin_j - half) * spacing;
+                let mx = (x as f64 - padding + origin_i - half_x) * spacing;
+                let my = (y as f64 - padding + origin_j - half_y) * spacing;
                 v += p.amplitude * a * fbm(mx, my, p.scale, p.octaves, p.seed, spacing);
             }
             out[i] = v as f32;
@@ -183,14 +187,16 @@ pub fn apply(
     out
 }
 
-/// Wasm entry: the Noise stage on a side² grid. `mask` and `sdf` are both given (water data) or both omitted
+/// Wasm entry: the Noise stage on a width × height grid. `mask` and `sdf` are both given (water data) or both omitted
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn apply_noise(
     input: &[f32],
-    side: usize,
+    width: usize,
+    height: usize,
     padding: f64,
-    n: f64,
+    nx: f64,
+    ny: f64,
     spacing: f64,
     origin_i: f64,
     origin_j: f64,
@@ -224,9 +230,11 @@ pub fn apply_noise(
     apply(
         input,
         &NoiseGrid {
-            side,
+            width,
+            height,
             padding,
-            n,
+            nx,
+            ny,
             spacing,
             origin_i,
             origin_j,

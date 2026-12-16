@@ -128,17 +128,17 @@ export interface Diff {
   nan: number
 }
 
-/** Difference of a and b over the core: n × n samples starting at `offset` in rows of `stride` */
-export const diff = (a: Float32Array, b: Float32Array, n: number, stride = n, offset = 0): Diff => {
-  const d = new Float64Array(n * n)
+/** Difference of a and b over the core: nx × ny samples starting at `offset` in rows of `stride` */
+export const diff = (a: Float32Array, b: Float32Array, { nx, ny }: { nx: number, ny: number }, stride = nx, offset = 0): Diff => {
+  const d = new Float64Array(nx * ny)
   let max = 0
   let at: [number, number] = [0, 0]
   let sum = 0
   let nan = 0
   let exact = 0
   let m = 0
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
       const i = offset + y * stride + x
       const v = Math.abs(a[i]! - b[i]!)
       if (!Number.isFinite(v)) {
@@ -155,7 +155,7 @@ export const diff = (a: Float32Array, b: Float32Array, n: number, stride = n, of
     }
   }
   const sorted = d.subarray(0, m).sort()
-  return { max, at, mean: m ? sum / m : 0, p99: m ? sorted[Math.floor(m * 0.99)]! : 0, exact: 100 * exact / (n * n), nan }
+  return { max, at, mean: m ? sum / m : 0, p99: m ? sorted[Math.floor(m * 0.99)]! : 0, exact: 100 * exact / (nx * ny), nan }
 }
 
 const num = (v: number) => (v === 0 ? '0' : v.toPrecision(3)).padStart(9)

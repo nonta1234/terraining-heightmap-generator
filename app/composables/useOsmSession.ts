@@ -1,11 +1,11 @@
 // OSM data of the Download tab (ADR 0016). Roads and railways of the last Preview's area, fitted to the
-// heightmap's square (frame.ts). CS2: the playable area only, as Ver2 (user decision 2026-12-07). The file is kept in
+// heightmap's area (frame.ts). CS2: the playable area only, as Ver2 (user decision 2026-12-07). The file is kept in
 // memory until the next one, Save or Discard, and named as the heightmap (`lng_lat_angle`, CS2 `_playable`) .osm
 
 import { cancelOsm, makeOsm } from '~/core/clients/osmClient'
 import { overpassEndpoints } from '~/core/osm/overpass'
 import { CS2_PLAYABLE_OFFSET } from '~/core/mapImage/plan'
-import { getExtentInWorldCoords } from '~/utils/getExtent'
+import { areaInWorldCoords } from '~/utils/areaShape'
 import { baseFileName } from '~/composables/useDownloadSession'
 import { isCancelled } from '~/core/fetch/scheduler'
 import type { OsmFrame, OsmProgress } from '~/types/osm'
@@ -41,12 +41,13 @@ export const useOsmSession = () => {
   const snap = computed(() => session.snapshot.value)
   const cs2 = computed(() => snap.value?.gridType === 'cs2')
 
-  /** The heightmap's square: the same extent as the DL grid (createSampleGrid), in world units */
+  /** The heightmap's area: the same extent as the DL grid (createSampleGrid), in world units */
   const frame = computed<OsmFrame | undefined>(() => {
     const p = snap.value
     if (!p) return undefined
-    const e = getExtentInWorldCoords(p.lng, p.lat, p.sizeKm, cs2.value ? CS2_PLAYABLE_OFFSET : 0, 1)
-    return { cx: e.centerX, cy: e.centerY, half: (e.topright.x - e.topleft.x) / 2, angle: p.angle }
+    const e = areaInWorldCoords(p.lng, p.lat, p.sizeKm, p.heightKm, 1)
+    const half = (cs2.value ? 1 - 2 * CS2_PLAYABLE_OFFSET : 1) / 2
+    return { cx: e.centerX, cy: e.centerY, halfW: e.width * half, halfH: e.height * half, angle: p.angle }
   })
 
   // Only from a Preview that came to the end: the area is then the one the viewport shows

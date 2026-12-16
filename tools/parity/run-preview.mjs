@@ -37,7 +37,7 @@ const report = (r) => {
     return 1
   }
   const g = r.grid
-  console.log(`Preview vs DL parity: n ${g.n}, ${g.km} km, ${g.sampling}, ${g.angle}°, padding ${g.padding} px, tolerance ${r.tolerance} m`)
+  console.log(`Preview vs DL parity: ${g.nx} × ${g.ny}, ${g.km} km, ${g.sampling}, ${g.angle}°, padding ${g.padding} px, tolerance ${r.tolerance} m`)
   console.log(`Renderer: ${r.renderer}`)
   for (const { name, verdict, diff: d } of r.results) {
     console.log(`${verdict.padEnd(6)} ${name.padEnd(34)} max ${num(d.max)} at ${String(d.at).padEnd(9)} mean ${num(d.mean)}  p99 ${num(d.p99)}  exact ${d.exact.toFixed(1).padStart(5)}%  nan ${d.nan}`)

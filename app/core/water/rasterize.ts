@@ -47,34 +47,37 @@ export class WaterRasterizer {
   private freshShore: number[] = []
   /** Waterway line segments (water lines, ADR 0005 §26), clipped to each tile's own area */
   private lines: number[] = []
-  private side: number
+  private width: number
+  private height: number
   private zoomScale: number
   /** World pixels at the rasterizer's zoom -> grid indices */
   public readonly toGrid: (x: number, y: number) => Pt
 
   constructor(private grid: SampleGrid, private zoom: number) {
-    this.side = grid.side
-    this.mask = new Uint8Array(grid.side * grid.side)
+    this.width = grid.width
+    this.height = grid.height
+    this.mask = new Uint8Array(grid.width * grid.height)
     this.zoomScale = 2 ** zoom
     // Inverse of gridToWorld (world pixels at zoom z -> grid indices)
     const scale = grid.spacing * grid.worldPxPerMeter * this.zoomScale
     const theta = -grid.angle * Math.PI / 180
     const cos = Math.cos(theta)
     const sin = Math.sin(theta)
-    const half = (grid.n - 1) / 2 + grid.padding
+    const halfX = (grid.nx - 1) / 2 + grid.padding
+    const halfY = (grid.ny - 1) / 2 + grid.padding
     const cx = grid.centerX * this.zoomScale
     const cy = grid.centerY * this.zoomScale
     this.toGrid = (x, y) => {
       const dx = x - cx
       const dy = y - cy
-      return { x: half + (cos * dx - sin * dy) / scale, y: half + (sin * dx + cos * dy) / scale }
+      return { x: halfX + (cos * dx - sin * dy) / scale, y: halfY + (sin * dx + cos * dy) / scale }
     }
   }
 
   /** Rasterize the water features of one tile, clipped to the tile's own area (tile buffers are ignored) */
   public addTile(tileX: number, tileY: number, extent: number, features: WaterFeature[]) {
     const tileQuad = this.tileQuad(tileX, tileY)
-    const clip = rowSpans([tileQuad], this.side)
+    const clip = rowSpans([tileQuad], 0, this.height - 1)
     if (clip.rowMin > clip.rowMax) return
     const k = WORLD_TILE_SIZE / extent
     const ox = tileX * WORLD_TILE_SIZE
@@ -86,17 +89,17 @@ export class WaterRasterizer {
       const rings = f.rings.map(r => r.map(p => this.toGrid(ox + p.x * k, oy + p.y * k)))
       this.collectSegments(f.rings, extent, ox, oy, k)
       if (bit === WATER_FRESH) this.collectFreshShore(f.rings, extent, ox, oy, k)
-      const spans = rowSpans(rings, this.side, clip.rowMin, clip.rowMax)
+      const spans = rowSpans(rings, clip.rowMin, clip.rowMax)
       for (let j = spans.rowMin; j <= spans.rowMax; j++) {
         const xs = spans.rows[j - spans.rowMin]
         const c = clip.rows[j - clip.rowMin]
         if (!xs || !c || c.length < 2) continue
         const ca = c[0]!
         const cb = c[1]!
-        const row = j * this.side
+        const row = j * this.width
         for (let s = 0; s + 1 < xs.length; s += 2) {
           const a = Math.max(xs[s]!, ca, 0)
-          const b = Math.min(xs[s + 1]!, cb, this.side)
+          const b = Math.min(xs[s + 1]!, cb, this.width)
           for (let i = a; i < b; i++) this.mask[row + i]! |= bit
         }
       }
@@ -105,12 +108,12 @@ export class WaterRasterizer {
 
   /** Mark the area of a tile whose data could not be fetched */
   public markUnknown(tileX: number, tileY: number) {
-    const spans = rowSpans([this.tileQuad(tileX, tileY)], this.side)
+    const spans = rowSpans([this.tileQuad(tileX, tileY)], 0, this.height - 1)
     for (let j = spans.rowMin; j <= spans.rowMax; j++) {
       const c = spans.rows[j - spans.rowMin]
       if (!c || c.length < 2) continue
-      const row = j * this.side
-      for (let i = Math.max(c[0]!, 0); i < Math.min(c[1]!, this.side); i++) this.mask[row + i]! |= WATER_UNKNOWN
+      const row = j * this.width
+      for (let i = Math.max(c[0]!, 0); i < Math.min(c[1]!, this.width); i++) this.mask[row + i]! |= WATER_UNKNOWN
     }
   }
 
@@ -231,10 +234,10 @@ const clipSegment = (x0: number, y0: number, x1: number, y1: number, size: numbe
 }
 
 /**
- * Even-odd spans of a set of rings per grid row: for each row, sorted column bounds [a0, b0, a1, b1, ...]
+ * Even-odd spans of a set of rings per grid row: for each row in limitMin..limitMax, sorted column bounds [a0, b0, a1, b1, ...]
  * where columns a .. b - 1 are inside.
  */
-const rowSpans = (rings: Pt[][], side: number, limitMin = 0, limitMax = side - 1) => {
+const rowSpans = (rings: Pt[][], limitMin: number, limitMax: number) => {
   let minY = Infinity
   let maxY = -Infinity
   for (const r of rings) {

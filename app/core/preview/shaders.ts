@@ -19,20 +19,20 @@ precision highp int;
 precision highp sampler2D;
 
 uniform sampler2D uHeight;
-/** Full side of the grid (n + 2 * padding) */
-uniform float uSide;
+/** Full width and height of the grid (inner + 2 * padding) */
+uniform vec2 uSide;
 /** Padding (px) on each side */
 uniform float uPadding;
-/** Inner side n */
-uniform float uInner;
+/** Inner width and height */
+uniform vec2 uInner;
 
 /** Bilinear sample of a float texture at continuous sample index g; sample i is the texel i (not i + 0.5) */
 float bilinear(sampler2D tex, vec2 g) {
-  vec2 c = clamp(g, vec2(0.0), vec2(uSide - 1.0));
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
   vec2 f = floor(c);
   vec2 t = c - f;
   ivec2 i0 = ivec2(f);
-  ivec2 i1 = min(i0 + 1, ivec2(int(uSide) - 1));
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
   float h00 = texelFetch(tex, i0, 0).r;
   float h10 = texelFetch(tex, ivec2(i1.x, i0.y), 0).r;
   float h01 = texelFetch(tex, ivec2(i0.x, i1.y), 0).r;
@@ -46,7 +46,7 @@ float heightAt(vec2 g) {
 
 /** Plane uv (v = 1 at the top edge) to sample index of the inner region */
 vec2 uvToSample(vec2 uv) {
-  return vec2(uPadding + uv.x * (uInner - 1.0), uPadding + (1.0 - uv.y) * (uInner - 1.0));
+  return uPadding + vec2(uv.x, 1.0 - uv.y) * (uInner - 1.0);
 }
 `
 
@@ -178,11 +178,11 @@ float stagedSample(ivec2 i) {
 
 /** Final height at continuous sample index g: stages per sample, then bilinear */
 float finalHeightAt(vec2 g) {
-  vec2 c = clamp(g, vec2(0.0), vec2(uSide - 1.0));
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
   vec2 f = floor(c);
   vec2 t = c - f;
   ivec2 i0 = ivec2(f);
-  ivec2 i1 = min(i0 + 1, ivec2(int(uSide) - 1));
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
   float h00 = stagedSample(i0);
   float h10 = stagedSample(ivec2(i1.x, i0.y));
   float h01 = stagedSample(ivec2(i0.x, i1.y));
@@ -427,7 +427,7 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw) {
 }
 
 int maskAt(vec2 g) {
-  return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
+  return maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)));
 }
 
 /** Anti-aliased line where v crosses a multiple of step */
@@ -547,9 +547,9 @@ void main() {
 const waterSurface = /* glsl */ `
 /** Smallest d_m of the 4 surrounding samples (land samples hold NO_SHORE_M, so this picks the water ones) */
 float estuaryAt(vec2 g) {
-  vec2 c = clamp(g, vec2(0.0), vec2(uSide - 1.0));
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
   ivec2 i0 = ivec2(floor(c));
-  ivec2 i1 = min(i0 + 1, ivec2(int(uSide) - 1));
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
   return min(min(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r),
     min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
 }
@@ -573,8 +573,8 @@ ${waterSurface}
 uniform float uDisplace;
 uniform float uExaggeration;
 uniform float uUnitsPerMeter;
-/** Side of the plane in scene units */
-uniform float uSize;
+/** Width and height of the plane in scene units */
+uniform vec2 uSize;
 
 attribute float aType;
 /** Position on the area (0..1 inside); the mesh also covers the fetch padding, which is cut in the fragment shader */
@@ -584,10 +584,10 @@ varying vec2 vGrid;
 
 void main() {
   vec2 g = position.xy;
-  float u = (g.x - uPadding) / (uInner - 1.0);
-  float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
+  float u = (g.x - uPadding) / (uInner.x - 1.0);
+  float v = 1.0 - (g.y - uPadding) / (uInner.y - 1.0);
   float surface = surfaceAt(g, aType > 1.5);
-  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
+  vec3 p = vec3((vec2(u, v) - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
   vArea = vec2(u, v);
   vGrid = g;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
@@ -642,8 +642,8 @@ ${waterStage}
 ${waterSurface}
 uniform float uExaggeration;
 uniform float uUnitsPerMeter;
-/** Side of the plane in scene units */
-uniform float uSize;
+/** Width and height of the plane in scene units */
+uniform vec2 uSize;
 /** Relief: 1 in 3D, eased to 0 while switching to 2D (flat) */
 uniform float uDisplace;
 
@@ -653,16 +653,16 @@ varying float vFromTop;
 
 void main() {
   vec2 g = position.xy;
-  int m = maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), vec2(uSide - 1.0))));
+  int m = maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)));
   bool water = (m & 3) != 0;
   float bottom = finalHeightAt(g);
   float top = water ? max(surfaceAt(g, (m & 1) == 0), bottom) : bottom;
   float h = mix(bottom, top, position.z);
   vWater = water ? 1.0 : 0.0;
   vFromTop = (top - h) * uExaggeration * uUnitsPerMeter * uDisplace;
-  float u = (g.x - uPadding) / (uInner - 1.0);
-  float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
+  float u = (g.x - uPadding) / (uInner.x - 1.0);
+  float v = 1.0 - (g.y - uPadding) / (uInner.y - 1.0);
+  vec3 p = vec3((vec2(u, v) - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
@@ -702,8 +702,8 @@ ${common}
 ${waterStage}
 uniform float uExaggeration;
 uniform float uUnitsPerMeter;
-/** Side of the plane in scene units */
-uniform float uSize;
+/** Width and height of the plane in scene units */
+uniform vec2 uSize;
 /** Relief: 1 in 3D, eased to 0 while switching to 2D (flat) */
 uniform float uDisplace;
 uniform float uMinHeight;
@@ -719,9 +719,9 @@ void main() {
   float base = uMinHeight - max(0.08 * (uMaxHeight - uMinHeight), 20.0);
   float h = mix(base, top, position.z);
   vFace = aFace;
-  float u = (g.x - uPadding) / (uInner - 1.0);
-  float v = 1.0 - (g.y - uPadding) / (uInner - 1.0);
-  vec3 p = vec3((u - 0.5) * uSize, (v - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
+  float u = (g.x - uPadding) / (uInner.x - 1.0);
+  float v = 1.0 - (g.y - uPadding) / (uInner.y - 1.0);
+  vec3 p = vec3((vec2(u, v) - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `

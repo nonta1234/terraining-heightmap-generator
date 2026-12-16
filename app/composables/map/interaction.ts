@@ -2,12 +2,13 @@
 // hover highlight. The drag state lives here; every change goes through setGrid (sync.ts)
 
 import * as turf from '@turf/turf'
-import type { Feature, LineString, Position, GeoJsonProperties } from 'geojson'
+import type { Feature, LineString } from 'geojson'
 import type { Map as MapboxMap, MapMouseEvent, MapTouchEvent } from 'mapbox-gl'
 import { LAYER } from './ids'
 import { ROTATE_CURSOR } from './layers'
 import { useMapbox } from './state'
 import { getGridAngle, setGrid } from './sync'
+import { areaHeightKm, areaWidthRange } from '~/utils/const'
 
 type PointerEvent = MapMouseEvent | MapTouchEvent
 type GridState = 'none' | 'isMove' | 'isRotate' | 'isResize'
@@ -19,8 +20,6 @@ let canvas: HTMLElement
 let gridState: GridState = 'none'
 let prevAngle = 0
 let animationFrameId: number | null = null
-
-const sizeRange = computed(() => areaSizeOf(area.preset))
 
 /** Drop the drag step still waiting for its frame: at the end of a drag it would undo the final position */
 function cancelFrame() {
@@ -101,35 +100,26 @@ function onRotateEnd() {
   gridState = 'none'
 }
 
-let lineString: Feature<LineString, GeoJsonProperties>
+/**
+ * The edge opposite to the dragged one and the km across to it that make 1 km of the area's width: the drag keeps the
+ * shape, so the distance from that edge gives the size
+ */
+let resizeFrom: { edge: Feature<LineString>, perWidth: number } | undefined
 
-function getFarthestLineString(coordinates: Position[][], point: turf.Coord) {
-  let farthestLineString: Feature<LineString, GeoJsonProperties> | undefined
-  let maxDistance = 0
-
-  for (const c of coordinates) {
-    const line = turf.lineString(c)
-    const distance = turf.pointToLineDistance(point, line)
-    if (distance > maxDistance) {
-      maxDistance = distance
-      farthestLineString = line
-    }
-  }
-  return farthestLineString as Feature<LineString, GeoJsonProperties>
+/** The edge opposite to the one nearest to the point */
+function oppositeEdge(point: turf.Coord) {
+  // Edges: 0 left, 1 top, 2 right, 3 bottom
+  const edges = mapbox.value.grid!.sideLines.geometry.coordinates.map(c => turf.lineString(c))
+  const distances = edges.map(l => turf.pointToLineDistance(point, l))
+  const nearest = distances.indexOf(Math.min(...distances))
+  // Across from the top or bottom edge is the height of the area
+  return { edge: edges[(nearest + 2) % 4]!, perWidth: nearest % 2 ? areaHeightKm(area) / area.sizeKm : 1 }
 }
 
 function onResizeStart(e: PointerEvent) {
   gridState = 'isResize'
   map.scrollZoom.disable()
-  const features = map.queryRenderedFeatures(e.point, {
-    layers: [LAYER.sideLines],
-  })
-  if (features.length > 0) {
-    const lineStringGeometry = features[0]!.geometry
-    if (lineStringGeometry.type === 'MultiLineString') {
-      lineString = getFarthestLineString(lineStringGeometry.coordinates, [e.lngLat.lng, e.lngLat.lat])
-    }
-  }
+  resizeFrom = oppositeEdge([e.lngLat.lng, e.lngLat.lat])
 }
 
 function onResize(e: PointerEvent) {
@@ -137,11 +127,11 @@ function onResize(e: PointerEvent) {
     cancelAnimationFrame(animationFrameId)
   }
   const resize = () => {
-    let distance = turf.pointToLineDistance([e.lngLat.lng, e.lngLat.lat], lineString, { units: 'kilometers' })
-    if (distance < sizeRange.value.min) { distance = sizeRange.value.min }
-    if (distance > sizeRange.value.max) { distance = sizeRange.value.max }
+    if (!resizeFrom) return
+    const distance = turf.pointToLineDistance([e.lngLat.lng, e.lngLat.lat], resizeFrom.edge, { units: 'kilometers' })
+    const { min, max } = areaWidthRange(area)
     // No height ratio (user decision 2026-12-07): the height scale stays as set
-    area.sizeKm = distance
+    area.sizeKm = Math.min(Math.max(distance / resizeFrom.perWidth, min), max)
     setGrid([area.lng, area.lat], false)
   }
   animationFrameId = requestAnimationFrame(() => {

@@ -173,11 +173,11 @@ export const assembleWater = async (
   const tFields = performance.now()
   const { mask, segments, freshShore, lines } = r.raster
   const { rasterizeMs, ...counts } = r.stats
-  const fields = buildWaterFieldsWasm(mask, grid.side, grid.spacing, segments)
+  const fields = buildWaterFieldsWasm(mask, grid, grid.spacing, segments)
   check()
   const tDistance = performance.now()
-  const thin = buildThinWater(freshShore, grid.side, grid.spacing)
-  const lineDist = buildLineDistance(lines, grid.side, grid.spacing)
+  const thin = buildThinWater(freshShore, grid, grid.spacing)
+  const lineDist = buildLineDistance(lines, grid, grid.spacing)
   check()
   const tMesh = performance.now()
   const mesh = r.meshBuilder!.finish()

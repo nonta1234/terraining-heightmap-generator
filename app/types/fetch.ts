@@ -2,7 +2,7 @@
 
 import type { GbsParams, SampleGrid, SampleGridInput } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
-import type { SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterwayClass } from './water'
+import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterwayClass } from './water'
 
 /** Requests at a time of a connection (core/fetch/connections.ts) */
 export interface ConnectionLimit {
@@ -38,7 +38,7 @@ export interface BathymetryResult {
 
 export interface SeabedDetailRequest {
   /** The map range (the detail grid covers it whatever the preview resolution) */
-  area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>
+  area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'> & { heightKm: number }
   source: BathymetrySourceId
   keys: SourceKeys
   /** Fields to build (the items that are not None) */
@@ -46,9 +46,9 @@ export interface SeabedDetailRequest {
 }
 
 export interface SeabedDetailResult {
-  /** Gullies and noise fields on a size² vertex grid over the map range (seabedDetail.ts) */
+  /** Gullies and noise fields on a vertex grid over the map range (seabedDetail.ts) */
   fields: SeabedDetailFields
-  size: number
+  nodes: CoarseNodes
   ms: number
 }
 

@@ -29,7 +29,7 @@ export const previewFetchZoom = (request: PreviewDemRequest, grid: SampleGrid, m
   const gbs = request.oversampling
   if (!gbs || gbs.steps <= 0) return undefined
   const source = getSource(request.sourceId)
-  const output = createSampleGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
+  const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
   const dlFetch = requiredZoom(output, maxZoom, source.minZoom) - gbs.steps
   return Math.max(Math.min(requiredZoom(grid, maxZoom, source.minZoom), dlFetch), source.minZoom)
 }
@@ -40,7 +40,7 @@ export const previewFetchZoom = (request: PreviewDemRequest, grid: SampleGrid, m
  */
 export const previewDownloadZoom = (request: PreviewDemRequest, maxZoom: number): number | undefined => {
   if (!request.oversampling || request.oversampling.steps <= 0) return undefined
-  const output = createSampleGrid({ ...request.grid, previewResolution: request.grid.outputResolution })
+  const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
   return requiredZoom(output, maxZoom, getSource(request.sourceId).minZoom)
 }
 

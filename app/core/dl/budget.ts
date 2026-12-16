@@ -8,6 +8,8 @@
  * - water mesh, crop and slack                                                                ≈ 19 B
  * Wasm memory never shrinks, so a chunk worker keeps its peak while the DL runs: the estimate is per worker.
  */
+import type { RasterSize } from '~/types/grid'
+
 const BYTES_PER_SAMPLE = 120
 
 /** Share of the device memory a DL may use */
@@ -22,7 +24,7 @@ const DEFAULT_MOBILE_GB = 3
 /** Upper limit of chunk workers (fetching shares one scheduler, so more workers mostly add memory) */
 const MAX_PARALLEL = 4
 
-export const chunkBytes = (side: number) => side * side * BYTES_PER_SAMPLE
+export const chunkBytes = (size: RasterSize) => size.width * size.height * BYTES_PER_SAMPLE
 
 /** Device memory (GB): the browser's value, else the assumption for the device class (mobile: useMobileOrTablet on the page) */
 const deviceMemoryGb = (mobile: boolean) =>
@@ -31,9 +33,9 @@ const deviceMemoryGb = (mobile: boolean) =>
 export const memoryBudget = (mobile = false) => deviceMemoryGb(mobile) * 1024 ** 3 * BUDGET_SHARE
 
 /** Chunks in flight: within the budget, the cores (2 kept for the page and the fetch coordinator) and the chunk count */
-export const parallelChunks = (side: number, chunks: number, requested = 0, mobile = false) => {
+export const parallelChunks = (size: RasterSize, chunks: number, requested = 0, mobile = false) => {
   const cores = Math.max((navigator.hardwareConcurrency || 4) - 2, 1)
-  const byMemory = Math.max(Math.floor(memoryBudget(mobile) / chunkBytes(side)), 1)
+  const byMemory = Math.max(Math.floor(memoryBudget(mobile) / chunkBytes(size)), 1)
   const auto = Math.min(byMemory, cores, MAX_PARALLEL)
   return Math.max(Math.min(requested > 0 ? requested : auto, chunks), 1)
 }

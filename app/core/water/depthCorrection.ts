@@ -9,7 +9,7 @@
 import { globalIndex, globalN } from '~/core/grid/sampleGrid'
 import { B_SPLINE } from '~/core/grid/resample'
 import type { SampleGrid } from '~/types/grid'
-import type { DepthPoint, PointRange } from '~/types/water'
+import type { CoarseNodes, DepthPoint, PointRange } from '~/types/water'
 
 /** Upper limit of the correction input (m); the lower limit is 0 (deeper only, user decision 2026-12-07) */
 export const DEPTH_CORRECTION_LIMIT = 100
@@ -92,9 +92,15 @@ const solve = (A: Float64Array[], m: number): Float64Array | null => {
   return x
 }
 
-/** Correction on the coarse grid (row-major, y down), clamped to the points' min..max */
-export const coarseCorrection = (points: DepthPoint[]): Float32Array => {
-  const f = thinPlateSpline(points)
+/**
+ * Correction on the coarse grid (row-major, y down), clamped to the points' min..max. The spline works in units of the
+ * longer side of the range, so that a point reaches as far in both directions on a rectangle
+ */
+export const coarseCorrection = (points: DepthPoint[], range: Pick<PointRange, 'sizeKm' | 'heightKm'>): Float32Array => {
+  const long = Math.max(range.sizeKm, range.heightKm)
+  const kx = range.sizeKm / long
+  const ky = range.heightKm / long
+  const f = thinPlateSpline(points.map(p => ({ x: p.x * kx, y: p.y * ky, depth: p.depth })))
   let lo = Infinity
   let hi = -Infinity
   for (const p of points) {
@@ -106,41 +112,45 @@ export const coarseCorrection = (points: DepthPoint[]): Float32Array => {
   const step = 1 / (COARSE_SIZE - 1)
   for (let j = 0; j < COARSE_SIZE; j++) {
     for (let i = 0; i < COARSE_SIZE; i++) {
-      const v = f(i * step, j * step)
+      const v = f(i * step * kx, j * step * ky)
       out[j * COARSE_SIZE + i] = v < lo ? lo : v > hi ? hi : v
     }
   }
   return out
 }
 
+/** Length (m) of the map range along an axis */
+const rangeM = (grid: SampleGrid, axis: 'x' | 'y') => (axis === 'x' ? grid.sizeKm : grid.heightKm) * 1000
+
 /**
- * Normalized map coordinate of grid sample index i (same for both axes).
- * Offset from the center is (i − padding − (n − 1) / 2) × spacing (SampleGrid), divided by the map side L.
+ * Normalized map coordinate of grid sample index i along an axis.
+ * Offset from the center is (i − padding − (n − 1) / 2) × spacing (SampleGrid), divided by the length of the range.
  */
-export const sampleToNormalized = (grid: SampleGrid, i: number, axis: 'x' | 'y' = 'x') =>
-  grid.origin
-    ? 0.5 + (globalIndex(grid, i, axis) - (globalN(grid) - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
-    : 0.5 + (i - grid.padding - (grid.n - 1) / 2) * grid.spacing / (grid.sizeKm * 1000)
+export const sampleToNormalized = (grid: SampleGrid, i: number, axis: 'x' | 'y') =>
+  0.5 + (globalIndex(grid, i, axis) - (globalN(grid, axis) - 1) / 2) * grid.spacing / rangeM(grid, axis)
 
-export const normalizedToSample = (grid: SampleGrid, u: number) =>
-  grid.padding + (grid.n - 1) / 2 + (u - 0.5) * grid.sizeKm * 1000 / grid.spacing
+export const normalizedToSample = (grid: SampleGrid, u: number, axis: 'x' | 'y') =>
+  grid.padding + ((axis === 'x' ? grid.nx : grid.ny) - 1) / 2 + (u - 0.5) * rangeM(grid, axis) / grid.spacing
 
 /**
- * Correction on the sample grid (side²): cubic B-spline of the coarse grid, separable because the normalized
+ * Correction on the sample grid: cubic B-spline of the coarse grid, separable because the normalized
  * coordinates are axis-aligned with the grid. The padding takes the edge value (positions clamped to 0..1, as Ver2).
- * `out` (side²) is written instead of a new array (the preview reuses one while a point is dragged)
+ * `out` (of the grid's size) is written instead of a new array (the preview reuses one while a point is dragged)
  */
 export const correctionOnGrid = (points: DepthPoint[], grid: SampleGrid, out?: Float32Array): Float32Array =>
-  correctionFromCoarse(coarseCorrection(points), grid, out)
+  correctionFromCoarse(coarseCorrection(points, grid), grid, out)
 
-/** Taps and weights of the B-spline per sample index along one axis (coarse grid of `size` nodes over 0..1) */
-const axisTaps = (grid: SampleGrid, axis: 'x' | 'y', size: number) => {
-  const side = grid.side
+const CORRECTION_NODES: CoarseNodes = { nx: COARSE_SIZE, ny: COARSE_SIZE, spanX: 1, spanY: 1 }
+
+/** Taps and weights of the B-spline per sample index along one axis (coarse grid of `size` nodes over `span`) */
+const axisTaps = (grid: SampleGrid, axis: 'x' | 'y', size: number, span: number) => {
+  const count = axis === 'x' ? grid.width : grid.height
   const last = size - 1
-  const taps = new Int32Array(side * 4)
-  const weights = new Float32Array(side * 4)
-  for (let i = 0; i < side; i++) {
-    const u = Math.min(Math.max(sampleToNormalized(grid, i, axis), 0), 1)
+  const taps = new Int32Array(count * 4)
+  const weights = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    const v = Math.min(Math.max(sampleToNormalized(grid, i, axis), 0), 1)
+    const u = span === 1 ? v : Math.min(Math.max((v - 0.5) / span + 0.5, 0), 1)
     const c = u * last
     const f = Math.floor(c)
     const t = c - f
@@ -154,38 +164,37 @@ const axisTaps = (grid: SampleGrid, axis: 'x' | 'y', size: number) => {
 
 /**
  * Correction on a grid from the coarse grid (coarseCorrection, computed once per DL and shared by the chunks).
- * The axes are mapped separately, so DL chunks (grid.origin) use their own offsets along x and y.
- * `size`: nodes per side of the coarse grid (nodes at k / (size − 1) of the map range); also used for the seabed detail
+ * The axes are mapped separately, so rectangles and DL chunks (grid.origin) use their own offsets along x and y.
+ * `nodes`: the coarse grid when it is not the correction's (the seabed detail)
  */
-export const correctionFromCoarse = (coarse: Float32Array, grid: SampleGrid, out?: Float32Array, size = COARSE_SIZE): Float32Array => {
-  const side = grid.side
-  const K = size
-  const x = axisTaps(grid, 'x', K)
-  const y = grid.origin ? axisTaps(grid, 'y', K) : x
-  // Horizontal pass: K rows x side columns
-  const tmp = new Float32Array(K * side)
-  for (let r = 0; r < K; r++) {
-    const row = r * K
-    for (let i = 0; i < side; i++) {
+export const correctionFromCoarse = (coarse: Float32Array, grid: SampleGrid, out?: Float32Array, nodes = CORRECTION_NODES): Float32Array => {
+  const { width, height } = grid
+  const x = axisTaps(grid, 'x', nodes.nx, nodes.spanX)
+  const y = axisTaps(grid, 'y', nodes.ny, nodes.spanY)
+  // Horizontal pass: nodes.ny rows x width columns
+  const tmp = new Float32Array(nodes.ny * width)
+  for (let r = 0; r < nodes.ny; r++) {
+    const row = r * nodes.nx
+    for (let i = 0; i < width; i++) {
       const b = i * 4
-      tmp[r * side + i] = x.weights[b]! * coarse[row + x.taps[b]!]! + x.weights[b + 1]! * coarse[row + x.taps[b + 1]!]!
+      tmp[r * width + i] = x.weights[b]! * coarse[row + x.taps[b]!]! + x.weights[b + 1]! * coarse[row + x.taps[b + 1]!]!
         + x.weights[b + 2]! * coarse[row + x.taps[b + 2]!]! + x.weights[b + 3]! * coarse[row + x.taps[b + 3]!]!
     }
   }
   // Vertical pass: every sample is written, into `out` when it has the size
-  const result = out && out.length === side * side ? out : new Float32Array(side * side)
-  for (let j = 0; j < side; j++) {
+  const result = out && out.length === width * height ? out : new Float32Array(width * height)
+  for (let j = 0; j < height; j++) {
     const b = j * 4
-    const r0 = y.taps[b]! * side
-    const r1 = y.taps[b + 1]! * side
-    const r2 = y.taps[b + 2]! * side
-    const r3 = y.taps[b + 3]! * side
+    const r0 = y.taps[b]! * width
+    const r1 = y.taps[b + 1]! * width
+    const r2 = y.taps[b + 2]! * width
+    const r3 = y.taps[b + 3]! * width
     const w0 = y.weights[b]!
     const w1 = y.weights[b + 1]!
     const w2 = y.weights[b + 2]!
     const w3 = y.weights[b + 3]!
-    const o = j * side
-    for (let i = 0; i < side; i++) {
+    const o = j * width
+    for (let i = 0; i < width; i++) {
       result[o + i] = w0 * tmp[r0 + i]! + w1 * tmp[r1 + i]! + w2 * tmp[r2 + i]! + w3 * tmp[r3 + i]!
     }
   }
@@ -213,12 +222,12 @@ const nonDefaultCount = (points: DepthPoint[]) =>
  * Points for a new range (ADR 0007 §4).
  * Ground offset of a normalized offset d = (x − 0.5, y − 0.5) is R(−angle) d with
  * R(θ) = [[cos θ, sin θ], [−sin θ, cos θ]] (gridToWorld). Keeping the ground point fixed gives
- * d' = R(angle' − angle) d. Example: angle +90 moves a point at the right edge to the top edge.
+ * d' = R(angle' − angle) d, with d in true proportions (the sides of a rectangle differ). Example: angle +90 moves a point at the right edge to the top edge.
  * Corners stay at the corners with their values.
  */
 export const updatePointsForRange = (prev: PointRange, next: PointRange, points: DepthPoint[]): PointsUpdate => {
   const sameCenter = Math.abs(prev.lng - next.lng) < SAME_DEG && Math.abs(prev.lat - next.lat) < SAME_DEG
-  const sameSize = Math.abs(prev.sizeKm - next.sizeKm) < SAME_KM
+  const sameSize = Math.abs(prev.sizeKm - next.sizeKm) < SAME_KM && Math.abs(prev.heightKm - next.heightKm) < SAME_KM
   if (!sameCenter || !sameSize) {
     return { kind: 'cleared', points: defaultDepthPoints(), lost: nonDefaultCount(points) }
   }
@@ -230,13 +239,14 @@ export const updatePointsForRange = (prev: PointRange, next: PointRange, points:
   const cos = Math.cos(delta)
   const sin = Math.sin(delta)
   const out: DepthPoint[] = points.slice(0, CORNER_COUNT).map(p => ({ ...p }))
+  const ratio = next.heightKm / next.sizeKm
   let dropped = 0
   for (let k = CORNER_COUNT; k < points.length; k++) {
     const p = points[k]!
     const dx = p.x - 0.5
-    const dy = p.y - 0.5
+    const dy = (p.y - 0.5) * ratio
     const x = 0.5 + cos * dx + sin * dy
-    const y = 0.5 - sin * dx + cos * dy
+    const y = 0.5 + (cos * dy - sin * dx) / ratio
     if (x < -INSIDE_EPS || x > 1 + INSIDE_EPS || y < -INSIDE_EPS || y > 1 + INSIDE_EPS) {
       dropped++
       continue

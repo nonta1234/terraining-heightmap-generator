@@ -1,5 +1,5 @@
 /**
- * DL split parity (Node): the synthetic world through an undivided plan (1 × 1) and a split plan (cols × cols),
+ * DL split parity (Node): the synthetic world through an undivided plan (1 × 1) and a split plan (cols along the longer side),
  * the way dlChunkWorker (stages, stored part) and renderOutput pass 2 (seam crossfade weights) do it. Fetching and
  * resampling are left out: each chunk gets the world's values on its own grid.
  * Usage: see README.md
@@ -9,12 +9,15 @@ import init from '~~/wasm/pipeline_lib/pkg'
 import { runChunkStages } from '~/core/dl/stages'
 import { axisWeight, blendSamples, planChunks, storedRange } from '~/core/dl/plan'
 import { dlPaddingMeters } from '~/core/dl/padding'
-import { chunkGrid, createSampleGrid, type SampleGrid } from '~/core/grid/sampleGrid'
+import { chunkGrid, createSampleGrid } from '~/core/grid/sampleGrid'
+import type { SampleGrid } from '~/types/grid'
 import { CASES, caseParams, diff, line, reportOnly, stageSettings, verdict, type Case } from './cases'
 import { makeWorld } from './world'
 
 const args = Object.fromEntries(process.argv.slice(2).map(a => a.split('=') as [string, string]))
 const N = Number(args.n ?? 1024)
+/** Height (px): a rectangle when not n */
+const H = Number(args.h ?? N)
 const KM = Number(args.km ?? 14.336)
 const ANGLE = Number(args.angle ?? 17)
 const COLS = Number(args.cols ?? 2)
@@ -22,78 +25,82 @@ const SAMPLING = (args.sampling ?? 'vertex') as 'vertex' | 'cell-center'
 const TOLERANCE_M = Number(args.tolerance ?? 0.05)
 const ONLY = args.only
 
-/** The whole output of a cols × cols plan (n × n, outer ring 0) */
+/** The whole output of a plan with `cols` chunks along the longer side (nx × ny, outer ring 0) */
 const render = (whole: SampleGrid, cols: number, c: Case) => {
   const { effects, water, erosion, table } = caseParams(c)
-  const n = whole.n
-  const P = whole.padding
-  const plan = planChunks(n, Math.ceil(n / cols))
-  if (plan.cols !== cols) throw new Error(`the plan has ${plan.cols} columns, not ${cols}`)
+  const { nx, ny, padding: P } = whole
+  const plan = planChunks(nx, ny, Math.ceil(Math.max(nx, ny) / cols))
+  if (Math.max(plan.cols, plan.rows) !== cols) throw new Error(`the plan has ${plan.cols} × ${plan.rows} chunks, not ${cols} along the longer side`)
   const eroding = !!erosion && (erosion.hydraulic || erosion.thermal)
   const blend = eroding ? blendSamples(plan, whole.spacing, P) : 0
-  const world = makeWorld(n, P)
-  const out = new Float64Array(n * n)
+  const world = makeWorld(whole)
+  const out = new Float64Array(nx * ny)
   for (const ch of plan.chunks) {
-    const g = chunkGrid(whole, ch.x.start, ch.y.start, plan.core)
-    const s = g.side
+    const g = chunkGrid(whole, ch.x.start, ch.y.start, plan.coreX, plan.coreY)
     const inp = world.inputs(g, ch.x.start - P, ch.y.start - P)
     const h = runChunkStages(inp.dem, g, effects, erosion, {
       fields: { ...inp.fields, correction: c.correction ? inp.correction : null, bathymetry: c.bathymetry ? inp.bathymetry : null },
       settings: stageSettings(c, water, g.spacing),
       table,
     })
-    const rx = storedRange(ch.x, blend, n, 0)
-    const ry = storedRange(ch.y, blend, n, 0)
+    const rx = storedRange(ch.x, blend, nx, 0)
+    const ry = storedRange(ch.y, blend, ny, 0)
     for (let y = ry.ext0; y < ry.ext1; y++) {
-      const wy = axisWeight(ch.y, blend, n, y)
+      const wy = axisWeight(ch.y, blend, ny, y)
       if (wy === 0) continue
       for (let x = rx.ext0; x < rx.ext1; x++) {
-        const wt = wy * axisWeight(ch.x, blend, n, x)
-        if (wt !== 0) out[y * n + x]! += wt * h[(y - ch.y.start + P) * s + (x - ch.x.start + P)]!
+        const wt = wy * axisWeight(ch.x, blend, nx, x)
+        if (wt !== 0) out[y * nx + x]! += wt * h[(y - ch.y.start + P) * g.width + (x - ch.x.start + P)]!
       }
     }
   }
-  const seams = plan.chunks.filter(ch => ch.row === 0 && ch.col > 0).map(ch => ch.x.own0)
+  const seams = {
+    x: plan.chunks.filter(ch => ch.row === 0 && ch.col > 0).map(ch => ch.x.own0),
+    y: plan.chunks.filter(ch => ch.col === 0 && ch.row > 0).map(ch => ch.y.own0),
+  }
   return { out: Float32Array.from(out), blend, seams }
 }
 
 /** Mean step |h(x) − h(x − 1)| across the seam columns and rows, and over columns / rows away from them */
-const seamSteps = (o: Float32Array, seams: number[], blend: number) => {
-  const step = (x: number, vertical: boolean) => {
+const seamSteps = (o: Float32Array, seams: { x: number[], y: number[] }, blend: number) => {
+  const step = (at: number, vertical: boolean) => {
+    const count = vertical ? H : N
     let t = 0
-    for (let k = 0; k < N; k++) t += vertical ? Math.abs(o[k * N + x]! - o[k * N + x - 1]!) : Math.abs(o[x * N + k]! - o[(x - 1) * N + k]!)
-    return t / N
+    for (let k = 0; k < count; k++) t += vertical ? Math.abs(o[k * N + at]! - o[k * N + at - 1]!) : Math.abs(o[at * N + k]! - o[(at - 1) * N + k]!)
+    return t / count
   }
   let at = 0
   let away = 0
   let m = 0
-  for (const s of seams) {
-    at += (step(s, true) + step(s, false)) / 2
-    for (let d = blend + 10; d < blend + 40; d++) {
-      for (const x of [s - d, s + d]) {
-        if (x < 1 || x >= N) continue
-        away += (step(x, true) + step(x, false)) / 2
-        m++
+  for (const [list, vertical] of [[seams.x, true], [seams.y, false]] as const) {
+    for (const s of list) {
+      at += step(s, vertical)
+      for (let d = blend + 10; d < blend + 40; d++) {
+        for (const x of [s - d, s + d]) {
+          if (x < 1 || x >= (vertical ? N : H)) continue
+          away += step(x, vertical)
+          m++
+        }
       }
     }
   }
-  return { at: at / seams.length, away: away / m }
+  return { at: at / (seams.x.length + seams.y.length), away: away / m }
 }
 
 const main = async () => {
   await init({ module_or_path: readFileSync(new URL('../../../wasm/pipeline_lib/pkg/pipeline_lib_bg.wasm', import.meta.url)) })
-  console.log(`DL split parity: 1 × 1 vs ${COLS} × ${COLS}, n ${N}, ${KM} km, ${SAMPLING}, ${ANGLE}°, tolerance ${TOLERANCE_M} m`)
+  console.log(`DL split parity: 1 × 1 vs ${COLS} along the longer side, ${N} × ${H}, ${KM} km, ${SAMPLING}, ${ANGLE}°, tolerance ${TOLERANCE_M} m`)
   let failed = 0
   for (const c of CASES.filter(x => !ONLY || x.name.includes(ONLY))) {
     const { effects, water, erosion } = caseParams(c)
     const lengthM = KM * 1000
     const spacing = SAMPLING === 'vertex' ? lengthM / (N - 1) : lengthM / N
     const paddingMeters = dlPaddingMeters({ effects, erosion, water: { ocean: water.ocean, fresh: water.fresh } }, spacing)
-    const whole = createSampleGrid({ lng: 139.7, lat: 35.6, sizeKm: KM, angle: ANGLE, outputResolution: N, previewResolution: N, sampling: SAMPLING, paddingMeters })
+    const whole = createSampleGrid({ lng: 139.7, lat: 35.6, sizeKm: KM, angle: ANGLE, outputResolution: N, outputResolutionH: H, previewResolution: Number.POSITIVE_INFINITY, sampling: SAMPLING, paddingMeters })
     const t0 = performance.now()
     const one = render(whole, 1, c)
     const split = render(whole, COLS, c)
-    const r = diff(one.out, split.out, N)
+    const r = diff(one.out, split.out, whole)
     const v = verdict(c, r, TOLERANCE_M)
     if (v === 'FAIL') failed++
     let extra = `  (padding ${whole.padding} px, blend ${split.blend} px, ${((performance.now() - t0) / 1000).toFixed(1)} s)`

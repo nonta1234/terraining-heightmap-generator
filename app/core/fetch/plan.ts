@@ -12,9 +12,10 @@ export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extr
   // a sample at world coordinate p reads pixel centers within p ± kernel radius (pixel j is centered at j + 0.5)
   // extraMargin: source pixels consumed before resampling (GBS Oversampling, ADR 0011)
   const margin = Math.ceil(kernelRadius(scale)) + 1 + extraMargin
-  const last = grid.side - 1
+  const lastX = grid.width - 1
+  const lastY = grid.height - 1
   // Sample-area corners in world pixels
-  const corners = [map(0, 0), map(last, 0), map(last, last), map(0, last)]
+  const corners = [map(0, 0), map(lastX, 0), map(lastX, lastY), map(0, lastY)]
 
   const minX = Math.min(...corners.map(c => c.x)) - margin
   const maxX = Math.max(...corners.map(c => c.x)) + margin

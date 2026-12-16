@@ -85,7 +85,9 @@ const profile = (limits: { water: number, land: number }) => z.object({
 const depthPoints = z.array(z.object({ x: unit, y: unit, depth: clamped(0, DEPTH_CORRECTION_LIMIT, true) }))
   // The 4 corners come first and always exist
   .refine(p => p.length >= CORNER_COUNT)
-const pointRange = z.object({ lng: z.number(), lat: z.number(), sizeKm: z.number(), angle: z.number() })
+// Before the rectangles (2026-12) there was no height: the range was square
+const pointRange = z.object({ lng: z.number(), lat: z.number(), sizeKm: z.number(), heightKm: z.number().optional(), angle: z.number() })
+  .transform(r => ({ ...r, heightKm: r.heightKm ?? r.sizeKm }))
 
 const pipelineSchema = z.object({
   effects: z.object({ blur: blurSharpen(EFFECT_AMOUNT_LIMIT.blur), sharpen: blurSharpen(EFFECT_AMOUNT_LIMIT.sharpen), noise }).partial(),
@@ -303,7 +305,7 @@ const ver2Pipeline = (raw: Record<string, unknown>, area: Partial<Area>): Pipeli
   // The depth points belong to the Ver2 area
   const { lng, lat, sizeKm, angle } = area
   if (pipeline.correction?.points && lng !== undefined && lat !== undefined && sizeKm !== undefined && angle !== undefined) {
-    pipeline.pointsRange = { lng, lat, sizeKm, angle }
+    pipeline.pointsRange = { lng, lat, sizeKm, heightKm: sizeKm, angle }
   }
   return pipeline
 }
@@ -317,11 +319,15 @@ type ParseResult =
 const heightScaleInRange = (hc: HeightConversion): HeightConversion =>
   ({ ...hc, heightScale: Math.min(Math.max(hc.heightScale, 0), HEIGHT_SCALE_MAX) })
 
+/** An area without its height (Ver2, files before the rectangles) is square, whatever the current project is */
+const withHeight = (a: Partial<Area>): Partial<Area> =>
+  a.resolutionH === undefined && a.resolution !== undefined ? { ...a, resolutionH: a.resolution } : a
+
 const merged = (defaults: ProjectValue, from: 'ver3' | 'ver2', part: PartInput, pipeline: PipelineInput, exports: unknown): ParseResult => ({
   ok: true,
   from,
   // Into the ranges of the Map tab (a preset with a resolution it does not allow, a size out of range)
-  area: areaInRange({ ...defaults.area, ...part.area }),
+  area: areaInRange({ ...defaults.area, ...withHeight(part.area) }),
   heightConversion: heightScaleInRange({ ...defaults.heightConversion, ...part.heightConversion }),
   pipeline: mergePipeline(defaults.pipeline, pipeline),
   // Checked part by part, so a bad choice does not reject the file

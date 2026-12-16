@@ -1,37 +1,57 @@
-import { getExtentInWorldCoords } from '~/utils/getExtent'
+import { areaInWorldCoords, heightKmOf, intervalsOf } from '~/utils/areaShape'
 import type { SampleGrid, SampleGridInput } from '~/types/grid'
 
 export const WORLD_TILE_SIZE = 512
 
-export const createSampleGrid = (input: SampleGridInput): SampleGrid => {
-  const n = Math.min(input.previewResolution, input.outputResolution)
+/**
+ * Samples and spacing of a grid. The longer side takes the preview resolution when the output is larger; the shorter
+ * side is rounded to whole samples at the same spacing (its edges may then lie up to half a preview sample off; the
+ * output itself is exact), so the spacing is one value for both axes
+ */
+const samplesOf = (input: SampleGridInput, heightKm: number) => {
+  const { outputResolution: outX, outputResolutionH: outY, previewResolution, sampling } = input
   const lengthM = input.sizeKm * 1000
-  const spacing = input.sampling === 'vertex' ? lengthM / (n - 1) : lengthM / n
+  const long = Math.max(outX, outY)
+  if (previewResolution >= long) return { nx: outX, ny: outY, spacing: lengthM / intervalsOf(outX, sampling) }
+  const spacing = (outX === long ? lengthM : heightKm * 1000) / intervalsOf(previewResolution, sampling)
+  const short = (km: number) => Math.max(Math.round(km * 1000 / spacing) + (sampling === 'vertex' ? 1 : 0), 2)
+  return {
+    nx: outX === long ? previewResolution : short(input.sizeKm),
+    ny: outY === long ? previewResolution : short(heightKm),
+    spacing,
+  }
+}
+
+export const createSampleGrid = (input: SampleGridInput): SampleGrid => {
+  const heightKm = heightKmOf(input.sizeKm, input.outputResolution, input.outputResolutionH, input.sampling)
+  const { nx, ny, spacing } = samplesOf(input, heightKm)
   const padding = Math.ceil(input.paddingMeters / spacing)
 
-  // Geodesic side length of the range in world pixels (turf.buffer inside)
-  const extent = getExtentInWorldCoords(input.lng, input.lat, input.sizeKm, 0, WORLD_TILE_SIZE)
-  const sideWorldPx = extent.topright.x - extent.topleft.x
+  // Geodesic size of the range in world pixels (turf.buffer inside)
+  const world = areaInWorldCoords(input.lng, input.lat, input.sizeKm, heightKm, WORLD_TILE_SIZE)
 
   return {
     lng: input.lng,
     lat: input.lat,
     sizeKm: input.sizeKm,
+    heightKm,
     angle: input.angle,
     sampling: input.sampling,
-    n,
+    nx,
+    ny,
     padding,
-    side: n + 2 * padding,
+    width: nx + 2 * padding,
+    height: ny + 2 * padding,
     spacing,
-    centerX: extent.centerX,
-    centerY: extent.centerY,
-    worldPxPerMeter: sideWorldPx / lengthM,
+    centerX: world.centerX,
+    centerY: world.centerY,
+    worldPxPerMeter: world.width / (input.sizeKm * 1000),
   }
 }
 
 /**
  * Affine map from sample grid indices (i, j) to world pixels at zoom z.
- * The offset of index i from the center is (i - padding - (n - 1) / 2) * spacing for both sampling modes:
+ * The offset of index i from the center is (i - padding - (n - 1) / 2) * spacing for both sampling modes (n = nx or ny):
  * vertex x_i = i * L / (n - 1) - L / 2, cell-center x_i = (i + 0.5) * L / n - L / 2.
  * Rotation is clockwise-positive and sampled with -angle (same convention as Ver2).
  */
@@ -40,15 +60,16 @@ export const gridToWorld = (grid: SampleGrid, zoom: number) => {
   const theta = -grid.angle * Math.PI / 180
   const cos = Math.cos(theta)
   const sin = Math.sin(theta)
-  const half = (grid.n - 1) / 2 + grid.padding
+  const halfX = (grid.nx - 1) / 2 + grid.padding
+  const halfY = (grid.ny - 1) / 2 + grid.padding
   const cx = grid.centerX * 2 ** zoom
   const cy = grid.centerY * 2 ** zoom
   return {
     scale,
     /** World pixel coordinates (continuous; DEM pixel j covers [j, j + 1)) */
     map: (i: number, j: number) => {
-      const dx = i - half
-      const dy = j - half
+      const dx = i - halfX
+      const dy = j - halfY
       return {
         x: cx + scale * (cos * dx + sin * dy),
         y: cy + scale * (cos * dy - sin * dx),
@@ -88,7 +109,7 @@ export const requiredZoom = (grid: SampleGrid, maxZoom: number, minZoom = 0) => 
 export const kernelRadius = (scale: number) => 2 * Math.max(scale, 1)
 
 /**
- * Index of local sample i (axis x or y) in the whole output grid's core, and the whole grid's n.
+ * Index of local sample i (axis x or y) in the whole output grid's core, and the whole grid's samples along the axis.
  * Integer arithmetic, so chunks and the undivided grid agree exactly
  */
 export const globalIndex = (grid: SampleGrid, i: number, axis: 'x' | 'y') => {
@@ -96,22 +117,25 @@ export const globalIndex = (grid: SampleGrid, i: number, axis: 'x' | 'y') => {
   return i - grid.padding + shift
 }
 
-export const globalN = (grid: SampleGrid) => grid.origin?.n ?? grid.n
+export const globalN = (grid: SampleGrid, axis: 'x' | 'y') =>
+  axis === 'x' ? grid.origin?.nx ?? grid.nx : grid.origin?.ny ?? grid.ny
 
 /**
- * Grid of one DL chunk (ADR 0009): `core` samples per side starting at core index (i0, j0) of `whole`, with the
+ * Grid of one DL chunk (ADR 0009): coreX × coreY samples starting at core index (i0, j0) of `whole`, with the
  * whole grid's spacing, rotation, scale and padding. The center moves along the rotated axes, so the chunk samples
  * the same world positions as the undivided grid
  */
-export const chunkGrid = (whole: SampleGrid, i0: number, j0: number, core: number): SampleGrid => {
+export const chunkGrid = (whole: SampleGrid, i0: number, j0: number, coreX: number, coreY: number): SampleGrid => {
   const toWorld = gridToWorld(whole, 0)
-  const c = toWorld.map(whole.padding + i0 + (core - 1) / 2, whole.padding + j0 + (core - 1) / 2)
+  const c = toWorld.map(whole.padding + i0 + (coreX - 1) / 2, whole.padding + j0 + (coreY - 1) / 2)
   return {
     ...whole,
-    n: core,
-    side: core + 2 * whole.padding,
+    nx: coreX,
+    ny: coreY,
+    width: coreX + 2 * whole.padding,
+    height: coreY + 2 * whole.padding,
     centerX: c.x,
     centerY: c.y,
-    origin: { i: i0, j: j0, n: whole.n },
+    origin: { i: i0, j: j0, nx: whole.nx, ny: whole.ny },
   }
 }

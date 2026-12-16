@@ -1,7 +1,7 @@
 // Heightmap download (ADR 0009, ADR 0013): the job, its chunks, progress and results
 
 import type { GbsParams, Mosaic, SampleGrid, SampleGridInput } from './grid'
-import type { DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
+import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
 import type { HeightConversion } from './area'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, WaterSource } from './sources'
@@ -10,8 +10,9 @@ import type { SourceTally, ZoomCaps } from './fetch'
 export interface ChunkTask {
   chunk: Chunk
   grid: SampleGrid
-  /** Samples per side of the whole output */
-  n: number
+  /** Samples of the whole output */
+  nx: number
+  ny: number
   /** Half width of the seam crossfade (samples) */
   blend: number
   /** Samples kept beyond the whole grid's edge (storedRange) */
@@ -29,8 +30,8 @@ export interface ChunkTask {
   water: { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array }
   /** coarseCorrection() of the depth points, or null */
   coarse: Float32Array | null
-  /** Seabed detail fields over the output range (size², shared by the chunks) and their weights, or null when off */
-  seabedDetail: { fields: SeabedDetailFields, size: number, weights: SeabedDetailWeights } | null
+  /** Seabed detail fields over the output range (shared by the chunks) and their weights, or null when off */
+  seabedDetail: { fields: SeabedDetailFields, nodes: CoarseNodes, weights: SeabedDetailWeights } | null
   settings: WaterStageSettings | null
   table: Float32Array
   effects: ChunkEffects
@@ -80,7 +81,7 @@ export interface DownloadJob {
   /** Water polygons and lines (ADR 0023); resolved once for the whole DL */
   waterSource: WaterSource
   lineClasses: WaterwayClass[]
-  /** Largest chunk core side (samples) */
+  /** Longest chunk core side (samples) */
   maxChunk: number
   /** Chunks in flight; 0 = from the memory budget and the cores */
   parallel: number
@@ -107,6 +108,7 @@ export interface DownloadProgress {
   phase: 'chunks' | 'assembling' | 'encoding' | 'done'
   /** Output being made ('heightmap', 'playable map', 'world map') */
   output: string
+  /** Chunks per row */
   cols: number
   /** State per chunk, row by row */
   chunks: ('waiting' | 'fetching' | 'processing' | 'retrying' | 'done' | 'retried')[]
@@ -130,10 +132,14 @@ export interface DownloadZoom {
 /** One output grid of a DL (pass 1) */
 export interface DownloadOutputStats {
   output: string
-  n: number
+  /** Output size (px) */
+  nx: number
+  ny: number
   spacing: number
   chunks: number
-  core: number
+  /** Chunk core (samples) */
+  coreX: number
+  coreY: number
   padding: number
   /** DEM zoom: required by the output, and fetched (lower by the oversampling steps) */
   zoom: { target: number, fetched: number }

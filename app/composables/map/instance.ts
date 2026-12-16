@@ -58,7 +58,7 @@ export const mountMap = (device: MapDevice) => {
     zoom: mapView.zoom,
   }))
   mapbox.value.map = map
-  mapbox.value.grid = frameGeometry(mapSpec[area.preset].grid, area.lng, area.lat, area.sizeKm, area.angle)
+  mapbox.value.grid = frameGeometry(area)
 
   map.on('load', () => {
     addControls(map, device)

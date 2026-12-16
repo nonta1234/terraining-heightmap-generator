@@ -1,13 +1,19 @@
 // Map tab: edits of the area (preset, world size, resolution, UE World Partition)
-import { areaSizeOf, mapSpec, worldPartitionResolution } from '~/utils/const'
+import { areaHeightKm, areaSizeOf, areaWidthRange, mapSpec, otherResolution, worldPartitionResolution } from '~/utils/const'
 
 export const useAreaEdit = () => {
   const mapbox = useMapbox()
   const area = useArea()
   const hc = useHeightConversion()
 
-  const minSize = computed(() => areaSizeOf(area.preset).min)
-  const maxSize = computed(() => areaSizeOf(area.preset).max)
+  /** Range of the width (km), with both sides within the sizes of the preset */
+  const sizeRange = computed(() => areaWidthRange(area))
+  /** Height (km) of the area and its range: follows the width, the resolutions give the shape */
+  const heightKm = computed(() => areaHeightKm(area))
+  const heightRange = computed(() => {
+    const ratio = areaHeightKm({ ...area, sizeKm: 1 })
+    return { min: sizeRange.value.min * ratio, max: sizeRange.value.max * ratio }
+  })
   const resolutions = computed(() => mapSpec[area.preset].resolutions)
 
   const redraw = (panTo: boolean) => setGrid([area.lng, area.lat], panTo)
@@ -18,6 +24,27 @@ export const useAreaEdit = () => {
     redraw(true)
   }
 
+  /** The height typed in: the width goes with it, the shape stays */
+  const changeHeight = (height: number) => {
+    const { min, max } = sizeRange.value
+    changeSize(Math.min(Math.max(height / areaHeightKm({ ...area, sizeKm: 1 }), min), max))
+  }
+
+  /** Custom: the shape changed (a resolution or the sampling). The width stays unless the height leaves its range */
+  const reshape = () => {
+    const { min, max } = sizeRange.value
+    area.sizeKm = Math.min(Math.max(area.sizeKm, min), max)
+    redraw(false)
+  }
+  const changeResolutionW = () => {
+    area.resolutionH = otherResolution(area.resolution, area.resolutionH)
+    reshape()
+  }
+  const changeResolutionH = () => {
+    area.resolution = otherResolution(area.resolutionH, area.resolution)
+    reshape()
+  }
+
   const resetSize = () => {
     changeSize(areaSizeOf(area.preset).default)
   }
@@ -26,7 +53,7 @@ export const useAreaEdit = () => {
   const changePreset = () => {
     if (area.preset !== 'ue') area.worldPartition = false
     hc.elevationScale = mapSpec[area.preset].defaultEs
-    area.resolution = mapSpec[area.preset].defaultRes
+    area.resolution = area.resolutionH = mapSpec[area.preset].defaultRes
     resetSize()
     redraw(false)
   }
@@ -45,5 +72,5 @@ export const useAreaEdit = () => {
     if (mapbox.value.map) redraw(false)
   }
 
-  return { minSize, maxSize, resolutions, changeSize, resetSize, changePreset, changeWorldPartition, changeCells, applyArea }
+  return { sizeRange, heightKm, heightRange, resolutions, changeSize, changeHeight, reshape, changeResolutionW, changeResolutionH, resetSize, changePreset, changeWorldPartition, changeCells, applyArea }
 }
