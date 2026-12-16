@@ -271,7 +271,7 @@ const float CONTOUR_INDEX_M = 100.0;
 
 /**
  * Realistic colors (display only), like the terrain in a transport game (user decision 2026-12-15): forest drawn as
- * single trees with clearings of grass, pale rock breaking through in patches on steep slopes and ridges, bare bluish
+ * single trees with clearings of grass, gray-brown rock breaking through in patches on steep slopes and ridges, bare gray
  * rock above the tree line, snow well above it, sand on low ground by the ocean, wet sediment under the water.
  * Picked from the absolute heights (m), the true slope (rise over run, without the exaggeration) and the concavity
  */
@@ -280,10 +280,10 @@ const vec3 REAL_GRASS_DRY = vec3(0.46, 0.49, 0.28);
 const vec3 REAL_FOREST_FLOOR = vec3(0.24, 0.31, 0.17);
 const vec3 REAL_TREE_DARK = vec3(0.09, 0.15, 0.10);
 const vec3 REAL_TREE_LIGHT = vec3(0.23, 0.31, 0.18);
-const vec3 REAL_ROCK_DARK = vec3(0.40, 0.38, 0.35);
-const vec3 REAL_ROCK = vec3(0.62, 0.60, 0.55);
-const vec3 REAL_ROCK_LIGHT = vec3(0.78, 0.76, 0.72);
-const vec3 REAL_ROCK_HIGH = vec3(0.78, 0.78, 0.82);
+const vec3 REAL_ROCK_DARK = vec3(0.27, 0.25, 0.22);
+const vec3 REAL_ROCK = vec3(0.43, 0.40, 0.35);
+const vec3 REAL_ROCK_LIGHT = vec3(0.55, 0.52, 0.46);
+const vec3 REAL_ROCK_HIGH = vec3(0.52, 0.51, 0.50);
 const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
 const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
 const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
