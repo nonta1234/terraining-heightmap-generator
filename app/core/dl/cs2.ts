@@ -14,9 +14,10 @@ export const CS2_RING_M = 500
 /** Playable grid: the central quarter of the world grid at 4 × the resolution, same center, rotation and scale */
 export const playableGrid = (world: SampleGrid, paddingMeters: number): SampleGrid => {
   if (world.sampling !== 'cell-center') throw new Error('CS2 grids are cell-centered')
+  if (world.nx !== world.ny) throw new Error('CS2 grids are square')
   const spacing = world.spacing / 4
   const padding = Math.ceil(paddingMeters / spacing)
-  return { ...world, sizeKm: world.sizeKm / 4, spacing, padding, side: world.n + 2 * padding }
+  return { ...world, sizeKm: world.sizeKm / 4, heightKm: world.heightKm / 4, spacing, padding, width: world.nx + 2 * padding, height: world.ny + 2 * padding }
 }
 
 /** Ring width in world pixels: CS2_RING_M, within the playable map's padding (4 playable pixels per world pixel) */

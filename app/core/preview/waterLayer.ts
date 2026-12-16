@@ -9,13 +9,17 @@ import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
 import { createDataTexture, createProfileTexture } from './textures'
 import { createWaterGeometry } from './geometry'
 import type { TerrainUniforms } from './materials'
+import { sameSize } from '~/utils/areaShape'
+import type { RasterSize } from '~/types/grid'
 import type { WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
+const ONE_PX: RasterSize = { width: 1, height: 1 }
+
 export class WaterLayer {
   /** Stand-ins while there is no water: no water anywhere, every distance far */
-  readonly emptyMask = createDataTexture(new Uint8Array(1), 1, UnsignedByteType)
-  readonly emptySdf = createDataTexture(new Float32Array([1e9]), 1, FloatType)
+  readonly emptyMask = createDataTexture(new Uint8Array(1), ONE_PX, UnsignedByteType)
+  readonly emptySdf = createDataTexture(new Float32Array([1e9]), ONE_PX, FloatType)
   readonly profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
   readonly profileTexture = createProfileTexture(this.profileData)
   /** The type mask on the CPU (for the lowest land height) */
@@ -42,18 +46,18 @@ export class WaterLayer {
   private correction?: DataTexture
   private correctionMax = 0
 
-  setFields(side: number, water: WaterFieldsInput) {
+  setFields(size: RasterSize, water: WaterFieldsInput) {
     const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, mesh } = water
     this.maskData = mask
     this.disposeFields()
-    this.mask = createDataTexture(mask, side, UnsignedByteType)
-    this.sdf = createDataTexture(sdf, side, FloatType)
-    this.toOcean = createDataTexture(toOcean, side, FloatType)
-    this.toFresh = createDataTexture(toFresh, side, FloatType)
-    this.estuary = createDataTexture(estuary, side, FloatType)
-    this.thinDist = createDataTexture(thinDist, side, FloatType)
-    this.thinHalf = createDataTexture(thinHalf, side, FloatType)
-    this.lineDist = createDataTexture(lineDist, side, FloatType)
+    this.mask = createDataTexture(mask, size, UnsignedByteType)
+    this.sdf = createDataTexture(sdf, size, FloatType)
+    this.toOcean = createDataTexture(toOcean, size, FloatType)
+    this.toFresh = createDataTexture(toFresh, size, FloatType)
+    this.estuary = createDataTexture(estuary, size, FloatType)
+    this.thinDist = createDataTexture(thinDist, size, FloatType)
+    this.thinHalf = createDataTexture(thinHalf, size, FloatType)
+    this.lineDist = createDataTexture(lineDist, size, FloatType)
     this.geometry?.dispose()
     this.geometry = createWaterGeometry(mesh)
   }
@@ -71,9 +75,9 @@ export class WaterLayer {
   }
 
   /** Seabed on the sample grid (ADR 0006); null removes it */
-  setBathymetry(side: number, values: Float32Array | null) {
+  setBathymetry(size: RasterSize, values: Float32Array | null) {
     this.bathymetry?.dispose()
-    this.bathymetry = values ? createDataTexture(values, side, FloatType) : undefined
+    this.bathymetry = values ? createDataTexture(values, size, FloatType) : undefined
     let min = 0
     if (values) for (let i = 0; i < values.length; i++) if (values[i]! < min) min = values[i]!
     this.bathymetryMin = min
@@ -84,14 +88,14 @@ export class WaterLayer {
    * while a depth point is dragged: a texture of the same size takes the new data (uploaded into its storage) instead
    * of a new texture being allocated on the GPU
    */
-  setDepthCorrection(side: number, values: Float32Array | null) {
+  setDepthCorrection(size: RasterSize, values: Float32Array | null) {
     const t = this.correction
-    if (values && t && t.image.width === side) {
+    if (values && t && sameSize(t.image, size)) {
       t.image.data = values
       t.needsUpdate = true
     } else {
       t?.dispose()
-      this.correction = values ? createDataTexture(values, side, FloatType) : undefined
+      this.correction = values ? createDataTexture(values, size, FloatType) : undefined
     }
     let max = 0
     if (values) for (let i = 0; i < values.length; i++) if (values[i]! > max) max = values[i]!

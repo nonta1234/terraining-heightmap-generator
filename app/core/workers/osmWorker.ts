@@ -1,5 +1,5 @@
-// OSM data (ADR 0016): roads and railways from Overpass around the output square, one query at a time (a wide area
-// in parts), then cut and moved to fit the heightmap's square (frame.ts) and written as .osm
+// OSM data (ADR 0016): roads and railways from Overpass around the output area, one query at a time (a wide area
+// in parts), then cut and moved to fit the heightmap's area (frame.ts) and written as .osm
 
 import * as Comlink from 'comlink'
 import { boxesInRange, queryBox } from '~/core/osm/frame'

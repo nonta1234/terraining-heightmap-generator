@@ -30,7 +30,7 @@ export const runDownload = async (
   onProgress?: (p: DownloadProgress) => void,
 ): Promise<DownloadResult> => {
   const t0 = performance.now()
-  const worldInput = { ...job.grid, previewResolution: job.grid.outputResolution }
+  const worldInput = { ...job.grid, previewResolution: Number.POSITIVE_INFINITY }
   const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
   const world = createSampleGrid({ ...worldInput, paddingMeters })
   // The ring beyond the playable edge must be complete as well: it is inside the padding, so add its width
@@ -48,7 +48,7 @@ export const runDownload = async (
   try {
     const waterTiles = await waterReady
     const dir = await openDlDir(job.storage)
-    const images: { name: string, file: string, n: number }[] = []
+    const images: { name: string, file: string, nx: number, ny: number }[] = []
     const outputs: DownloadOutputStats[] = []
     let retries = 0
     let min = Infinity
@@ -60,14 +60,14 @@ export const runDownload = async (
         if (v > max) max = v
       }
     }
-    /** Output rows 0 … n − 1 go to the image file (after `edit`), with the elevation range */
-    const imageSink = async (name: string, n: number, edit?: (row: Float32Array, y: number) => void) => {
+    /** Output rows 0 … ny − 1 go to the image file (after `edit`), with the elevation range */
+    const imageSink = async (name: string, { nx, ny }: SampleGrid, edit?: (row: Float32Array, y: number) => void) => {
       const file = `${name}.image.f32`
-      images.push({ name, file, n })
+      images.push({ name, file, nx, ny })
       const out = await openAppender(dir, file)
       return {
         row(y: number, row: Float32Array) {
-          if (y < 0 || y >= n) return
+          if (y < 0 || y >= ny) return
           edit?.(row, y)
           range(row)
           out.append(row)
@@ -100,25 +100,25 @@ export const runDownload = async (
       const ring = ringWorldPixels(world, playable)
       cs2Ring = ring
       const outer = 4 * ring
-      const means = playableMeans(world.n, ring)
-      const ps = await imageSink('heightmap', playable.n)
+      const means = playableMeans(world.nx, ring)
+      const ps = await imageSink('heightmap', playable)
       try {
         // The ring rows feed the means only; the core rows also go to the image (outer samples cut off)
         await render('playable map', playable, outer, (y, row) => {
           means.addRow(y + outer, row)
-          ps.row(y, row.subarray(outer, outer + playable.n))
+          ps.row(y, row.subarray(outer, outer + playable.nx))
         })
       } finally {
         ps.close()
       }
-      const ws = await imageSink('worldmap', world.n, (row, y) => composeWorldRow(row, y, world.n, means, ring))
+      const ws = await imageSink('worldmap', world, (row, y) => composeWorldRow(row, y, world.nx, means, ring))
       try {
         await render('world map', world, 0, ws.row)
       } finally {
         ws.close()
       }
     } else {
-      const hs = await imageSink('heightmap', world.n)
+      const hs = await imageSink('heightmap', world)
       try {
         await render('heightmap', world, 0, hs.row)
       } finally {
@@ -131,17 +131,18 @@ export const runDownload = async (
     const t = encodeTransform(job.encode, min, max)
     const files: DownloadResult['files'] = []
     for (const im of images) {
-      const fileName = `${im.name}-${im.n}.${job.format}`
-      const rows = Math.max(1, Math.floor(BAND_SAMPLES / im.n))
+      const size = im.nx === im.ny ? `${im.nx}` : `${im.nx}x${im.ny}`
+      const fileName = `${im.name}-${size}.${job.format}`
+      const rows = Math.max(1, Math.floor(BAND_SAMPLES / im.nx))
       const out = await openAppender(outDir, fileName)
-      const png = job.format === 'png' ? new PngStream(im.n, im.n, job.pngCompression === 'fast' ? 'Fast' : 'Best') : null
+      const png = job.format === 'png' ? new PngStream(im.nx, im.ny, job.pngCompression === 'fast' ? 'Fast' : 'Best') : null
       try {
-        for (let y0 = 0; y0 < im.n; y0 += rows) {
+        for (let y0 = 0; y0 < im.ny; y0 += rows) {
           check()
-          onProgress?.({ phase: 'encoding', output: im.name, cols: 1, chunks: [], step: `${Math.round(100 * y0 / im.n)}%` })
-          const h = Math.min(rows, im.n - y0)
-          const heights = await readFloats(dir, im.file, y0 * im.n, h * im.n)
-          const be = new Uint8Array(h * im.n * 2)
+          onProgress?.({ phase: 'encoding', output: im.name, cols: 1, chunks: [], step: `${Math.round(100 * y0 / im.ny)}%` })
+          const h = Math.min(rows, im.ny - y0)
+          const heights = await readFloats(dir, im.file, y0 * im.nx, h * im.nx)
+          const be = new Uint8Array(h * im.nx * 2)
           encodeRow(heights, be, 0, t)
           out.append(png ? png.push(be) : be)
         }

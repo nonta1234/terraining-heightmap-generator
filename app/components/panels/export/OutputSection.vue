@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { resolutionText } from '~/utils/areaShape'
 // Download tab: what the downloads are made from, the last Preview (ADR 0013)
 const session = usePreviewSession()
 const snap = computed(() => session.snapshot.value)
@@ -35,7 +36,7 @@ const oversamplingLabel = computed(() => {
       </div>
       <div class="row">
         <span class="label">Resolution</span>
-        <span class="control readout num">{{ snap.outputResolution }}<span class="unit">px</span></span>
+        <span class="control readout num">{{ resolutionText(snap.outputResolution, snap.outputResolutionH) }}<span class="unit">px</span></span>
       </div>
       <div class="row">
         <span class="label">Distance per pixel</span>

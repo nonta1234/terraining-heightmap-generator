@@ -1,5 +1,7 @@
 // Terrain effects of the fixed-order pipeline: Blur / Sharpen, Noise, Erosion (ADR 0015)
 
+import type { RasterSize } from './grid'
+
 export interface BlurSharpenParams {
   enabled: boolean
   /** % (Blur 0–100, Sharpen 0–200) */
@@ -32,8 +34,7 @@ export interface ErosionParams {
   talusAngle: number
 }
 
-export interface ErosionGrid {
-  side: number
+export interface ErosionGrid extends RasterSize {
   spacing: number
 }
 

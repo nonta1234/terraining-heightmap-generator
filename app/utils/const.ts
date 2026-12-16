@@ -1,6 +1,7 @@
 import type { Area, HeightConversion, GridSpec, MapSpec, MapType } from '~/types/area'
 import type { StyleList } from '~/types/map'
 import type { SamplingMode } from '~/types/grid'
+import { heightKmOf } from '~/utils/areaShape'
 
 /** First map style; the style control changes it on the map only (not saved) */
 export const INITIAL_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12?optimize=true'
@@ -94,12 +95,36 @@ export const areaSizeOf = (preset: MapType) => {
   return { default: size ?? 10, min: (size ?? 1) / 2, max: (size ?? 25) * 4 }
 }
 
-/** Resolution range of the Custom preset (px) */
+/** Resolution range of the Custom preset (px, width and height) */
 export const CUSTOM_RESOLUTION = { min: 16, max: 8193 } as const
+/** Longest shape of the Custom preset, longer : shorter resolution: beyond it the shorter side of the preview is a few px */
+export const CUSTOM_MAX_RATIO = 8
 
 /** Pixel placement of the area: the Custom preset takes it from the settings, the others from mapSpec */
 export const samplingOf = (a: Pick<Area, 'preset' | 'customSampling'>): SamplingMode =>
   a.preset === 'custom' ? a.customSampling : mapSpec[a.preset].sampling
+
+/** Output height (px): only the Custom preset can differ from the width */
+export const areaResolutionH = (a: Pick<Area, 'preset' | 'resolution' | 'resolutionH'>) =>
+  a.preset === 'custom' ? a.resolutionH : a.resolution
+
+/** Height of the area (km) */
+export const areaHeightKm = (a: Pick<Area, 'preset' | 'sizeKm' | 'resolution' | 'resolutionH' | 'customSampling'>) =>
+  heightKmOf(a.sizeKm, a.resolution, areaResolutionH(a), samplingOf(a))
+
+/** Range of the width (km) that keeps both sides within the sizes of the preset (areaSizeOf) */
+export const areaWidthRange = (a: Pick<Area, 'preset' | 'resolution' | 'resolutionH' | 'customSampling'>) => {
+  const size = areaSizeOf(a.preset)
+  const ratio = areaHeightKm({ ...a, sizeKm: 1 })
+  return { min: size.min / Math.min(ratio, 1), max: size.max / Math.max(ratio, 1) }
+}
+
+/** The other resolution of the Custom preset after one was set: moved only as far as CUSTOM_MAX_RATIO asks for */
+export const otherResolution = (set: number, other: number) => clampTo(
+  clampTo(other, Math.ceil(set / CUSTOM_MAX_RATIO), set * CUSTOM_MAX_RATIO),
+  CUSTOM_RESOLUTION.min,
+  CUSTOM_RESOLUTION.max,
+)
 
 /** Area of a first start: Central Park, the CS1 preset (Ver2's initial values) */
 export const defaultArea = (): Area => ({
@@ -109,6 +134,7 @@ export const defaultArea = (): Area => ({
   angle: 0,
   preset: 'cs1',
   resolution: 1081,
+  resolutionH: 1081,
   customSampling: 'vertex',
   worldPartition: false,
   worldPartitionCells: 1,
@@ -141,17 +167,15 @@ const clampTo = (v: number, min: number, max: number) => Math.min(Math.max(v, mi
 
 /**
  * An area from outside (a project file, the last project, Ver2 settings) into what the Map tab can make: lng wrapped,
- * lat and size within their ranges, World Partition on UE only, and a resolution the preset allows (the nearest of its
- * list; Custom within its range; World Partition from the cells). The CS2 outputs need its fixed resolution
+ * lat and size within their ranges (both sides), World Partition on UE only, and a resolution the preset allows (the nearest of its
+ * list; Custom within its range and ratio; World Partition from the cells). The CS2 outputs need its fixed resolution
  */
 export const areaInRange = (a: Area): Area => {
-  const size = areaSizeOf(a.preset)
   const out: Area = {
     ...a,
     // Wrapped only when outside, so a value in range stays bit for bit
     lng: a.lng >= -180 && a.lng <= 180 ? a.lng : ((a.lng % 360) + 540) % 360 - 180,
     lat: clampTo(a.lat, -AREA_MAX_LAT, AREA_MAX_LAT),
-    sizeKm: clampTo(a.sizeKm, size.min, size.max),
     worldPartition: a.preset === 'ue' && a.worldPartition,
     worldPartitionCells: clampTo(Math.round(a.worldPartitionCells), WORLD_PARTITION_CELLS.min, WORLD_PARTITION_CELLS.max),
   }
@@ -163,5 +187,9 @@ export const areaInRange = (a: Area): Area => {
   } else {
     out.resolution = clampTo(Math.round(a.resolution), CUSTOM_RESOLUTION.min, CUSTOM_RESOLUTION.max)
   }
+  // Square presets keep it equal, so a switch to Custom starts from a square
+  out.resolutionH = a.preset === 'custom' ? otherResolution(out.resolution, Math.round(a.resolutionH)) : out.resolution
+  const width = areaWidthRange(out)
+  out.sizeKm = clampTo(a.sizeKm, width.min, width.max)
   return out
 }

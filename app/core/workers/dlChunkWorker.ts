@@ -23,19 +23,19 @@ class DlChunkWorker implements DlChunkWorkerApi {
     this.ready ??= init()
     await this.ready
     const t0 = performance.now()
-    const { grid: g, chunk: c, n, blend, outer } = task
+    const { grid: g, chunk: c, nx, ny, blend, outer } = task
     if (task.gbs.steps > 0) onStep?.('oversampling')
     const mosaic = subdivideMosaicWasm(task.dem, task.gbs.steps, task.gbs)
     onStep?.('resample')
     const dem = resampleToGridWasm(mosaic, g)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
     const sd = task.seabedDetail
-    if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.fields, sd.size, g), sd.weights, bathymetry)
+    if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.fields, sd.nodes, g), sd.weights, bathymetry)
     // Water fields (the same code as the preview's assembleWater; heavy, so built here in parallel, in Wasm)
     onStep?.('water fields')
     const { mask, segments, freshShore, lines } = task.water
-    const fields = buildWaterFieldsWasm(mask, g.side, g.spacing, segments)
-    const thin = buildThinWater(freshShore, g.side, g.spacing)
+    const fields = buildWaterFieldsWasm(mask, g, g.spacing, segments)
+    const thin = buildThinWater(freshShore, g, g.spacing)
     const h = runChunkStages(dem, g, task.effects, task.erosion, {
       fields: {
         mask,
@@ -45,7 +45,7 @@ class DlChunkWorker implements DlChunkWorkerApi {
         estuary: fields.estuary,
         thinDist: thin.thinDist,
         thinHalf: thin.thinHalf,
-        lineDist: buildLineDistance(lines, g.side, g.spacing),
+        lineDist: buildLineDistance(lines, g, g.spacing),
         correction: task.coarse ? correctionFromCoarse(task.coarse, g) : null,
         bathymetry,
       },
@@ -53,14 +53,14 @@ class DlChunkWorker implements DlChunkWorkerApi {
       table: task.table,
     }, onStep)
     // Stored part: within the padding since blend and outer ≤ padding
-    const rx = storedRange(c.x, blend, n, outer)
-    const ry = storedRange(c.y, blend, n, outer)
+    const rx = storedRange(c.x, blend, nx, outer)
+    const ry = storedRange(c.y, blend, ny, outer)
     const ox = g.padding + rx.ext0 - c.x.start
     const oy = g.padding + ry.ext0 - c.y.start
     const sw = rx.ext1 - rx.ext0
     const sh = ry.ext1 - ry.ext0
     const stored = new Float32Array(sw * sh)
-    for (let y = 0; y < sh; y++) stored.set(h.subarray((oy + y) * g.side + ox, (oy + y) * g.side + ox + sw), y * sw)
+    for (let y = 0; y < sh; y++) stored.set(h.subarray((oy + y) * g.width + ox, (oy + y) * g.width + ox + sw), y * sw)
     onStep?.('write')
     await writeChunk(await openDlDir(task.storage), task.fileName, stored)
     return { ms: performance.now() - t0 }

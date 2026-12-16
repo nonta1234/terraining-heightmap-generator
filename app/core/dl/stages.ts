@@ -7,7 +7,7 @@
 import { apply_blur_sharpen, apply_noise, apply_water_stage, DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
 import type { ChunkEffects } from '~/types/dl'
 import type { ErosionParams, NoiseParams } from '~/types/effects'
-import type { SampleGrid } from '~/types/grid'
+import type { RasterSize, SampleGrid } from '~/types/grid'
 import type { WaterStageFields, WaterStageSettings } from '~/types/water'
 
 interface ChunkWater {
@@ -18,10 +18,11 @@ interface ChunkWater {
   table: Float32Array
 }
 
-const blurSharpen = (h: Float32Array, side: number, spacing: number, e: ChunkEffects) =>
+const blurSharpen = (h: Float32Array, size: RasterSize, spacing: number, e: ChunkEffects) =>
   apply_blur_sharpen(
     h,
-    side,
+    size.width,
+    size.height,
     spacing,
     e.blur.enabled,
     e.blur.amount,
@@ -38,9 +39,11 @@ const blurSharpen = (h: Float32Array, side: number, spacing: number, e: ChunkEff
 const noise = (h: Float32Array, g: SampleGrid, p: NoiseParams, mask: Uint8Array, sdf: Float32Array) =>
   apply_noise(
     h,
-    g.side,
+    g.width,
+    g.height,
     g.padding,
-    g.origin?.n ?? g.n,
+    g.origin?.nx ?? g.nx,
+    g.origin?.ny ?? g.ny,
     g.spacing,
     g.origin?.i ?? 0,
     g.origin?.j ?? 0,
@@ -67,15 +70,15 @@ export const runChunkStages = (
 ): Float32Array => {
   const { mask, sdf } = water.fields
   onStep?.('effects')
-  let h = blurSharpen(dem, g.side, g.spacing, effects)
+  let h = blurSharpen(dem, g, g.spacing, effects)
   if (effects.noise.enabled && effects.noise.amplitude > 0) h = noise(h, g, effects.noise, mask, sdf)
   if (erosion?.hydraulic) {
     onStep?.('hydraulic')
-    const e = new DropletEroder(h, g.side, g.spacing, erosion.rain, erosion.maxTravel, erosion.brushRadius, erosion.strength, erosion.carry, erosion.seed, mask)
+    const e = new DropletEroder(h, g.width, g.height, g.spacing, erosion.rain, erosion.maxTravel, erosion.brushRadius, erosion.strength, erosion.carry, erosion.seed, mask)
     try {
       // Hydraulic erosion runs per chunk (ADR 0009) on the droplets of the whole grid that start in the chunk, so the
       // chunks differ from the undivided grid only where droplets outside them changed the terrain (ADR 0021)
-      if (g.origin) e.set_frame(g.origin.n + 2 * g.padding, g.origin.i, g.origin.j)
+      if (g.origin) e.set_frame(g.origin.nx + 2 * g.padding, g.origin.ny + 2 * g.padding, g.origin.i, g.origin.j)
       e.run(0, e.total)
       h = e.heights()
     } finally {
@@ -84,7 +87,7 @@ export const runChunkStages = (
   }
   if (erosion?.thermal) {
     onStep?.('thermal')
-    const t = new ThermalRelaxer(h, dem, g.side, g.spacing, erosion.talusAngle, mask)
+    const t = new ThermalRelaxer(h, dem, g.width, g.height, g.spacing, erosion.talusAngle, mask)
     try {
       for (let i = t.iterations; i > 0; i--) t.step()
       h = t.heights()

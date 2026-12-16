@@ -6,6 +6,7 @@ import { cancelErosion, erode } from '~/core/clients/erosionClient'
 import { effects, erosion, grid, view, waterMask } from './state'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
+import type { RasterSize } from '~/types/grid'
 
 /** Bumped when the input of the erosion changes outside this module (a new preview DEM or water mask) */
 const inputVersion = ref(0)
@@ -15,7 +16,7 @@ const erosionKey = computed(() => {
   const { hydraulic, thermal, talusAngle, ...h } = erosion
   return JSON.stringify([inputVersion.value, effects.blur, effects.sharpen, effects.noise, hydraulic ? h : null, thermal ? talusAngle : null])
 })
-let erosionCache: { key: string, side: number, delta: Float32Array } | undefined
+let erosionCache: { key: string, size: RasterSize, delta: Float32Array } | undefined
 const erosionCacheKey = ref('')
 export const erosionRunning = ref(false)
 /** Progress while computing, the time taken after */
@@ -48,14 +49,14 @@ const runErosion = async () => {
   try {
     const read = v.readErosionInput()
     if (!read) return
-    const out = await erode(read.input, read.reference, { side: g.side, spacing: g.spacing }, clone(erosion), waterMask(), (phase, done, total) => {
+    const out = await erode(read.input, read.reference, { width: g.width, height: g.height, spacing: g.spacing }, clone(erosion), waterMask(), (phase, done, total) => {
       if (run === erosionRun) erosionProgress.value = `${phase === 'hydraulic' ? 'Hydraulic' : 'Thermal'} ${Math.floor(done / total * 100)}%`
     })
     if (run !== erosionRun) return
-    erosionCache = { key, side: g.side, delta: out.delta }
+    erosionCache = { key, size: { width: g.width, height: g.height }, delta: out.delta }
     erosionCacheKey.value = key
     erosionProgress.value = `${(out.ms / 1000).toFixed(1)} s`
-    if (erosionActive.value) view()?.setErosionDelta(g.side, out.delta)
+    if (erosionActive.value) view()?.setErosionDelta(g, out.delta)
   } catch (error) {
     const e = error as Error
     if (run === erosionRun && !isCancelled(e)) erosionError.value = describeErosionError(e)
@@ -73,10 +74,10 @@ const stopErosion = () => {
 watch(() => [erosion.hydraulic, erosion.thermal], () => {
   if (!erosionActive.value) {
     stopErosion()
-    view()?.setErosionDelta(1, null)
+    view()?.setErosionDelta(null, null)
     return
   }
-  if (erosionCache && erosionCache.key === erosionKey.value) view()?.setErosionDelta(erosionCache.side, erosionCache.delta)
+  if (erosionCache && erosionCache.key === erosionKey.value) view()?.setErosionDelta(erosionCache.size, erosionCache.delta)
   else void runErosion()
 })
 /** Update: recompute from the latest input (an update, not a second pass); pressing it while computing cancels */
@@ -91,7 +92,7 @@ export const erosionOnDem = () => {
   erosionCache = undefined
   erosionCacheKey.value = ''
   inputVersion.value++
-  view()?.setErosionDelta(1, null)
+  view()?.setErosionDelta(null, null)
 }
 /** A new water mask: a result computed before it is stale */
 export const erosionOnWater = () => {

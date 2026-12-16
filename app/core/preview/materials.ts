@@ -3,7 +3,7 @@
  * sides along the area edges and the ground cross-section (strata). The water materials share the terrain material's
  * uniform objects for the grid, the heights and the water stages, so a change to the terrain reaches them at once
  */
-import { DoubleSide, ShaderMaterial, Vector3, type DataTexture, type Texture } from 'three'
+import { DoubleSide, ShaderMaterial, Vector2, Vector3, type DataTexture, type Texture } from 'three'
 import { WATER_DEFAULT } from './colors'
 import { hexToUnit } from './textures'
 import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
@@ -23,9 +23,9 @@ interface UniformTextures {
 const terrainUniforms = (t: UniformTextures) => ({
   uHeight: { value: null as Texture | null },
   uRamp: { value: t.ramp },
-  uSide: { value: 1 },
+  uSide: { value: new Vector2(1, 1) },
   uPadding: { value: 0 },
-  uInner: { value: 1 },
+  uInner: { value: new Vector2(1, 1) },
   uSpacing: { value: 1 },
   uMinHeight: { value: 0 },
   uMaxHeight: { value: 1 },
@@ -115,7 +115,7 @@ const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
   ...(Object.fromEntries(SHARED_WITH_WATER.map(k => [k, terrain[k]])) as Pick<TerrainUniforms, typeof SHARED_WITH_WATER[number]>),
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: displace },
-  uSize: { value: 1 },
+  uSize: { value: new Vector2(1, 1) },
   uOpacity: { value: WATER_DEFAULT.opacity as number },
   uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
   uCorrectionShade: { value: false },

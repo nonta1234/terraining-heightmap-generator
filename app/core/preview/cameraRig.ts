@@ -1,10 +1,11 @@
 /**
  * Cameras and controls of the preview (ADR 0008): which mode is shown, the Mapbox-like controls (3D: left drag pan,
  * right drag rotate / tilt, wheel zoom to cursor; 2D: pan and zoom only), the eased camera reset, the keyboard moves
- * and the eased 2D <-> 3D switch. Positions are in scene units (km); the plane spans sizeKm
+ * and the eased 2D <-> 3D switch. Positions are in scene units (km); the plane spans `plane`
  */
 import { OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
+import type { RasterSize } from '~/types/grid'
 import type { ViewMode } from '~/types/preview'
 
 /** Duration of the eased camera reset (ms) */
@@ -43,8 +44,8 @@ export class CameraRig {
   mode: ViewMode = '3d'
   readonly camera2d = new OrthographicCamera(-1, 1, 1, -1, -1000, 1000)
   readonly camera3d = new PerspectiveCamera(45, 1, 0.01, 1000)
-  /** Side of the plane (km) */
-  sizeKm = 1
+  /** Width and height of the plane (km) */
+  plane: RasterSize = { width: 1, height: 1 }
   private controls2d: MapControls
   private controls3d: MapControls
   /** Frame of the eased camera move (reset or keyboard), 0 when none */
@@ -88,11 +89,12 @@ export class CameraRig {
     const w = Math.max(this.container.clientWidth, 1)
     const h = Math.max(this.container.clientHeight, 1)
     const aspect = w / h
-    const half = this.sizeKm / 2 * 1.05
-    this.camera2d.left = -half * Math.max(aspect, 1)
-    this.camera2d.right = half * Math.max(aspect, 1)
-    this.camera2d.top = half / Math.min(aspect, 1)
-    this.camera2d.bottom = -half / Math.min(aspect, 1)
+    // The whole plane fits, with a small margin
+    const half = Math.max(this.plane.height, this.plane.width / aspect) / 2 * 1.05
+    this.camera2d.left = -half * aspect
+    this.camera2d.right = half * aspect
+    this.camera2d.top = half
+    this.camera2d.bottom = -half
     this.camera2d.updateProjectionMatrix()
     this.camera3d.aspect = aspect
     this.camera3d.updateProjectionMatrix()
@@ -214,7 +216,7 @@ export class CameraRig {
    */
   resetCamera(animate = false) {
     this.stopCameraAnimation()
-    const s = this.sizeKm
+    const s = Math.max(this.plane.width, this.plane.height)
     this.camera3d.near = s / 1000
     this.camera3d.far = s * 20
     this.controls3d.minDistance = s / 200

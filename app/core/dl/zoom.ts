@@ -22,7 +22,7 @@ export const outputZoom = (grid: SampleGrid, maxZoom: number, source: RasterDemS
 export const downloadZooms = (job: Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'oversampling' | 'cs2'>): DownloadZoom[] => {
   const source = getSource(job.sourceId)
   // The padding does not change the zoom
-  const world = createSampleGrid({ ...job.grid, previewResolution: job.grid.outputResolution, paddingMeters: 0 })
+  const world = createSampleGrid({ ...job.grid, previewResolution: Number.POSITIVE_INFINITY, paddingMeters: 0 })
   const of = (output: string, grid: SampleGrid, cap: number | undefined): DownloadZoom =>
     ({ output, effective: effectiveZoom(grid), ...outputZoom(grid, cap ?? source.maxZoom, source, job.oversampling.steps) })
   return job.cs2

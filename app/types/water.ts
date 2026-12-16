@@ -26,6 +26,7 @@ export interface PointRange {
   lng: number
   lat: number
   sizeKm: number
+  heightKm: number
   /** Clockwise rotation (deg), same as SampleGrid.angle */
   angle: number
 }
@@ -182,3 +183,14 @@ export type ProfileSide = 'water' | 'land'
 /** Presets of the shore profile (core/water/profile.ts PROFILE_PRESETS has their points), in the order of the menu */
 export const PROFILE_PRESET_NAMES = ['linear', 'sine', 'cubic', 'quint', 'concave', 'convex'] as const
 export type ProfilePreset = typeof PROFILE_PRESET_NAMES[number]
+
+/**
+ * Nodes of a coarse grid over the map range: node k of an axis is at k / (n − 1) of the range, or the nodes span
+ * `span` times the range around its center (the seabed detail on a rectangle, whose nodes keep one spacing)
+ */
+export interface CoarseNodes {
+  nx: number
+  ny: number
+  spanX: number
+  spanY: number
+}

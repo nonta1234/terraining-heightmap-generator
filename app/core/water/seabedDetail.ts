@@ -4,7 +4,7 @@
  * blurred.
  *
  * The detail fields (gullies D in m per unit strength, noise in m per m of amplitude) are built once per range on its own vertex grid over the map range
- * (about DETAIL_SPACING_M apart, at most DETAIL_MAX_SIZE nodes per side) in the fetch coordinator, then B-spline
+ * (about DETAIL_SPACING_M apart, about DETAIL_MAX_SIZE nodes on the longer side at most) in the fetch coordinator, then B-spline
  * upsampled to the preview or DL chunk grid like the depth correction (correctionFromCoarse). The preview and every
  * DL chunk thus use the same fields: no padding, no seams, nothing to port to GLSL or Rust. The levels are applied
  * last: B' = min(B + strength × D + amplitude × noise, 0).
@@ -21,8 +21,8 @@ import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { fbm } from '~/core/effects/noise'
 import { correctionFromCoarse } from './depthCorrection'
 import { smoothstep } from '~/utils/math'
-import type { SeabedDetailLevel, SeabedDetailFields, SeabedDetailNeed, SeabedDetailWeights } from '~/types/water'
-import type { Mosaic, SampleGrid, SampleGridInput } from '~/types/grid'
+import type { CoarseNodes, SeabedDetailLevel, SeabedDetailFields, SeabedDetailNeed, SeabedDetailWeights } from '~/types/water'
+import type { Mosaic, SampleGrid } from '~/types/grid'
 
 /** Gullies: D is multiplied by it (user decision 2026-12-09; low is the default) */
 export const GULLY_STRENGTH: Record<SeabedDetailLevel, number> = { none: 0, low: 0.08, medium: 0.12, high: 0.15 }
@@ -43,11 +43,20 @@ const NOISE_SHORE_FADE_DEPTH_M = 100
 /** Margin around the range so the streamlines near the edges have seabed to follow */
 const MARGIN_M = LIC_LENGTH_M + 2 * DETAIL_SPACING_M
 
-/** Vertex grid of the detail field over the map range (nodes at k / (size − 1)), with a margin */
-export const detailGrid = (area: Pick<SampleGridInput, 'lng' | 'lat' | 'sizeKm' | 'angle'>): SampleGrid => {
-  const size = Math.min(DETAIL_MAX_SIZE, Math.max(2, Math.round(area.sizeKm * 1000 / DETAIL_SPACING_M) + 1))
-  return createSampleGrid({ ...area, sampling: 'vertex', previewResolution: size, outputResolution: size, paddingMeters: MARGIN_M })
+/** Map range of the detail fields */
+type DetailArea = Pick<SampleGrid, 'lng' | 'lat' | 'sizeKm' | 'heightKm' | 'angle'>
+
+/** Vertex grid of the detail field over the map range (its width exactly, its height to the nearest node), with a margin */
+export const detailGrid = ({ lng, lat, sizeKm, heightKm, angle }: DetailArea): SampleGrid => {
+  const target = Math.max(DETAIL_SPACING_M, Math.max(sizeKm, heightKm) * 1000 / (DETAIL_MAX_SIZE - 1))
+  const nx = Math.max(2, Math.round(sizeKm * 1000 / target) + 1)
+  const ny = heightKm === sizeKm ? nx : Math.max(2, Math.round(heightKm / sizeKm * (nx - 1)) + 1)
+  return createSampleGrid({ lng, lat, sizeKm, angle, sampling: 'vertex', previewResolution: Math.max(nx, ny), outputResolution: nx, outputResolutionH: ny, paddingMeters: MARGIN_M })
 }
+
+/** Where the nodes of a detail grid lie in the map range */
+export const detailNodes = (grid: SampleGrid, area: Pick<DetailArea, 'heightKm'>): CoarseNodes =>
+  ({ nx: grid.nx, ny: grid.ny, spanX: 1, spanY: grid.heightKm / area.heightKm })
 
 /** max − min over the 3 × 3 neighborhood of each mosaic pixel (edges clamped) */
 export const mosaicRelief = (m: Mosaic): Mosaic => {
@@ -72,7 +81,7 @@ export const mosaicRelief = (m: Mosaic): Mosaic => {
 }
 
 /**
- * Detail fields on the core of `grid` (detailGrid), size² row-major, from the seabed on the whole grid (side²,
+ * Detail fields on the core of `grid` (detailGrid), nx × ny row-major, from the seabed on the whole grid (with the margin,
  * B-spline upsampled by the caller); `relief` (same grid) is needed for the gullies only. Fields not asked for are
  * null. Deterministic: the same range gives the same fields
  */
@@ -83,20 +92,19 @@ export const buildSeabedDetail = (base: Float32Array, relief: Float32Array | nul
 
 /** Gullies D on the core: LIC × relief × shore fade × slope weight (see the header) */
 const gulliesField = (base: Float32Array, relief: Float32Array, grid: SampleGrid): Float32Array => {
-  const side = grid.side
-  const sp = grid.spacing
+  const { width, height, nx, ny, spacing: sp } = grid
   const h = (k: number) => Math.min(base[k]!, 0)
-  const at = (i: number, j: number) => h(Math.min(side - 1, Math.max(0, j)) * side + Math.min(side - 1, Math.max(0, i)))
+  const at = (i: number, j: number) => h(Math.min(height - 1, Math.max(0, j)) * width + Math.min(width - 1, Math.max(0, i)))
   // Downslope unit vectors and slope weight
-  const gx = new Float32Array(side * side)
-  const gy = new Float32Array(side * side)
-  const slopeW = new Float32Array(side * side)
-  for (let j = 0; j < side; j++) {
-    for (let i = 0; i < side; i++) {
+  const gx = new Float32Array(width * height)
+  const gy = new Float32Array(width * height)
+  const slopeW = new Float32Array(width * height)
+  for (let j = 0; j < height; j++) {
+    for (let i = 0; i < width; i++) {
       const dx = at(i + 1, j) - at(i - 1, j)
       const dy = at(i, j + 1) - at(i, j - 1)
       const l = Math.hypot(dx, dy)
-      const k = j * side + i
+      const k = j * width + i
       if (l > 1e-9) {
         gx[k] = -dx / l
         gy[k] = -dy / l
@@ -105,25 +113,25 @@ const gulliesField = (base: Float32Array, relief: Float32Array, grid: SampleGrid
     }
   }
   // Across-slope fBm in meters of the map frame (offset from the range center, x right, y down)
-  const noise = new Float32Array(side * side)
-  const c = grid.padding + (grid.n - 1) / 2
-  for (let j = 0; j < side; j++) {
-    for (let i = 0; i < side; i++) noise[j * side + i] = fbm((i - c) * sp, (j - c) * sp, ACROSS, sp)
+  const noise = new Float32Array(width * height)
+  const cx = grid.padding + (nx - 1) / 2
+  const cy = grid.padding + (ny - 1) / 2
+  for (let j = 0; j < height; j++) {
+    for (let i = 0; i < width; i++) noise[j * width + i] = fbm((i - cx) * sp, (j - cy) * sp, ACROSS, sp)
   }
   // LIC on the core only (the margin feeds the streamlines)
   const steps = Math.max(1, Math.round(LIC_LENGTH_M / sp))
   const window = new Float32Array(steps + 1)
   for (let s = 0; s <= steps; s++) window[s] = 0.5 + 0.5 * Math.cos(Math.PI * s / (steps + 1))
-  const near = (x: number, y: number) => Math.min(side - 1, Math.max(0, Math.round(y))) * side + Math.min(side - 1, Math.max(0, Math.round(x)))
-  const n = grid.n
+  const near = (x: number, y: number) => Math.min(height - 1, Math.max(0, Math.round(y))) * width + Math.min(width - 1, Math.max(0, Math.round(x)))
   const p = grid.padding
-  const lic = new Float32Array(n * n)
+  const lic = new Float32Array(nx * ny)
   let licSq = 0
   let noiseSq = 0
   let count = 0
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const k0 = (j + p) * side + i + p
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const k0 = (j + p) * width + i + p
       let sum = window[0]! * noise[k0]!
       let wsum = window[0]!
       for (const dir of [1, -1]) {
@@ -138,7 +146,7 @@ const gulliesField = (base: Float32Array, relief: Float32Array, grid: SampleGrid
         }
       }
       const v = sum / wsum
-      lic[j * n + i] = v
+      lic[j * nx + i] = v
       if (base[k0]! < 0) {
         licSq += v * v
         noiseSq += noise[k0]! * noise[k0]!
@@ -148,12 +156,12 @@ const gulliesField = (base: Float32Array, relief: Float32Array, grid: SampleGrid
   }
   // Averaging along the streamline shrinks the spread: scale back to the fBm's (over the water of this range)
   const gain = count > 0 && licSq > 0 ? Math.sqrt(noiseSq / licSq) : 1
-  const out = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const k = (j + p) * side + i + p
+  const out = new Float32Array(nx * ny)
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const k = (j + p) * width + i + p
       const depth = -h(k)
-      if (depth > 0) out[j * n + i] = lic[j * n + i]! * gain * Math.min(relief[k]!, RELIEF_CAP_M) * smoothstep(0, SHORE_FADE_DEPTH_M, depth) * slopeW[k]!
+      if (depth > 0) out[j * nx + i] = lic[j * nx + i]! * gain * Math.min(relief[k]!, RELIEF_CAP_M) * smoothstep(0, SHORE_FADE_DEPTH_M, depth) * slopeW[k]!
     }
   }
   return out
@@ -161,22 +169,23 @@ const gulliesField = (base: Float32Array, relief: Float32Array, grid: SampleGrid
 
 /** Noise on the core: the Noise stage's fBm × smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth) */
 const noiseField = (base: Float32Array, grid: SampleGrid): Float32Array => {
-  const { side, spacing: sp, n, padding: p } = grid
-  const c = p + (n - 1) / 2
-  const out = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const depth = -Math.min(base[(j + p) * side + i + p]!, 0)
-      if (depth > 0) out[j * n + i] = fbm((i + p - c) * sp, (j + p - c) * sp, NOISE, sp) * smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth)
+  const { width, spacing: sp, nx, ny, padding: p } = grid
+  const cx = p + (nx - 1) / 2
+  const cy = p + (ny - 1) / 2
+  const out = new Float32Array(nx * ny)
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const depth = -Math.min(base[(j + p) * width + i + p]!, 0)
+      if (depth > 0) out[j * nx + i] = fbm((i + p - cx) * sp, (j + p - cy) * sp, NOISE, sp) * smoothstep(0, NOISE_SHORE_FADE_DEPTH_M, depth)
     }
   }
   return out
 }
 
-/** The detail fields (size² over the map range) on a preview or DL chunk grid; null fields stay null */
-export const seabedDetailOnGrid = (fields: SeabedDetailFields, size: number, grid: SampleGrid): SeabedDetailFields => ({
-  gullies: fields.gullies && correctionFromCoarse(fields.gullies, grid, undefined, size),
-  noise: fields.noise && correctionFromCoarse(fields.noise, grid, undefined, size),
+/** The detail fields (on the nodes of detailNodes) on a preview or DL chunk grid; null fields stay null */
+export const seabedDetailOnGrid = (fields: SeabedDetailFields, nodes: CoarseNodes, grid: SampleGrid): SeabedDetailFields => ({
+  gullies: fields.gullies && correctionFromCoarse(fields.gullies, grid, undefined, nodes),
+  noise: fields.noise && correctionFromCoarse(fields.noise, grid, undefined, nodes),
 })
 
 /** B' = min(B + strength × D + amplitude × noise, 0), a missing field counting as 0; `out` may be `seabed` itself */

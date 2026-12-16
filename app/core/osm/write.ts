@@ -1,4 +1,4 @@
-// The .osm written for the output square (frame.ts): the ways cut to the square (clip.ts), their nodes moved to the
+// The .osm written for the output area (frame.ts): the ways cut to the area (clip.ts), their nodes moved to the
 // coordinates a linear reading of <bounds> puts in place, and <bounds> itself. OSM 0.6 XML, tags and shape only.
 // New nodes on the edge and the extra parts of a cut way get negative ids (OSM's convention for new objects)
 

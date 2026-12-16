@@ -36,10 +36,13 @@ export type MapSpec = {
 export const areaSchema = z.object({
   lng: z.number(),
   lat: z.number(),
+  /** Width of the area (km); the height follows from the resolutions (areaHeightKm) */
   sizeKm: z.number(),
   angle: z.number(),
   preset: mapTypeSchema,
   resolution: z.number(),
+  /** Custom preset: height of the output (px); the other presets are square (areaResolutionH) */
+  resolutionH: z.number(),
   /** Custom preset: where the pixels sit (mapSpec sampling of the others) */
   customSampling: samplingSchema,
   /** UE World Partition: the resolution follows the cells */

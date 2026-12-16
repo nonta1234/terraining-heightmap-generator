@@ -188,7 +188,7 @@ pub fn apply(
     out
 }
 
-/// Wasm entry: water stages on a side² grid. Fields as WaterStageFields in stage.ts (correction and bathymetry
+/// Wasm entry: water stages on a grid (any width × height). Fields as WaterStageFields in stage.ts (correction and bathymetry
 /// optional), settings as WaterStageSettings, `table` = profileTable() (4 × 256)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]

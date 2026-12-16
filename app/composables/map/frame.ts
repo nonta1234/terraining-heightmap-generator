@@ -2,48 +2,46 @@
 // handle points and the move area. The layers that show them are in layers.ts.
 import * as turf from '@turf/turf'
 import type { Feature, FeatureCollection, Point, Position } from 'geojson'
-import type { Area, GridSpec } from '~/types/area'
+import type { Area } from '~/types/area'
 import type { Grid, FramePart, HandleKind } from '~/types/map'
-import { getExtentInWorldCoords } from '~/utils/getExtent'
+import { areaInWorldCoords } from '~/utils/areaShape'
+import { areaHeightKm, mapSpec } from '~/utils/const'
 import { pixel2lat, pixel2lng } from '~/utils/tiles'
 
 /**
  * The area frame without grid cells (2026-12-07). Same steps as the DEM sampling (core/grid/sampleGrid.ts gridToWorld):
- * buffer the center to get the N / S / E / W distances, take them in world pixels and make the pixel-exact square
+ * buffer the center to get the N / S / E / W distances, take them in world pixels and make the pixel-exact rectangle
  * (Web Mercator stretches north-south, the DEM is a raster), then turn it with a rotation matrix about the center
- * (clockwise-positive) and convert back to lng / lat. Every shape is a square given as fractions of that square
+ * (clockwise-positive) and convert back to lng / lat. Every shape is a rectangle given as fractions of that one
  * (u from the west edge, v from the south edge, 0–1). Ring order bl, tl, tr, br
  */
 type Box = [u0: number, v0: number, u1: number, v1: number]
-const centered = (f: number): Box => [(1 - f) / 2, (1 - f) / 2, (1 + f) / 2, (1 + f) / 2]
+const centered = (fu: number, fv = fu): Box => [(1 - fu) / 2, (1 - fv) / 2, (1 + fu) / 2, (1 + fv) / 2]
 
 const ring = (point: (u: number, v: number) => Position, [u0, v0, u1, v1]: Box): Position[] =>
   [point(u0, v0), point(u0, v1), point(u1, v1), point(u1, v0), point(u0, v0)]
 
-/** The pixel-square area: its side in z0 world pixels (256 px a tile) and lng / lat of a point given as fractions */
-const areaFrame = (lng: number, lat: number, size: number, angle: number) => {
-  const square = getExtentInWorldCoords(lng, lat, size)
-  const side = square.topright.x - square.topleft.x
-  const cos = Math.cos(angle * Math.PI / 180)
-  const sin = Math.sin(angle * Math.PI / 180)
+/** The area: its sides in z0 world pixels (256 px a tile) and lng / lat of a point given as fractions */
+const areaFrame = (a: Area) => {
+  const { width, height, centerX, centerY } = areaInWorldCoords(a.lng, a.lat, a.sizeKm, areaHeightKm(a))
+  const cos = Math.cos(a.angle * Math.PI / 180)
+  const sin = Math.sin(a.angle * Math.PI / 180)
   const point = (u: number, v: number): Position => {
     // Offset from the center in world pixels (y down), then the rotation
-    const dx = (u - 0.5) * side
-    const dy = (0.5 - v) * side
+    const dx = (u - 0.5) * width
+    const dy = (0.5 - v) * height
     return [
-      pixel2lng(square.centerX + cos * dx - sin * dy, 0),
-      pixel2lat(square.centerY + sin * dx + cos * dy, 0),
+      pixel2lng(centerX + cos * dx - sin * dy, 0),
+      pixel2lat(centerY + sin * dx + cos * dy, 0),
     ]
   }
-  return { side, point }
+  return { width, height, point }
 }
 
-/** Centered square of side f (fraction of the area side) */
-const centeredSquare = (point: (u: number, v: number) => Position, f: number) => turf.polygon([ring(point, centered(f))])
-
-/** Shapes of the area frame for a preset (mapSpec grid: the playable area as a fraction) */
-export const frameGeometry = (grid: GridSpec, lng: number, lat: number, size: number, angle: number) => {
-  const { point } = areaFrame(lng, lat, size, angle)
+/** Shapes of the area frame (mapSpec grid of the preset: the playable area as a fraction) */
+export const frameGeometry = (a: Area) => {
+  const { grid } = mapSpec[a.preset]
+  const { point } = areaFrame(a)
 
   const area = turf.polygon([ring(point, [0, 0, 1, 1])])
   const playArea = grid.play ? turf.polygon([ring(point, centered(grid.play))]) : undefined
@@ -87,7 +85,7 @@ export const frameFeatures = (grid: Grid, angle: number): FeatureCollection => {
   return turf.featureCollection(features)
 }
 
-/** Move area of the map (user decision 2026-12-07): 1/5 of the area side for every preset, and at least this
+/** Move area of the map, a square (user decision 2026-12-07): 1/5 of the area's shorter side for every preset, and at least this
  * many screen px a side so that it stays easy to grab when zoomed out; at most 0.6 of the side, leaving the edges
  * for resizing */
 const MOVE_FRACTION = 1 / 5
@@ -95,8 +93,10 @@ const MOVE_MIN_PX = 48
 const MOVE_MAX_FRACTION = 0.6
 
 export const moveArea = (s: Area, zoom: number) => {
-  const { side, point } = areaFrame(s.lng, s.lat, s.sizeKm, s.angle)
+  const { width, height, point } = areaFrame(s)
+  const side = Math.min(width, height)
   // Mapbox GL draws the world 512 px wide at zoom 0: z0 world px (256 a tile) × 2^(zoom + 1)
   const screenSide = side * 2 ** (zoom + 1)
-  return centeredSquare(point, Math.min(Math.max(MOVE_FRACTION, MOVE_MIN_PX / screenSide), MOVE_MAX_FRACTION))
+  const f = Math.min(Math.max(MOVE_FRACTION, MOVE_MIN_PX / screenSide), MOVE_MAX_FRACTION)
+  return turf.polygon([ring(point, centered(f * side / width, f * side / height))])
 }

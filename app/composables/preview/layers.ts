@@ -13,6 +13,7 @@ import { seabedError, shownSnapshot } from './state'
 import { getView } from './view'
 import { showWater } from './display'
 import { describe } from './describe'
+import { sameSize } from '~/utils/areaShape'
 import type { BathymetryResult, PreviewDemResult, WaterResult } from '~/types/fetch'
 import type { SavedLayers } from '~/types/preview'
 import type { SeabedDetailFields, SeabedDetailNeed } from '~/types/water'
@@ -39,7 +40,7 @@ let nextSeabed: BathymetryResult | undefined
 let layersGen = 0
 
 /** Water layers of the preview DEM's grid, or undefined */
-const waterOfDem = () => (dem && water && water.grid.side === dem.grid.side ? water : undefined)
+const waterOfDem = () => (dem && water && sameSize(water.grid, dem.grid) ? water : undefined)
 
 // The Modify tab's stage settings reach the viewer through these
 bindStages({
@@ -58,7 +59,7 @@ effectScope(true).run(() => watch(() => (shownSnapshot.value?.bathymetry ?? 'non
 const clearLayers = () => {
   const view = getView()
   view?.clearWater()
-  view?.setBathymetry(1, null)
+  view?.setBathymetry({ width: 1, height: 1 }, null)
   view?.setUseBathymetry(false)
 }
 
@@ -67,14 +68,14 @@ export const applyWater = () => {
   const view = getView()
   const w = waterOfDem()
   if (!view || !w) return
-  view.setWater(w.grid.side, w)
+  view.setWater(w.grid, w)
   view.setWaterDisplay(showWater.value, false)
   stagesOnWater()
 }
 
 export const applySeabed = () => {
   const view = getView()
-  if (!view || !dem || !seabed || seabed.grid.side !== dem.grid.side) return
+  if (!view || !dem || !seabed || !sameSize(seabed.grid, dem.grid)) return
   const weights = seabedDetailWeights.value
   const need = seabedDetailNeed(weights)
   const missing = {
@@ -86,7 +87,7 @@ export const applySeabed = () => {
   const data = ready
     ? (seabedShown = applySeabedDetail(seabed.data, seabedDetail, weights, seabedShown?.length === seabed.data.length ? seabedShown : undefined))
     : seabed.data
-  view.setBathymetry(seabed.grid.side, data)
+  view.setBathymetry(seabed.grid, data)
   view.setUseBathymetry(true)
 }
 
@@ -104,11 +105,11 @@ const requestSeabedDetail = (need: SeabedDetailNeed) => {
   }
   if (need.gullies) seabedDetailPending.gullies = true
   if (need.noise) seabedDetailPending.noise = true
-  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle }, source, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
+  buildSeabedDetail({ area: { lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, heightKm: p.heightKm, angle: p.angle }, source, keys: { maptiler: keys.maptiler, mapbox: keys.mapbox }, need })
     .then((r) => {
       if (gen !== layersGen) return
       settle()
-      const f = seabedDetailOnGrid(r.fields, r.size, grid)
+      const f = seabedDetailOnGrid(r.fields, r.nodes, grid)
       seabedDetail = { gullies: f.gullies ?? seabedDetail.gullies, noise: f.noise ?? seabedDetail.noise }
       applySeabed()
     })

@@ -46,33 +46,48 @@ export interface ParentFilledTile {
 export interface SampleGridInput {
   lng: number
   lat: number
-  /** World side length of the output range (km) */
+  /** World width of the output range (km); the height follows from the pixel counts (heightKmOf) */
   sizeKm: number
   /** Clockwise rotation (deg) */
   angle: number
+  /** Output width (px) */
   outputResolution: number
+  /** Output height (px) */
+  outputResolutionH: number
+  /** Longest side of the grid (px): a larger output is sampled coarser */
   previewResolution: number
   sampling: SamplingMode
   /** Padding distance H (m), the sum of the stages' maximum influence radii (ADR 0017 §3) */
   paddingMeters: number
 }
 
+/** Width and height of a raster (px) */
+export interface RasterSize {
+  width: number
+  height: number
+}
+
 /**
- * Definition of the sample grid (ADR 0017 §2).
+ * Definition of the sample grid (ADR 0017 §2): a rectangle of samples with one spacing on both axes.
  * Shared by every later stage (distance field, water mask, depth correction).
  */
-export interface SampleGrid {
+export interface SampleGrid extends RasterSize {
   lng: number
   lat: number
+  /** Width and height of the range (km) */
   sizeKm: number
+  heightKm: number
   angle: number
   sampling: SamplingMode
-  /** Inner side (px) = min(preview resolution, output resolution) */
-  n: number
+  /** Inner width and height (px): the output's, or less with the longer side at the preview resolution */
+  nx: number
+  ny: number
   /** Padding on each side (px) */
   padding: number
-  /** Full side (px) = n + 2 * padding */
-  side: number
+  /** Full width (px) = nx + 2 * padding */
+  width: number
+  /** Full height (px) = ny + 2 * padding */
+  height: number
   /** Sample spacing (m/px) */
   spacing: number
   /** Center of the range in z0 world pixels (512 px per tile) */
@@ -81,9 +96,9 @@ export interface SampleGrid {
   /** z0 world pixels per meter at this location */
   worldPxPerMeter: number
   /**
-   * DL chunks only (ADR 0009): the chunk's core index 0 is sample (i, j) of the whole output grid with n samples per
-   * side. Stages that depend on the position in the whole range (Noise, area depth correction) use it, so that a
+   * DL chunks only (ADR 0009): the chunk's core index 0 is sample (i, j) of the whole output grid with nx × ny
+   * samples. Stages that depend on the position in the whole range (Noise, area depth correction) use it, so that a
    * chunk gives exactly the values of the undivided grid. Absent for the preview and the undivided grid
    */
-  origin?: { i: number, j: number, n: number }
+  origin?: { i: number, j: number, nx: number, ny: number }
 }

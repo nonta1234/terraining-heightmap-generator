@@ -22,7 +22,8 @@ import { MAP_IMAGE_SOURCES } from '~/types/mapImage'
 interface MapImageFile {
   name: string
   blob: Blob
-  size: number
+  width: number
+  height: number
   ms: number
   retries: number
   /** Saved with Save at least once: discarding it, or a new run, loses nothing */
@@ -146,6 +147,7 @@ export const useMapImageSession = () => {
     lng: snap.value.lng,
     lat: snap.value.lat,
     sizeKm: snap.value.sizeKm,
+    heightKm: snap.value.heightKm,
     angle: snap.value.angle,
     offset: cs2.value && !fullArea.value ? CS2_PLAYABLE_OFFSET : 0,
   })

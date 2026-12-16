@@ -1,5 +1,7 @@
 // Map images (ADR 0016, ADR 0023): sources, plan, the worker's job, progress and result
 
+import type { RasterSize } from './grid'
+
 export type MapTilerAccess = 'static' | 'tiles'
 
 export interface OfmRenderer {
@@ -17,6 +19,7 @@ export interface MapImageArea {
   lng: number
   lat: number
   sizeKm: number
+  heightKm: number
   angle: number
   /** Part of the side cut off on each side (0: the whole area) */
   offset: number
@@ -29,10 +32,13 @@ export type SizingMode = typeof SIZING_MODES[number]
 export interface MapImagePlan {
   method: MapImageMethod
   zoom: number
-  /** Side of the image written (px) */
+  /** Longer side of the image written (px) */
   size: number
-  /** Side at full detail of the zoom (px); scaled to size when they differ */
-  native: number
+  /** The image written (px) */
+  width: number
+  height: number
+  /** The image at full detail of the zoom (px); scaled to width × height when they differ */
+  native: RasterSize
   /** Images / tiles fetched */
   images: number
 }
@@ -79,7 +85,8 @@ export interface MapImageProgress {
 
 export interface MapImageResult {
   blob: Blob
-  size: number
+  width: number
+  height: number
   ms: number
   retries: number
 }

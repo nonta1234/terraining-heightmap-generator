@@ -41,8 +41,10 @@ const takeSnapshot = (): PreviewSnapshot => {
     lng: s.lng,
     lat: s.lat,
     sizeKm: s.sizeKm,
+    heightKm: areaHeightKm(s),
     angle: s.angle,
     outputResolution: s.resolution,
+    outputResolutionH: areaResolutionH(s),
     gridType: s.preset,
     sampling: samplingOf(s),
     // Settings tab (ADR 0015 §5; default phones and tablets 1024, desktop 2048)
@@ -63,6 +65,7 @@ const gridInput = (p: PreviewSnapshot) => ({
   sizeKm: p.sizeKm,
   angle: p.angle,
   outputResolution: p.outputResolution,
+  outputResolutionH: p.outputResolutionH,
   previewResolution: p.previewResolution,
   sampling: p.sampling,
   paddingMeters: previewPaddingMeters(),
@@ -90,7 +93,7 @@ const showRunDem = async (r: PreviewDemResult, id: number, p: PreviewSnapshot) =
       layers: saveLayers(),
       stages: stagesSaveRange(),
     }
-    stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, angle: p.angle })
+    stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, heightKm: p.heightKm, angle: p.angle })
     startRunLayers()
     shownSnapshot.value = p
     runIds.shown = id

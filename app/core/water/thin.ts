@@ -13,6 +13,7 @@
  *    k = 1 − smoothstep(core, core + 1 px, r), core = max(0.5 px, w / 2) (the same weight as the shader)
  */
 import { smoothstep } from '~/utils/math'
+import type { RasterSize } from '~/types/grid'
 
 /** Widths below this (px) are thin; the carving fades out from FADE_START_PX to here (shader) */
 export const THIN_MAX_WIDTH_PX = 2.5
@@ -38,15 +39,16 @@ const thinWeight = (rPx: number, halfPx: number) => {
   return 1 - smoothstep(core, core + THIN_FALLOFF_PX, rPx)
 }
 
-export const buildThinWater = (shore: Float32Array, side: number, spacing: number): ThinWaterFields => {
+export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: number): ThinWaterFields => {
+  const samples = size.width * size.height
   const segs = dropShared(shore)
   const count = segs.length / 4
-  const thinDist = new Float32Array(side * side).fill(NONE)
-  const thinHalf = new Float32Array(side * side)
-  const weight = new Float32Array(side * side)
+  const thinDist = new Float32Array(samples).fill(NONE)
+  const thinHalf = new Float32Array(samples)
+  const weight = new Float32Array(samples)
   if (count === 0) return { thinDist, thinHalf, points: 0 }
 
-  const index = new BucketIndex(segs, side, 2)
+  const index = new BucketIndex(segs, size, 2)
   let points = 0
   for (let s = 0; s < count; s++) {
     const x0 = segs[s * 4]!
@@ -63,11 +65,11 @@ export const buildThinWater = (shore: Float32Array, side: number, spacing: numbe
       const t = (k + 0.5) / steps
       const px = x0 + (x1 - x0) * t
       const py = y0 + (y1 - y0) * t
-      if (px < -3 || py < -3 || px > side + 2 || py > side + 2) continue
+      if (px < -3 || py < -3 || px > size.width + 2 || py > size.height + 2) continue
       const w = index.castOpposite(px, py, nx, ny, THIN_MAX_WIDTH_PX, s)
       if (w === Infinity) continue
       points++
-      splat(px + nx * w / 2, py + ny * w / 2, w / 2, side, spacing, thinDist, thinHalf, weight)
+      splat(px + nx * w / 2, py + ny * w / 2, w / 2, size, spacing, thinDist, thinHalf, weight)
     }
   }
   return { thinDist, thinHalf, points }
@@ -77,7 +79,7 @@ const splat = (
   cx: number,
   cy: number,
   half: number,
-  side: number,
+  size: RasterSize,
   spacing: number,
   thinDist: Float32Array,
   thinHalf: Float32Array,
@@ -85,15 +87,15 @@ const splat = (
 ) => {
   const reach = Math.max(THIN_CORE_PX, half) + THIN_FALLOFF_PX
   const i0 = Math.max(0, Math.ceil(cx - reach))
-  const i1 = Math.min(side - 1, Math.floor(cx + reach))
+  const i1 = Math.min(size.width - 1, Math.floor(cx + reach))
   const j0 = Math.max(0, Math.ceil(cy - reach))
-  const j1 = Math.min(side - 1, Math.floor(cy + reach))
+  const j1 = Math.min(size.height - 1, Math.floor(cy + reach))
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const r = Math.hypot(i - cx, j - cy)
       const k = thinWeight(r, half)
       if (k <= 0) continue
-      const idx = j * side + i
+      const idx = j * size.width + i
       if (k > weight[idx]! || (k === weight[idx] && half * spacing > thinHalf[idx]!)) {
         weight[idx] = k
         thinDist[idx] = r * spacing
@@ -125,20 +127,22 @@ const dropShared = (shore: Float32Array): Float32Array => {
 
 /** Uniform bucket grid of segments for short ray casts */
 class BucketIndex {
-  private cells: number
+  private cols: number
+  private rows: number
   private starts: Int32Array
   private items: Int32Array
 
-  constructor(private segs: Float32Array, side: number, private cell: number) {
+  constructor(private segs: Float32Array, size: RasterSize, private cell: number) {
     // Margin of 4 px around the grid (edges just outside still count as banks)
-    this.cells = Math.ceil((side + 8) / cell)
-    const n = this.cells * this.cells
+    this.cols = Math.ceil((size.width + 8) / cell)
+    this.rows = Math.ceil((size.height + 8) / cell)
+    const n = this.cols * this.rows
     const counts = new Int32Array(n + 1)
     const count = segs.length / 4
     const forEachCell = (s: number, f: (c: number) => void) => {
-      const [a0, a1] = this.range(Math.min(segs[s * 4]!, segs[s * 4 + 2]!), Math.max(segs[s * 4]!, segs[s * 4 + 2]!))
-      const [b0, b1] = this.range(Math.min(segs[s * 4 + 1]!, segs[s * 4 + 3]!), Math.max(segs[s * 4 + 1]!, segs[s * 4 + 3]!))
-      for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) f(b * this.cells + a)
+      const [a0, a1] = this.range(Math.min(segs[s * 4]!, segs[s * 4 + 2]!), Math.max(segs[s * 4]!, segs[s * 4 + 2]!), this.cols)
+      const [b0, b1] = this.range(Math.min(segs[s * 4 + 1]!, segs[s * 4 + 3]!), Math.max(segs[s * 4 + 1]!, segs[s * 4 + 3]!), this.rows)
+      for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) f(b * this.cols + a)
     }
     for (let s = 0; s < count; s++) forEachCell(s, (c) => { counts[c + 1]!++ })
     for (let c = 0; c < n; c++) counts[c + 1]! += counts[c]!
@@ -148,9 +152,9 @@ class BucketIndex {
     for (let s = 0; s < count; s++) forEachCell(s, (c) => { this.items[fill[c]!++] = s })
   }
 
-  /** Cell index range of [lo, hi] in grid px, clamped */
-  private range(lo: number, hi: number): [number, number] {
-    const max = this.cells - 1
+  /** Cell index range of [lo, hi] in grid px along an axis of `count` cells, clamped */
+  private range(lo: number, hi: number, count: number): [number, number] {
+    const max = count - 1
     const a = Math.min(Math.max(Math.floor((lo + 4) / this.cell), 0), max)
     const b = Math.min(Math.max(Math.floor((hi + 4) / this.cell), 0), max)
     return [a, b]
@@ -163,13 +167,13 @@ class BucketIndex {
   castOpposite(px: number, py: number, nx: number, ny: number, maxT: number, self: number): number {
     const ex = px + nx * maxT
     const ey = py + ny * maxT
-    const [a0, a1] = this.range(Math.min(px, ex), Math.max(px, ex))
-    const [b0, b1] = this.range(Math.min(py, ey), Math.max(py, ey))
+    const [a0, a1] = this.range(Math.min(px, ex), Math.max(px, ex), this.cols)
+    const [b0, b1] = this.range(Math.min(py, ey), Math.max(py, ey), this.rows)
     const segs = this.segs
     let best = Infinity
     for (let b = b0; b <= b1; b++) {
       for (let a = a0; a <= a1; a++) {
-        const c = b * this.cells + a
+        const c = b * this.cols + a
         for (let k = this.starts[c]!; k < this.starts[c + 1]!; k++) {
           const s = this.items[k]!
           if (s === self) continue
@@ -200,8 +204,8 @@ class BucketIndex {
  */
 export const MAX_LINE_WIDTH_M = 15
 
-export const buildLineDistance = (lines: Float32Array, side: number, spacing: number): Float32Array => {
-  const out = new Float32Array(side * side).fill(NONE)
+export const buildLineDistance = (lines: Float32Array, size: RasterSize, spacing: number): Float32Array => {
+  const out = new Float32Array(size.width * size.height).fill(NONE)
   const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX
   const count = lines.length / 4
   for (let s = 0; s < count; s++) {
@@ -218,9 +222,9 @@ export const buildLineDistance = (lines: Float32Array, side: number, spacing: nu
       const bx = x0 + dx * (p + 1) / pieces
       const by = y0 + dy * (p + 1) / pieces
       const i0 = Math.max(0, Math.ceil(Math.min(ax, bx) - reach))
-      const i1 = Math.min(side - 1, Math.floor(Math.max(ax, bx) + reach))
+      const i1 = Math.min(size.width - 1, Math.floor(Math.max(ax, bx) + reach))
       const j0 = Math.max(0, Math.ceil(Math.min(ay, by) - reach))
-      const j1 = Math.min(side - 1, Math.floor(Math.max(ay, by) + reach))
+      const j1 = Math.min(size.height - 1, Math.floor(Math.max(ay, by) + reach))
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
           // Distance to the whole segment (the pieces only limit the scan)
@@ -228,7 +232,7 @@ export const buildLineDistance = (lines: Float32Array, side: number, spacing: nu
           const r = Math.hypot(i - x0 - dx * t, j - y0 - dy * t)
           if (r > reach) continue
           const m = r * spacing
-          const idx = j * side + i
+          const idx = j * size.width + i
           if (m < out[idx]!) out[idx] = m
         }
       }

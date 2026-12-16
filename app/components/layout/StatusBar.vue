@@ -6,6 +6,7 @@
 // may be out of sight meanwhile); with none of
 // these, the conditions of the last Preview. An error nothing else caught shows after the Preview's until the next
 // Preview or download starts (user decision 2026-12-14). A thin line on the top edge shows the tile or download progress
+import { resolutionText } from '~/utils/areaShape'
 import type { LoadStatus } from '~/types/preview'
 
 const session = usePreviewSession()
@@ -184,7 +185,7 @@ const lastPreview = computed(() => {
   // Only once that Preview is done (during a run the snapshot is the run's own)
   if (!p || session.demStatus.value !== 'ready') return ''
   const intervals = p.sampling === 'vertex' ? p.outputResolution - 1 : p.outputResolution
-  return `Last preview: ${mapSpec[p.gridType].name} · ${p.outputResolution} px · ${(p.sizeKm * 1000 / intervals).toFixed(1)} m/px`
+  return `Last preview: ${mapSpec[p.gridType].name} · ${resolutionText(p.outputResolution, p.outputResolutionH)} px · ${(p.sizeKm * 1000 / intervals).toFixed(1)} m/px`
 })
 
 // Messages longer than their space scroll without end (user decision 2026-12-10): a copy follows the text 3rem after

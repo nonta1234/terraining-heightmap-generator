@@ -23,7 +23,13 @@ fn taps_for(sigma: f64) -> (usize, usize) {
 }
 
 /// One Gaussian pass along x or y, edges clamped
-pub fn gaussian_pass(input: &[f32], side: usize, along_x: bool, sigma: f64) -> Vec<f32> {
+pub fn gaussian_pass(
+    input: &[f32],
+    width: usize,
+    height: usize,
+    along_x: bool,
+    sigma: f64,
+) -> Vec<f32> {
     let mut out = vec![0f32; input.len()];
     let (taps, stride) = taps_for(sigma);
     let inv = -0.5 / (sigma * sigma);
@@ -34,26 +40,26 @@ pub fn gaussian_pass(input: &[f32], side: usize, along_x: bool, sigma: f64) -> V
         *w = ((o * o) as f64 * inv).exp();
         wsum += 2.0 * *w;
     }
-    let last = side - 1;
-    for y in 0..side {
-        for x in 0..side {
-            let mut sum = input[y * side + x] as f64;
+    let (last_x, last_y) = (width - 1, height - 1);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = input[y * width + x] as f64;
             for (k, w) in weights.iter().enumerate().skip(1) {
                 let o = k * stride;
                 let (a, b) = if along_x {
                     (
-                        input[y * side + (x + o).min(last)],
-                        input[y * side + x.saturating_sub(o)],
+                        input[y * width + (x + o).min(last_x)],
+                        input[y * width + x.saturating_sub(o)],
                     )
                 } else {
                     (
-                        input[(y + o).min(last) * side + x],
-                        input[y.saturating_sub(o) * side + x],
+                        input[(y + o).min(last_y) * width + x],
+                        input[y.saturating_sub(o) * width + x],
                     )
                 };
                 sum += w * (a as f64 + b as f64);
             }
-            out[y * side + x] = (sum / wsum) as f32;
+            out[y * width + x] = (sum / wsum) as f32;
         }
     }
     out
@@ -113,7 +119,8 @@ pub fn combine(a: &[f32], b: &[f32], sharpen: bool, p: &BlurSharpenParams) -> Ve
 /// The whole stage: Blur, then Sharpen on the blurred result
 pub fn apply(
     input: &[f32],
-    side: usize,
+    width: usize,
+    height: usize,
     spacing: f64,
     blur: &BlurSharpenParams,
     sharpen: &BlurSharpenParams,
@@ -128,8 +135,9 @@ pub fn apply(
             continue;
         }
         let g = gaussian_pass(
-            &gaussian_pass(&current, side, true, sigma),
-            side,
+            &gaussian_pass(&current, width, height, true, sigma),
+            width,
+            height,
             false,
             sigma,
         );
@@ -138,12 +146,13 @@ pub fn apply(
     current
 }
 
-/// Wasm entry: Blur / Sharpen on a side² grid (parameters as BlurSharpenParams in blurSharpen.ts)
+/// Wasm entry: Blur / Sharpen on a width × height grid (parameters as BlurSharpenParams in blurSharpen.ts)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn apply_blur_sharpen(
     input: &[f32],
-    side: usize,
+    width: usize,
+    height: usize,
     spacing: f64,
     blur_enabled: bool,
     blur_amount: f64,
@@ -170,5 +179,5 @@ pub fn apply_blur_sharpen(
         threshold: sharpen_threshold,
         fade: sharpen_fade,
     };
-    apply(input, side, spacing, &blur, &sharpen)
+    apply(input, width, height, spacing, &blur, &sharpen)
 }

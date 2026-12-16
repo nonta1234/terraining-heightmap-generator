@@ -23,7 +23,7 @@ class ErosionWorker implements ErosionWorkerApi {
   private ready?: Promise<unknown>
 
   /**
-   * Erode `input` (heights of the stage input, side²) and return the change of height (m) per sample.
+   * Erode `input` (heights of the stage input) and return the change of height (m) per sample.
    * `reference` is the DEM before stages 2–3 (Blur / Sharpen / Noise): thermal erosion keeps its steepness.
    * onProgress(phase, done, total) is called between batches. A later erode() or cancel() cancels this one.
    */
@@ -46,7 +46,7 @@ class ErosionWorker implements ErosionWorkerApi {
     const waterMask = mask ?? undefined
     let heights = input
     if (params.hydraulic) {
-      const eroder = new DropletEroder(input, grid.side, grid.spacing, params.rain, params.maxTravel, params.brushRadius, params.strength, params.carry, params.seed, waterMask)
+      const eroder = new DropletEroder(input, grid.width, grid.height, grid.spacing, params.rain, params.maxTravel, params.brushRadius, params.strength, params.carry, params.seed, waterMask)
       try {
         const total = eroder.total
         let done = 0
@@ -68,7 +68,7 @@ class ErosionWorker implements ErosionWorkerApi {
       }
     }
     if (params.thermal) {
-      const relaxer = new ThermalRelaxer(heights, reference, grid.side, grid.spacing, params.talusAngle, waterMask)
+      const relaxer = new ThermalRelaxer(heights, reference, grid.width, grid.height, grid.spacing, params.talusAngle, waterMask)
       try {
         const iterations = relaxer.iterations
         for (let i = 0; i < iterations; i++) {

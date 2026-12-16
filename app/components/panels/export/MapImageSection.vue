@@ -89,7 +89,7 @@ const onDiscard = async () => {
           </div>
         </div>
         <div class="row">
-          <label class="label" for="mi-size">Size</label>
+          <label class="label" for="mi-size">{{ mi.snap.value.outputResolution === mi.snap.value.outputResolutionH ? 'Size' : 'Longer side' }}</label>
           <NumberInput v-model="mi.size.value" input-id="mi-size" class="control field" :min="1" :max="MAX_IMAGE" :step="1" unit="px" :disabled="mi.sizeMode.value === 'auto' || mi.running.value" />
         </div>
         <div v-if="mi.cs2.value" class="row">
@@ -145,7 +145,7 @@ const onDiscard = async () => {
         <div class="rows">
           <div class="row">
             <span class="label">Image</span>
-            <span class="control readout num">{{ mi.result.value.size }} × {{ mi.result.value.size }}<span class="unit">px</span></span>
+            <span class="control readout num">{{ mi.result.value.width }} × {{ mi.result.value.height }}<span class="unit">px</span></span>
           </div>
           <div class="row">
             <span class="label">Time</span>
