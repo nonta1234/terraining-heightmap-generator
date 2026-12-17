@@ -120,6 +120,7 @@ export class TerrainView {
       requestRender: this.requestRender,
       setDisplace: v => this.setDisplace(v),
       hasContent: () => !!this.heightTexture,
+      reliefAt: (x, y) => this.reliefAt(x, y),
     })
 
     canvas.addEventListener('webglcontextlost', this.onContextLost)
@@ -128,6 +129,17 @@ export class TerrainView {
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
     this.resize()
+  }
+
+  /** Height of the 3D relief in scene units at a plane position (km, y north), from the preview DEM before the stages; 0 outside the area */
+  private reliefAt(x: number, y: number) {
+    const g = this.grid
+    if (!g || !this.demData) return 0
+    const { width, height } = this.rig.plane
+    const i = Math.round((x / width + 0.5) * (g.nx - 1))
+    const j = Math.round((0.5 - y / height) * (g.ny - 1))
+    if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return 0
+    return this.demData[(j + g.padding) * g.width + i + g.padding]! * this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER
   }
 
   /** The terrain materials (2D and 3D): what the height, color and water uniforms are set on */

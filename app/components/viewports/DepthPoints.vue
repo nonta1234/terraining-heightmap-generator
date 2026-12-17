@@ -134,7 +134,9 @@ const onKeyDown = (e: KeyboardEvent) => {
 
 // Double-click and right-click land on the viewer under the overlay: listen on the viewport element
 const onDoubleClick = (e: MouseEvent) => {
-  if (!active.value) return
+  if (!active.value || !(e.target instanceof HTMLCanvasElement)) return
+  // Adds a point here instead of zooming in (listened in the capture phase, before the viewer)
+  e.stopPropagation()
   const { x, y } = localPos(e)
   const n = session.toNormalized(x, y)
   if (n) st.addPoint(n.x, n.y)
@@ -145,7 +147,7 @@ const onContextMenu = (e: MouseEvent) => {
 let host: HTMLElement | null = null
 onMounted(() => {
   host = svgRef.value?.parentElement ?? null
-  host?.addEventListener('dblclick', onDoubleClick)
+  host?.addEventListener('dblclick', onDoubleClick, { capture: true })
   host?.addEventListener('contextmenu', onContextMenu)
   host?.addEventListener('pointerdown', onHostPointerDown, { capture: true })
   host?.addEventListener('pointermove', onHostPointerMove)
@@ -155,7 +157,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   session.setContourSuppressed(false)
-  host?.removeEventListener('dblclick', onDoubleClick)
+  host?.removeEventListener('dblclick', onDoubleClick, { capture: true })
   host?.removeEventListener('contextmenu', onContextMenu)
   host?.removeEventListener('pointerdown', onHostPointerDown, { capture: true })
   host?.removeEventListener('pointermove', onHostPointerMove)

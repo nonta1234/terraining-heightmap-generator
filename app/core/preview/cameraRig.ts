@@ -1,10 +1,11 @@
 /**
- * Cameras and controls of the preview (ADR 0008): which mode is shown, the Mapbox-like controls (3D: left drag pan,
- * right drag rotate / tilt, wheel zoom to cursor; 2D: pan and zoom only), the eased camera reset, the keyboard moves
+ * Cameras and controls of the preview (ADR 0008): which mode is shown, the controls of the Map tab (left drag pan, wheel
+ * zoom to cursor; rotate / tilt, rectangle and double-click zoom: mouseGestures.ts), the eased camera reset, the keyboard moves
  * and the eased 2D <-> 3D switch. Positions are in scene units (km); the plane spans `plane`
  */
-import { OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
+import { MOUSE, OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
+import { MouseGestures, type Point } from './mouseGestures'
 import type { RasterSize } from '~/types/grid'
 import type { ViewMode } from '~/types/preview'
 
@@ -22,6 +23,14 @@ const KEY_TILT_DEG = 10
 /** One zoom level, as on the map */
 const KEY_ZOOM_FACTOR = 2
 const KEY_EASE_MS = 300
+/** Mouse rotation and tilt (degrees per pixel), and the bearing (degrees) from which it snaps to north: as on the map */
+const DRAG_ROTATE_DEG = 0.8
+const DRAG_TILT_DEG = 0.5
+const NORTH_SNAP_DEG = 7
+/** Double-click zoom: one zoom level, as on the map */
+const CLICK_ZOOM_FACTOR = 2
+/** Steps of the search for the terrain under a screen position in 3D */
+const PICK_STEPS = 1500
 /**
  * 2D <-> 3D switch (user decision 2026-12-09): the 3D camera turns between straight down and its tilt while the
  * relief rises from flat, over SWITCH_MS. Straight down and flat, the perspective view of the plane matches the 2D
@@ -31,6 +40,20 @@ const SWITCH_MS = 300
 /** Polar angle (rad) of "straight down": not 0, so that the camera keeps its bearing */
 const TOP_PHI = 1e-3
 
+/** What a 2D camera move ends at: center (km, y north), zoom, bearing (rad) */
+interface View2d {
+  x: number
+  y: number
+  zoom: number
+  bearing: number
+}
+
+/** What a 3D camera move ends at */
+interface View3d {
+  target: Vector3
+  orbit: Spherical
+}
+
 interface CameraRigHooks {
   /** Draw on the next frame */
   requestRender: () => void
@@ -38,6 +61,8 @@ interface CameraRigHooks {
   setDisplace: (value: number) => void
   /** Whether a terrain is shown (no switch animation and no keyboard moves before) */
   hasContent: () => boolean
+  /** Height of the 3D relief (km, with the exaggeration) at a position of the plane (km, y north); 0 outside the plane */
+  reliefAt: (x: number, y: number) => number
 }
 
 export class CameraRig {
@@ -48,11 +73,12 @@ export class CameraRig {
   plane: RasterSize = { width: 1, height: 1 }
   private controls2d: MapControls
   private controls3d: MapControls
+  private gestures: MouseGestures
   /** Frame of the eased camera move (reset or keyboard), 0 when none */
   private cameraFrame = 0
   /** Where the keyboard move under way ends, so that a key pressed during it adds to it */
-  private keyGoal2d?: { x: number, y: number, zoom: number, bearing: number }
-  private keyGoal3d?: { target: Vector3, orbit: Spherical }
+  private keyGoal2d?: View2d
+  private keyGoal3d?: View3d
   /** A 2D <-> 3D switch under way: sets its end state at once */
   private finishSwitch?: () => void
 
@@ -63,6 +89,14 @@ export class CameraRig {
     canvas.setAttribute('aria-label', 'Terrain preview. Arrow keys move the view, the plus and minus keys zoom, and Shift with the left and right arrow keys rotates it; in 3D, Shift with the up and down arrow keys tilts it.')
     canvas.addEventListener('keydown', this.onKeyDown)
     canvas.addEventListener('pointerdown', this.onPointerDown)
+
+    this.gestures = new MouseGestures(canvas, container, {
+      ready: () => hooks.hasContent() && !this.finishSwitch,
+      rotate: this.rotateBy,
+      rotateEnd: this.snapToNorth,
+      box: this.zoomToBox,
+      zoomAt: this.zoomAt,
+    })
 
     this.controls2d = new MapControls(this.camera2d, canvas)
     this.controls2d.enableRotate = false
@@ -313,9 +347,141 @@ export class CameraRig {
     this.finishSwitch?.()
   }
 
-  // Focused by a click: no focus ring (it shows when the view is reached with Tab)
-  private onPointerDown = () => {
+  // Runs before the pointerdown listeners of the controls (added first)
+  private onPointerDown = (e: PointerEvent) => {
+    // Focused by a click: no focus ring (it shows when the view is reached with Tab)
     this.canvas.focus({ preventScroll: true, focusVisible: false })
+    const gesture = this.gestures.start(e)
+    if (gesture) this.stopCameraAnimation()
+    for (const controls of [this.controls2d, this.controls3d]) {
+      // With Cmd the controls swap pan and rotate; on the map it pans all the same
+      controls.mouseButtons.LEFT = gesture ? null : e.metaKey ? MOUSE.ROTATE : MOUSE.PAN
+      controls.mouseButtons.RIGHT = null
+    }
+  }
+
+  /** Mouse rotation about the center: to the right the bearing goes up; in 3D down tilts towards straight down */
+  private rotateBy = (dx: number, dy: number) => {
+    this.stopCameraAnimation()
+    const turn = dx * DRAG_ROTATE_DEG * Math.PI / 180
+    if (this.mode === '2d') {
+      this.setBearing2d(this.bearing2d() + turn)
+      this.controls2d.update()
+    } else {
+      const controls = this.controls3d
+      const orbit = this.orbit3d()
+      orbit.theta -= turn
+      orbit.phi = Math.min(Math.max(orbit.phi - dy * DRAG_TILT_DEG * Math.PI / 180, controls.minPolarAngle + 1e-3), controls.maxPolarAngle)
+      this.camera3d.position.setFromSpherical(orbit).add(controls.target)
+      controls.update()
+    }
+    this.hooks.requestRender()
+  }
+
+  /** The 3D camera around its target */
+  private orbit3d() {
+    return new Spherical().setFromVector3(this.camera3d.position.clone().sub(this.controls3d.target))
+  }
+
+  private snapToNorth = () => {
+    const bearing = wrapAngle(this.mode === '2d' ? this.bearing2d() : -this.orbit3d().theta)
+    if (bearing === 0 || Math.abs(bearing) >= NORTH_SNAP_DEG * Math.PI / 180) return
+    if (this.mode === '2d') {
+      const { x, y } = this.camera2d.position
+      this.easeTo2d({ x, y, zoom: this.camera2d.zoom, bearing: 0 }, KEY_EASE_MS)
+    } else {
+      const orbit = this.orbit3d()
+      orbit.theta = 0
+      this.easeTo3d({ target: this.controls3d.target.clone(), orbit }, KEY_EASE_MS)
+    }
+  }
+
+  /** Zoom so that the rectangle (CSS pixels) fills the view, at the same bearing and tilt */
+  private zoomToBox = (a: Point, b: Point) => {
+    const w = Math.max(this.container.clientWidth, 1)
+    const h = Math.max(this.container.clientHeight, 1)
+    const factor = Math.min(w / Math.max(Math.abs(a.x - b.x), 1), h / Math.max(Math.abs(a.y - b.y), 1))
+    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    this.stopCameraAnimation()
+    if (this.mode === '2d') {
+      const p = this.screenToPlane(center.x, center.y)
+      if (!p) return
+      const c = this.camera2d
+      // No closer than the 3D camera goes, so that a tiny rectangle does not end in a single sample
+      const closest = (c.top - c.bottom) / (2 * this.controls3d.minDistance * Math.tan(this.camera3d.fov * Math.PI / 360))
+      const zoom = Math.max(Math.min(c.zoom * factor, closest), c.zoom)
+      this.easeTo2d({ ...p, zoom, bearing: this.bearing2d() }, CAMERA_EASE_MS)
+    } else {
+      const p = this.pick3d(center.x, center.y)
+      if (!p) return
+      // The scale at the picked place: its distance along the view direction
+      const view = this.camera3d.getWorldDirection(new Vector3())
+      this.easeTo3dCamera(p.clone().addScaledVector(view, -p.clone().sub(this.camera3d.position).dot(view) / factor), CAMERA_EASE_MS)
+    }
+  }
+
+  /** Zoom by one level with the place at the screen position (CSS pixels) staying where it is */
+  private zoomAt = (at: Point, direction: 1 | -1) => {
+    const factor = CLICK_ZOOM_FACTOR ** direction
+    this.stopCameraAnimation()
+    if (this.mode === '2d') {
+      const p = this.screenToPlane(at.x, at.y)
+      if (!p) return
+      const c = this.camera2d
+      this.easeTo2d({ x: p.x + (c.position.x - p.x) / factor, y: p.y + (c.position.y - p.y) / factor, zoom: c.zoom * factor, bearing: this.bearing2d() }, KEY_EASE_MS)
+    } else {
+      const p = this.pick3d(at.x, at.y)
+      if (p) this.easeTo3dCamera(p.clone().add(this.camera3d.position.clone().sub(p).divideScalar(factor)), KEY_EASE_MS)
+    }
+  }
+
+  /** 3D: the place on the relief (or on the ground plane around it) at a screen position; undefined in the sky */
+  private pick3d(px: number, py: number): Vector3 | undefined {
+    this.camera3d.updateMatrixWorld() // the camera may have moved since the last frame
+    const from = this.camera3d.position
+    const ray = new Vector3(px / this.container.clientWidth * 2 - 1, 1 - py / this.container.clientHeight * 2, 0.5).unproject(this.camera3d).sub(from).normalize()
+    const ground = ray.y < 0 ? -from.y / ray.y : Infinity
+    const reach = from.length() + Math.max(this.plane.width, this.plane.height)
+    const end = Math.min(ground, reach)
+    const p = new Vector3()
+    // How far the ray is above the relief at distance t
+    const above = (t: number) => {
+      p.copy(from).addScaledVector(ray, t)
+      return p.y - this.hooks.reliefAt(p.x, -p.z)
+    }
+    let last = 0
+    for (let k = 1; k <= PICK_STEPS; k++) {
+      const t = end * k / PICK_STEPS
+      if (above(t) <= 0) {
+        let lo = last
+        let hi = t
+        for (let i = 0; i < 12; i++) {
+          const mid = (lo + hi) / 2
+          if (above(mid) <= 0) hi = mid
+          else lo = mid
+        }
+        above(hi)
+        return p
+      }
+      last = t
+    }
+    if (ground > reach) return undefined
+    above(ground)
+    return p
+  }
+
+  /**
+   * Ease the 3D camera to a position, at the same bearing and tilt. The target stays on the ground plane (height 0), as
+   * everywhere else: where the view direction from the new position meets it
+   */
+  private easeTo3dCamera(position: Vector3, ms: number) {
+    const controls = this.controls3d
+    const orbit = this.orbit3d()
+    const view = new Vector3().setFromSpherical(orbit).normalize().negate()
+    const radius = position.y / -view.y
+    const target = position.clone().addScaledVector(view, radius).setY(0)
+    orbit.radius = Math.min(Math.max(radius, controls.minDistance), controls.maxDistance)
+    this.easeTo3d({ target, orbit }, ms)
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -371,9 +537,16 @@ export class CameraRig {
       goal.x += (dx * cos + dy * sin) * px
       goal.y += (dy * cos - dx * sin) * px
     }
-    const dBearing = wrapAngle(goal.bearing - from.bearing)
     this.stopCameraAnimation()
     this.keyGoal2d = goal
+    this.easeTo2d(goal, KEY_EASE_MS)
+  }
+
+  /** Ease the 2D camera to a center, zoom and bearing (the shorter way round); it starts at once */
+  private easeTo2d(goal: View2d, ms: number) {
+    const c = this.camera2d
+    const from = { x: c.position.x, y: c.position.y, zoom: c.zoom, bearing: this.bearing2d() }
+    const dBearing = wrapAngle(goal.bearing - from.bearing)
     this.animateCamera((t) => {
       const x = from.x + (goal.x - from.x) * t
       const y = from.y + (goal.y - from.y) * t
@@ -384,7 +557,7 @@ export class CameraRig {
       c.zoom = Math.exp(Math.log(from.zoom) + (Math.log(goal.zoom) - Math.log(from.zoom)) * t)
       c.updateProjectionMatrix()
       this.controls2d.update()
-    }, KEY_EASE_MS, true)
+    }, ms, true)
   }
 
   /**
@@ -396,7 +569,7 @@ export class CameraRig {
     const c = this.camera3d
     const controls = this.controls3d
     const fromTarget = controls.target.clone()
-    const fromOrbit = new Spherical().setFromVector3(c.position.clone().sub(fromTarget))
+    const fromOrbit = this.orbit3d()
     const base = this.keyGoal3d ?? { target: fromTarget, orbit: fromOrbit }
     const goal = { target: base.target.clone(), orbit: base.orbit.clone() }
     if (zoom) {
@@ -412,10 +585,18 @@ export class CameraRig {
       const right = new Vector3(Math.cos(th), 0, -Math.sin(th))
       goal.target.addScaledVector(forward, dy * KEY_PAN_PX * perPx).addScaledVector(right, dx * KEY_PAN_PX * perPx)
     }
-    // The shorter way round from where the camera is now
-    const dTheta = wrapAngle(goal.orbit.theta - fromOrbit.theta)
     this.stopCameraAnimation()
     this.keyGoal3d = goal
+    this.easeTo3d(goal, KEY_EASE_MS)
+  }
+
+  /** Ease the 3D camera to a target and an orbit around it (the shorter way round); it starts at once */
+  private easeTo3d(goal: View3d, ms: number) {
+    const c = this.camera3d
+    const controls = this.controls3d
+    const fromTarget = controls.target.clone()
+    const fromOrbit = this.orbit3d()
+    const dTheta = wrapAngle(goal.orbit.theta - fromOrbit.theta)
     const orbit = new Spherical()
     this.animateCamera((t) => {
       controls.target.lerpVectors(fromTarget, goal.target, t)
@@ -426,13 +607,14 @@ export class CameraRig {
       )
       c.position.setFromSpherical(orbit).add(controls.target)
       controls.update()
-    }, KEY_EASE_MS, true)
+    }, ms, true)
   }
 
   dispose() {
     this.stopCameraAnimation()
     this.canvas.removeEventListener('keydown', this.onKeyDown)
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
+    this.gestures.dispose()
     this.controls2d.dispose()
     this.controls3d.dispose()
   }
