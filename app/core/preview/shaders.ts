@@ -177,8 +177,16 @@ float stagedSample(ivec2 i) {
   return land - max(thinLower(i, tF), lineLower(i, tF));
 }
 
+#ifdef STAGED_HEIGHTS
+/** stagedSample of every sample, drawn once when the heights or the water change (TerrainView) */
+uniform sampler2D uStaged;
+#endif
+
 /** Final height at continuous sample index g: stages per sample, then bilinear */
 float finalHeightAt(vec2 g) {
+#ifdef STAGED_HEIGHTS
+  return bilinear(uStaged, g);
+#else
   vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
   vec2 f = floor(c);
   vec2 t = c - f;
@@ -189,11 +197,12 @@ float finalHeightAt(vec2 g) {
   float h01 = stagedSample(ivec2(i0.x, i1.y));
   float h11 = stagedSample(i1);
   return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
+#endif
 }
 `
 
-/** Water stages of every sample into a render target (read back for the final height range, TerrainView) */
-export const stageReadbackFragmentShader = /* glsl */ `
+/** Water stages of every sample into a render target: the heights the preview shaders read, and the read-back for the final height range (TerrainView) */
+export const stagedHeightsFragmentShader = /* glsl */ `
 ${common}
 ${waterStage}
 void main() {
