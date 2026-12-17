@@ -199,14 +199,16 @@ class BucketIndex {
 
 /**
  * Water lines (ADR 0005 §26): distance (m) from each sample to the nearest waterway segment, up to the reach of
- * the widest line (core max(0.5 px, MAX_LINE_WIDTH_M / 2) plus the falloff); NONE beyond. The width itself is
+ * the widest line (core max(0.5 px, MAX_LINE_WIDTH_M / 2) plus the falloff) and a margin; NONE beyond. The width itself is
  * applied in the shader, so changing it does not need a rebuild.
  */
 export const MAX_LINE_WIDTH_M = 15
+/** Distances this far (px) beyond the channel too: the preview interpolates them between the samples */
+export const LINE_MARGIN_PX = 1.5
 
 export const buildLineDistance = (lines: Float32Array, size: RasterSize, spacing: number): Float32Array => {
   const out = new Float32Array(size.width * size.height).fill(NONE)
-  const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX
+  const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX + LINE_MARGIN_PX
   const count = lines.length / 4
   for (let s = 0; s < count; s++) {
     const x0 = lines[s * 4]!
