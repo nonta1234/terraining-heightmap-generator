@@ -21,6 +21,7 @@ import {
   type WebGLRenderer,
 } from 'three'
 import { createFloatTarget } from './textures'
+import { WATER_TYPES } from './seaReach'
 import { NOISE_LIMITS, SIMPLEX_SCALE } from '~/core/effects/noise'
 import { MAX_TAPS, sigmaPx, tapsFor } from '~/core/effects/blurSharpen'
 import { sameSize } from '~/utils/areaShape'
@@ -192,7 +193,7 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float h = at(p);
   float a = 1.0;
-  if (uHasMask && int(texelFetch(uMask, p, 0).r * 255.0 + 0.5) != 0) a = 0.0; // land only
+  if (uHasMask && (int(texelFetch(uMask, p, 0).r * 255.0 + 0.5) & ${WATER_TYPES}) != 0) a = 0.0; // land only
   if (uHasSdf && uShoreFade > 0.0) a *= smoothstep(0.0, uShoreFade, texelFetch(uSdf, p, 0).r);
   // Elevation: above the threshold (Ver2 get_ll_alpha)
   if (h >= uThreshold + uFade) a *= 1.0;
