@@ -371,7 +371,7 @@ export class TerrainView {
    * and the water polygons for the semi-transparent water surface
    */
   public setWater(size: RasterSize, water: WaterFieldsInput) {
-    this.water.setFields(size, water, this.demData)
+    this.water.setFields(size, water, this.demData, this.grid?.spacing ?? 1)
     this.updateLandMin()
     this.addWaterMeshes()
     this.effectsDirty = true // noise is land only

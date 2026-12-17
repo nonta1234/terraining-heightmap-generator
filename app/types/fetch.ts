@@ -2,7 +2,7 @@
 
 import type { GbsParams, SampleGrid, SampleGridInput } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
-import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterwayClass } from './water'
+import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 
 /** Requests at a time of a connection (core/fetch/connections.ts) */
 export interface ConnectionLimit {
@@ -179,6 +179,8 @@ export interface WaterResult extends WaterFields {
   thinHalf: Float32Array
   /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
   lineDist: Float32Array
+  /** The water surface data with the preview DEM of the same Preview (waterSurface.ts); missing when that DEM did not come */
+  surface?: WaterSurfaceData
   stats: {
     zoom: number
     tiles: number
@@ -189,7 +191,7 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
-    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number }
+    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number, surface?: number }
   }
 }
 

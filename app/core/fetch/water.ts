@@ -11,6 +11,7 @@ import { acceptWaterway, classifyWater, WaterRasterizer } from '~/core/water/ras
 import { WaterMeshBuilder } from '~/core/water/polygons'
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
+import { waterSurfaceBuffers } from '~/core/preview/waterSurface'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import type { FetchContext } from './context'
@@ -198,8 +199,8 @@ export const assembleWater = async (
   }
 }
 
-/** The buffers of a water result, to transfer it */
-export const waterBuffers = (w: WaterResult): ArrayBuffer[] => [
+/** The buffers of a water result, to transfer it (each once: the surface may share the polygons' mesh) */
+export const waterBuffers = (w: WaterResult): ArrayBuffer[] => [...new Set([
   w.mask.buffer,
   w.sdf.buffer,
   w.toOcean.buffer,
@@ -211,4 +212,5 @@ export const waterBuffers = (w: WaterResult): ArrayBuffer[] => [
   w.mesh.positions.buffer,
   w.mesh.types.buffer,
   w.mesh.indices.buffer,
-] as ArrayBuffer[]
+  ...(w.surface ? waterSurfaceBuffers(w.surface) : []),
+] as ArrayBuffer[])]
