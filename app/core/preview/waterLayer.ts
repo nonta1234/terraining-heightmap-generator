@@ -5,9 +5,10 @@
  * It writes the water uniforms of the terrain materials; the scene meshes stay with the view
  */
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
+import { MAX_LINE_WIDTH_M, THIN_CORE_PX, THIN_FALLOFF_PX } from '~/core/water/thin'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
 import { createDataTexture, createProfileTexture } from './textures'
-import { createShoreGeometry, createWaterGeometry } from './geometry'
+import { createLineGeometry, createShoreGeometry, createWaterGeometry } from './geometry'
 import { MAX_SEGMENTS } from './terrainMesh'
 import { markSeaReach } from './seaReach'
 import { refineWaterMesh } from './waterMesh'
@@ -33,6 +34,8 @@ export class WaterLayer {
   geometry?: BufferGeometry
   /** Strip that carries the surface on into the banks */
   shoreGeometry?: BufferGeometry
+  /** The water in the channels of the water lines, made when they are first shown */
+  private lines?: { geometry?: BufferGeometry }
   stage: WaterStageParams | null = null
   showWater = true
   private showDistance = false
@@ -75,6 +78,20 @@ export class WaterLayer {
     this.shoreGeometry = createShoreGeometry(mask, size, Math.ceil((Math.max(size.width, size.height) - 1) / MAX_SEGMENTS))
   }
 
+  /** The channels of the water lines are cut */
+  get waterLinesOn() {
+    return this.waterLines.on && !!this.stage && !!this.lineDist
+  }
+
+  /** Surface in the channels of the water lines, as wide as the widest line; spacing: of the samples (m) */
+  lineGeometry(spacing: number) {
+    const t = this.lineDist
+    if (!t) return undefined
+    const reach = Math.max(THIN_CORE_PX * spacing, MAX_LINE_WIDTH_M / 2) + THIN_FALLOFF_PX * spacing
+    this.lines ??= { geometry: createLineGeometry(t.image.data as Float32Array, t.image, reach) }
+    return this.lines.geometry
+  }
+
   /**
    * Mark the land the sea gets to at these heights. The preview DEM at first, then the final heights at every read-back
    * (TerrainView.finalHeightRange): an offset of the land next to the water may lift ground out of the sea or shut it off
@@ -98,6 +115,8 @@ export class WaterLayer {
 
   private disposeFields() {
     for (const t of [this.mask, this.sdf, this.toOcean, this.toFresh, this.estuary, this.thinDist, this.thinHalf, this.lineDist]) t?.dispose()
+    this.lines?.geometry?.dispose()
+    this.lines = undefined
     this.mask = this.sdf = this.toOcean = this.toFresh = this.estuary = this.thinDist = this.thinHalf = this.lineDist = undefined
   }
 
@@ -189,7 +208,7 @@ export class WaterLayer {
     u.uThinHalf.value = this.thinHalf ?? this.emptySdf
     u.uThinWater.value = this.thinWater && !!this.thinDist
     u.uLineDist.value = this.lineDist ?? this.emptySdf
-    u.uWaterLines.value = this.waterLines.on && !!this.lineDist
+    u.uWaterLines.value = this.waterLinesOn
     u.uLineWidth.value = this.waterLines.width
     const st = this.stage
     u.uWaterStage.value = has && !!st

@@ -123,6 +123,38 @@ export const createShoreGeometry = (mask: Uint8Array, { width, height }: RasterS
 }
 
 /**
+ * The surface in the channels of the water lines: the cells of the samples within reach (m) of a line, with a vertex per
+ * sample; the shader cuts it to the line width. undefined without lines
+ */
+export const createLineGeometry = (lineDist: Float32Array, { width, height }: RasterSize, reach: number) => {
+  const near = (i: number) => lineDist[i]! <= reach
+  const positions: number[] = []
+  const indices: number[] = []
+  // Vertices of the sample rows above and below the cells, + 1 (0: none yet)
+  let above = new Uint32Array(width)
+  let below = new Uint32Array(width)
+  const vertex = (row: Uint32Array, x: number, y: number) => {
+    if (!row[x]) row[x] = positions.push(x, y, 0) / 3
+    return row[x] - 1
+  }
+  for (let y = 0; y < height - 1; y++) {
+    for (let x = 0; x < width - 1; x++) {
+      const i = y * width + x
+      if (!near(i) && !near(i + 1) && !near(i + width) && !near(i + width + 1)) continue
+      const [a, b, c, d] = [vertex(above, x, y), vertex(above, x + 1, y), vertex(below, x, y + 1), vertex(below, x + 1, y + 1)]
+      indices.push(a, c, b, b, c, d)
+    }
+    ;[above, below] = [below, above]
+    below.fill(0)
+  }
+  if (!indices.length) return undefined
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Uint16Array(positions), 3))
+  geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
+  return geometry
+}
+
+/**
  * Sides of the water and of the ground along the 4 edges of the area: a strip per edge with the vertices of the finest terrain mesh along it
  * (TerrainMesh picks those of the levels drawn, so that the strip follows the terrain's edge exactly), each as a pair (x, y = grid coordinates, z = 0 bottom /
  * 1 top). The vertex shader raises the top to the water surface where the edge is in water

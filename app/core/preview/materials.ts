@@ -145,6 +145,9 @@ export interface SceneMaterials {
   /** The strip that carries the fresh water surface on into the banks */
   shore2d: WaterMaterial
   shore3d: WaterMaterial
+  /** The water in the channels of the water lines */
+  line2d: WaterMaterial
+  line3d: WaterMaterial
   /** 3D only: the sides of the water along the area edges */
   wall: WaterMaterial
   /** 3D only: the cross-section of the ground along the area edges */
@@ -180,6 +183,8 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
   const sea3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
   const shore2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
   const shore3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
+  const line2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
+  const line3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
   const wall = new ShaderMaterial({
     vertexShader: waterWallVertexShader,
     fragmentShader: waterWallFragmentShader,
@@ -197,12 +202,13 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     side: DoubleSide,
   })
   if (stagedHeights) {
-    for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
+    for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
   }
   terrain3d.defines = { ...terrain3d.defines, CHUNKED: '' }
   for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
+  for (const material of [line2d, line3d]) material.defines = { ...material.defines, LINE: '' }
   for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
-  return { terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, wall, strata }
+  return { terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata }
 }
 
 /**
@@ -218,5 +224,5 @@ export const setWaterOverMesh = (m: SceneMaterials, on: boolean) => {
 }
 
 export const disposeMaterials = (m: SceneMaterials) => {
-  for (const material of [m.terrain2d, m.terrain3d, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.wall, m.strata]) material.dispose()
+  for (const material of [m.terrain2d, m.terrain3d, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) material.dispose()
 }
