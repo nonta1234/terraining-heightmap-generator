@@ -11,17 +11,24 @@ import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
 import { assembleDem, previewDownloadZoom, previewFetchZoom } from '~/core/fetch/dem'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
+import { prepareWaterSurface } from '~/core/preview/waterSurface'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { BathymetryRequest, BathymetryResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
+import type { SampleGrid } from '~/types/grid'
 import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 
 class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private ctx = new FetchContext()
   private chunks = new ChunkWorkerPool()
   private generation = 0
+  /**
+   * A copy of the preview DEM being built, for the water surface of the same Preview (buildWater); undefined if it fails.
+   * Kept until buildWater takes it or the next Preview starts
+   */
+  private demCopy?: { generation: number, heights: Promise<Float32Array | undefined> }
 
   /** Drop the queue and abort running requests (Preview pressed again, range changed); stops a running DL */
   public cancel() {
@@ -47,6 +54,25 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     this.cancel()
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
+    let keep!: (heights: Float32Array | undefined) => void
+    this.demCopy = { generation: this.generation, heights: new Promise((resolve) => { keep = resolve }) }
+    try {
+      const result = await this.assemblePreviewDem(request, grid, check, onProgress, onInterim)
+      keep(result.data.slice())
+      return Comlink.transfer(result, [result.data.buffer])
+    } catch (error) {
+      keep(undefined)
+      throw error
+    }
+  }
+
+  private async assemblePreviewDem(
+    request: PreviewDemRequest,
+    grid: SampleGrid,
+    check: () => void,
+    onProgress?: (p: PreviewDemProgress) => void,
+    onInterim?: (r: PreviewDemResult) => void,
+  ): Promise<PreviewDemResult> {
     if (request.waterSource) void prefetchWater(this.ctx, [grid], resolveWaterTiles(this.ctx, request.waterSource, request.keys, check))
     const source = getSource(request.sourceId)
     // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
@@ -64,7 +90,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
       gbs: request.oversampling,
       maxZoom: caps.world,
     })
-    return Comlink.transfer({ ...result, zoomCaps: caps, downloadZoom }, [result.data.buffer])
+    return { ...result, zoomCaps: caps, downloadZoom }
   }
 
   /**
@@ -72,7 +98,19 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
    * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
    */
   public async buildWater(request: WaterRequest): Promise<WaterResult> {
-    const result = await assembleWater(this.ctx, createSampleGrid(request.grid), request.source, request.keys, request.lineClasses, this.canceller())
+    const check = this.canceller()
+    const grid = createSampleGrid(request.grid)
+    const result = await assembleWater(this.ctx, grid, request.source, request.keys, request.lineClasses, check)
+    // The surface needs the preview DEM of the same Preview: the viewer shows the water with that terrain anyway
+    const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
+    const heights = await copy?.heights
+    check()
+    if (this.demCopy === copy) this.demCopy = undefined
+    if (heights?.length === result.mask.length) {
+      const t0 = performance.now()
+      result.surface = prepareWaterSurface(grid, result, heights, grid.spacing)
+      result.stats.ms.surface = performance.now() - t0
+    }
     return Comlink.transfer(result, waterBuffers(result))
   }
 

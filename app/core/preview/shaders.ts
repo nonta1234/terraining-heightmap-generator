@@ -280,7 +280,7 @@ void main() {
 
 /**
  * Water surface height (m) at continuous sample index g: the sea at 0 m (ocean base, user decision 2026-12-04); fresh
- * water at the preview DEM height before the water stages (ADR 0005 §21), pulled to 0 m towards the estuary over the ocean
+ * water at the preview DEM height before the water stages (ADR 0005 §21), down to the water beside a bank the polygon reaches onto (waterLevel.ts), pulled to 0 m towards the estuary over the ocean
  * band width like the carving base (user decision 2026-12-05)
  */
 const waterSurface = /* glsl */ `
@@ -293,9 +293,12 @@ float estuaryAt(vec2 g) {
     min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
 }
 
+/** How far the fresh water surface lies below the DEM (m; waterLevel.ts) */
+uniform sampler2D uLevelDrop;
+
 float surfaceAt(vec2 g, bool fresh) {
   if (!fresh) return 0.0;
-  float s = heightAt(g);
+  float s = heightAt(g) - bilinear(uLevelDrop, g);
   if (uWaterStage && uWidthOcean > 0.0) s *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
   return s;
 }

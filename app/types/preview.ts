@@ -1,7 +1,7 @@
 // The preview: its state, the view and the display colors
 
 import type { BathymetryResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
-import type { SeabedDetailFields, WaterMesh, WaterwayClass } from './water'
+import type { SeabedDetailFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
 import type { GbsParams, RasterSize, SamplingMode } from './grid'
 import type { MapType } from './area'
@@ -100,6 +100,8 @@ export interface WaterFieldsInput {
   thinHalf: Float32Array
   lineDist: Float32Array
   mesh: WaterMesh
+  /** The surface data, made with the same preview DEM; worked out in the viewer when missing */
+  surface?: WaterSurfaceData
 }
 
 /** Colors of the heights, in the order of the colors button's cycle */

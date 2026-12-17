@@ -9,8 +9,9 @@ import { Box3, BufferAttribute, DynamicDrawUsage, Frustum, Group, InstancedBuffe
 import type { RasterSize } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 
-/** Most mesh segments along the longer side in 3D; details beyond them come from the fragment shader (ADR 0008) */
-export const MAX_SEGMENTS = 2048
+import { MAX_SEGMENTS } from './meshLimits'
+
+export { MAX_SEGMENTS }
 /** Segments along the side of a chunk */
 export const CHUNK = 64
 /** Coarsest level; level l takes every 2^l-th vertex. Half a chunk, so that an edge can still be joined to the next level */

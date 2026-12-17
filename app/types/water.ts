@@ -70,6 +70,29 @@ export interface WaterMesh {
   indices: Uint32Array
 }
 
+/** The strip that carries the fresh water surface on into the banks (shoreStrip.ts), as the arrays of its geometry */
+export interface ShoreStrip {
+  /** x, y = grid coordinates, z = 1 on land, 0 in the water */
+  positions: Float32Array
+  /** The water sample whose level each vertex takes */
+  banks: Float32Array
+  /** 1 sea, 2 fresh water */
+  types: Float32Array
+  indices: Uint32Array
+}
+
+/**
+ * What the preview's water surface needs of the water and the preview DEM together (waterSurface.ts): made in the fetch
+ * worker next to the water fields, or in the viewer when they come without it
+ */
+export interface WaterSurfaceData {
+  /** The water polygons, cut where the terrain under them is not level */
+  mesh: WaterMesh
+  /** How far the fresh water surface lies below the DEM (m) per sample; undefined without fresh water */
+  levelDrop?: Float32Array
+  shore?: ShoreStrip
+}
+
 export interface ProfilePoint {
   x: number
   y: number
