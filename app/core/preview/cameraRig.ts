@@ -1,11 +1,12 @@
 /**
  * Cameras and controls of the preview (ADR 0008): which mode is shown, the controls of the Map tab (left drag pan, wheel
- * zoom to cursor; rotate / tilt, rectangle and double-click zoom: mouseGestures.ts), the eased camera reset, the keyboard moves
+ * zoom to cursor; rotate / tilt, rectangle and double-click zoom: mouseGestures.ts, touch: touchGestures.ts), the eased camera reset, the keyboard moves
  * and the eased 2D <-> 3D switch. Positions are in scene units (km); the plane spans `plane`
  */
 import { MOUSE, OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
 import { MouseGestures, type Point } from './mouseGestures'
+import { TouchGestures, type TouchTransform } from './touchGestures'
 import type { RasterSize } from '~/types/grid'
 import type { ViewMode } from '~/types/preview'
 
@@ -74,6 +75,9 @@ export class CameraRig {
   private controls2d: MapControls
   private controls3d: MapControls
   private gestures: MouseGestures
+  private touches: TouchGestures
+  /** Height (km) of the place in 3D that the fingers hold */
+  private grabHeight = 0
   /** Frame of the eased camera move (reset or keyboard), 0 when none */
   private cameraFrame = 0
   /** Where the keyboard move under way ends, so that a key pressed during it adds to it */
@@ -90,8 +94,22 @@ export class CameraRig {
     canvas.addEventListener('keydown', this.onKeyDown)
     canvas.addEventListener('pointerdown', this.onPointerDown)
 
+    const ready = () => hooks.hasContent() && !this.finishSwitch
+    this.touches = new TouchGestures(canvas, {
+      ready,
+      canTilt: () => this.mode === '3d',
+      grab: this.grab,
+      transform: this.transformBy,
+      tilt: dy => this.rotateBy(0, dy),
+      zoomCenter: (levels) => {
+        const c = { x: this.container.clientWidth / 2, y: this.container.clientHeight / 2 }
+        this.transformBy({ from: c, to: c, zoom: levels, turn: 0 })
+      },
+      rotateEnd: this.snapToNorth,
+      zoomOut: p => this.zoomAt(p, -1),
+    })
     this.gestures = new MouseGestures(canvas, container, {
-      ready: () => hooks.hasContent() && !this.finishSwitch,
+      ready,
       rotate: this.rotateBy,
       rotateEnd: this.snapToNorth,
       box: this.zoomToBox,
@@ -107,6 +125,7 @@ export class CameraRig {
     this.controls2d.addEventListener('start', this.stopCameraAnimation)
 
     this.controls3d = new MapControls(this.camera3d, canvas)
+    for (const controls of [this.controls2d, this.controls3d]) controls.touches = { ONE: null, TWO: null }
     this.controls3d.zoomToCursor = true
     this.controls3d.maxPolarAngle = Math.PI / 2 - 0.05
     this.controls3d.addEventListener('change', hooks.requestRender)
@@ -363,7 +382,12 @@ export class CameraRig {
   /** Mouse rotation about the center: to the right the bearing goes up; in 3D down tilts towards straight down */
   private rotateBy = (dx: number, dy: number) => {
     this.stopCameraAnimation()
-    const turn = dx * DRAG_ROTATE_DEG * Math.PI / 180
+    this.turnBy(dx * DRAG_ROTATE_DEG * Math.PI / 180, dy * DRAG_TILT_DEG * Math.PI / 180)
+    this.hooks.requestRender()
+  }
+
+  /** Turn the bearing and, in 3D, tilt towards straight down (rad) */
+  private turnBy(turn: number, tilt: number) {
     if (this.mode === '2d') {
       this.setBearing2d(this.bearing2d() + turn)
       this.controls2d.update()
@@ -371,11 +395,75 @@ export class CameraRig {
       const controls = this.controls3d
       const orbit = this.orbit3d()
       orbit.theta -= turn
-      orbit.phi = Math.min(Math.max(orbit.phi - dy * DRAG_TILT_DEG * Math.PI / 180, controls.minPolarAngle + 1e-3), controls.maxPolarAngle)
+      orbit.phi = Math.min(Math.max(orbit.phi - tilt, controls.minPolarAngle + 1e-3), controls.maxPolarAngle)
       this.camera3d.position.setFromSpherical(orbit).add(controls.target)
       controls.update()
     }
+  }
+
+  /** Fingers were put down or lifted: they hold the place at p */
+  private grab = (p: Point) => {
+    this.stopCameraAnimation()
+    if (this.mode === '3d') this.grabHeight = this.pick3d(p.x, p.y)?.y ?? 0
+  }
+
+  /**
+   * Touch: turn about the center of the view, then zoom and pan so that the place that was under the fingers is under
+   * them again
+   */
+  private transformBy = ({ from, to, zoom, turn }: TouchTransform) => {
+    this.stopCameraAnimation()
+    if (turn) this.turnBy(turn, 0)
+    if (this.mode === '2d') this.transform2d(from, to, 2 ** zoom)
+    else this.transform3d(from, to, 2 ** zoom)
     this.hooks.requestRender()
+  }
+
+  private transform2d(from: Point, to: Point, factor: number) {
+    const c = this.camera2d
+    c.updateMatrixWorld()
+    const place = this.screenToPlane(from.x, from.y)
+    c.zoom *= factor
+    c.updateProjectionMatrix()
+    const now = this.screenToPlane(to.x, to.y)
+    if (!place || !now) return
+    c.position.x += place.x - now.x
+    c.position.y += place.y - now.y
+    this.controls2d.target.set(c.position.x, c.position.y, 0)
+    this.controls2d.update()
+  }
+
+  private transform3d(from: Point, to: Point, factor: number) {
+    const c = this.camera3d
+    const controls = this.controls3d
+    c.updateMatrixWorld()
+    const ground = (p: Point) => {
+      const ray = this.ray3d(p.x, p.y)
+      const t = (this.grabHeight - c.position.y) / ray.y
+      return t > 0 && t < controls.maxDistance ? ray.multiplyScalar(t).add(c.position) : undefined
+    }
+    const place = ground(from)
+    const now = ground(to)
+    const move = new Vector3()
+    if (place && now) {
+      move.subVectors(place, now)
+    } else {
+      // Towards the horizon there is no place to hold: the scale at the center, along the ground
+      const orbit = this.orbit3d()
+      const perPx = 2 * orbit.radius * Math.tan(c.fov * Math.PI / 360) / Math.max(this.container.clientHeight, 1)
+      const dx = (from.x - to.x) * perPx
+      const dz = (from.y - to.y) * perPx
+      move.set(dx * Math.cos(orbit.theta) + dz * Math.sin(orbit.theta), 0, dz * Math.cos(orbit.theta) - dx * Math.sin(orbit.theta))
+    }
+    const about = now ?? controls.target
+    const position = about.clone().add(c.position.clone().sub(about).divideScalar(factor))
+    const zoomed = this.viewFrom(position)
+    // At the closest and the farthest the zoom stops, the pan goes on
+    const within = zoomed.orbit.radius >= controls.minDistance && zoomed.orbit.radius <= controls.maxDistance
+    const goal = within ? zoomed : this.viewFrom(c.position)
+    controls.target.copy(goal.target).add(move)
+    c.position.setFromSpherical(goal.orbit).add(controls.target)
+    controls.update()
   }
 
   /** The 3D camera around its target */
@@ -435,11 +523,16 @@ export class CameraRig {
     }
   }
 
+  /** 3D: direction from the camera through a screen position (CSS pixels) */
+  private ray3d(px: number, py: number) {
+    return new Vector3(px / this.container.clientWidth * 2 - 1, 1 - py / this.container.clientHeight * 2, 0.5).unproject(this.camera3d).sub(this.camera3d.position).normalize()
+  }
+
   /** 3D: the place on the relief (or on the ground plane around it) at a screen position; undefined in the sky */
   private pick3d(px: number, py: number): Vector3 | undefined {
     this.camera3d.updateMatrixWorld() // the camera may have moved since the last frame
     const from = this.camera3d.position
-    const ray = new Vector3(px / this.container.clientWidth * 2 - 1, 1 - py / this.container.clientHeight * 2, 0.5).unproject(this.camera3d).sub(from).normalize()
+    const ray = this.ray3d(px, py)
     const ground = ray.y < 0 ? -from.y / ray.y : Infinity
     const reach = from.length() + Math.max(this.plane.width, this.plane.height)
     const end = Math.min(ground, reach)
@@ -470,18 +563,25 @@ export class CameraRig {
     return p
   }
 
-  /**
-   * Ease the 3D camera to a position, at the same bearing and tilt. The target stays on the ground plane (height 0), as
-   * everywhere else: where the view direction from the new position meets it
-   */
+  /** Ease the 3D camera to a position, at the same bearing and tilt */
   private easeTo3dCamera(position: Vector3, ms: number) {
     const controls = this.controls3d
+    const goal = this.viewFrom(position)
+    goal.orbit.radius = Math.min(Math.max(goal.orbit.radius, controls.minDistance), controls.maxDistance)
+    this.easeTo3d(goal, ms)
+  }
+
+  /**
+   * The 3D view from a position at the current bearing and tilt. The target stays on the ground plane (height 0), as
+   * everywhere else: where the view direction from the position meets it
+   */
+  private viewFrom(position: Vector3): View3d {
     const orbit = this.orbit3d()
     const view = new Vector3().setFromSpherical(orbit).normalize().negate()
     const radius = position.y / -view.y
     const target = position.clone().addScaledVector(view, radius).setY(0)
-    orbit.radius = Math.min(Math.max(radius, controls.minDistance), controls.maxDistance)
-    this.easeTo3d({ target, orbit }, ms)
+    orbit.radius = radius
+    return { target, orbit }
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -615,6 +715,7 @@ export class CameraRig {
     this.canvas.removeEventListener('keydown', this.onKeyDown)
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
     this.gestures.dispose()
+    this.touches.dispose()
     this.controls2d.dispose()
     this.controls3d.dispose()
   }

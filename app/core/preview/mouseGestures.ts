@@ -4,7 +4,7 @@
  * - right drag, or Ctrl + left drag: rotate and tilt; let go close to north, the view snaps to north
  * - Shift + left drag: zoom to a rectangle (Escape cancels)
  * - double-click: zoom in there, with Shift zoom out
- * Pan (left drag), wheel and touch stay with the controls. Positions are CSS pixels in the canvas
+ * Pan (left drag) and wheel stay with the controls; touch: touchGestures.ts, but a double tap arrives here. Positions are CSS pixels in the canvas
  */
 
 /** Pointer moves (px) up to which a press is a click, not a drag */
