@@ -13,7 +13,6 @@ import {
   NearestFilter,
   OrthographicCamera,
   PlaneGeometry,
-  RedFormat,
   Scene,
   ShaderMaterial,
   Vector2,
@@ -21,6 +20,7 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
+import { createFloatTarget } from './textures'
 import { NOISE_LIMITS, SIMPLEX_SCALE } from '~/core/effects/noise'
 import { MAX_TAPS, sigmaPx, tapsFor } from '~/core/effects/blurSharpen'
 import { sameSize } from '~/utils/areaShape'
@@ -445,14 +445,7 @@ export class EffectPipeline {
   private ensureTargets({ width, height }: RasterSize) {
     if (sameSize(this.size, { width, height }) && this.targets.length === 4) return
     for (const t of this.targets) t.dispose()
-    this.targets = Array.from({ length: 4 }, () => new WebGLRenderTarget(width, height, {
-      type: FloatType,
-      format: RedFormat,
-      minFilter: NearestFilter,
-      magFilter: NearestFilter,
-      depthBuffer: false,
-      generateMipmaps: false,
-    }))
+    this.targets = Array.from({ length: 4 }, () => createFloatTarget({ width, height }))
     this.size = { width, height }
   }
 

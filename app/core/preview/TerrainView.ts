@@ -12,8 +12,8 @@ import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrec
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
-import { stageReadbackFragmentShader, treeDensityFragmentShader } from './shaders'
-import { createByteTarget, createDataTexture, createEmptyRockTexture, createRampTexture, hexToUnit, loadRockTexture } from './textures'
+import { stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
+import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createRampTexture, hexToUnit, loadRockTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createWallGeometry, MAX_SEGMENTS } from './geometry'
 import { CameraRig } from './cameraRig'
@@ -65,6 +65,13 @@ export class TerrainView {
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
   private treesDirty = true
+  /**
+   * Heights after the water stages at each sample, read by every shader of the scene; drawn again when the heights or the
+   * water change. Without float render targets the shaders work them out at every read instead
+   */
+  private staged?: WebGLRenderTarget
+  private stagedMaterial?: ShaderMaterial
+  private stagedDirty = true
   private disposed = false
   private grid?: SampleGrid
   /** Called after each render (camera or content changed); used by overlays */
@@ -105,8 +112,8 @@ export class TerrainView {
 
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
-    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture })
     this.effects = new EffectPipeline(this.renderer)
+    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture }, this.effects.supported)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.rig = new CameraRig(canvas, container, {
@@ -218,18 +225,38 @@ export class TerrainView {
 
   /** The heights after every stage as shown (the terrain shader's staged height), read back from the GPU */
   private readStagedHeights(size: RasterSize) {
-    const material = new ShaderMaterial({
+    return this.effects.renderAndRead(this.stagedPass(), size)
+  }
+
+  /** Draws the heights after the water stages */
+  private stagedPass() {
+    this.stagedMaterial ??= new ShaderMaterial({
       vertexShader: passVertexShader,
-      fragmentShader: stageReadbackFragmentShader,
+      fragmentShader: stagedHeightsFragmentShader,
       uniforms: this.materials.terrain2d.uniforms,
       depthTest: false,
       depthWrite: false,
     })
-    try {
-      return this.effects.renderAndRead(material, size)
-    } finally {
-      material.dispose()
+    return this.stagedMaterial
+  }
+
+  /** Draw the heights after the water stages for the scene; without water stages they are the heights as they are */
+  private updateStaged() {
+    const g = this.grid
+    if (!g) return
+    this.stagedDirty = false
+    if (!this.effects.supported) return
+    const u = this.materials.terrain2d.uniforms
+    let out = u.uHeight.value
+    if (u.uWaterStage.value) {
+      if (!this.staged || !sameSize(this.staged, g)) {
+        this.staged?.dispose()
+        this.staged = createFloatTarget(g)
+      }
+      this.effects.renderInto(this.stagedPass(), this.staged)
+      out = this.staged.texture
     }
+    for (const m of this.terrainMaterials) m.uniforms.uStaged.value = out
   }
 
   /**
@@ -283,6 +310,7 @@ export class TerrainView {
   private updateEffects() {
     this.effectsDirty = false
     this.treesDirty = true
+    this.stagedDirty = true
     const raw = this.heightTexture
     const g = this.grid
     if (!raw || !g) return
@@ -491,6 +519,7 @@ export class TerrainView {
   }
 
   private applyWaterUniforms() {
+    this.stagedDirty = true
     this.onHeightsChange?.()
     for (const m of this.terrainMaterials) this.water.applyTo(m.uniforms, this.heightRange, this.landMin)
     // Keep the last read-back range while the stages change, so the colors do not jump to the estimate and back
@@ -583,6 +612,8 @@ export class TerrainView {
     this.rockTexture.dispose()
     this.treeDensity?.dispose()
     this.treeMaterial?.dispose()
+    this.staged?.dispose()
+    this.stagedMaterial?.dispose()
     this.labels.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
@@ -607,6 +638,7 @@ export class TerrainView {
       this.frame = 0
       if (!this.heightTexture) return
       if (this.effectsDirty) this.updateEffects()
+      if (this.stagedDirty) this.updateStaged()
       if (this.treesDirty && this.materials.terrain2d.uniforms.uRealistic.value) this.updateTrees()
       this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
       if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)

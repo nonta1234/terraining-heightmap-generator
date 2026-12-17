@@ -23,6 +23,7 @@ interface UniformTextures {
 /** Uniforms of the terrain shaders (shaders.ts) */
 const terrainUniforms = (t: UniformTextures) => ({
   uHeight: { value: null as Texture | null },
+  uStaged: { value: null as Texture | null },
   uRamp: { value: t.ramp },
   uSide: { value: new Vector2(1, 1) },
   uPadding: { value: 0 },
@@ -79,6 +80,7 @@ export type TerrainUniforms = ReturnType<typeof terrainUniforms>
  */
 const SHARED_WITH_WATER = [
   'uHeight',
+  'uStaged',
   'uSide',
   'uPadding',
   'uInner',
@@ -139,7 +141,11 @@ export interface SceneMaterials {
   strata: ShaderMaterial
 }
 
-export const createMaterials = (textures: UniformTextures): SceneMaterials => {
+/**
+ * stagedHeights: the heights after the water stages come from a texture (uStaged) instead of being worked out at every
+ * read, which the terrain does many times per pixel. Needs float render targets
+ */
+export const createMaterials = (textures: UniformTextures, stagedHeights: boolean): SceneMaterials => {
   const terrainParams = { vertexShader: terrainVertexShader, fragmentShader: terrainFragmentShader }
   const terrain2d = new ShaderMaterial({ ...terrainParams, uniforms: terrainUniforms(textures) }) as TerrainMaterial
   const terrain3d = new ShaderMaterial({ ...terrainParams, uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 } } }) as TerrainMaterial
@@ -173,6 +179,9 @@ export const createMaterials = (textures: UniformTextures): SceneMaterials => {
     uniforms: { ...waterUniforms(t3, 1), uMinHeight: t3.uMinHeight, uMaxHeight: t3.uMaxHeight },
     side: DoubleSide,
   })
+  if (stagedHeights) {
+    for (const material of [terrain2d, terrain3d, water2d, water3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
+  }
   return { terrain2d, terrain3d, water2d, water3d, wall, strata }
 }
 
@@ -182,8 +191,9 @@ export const createMaterials = (textures: UniformTextures): SceneMaterials => {
  */
 export const setWaterOverMesh = (m: SceneMaterials, on: boolean) => {
   const material = m.terrain3d
-  if (on === ('WATER_OVER_MESH' in (material.defines ?? {}))) return
-  material.defines = on ? { WATER_OVER_MESH: '' } : {}
+  const { WATER_OVER_MESH: current, ...others } = material.defines ?? {}
+  if (on === (current !== undefined)) return
+  material.defines = on ? { ...others, WATER_OVER_MESH: '' } : others
   material.needsUpdate = true
 }
 

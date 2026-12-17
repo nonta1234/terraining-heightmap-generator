@@ -66,6 +66,16 @@ export const createByteTarget = ({ width, height }: RasterSize) => new WebGLRend
   generateMipmaps: false,
 })
 
+/** One 32-bit float per sample, drawn on the GPU, read with texelFetch; needs EXT_color_buffer_float */
+export const createFloatTarget = ({ width, height }: RasterSize) => new WebGLRenderTarget(width, height, {
+  format: RedFormat,
+  type: FloatType,
+  minFilter: NearestFilter,
+  magFilter: NearestFilter,
+  depthBuffer: false,
+  generateMipmaps: false,
+})
+
 /** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
 export const createEmptyRockTexture = () => {
   const texture = new DataTexture(new Uint8Array([128]), 1, 1, RedFormat, UnsignedByteType)
