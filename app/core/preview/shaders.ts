@@ -6,6 +6,7 @@
 
 import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 import { MAX_SEGMENTS } from './geometry'
+import { SEA_REACH, WATER_TYPES } from './seaReach'
 import { THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
 /** Number as a GLSL float literal */
@@ -66,6 +67,8 @@ uniform sampler2D uSdf;
 uniform sampler2D uToOcean;
 uniform sampler2D uToFresh;
 uniform bool uWaterStage;
+/** There is sea on the grid: its surface lies at 0 m, over its polygons and on over lower ground beside them */
+uniform bool uHasOcean;
 /** Seabed B (m, ≤ 0) on the sample grid (ADR 0006); used for the ocean target depth when uUseBathymetry */
 uniform sampler2D uBathymetry;
 uniform bool uUseBathymetry;
@@ -96,7 +99,13 @@ uniform float uSpacing;
 uniform sampler2D uProfile;
 
 int maskAtSample(ivec2 i) {
-  return int(texelFetch(uWaterMask, i, 0).r * 255.0 + 0.5);
+  return int(texelFetch(uWaterMask, i, 0).r * 255.0 + 0.5) & ${WATER_TYPES};
+}
+
+/** Whether ground below the sea level at continuous sample index g is under the sea: only what is connected to it (seaReach.ts) */
+bool seaReaches(vec2 g) {
+  ivec2 i = ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0));
+  return uHasOcean && (int(texelFetch(uWaterMask, i, 0).r * 255.0 + 0.5) & ${SEA_REACH}) != 0;
 }
 
 float profile(int row, float t) {
@@ -198,6 +207,45 @@ float finalHeightAt(vec2 g) {
   float h11 = stagedSample(i1);
   return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
 #endif
+}
+`
+
+/**
+ * Height that decides where the water ends on the land: the mean around g, about a sample wide, so that the shore does not
+ * show the steps of the samples
+ */
+const shoreHeight = /* glsl */ `
+float shoreHeightAt(vec2 g) {
+  const float R = 0.75;
+  return 0.25 * (finalHeightAt(g + vec2(R, R)) + finalHeightAt(g + vec2(-R, R)) + finalHeightAt(g + vec2(R, -R)) + finalHeightAt(g - vec2(R, R)));
+}
+`
+
+/** Height of the 3D mesh, which is coarser than the heights: between its vertices it may dip below the water where they do not */
+const meshHeight = /* glsl */ `
+/** Samples per mesh cell (meshSegments in TerrainView) */
+vec2 meshCell() {
+  vec2 n = uInner - 1.0;
+  float longest = max(n.x, n.y);
+  return n / max(floor(min(longest, ${glsl(MAX_SEGMENTS)}) * n / longest + 0.5), 1.0);
+}
+/** Height of a mesh vertex. sea: ground below the sea level that the sea does not reach counts as level with it */
+float meshVertexAt(vec2 g, bool sea) {
+  float h = finalHeightAt(g);
+  return sea && h < 0.0 && !seaReaches(g) ? 0.0 : h;
+}
+float meshHeightAt(vec2 g, bool sea) {
+  vec2 cell = meshCell();
+  vec2 p = (g - uPadding) / cell;
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  // The two triangles of a cell meet on the diagonal from its lower left to its upper right corner
+  vec2 near = f.x + f.y < 1.0 ? vec2(0.0) : vec2(1.0);
+  vec2 t = abs(f - near);
+  float h = meshVertexAt((i + near) * cell + uPadding, sea);
+  float hx = meshVertexAt((i + vec2(1.0 - near.x, near.y)) * cell + uPadding, sea);
+  float hy = meshVertexAt((i + vec2(near.x, 1.0 - near.y)) * cell + uPadding, sea);
+  return h + (hx - h) * t.x + (hy - h) * t.y;
 }
 `
 
@@ -460,7 +508,12 @@ uniform sampler2D uTreeDensity;
 
 /** Tree density at position p (m) */
 float densityAt(vec2 p) {
-  return texelFetch(uTreeDensity, ivec2(clamp(p / uSpacing + uPadding + 0.5, vec2(0.0), uSide - 1.0)), 0).r;
+  ivec2 i = ivec2(clamp(p / uSpacing + uPadding + 0.5, vec2(0.0), uSide - 1.0));
+#ifdef STAGED_HEIGHTS
+  // Land that the sea covers: depends on the water stages, which the density does not know
+  if (texelFetch(uStaged, i, 0).r < 0.5 && seaReaches(vec2(i))) return 0.0;
+#endif
+  return texelFetch(uTreeDensity, i, 0).r;
 }
 
 /** Trees in square cells of a side (m), one at most in each: x = cover, y = light on the crown 0..1, z = shadow on the ground */
@@ -601,6 +654,7 @@ vec3 drawTrees(vec3 c, vec2 p, float fw) {
   return mix(c, mix(REAL_TREE_DARK, REAL_TREE_LIGHT, t.y), t.x);
 }
 
+${shoreHeight}
 #ifdef WATER_OVER_MESH
 /** The camera's projection (set by Three.js) and world units per meter */
 uniform mat4 projectionMatrix;
@@ -611,15 +665,28 @@ const float WATER_BANK_M = 10.0;
 /**
  * Depth of the fragment in 3D. The mesh is coarser than the water: over a harbor or a river of a few samples it spans
  * from bank to bank above the surface and would hide it, while 2D shows it. There the depth moves along the view ray to
- * just below the water surface, so that the water polygons show in their exact shape and the ground stays where there
- * are none. Half a sample beyond the shoreline too, where water narrower than the samples is missing in the mask
+ * just below the water surface, so that the water polygons show in their exact shape and the ground stays where there are
+ * none. Half a sample beyond the shoreline too, where water narrower than the samples is missing in the mask, and
+ * on the slope of the bank as far as it is below the water: there down to the slope itself, which the shore strip runs into
  */
 float waterDepth(vec2 g, float h) {
   if (!uShowWater || !uHasWater || uDisplace <= 0.0) return gl_FragCoord.z;
   float d = bilinear(uSdf, g);
-  if (d > 0.5 * uSpacing) return gl_FragCoord.z;
-  float surface = surfaceAt(g, bilinear(uToOcean, g) > bilinear(uToFresh, g));
-  if (vMeshHeight <= surface || (d > 0.0 && h > surface + WATER_BANK_M)) return gl_FragCoord.z;
+  bool fresh = bilinear(uToOcean, g) > bilinear(uToFresh, g);
+  float surface = 0.0;
+  // High ground is far from the sea level: no need to look around
+  bool reached = h < 50.0 && seaReaches(g);
+  float sea = reached ? shoreHeightAt(g) : h;
+  if (reached && sea < 0.0 && !(fresh && d <= 1.5 * uSpacing)) {
+    // Under the sea
+    d = 0.0;
+  } else {
+    if (d > 1.5 * uSpacing) return gl_FragCoord.z;
+    surface = surfaceAt(g, fresh);
+  }
+  if (d > 0.5 * uSpacing ? h >= surface : d > 0.0 && h > surface + WATER_BANK_M) return gl_FragCoord.z;
+  if (d > 0.0) surface = min(surface, h);
+  if (vMeshHeight <= surface) return gl_FragCoord.z;
   // Along the ray the distance grows with the height below the camera (world y is up)
   float scale = uExaggeration * uUnitsPerMeter * uDisplace;
   float below = cameraPosition.y - vMeshHeight * scale;
@@ -703,7 +770,8 @@ void main() {
       if (uDisplace > 0.5) shown = mix(h, min(h, vMeshHeight), bySea);
       // Under the water: from the shoreline on (shore < 0 in the water), and land by the sea below the sea level
       float inWater = 1.0 - smoothstep(0.0, 0.5 * uSpacing, shore);
-      float lowLand = bySea * (1.0 - smoothstep(-1.0, 1.0, shown));
+      // and farther inland what the sea covers there
+      float lowLand = max(bySea * (1.0 - smoothstep(-1.0, 1.0, shown)), seaReaches(g) ? 1.0 - smoothstep(-1.0, 0.0, shown) : 0.0);
       under = max(inWater, lowLand);
       treeCover = smoothstep(uSpacing, 2.0 * uSpacing, shore) * mix(1.0, smoothstep(0.5, 2.0, shown), bySea);
       // Sand on low ground by the ocean, going on under the water; the flat bottom of fresh water is sediment. Steep
@@ -816,22 +884,40 @@ attribute float aType;
 varying vec2 vArea;
 /** Grid coordinates (samples) */
 varying vec2 vGrid;
+varying float vType;
+#ifdef SHORE
+/** The water sample whose level the surface has here */
+attribute vec2 aBank;
+/** Height of the surface (m), and the level of the water beside it */
+varying float vSurface;
+varying float vLevel;
+#endif
 
 void main() {
   vec2 g = position.xy;
   float u = (g.x - uPadding) / (uInner.x - 1.0);
   float v = 1.0 - (g.y - uPadding) / (uInner.y - 1.0);
+#ifdef SHORE
+  float surface = surfaceAt(aBank, aType > 1.5);
+  vLevel = surface;
+  // On the land side it ends in the ground, also where that is lower than the water
+  if (position.z > 0.5) surface = min(surface, finalHeightAt(g));
+  vSurface = surface;
+#else
   float surface = surfaceAt(g, aType > 1.5);
+#endif
   vec3 p = vec3((vec2(u, v) - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
   vArea = vec2(u, v);
   vGrid = g;
+  vType = aType;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `
 
 /**
  * Water surface color, display only (nothing here reaches the output): the set color at the set opacity everywhere,
- * whatever the depth or the camera
+ * whatever the depth or the camera. Only beyond the mapped
+ * shoreline (SEA, SHORE) it fades out to where it meets the ground, which hides that this line follows the samples
  */
 export const waterFragmentShader = /* glsl */ `
 ${common}
@@ -845,13 +931,46 @@ uniform float uDisplace;
 uniform vec3 uWaterColor;
 varying vec2 vArea;
 varying vec2 vGrid;
+/** 1 sea, 2 fresh water */
+varying float vType;
+#ifdef SHORE
+varying float vSurface;
+varying float vLevel;
+#endif
 
+/** How fast the strip fades from the mapped shoreline on where the bank is gentle (m of depth per m of distance) */
+const float SHORE_FADE = 1.5;
+/** Depth (m) from which on the water is full whatever the distance from the mapped shoreline */
+const float FULL_DEPTH_M = 0.5;
+
+${shoreHeight}
+${meshHeight}
+/**
+ * Cover of the sea 0..1 beyond its polygons: up to where the ground passes the sea level, so that the coast follows the slope settings,
+ * and in 3D on into the dips of the mesh beside it, which would show as a gap
+ */
+float seaCover(vec2 g) {
+  float cover = seaReaches(g) ? smoothstep(0.0, FULL_DEPTH_M, -shoreHeightAt(g)) : 0.0;
+  vec2 cell = meshCell();
+  if (cover < 1.0 && uDisplace > 0.5 && bilinear(uToOcean, g) < 1.5 * max(cell.x, cell.y) * uSpacing) {
+    cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, -meshHeightAt(g, true)));
+  }
+  return cover;
+}
 /** Correction for a full shade (m): DEPTH_CORRECTION_LIMIT */
 const float SHADE_FULL_M = ${glsl(DEPTH_CORRECTION_LIMIT)};
 
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
+#ifdef SHORE
+  // Inside the ground. By the heights, not the depth buffer: level land has the height of the water
+  float ground = bilinear(uSdf, vGrid) < 1.5 * uSpacing ? shoreHeightAt(vGrid) : finalHeightAt(vGrid);
+  // The dips of the mesh too, but not on land lower than the water, where the surface lies on the ground
+  if (uDisplace > 0.5 && vLevel - vSurface < 0.01) ground = min(ground, meshHeightAt(vGrid, false));
+  float depth = vSurface - ground;
+  if (depth <= 0.01) discard;
+#endif
   vec3 color = uWaterColor;
   float alpha = uOpacity;
   // Correction editing: the blue gets darker with the correction (user decision 2026-12-07). More opaque too in 2D
@@ -861,6 +980,15 @@ void main() {
     color = mix(color, vec3(0.02, 0.05, 0.16), k);
     if (uDisplace < 0.5) alpha = mix(alpha, 0.85, k);
   }
+#ifdef SHORE
+  // Full at the mapped shoreline and over a steep bank, gone where the surface meets the ground
+  alpha *= max(smoothstep(0.0, FULL_DEPTH_M, depth), smoothstep(0.0, 1.0, depth / (depth + SHORE_FADE * max(bilinear(uSdf, vGrid), 0.0))));
+#endif
+#ifdef SEA
+  float cover = seaCover(vGrid);
+  if (cover <= 0.0) discard;
+  alpha *= cover;
+#endif
   gl_FragColor = vec4(color, alpha);
 }
 `
@@ -868,8 +996,8 @@ void main() {
 /**
  * Sides of the water along the area edges (3D only), so that the water looks filled down to the bottom instead of a
  * sheet floating over the carved terrain. Each wall vertex sits on the area edge: the bottom one at the final height
- * (the terrain's edge), the top one at the water surface where the edge sample is water, or at the bottom on land
- * (no wall)
+ * (the terrain's edge), the top one at the water surface where the edge sample is water or the sea covers the ground,
+ * or at the bottom on land (no wall)
  */
 export const waterWallVertexShader = /* glsl */ `
 ${common}
@@ -882,16 +1010,18 @@ uniform vec2 uSize;
 /** Relief: 1 in 3D, eased to 0 while switching to 2D (flat) */
 uniform float uDisplace;
 
-/** 1 where the edge sample is water; height above the bottom of the wall in scene units (for the rim) */
+/** 1 where the edge has water; height above the bottom of the wall in scene units (for the rim) */
 varying float vWater;
 varying float vFromTop;
 
 void main() {
   vec2 g = position.xy;
   int m = maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)));
-  bool water = (m & 3) != 0;
   float bottom = finalHeightAt(g);
-  float top = water ? max(surfaceAt(g, (m & 1) == 0), bottom) : bottom;
+  bool fresh = (m & 3) == 2;
+  // The sea stands over the ground below its level that is connected to it
+  bool water = fresh || (m & 1) != 0 || (bottom < 0.0 && seaReaches(g));
+  float top = water ? max(surfaceAt(g, fresh), bottom) : bottom;
   float h = mix(bottom, top, position.z);
   vWater = water ? 1.0 : 0.0;
   vFromTop = (top - h) * uExaggeration * uUnitsPerMeter * uDisplace;

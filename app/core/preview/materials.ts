@@ -3,7 +3,7 @@
  * sides along the area edges and the ground cross-section (strata). The water materials share the terrain material's
  * uniform objects for the grid, the heights and the water stages, so a change to the terrain reaches them at once
  */
-import { DoubleSide, ShaderMaterial, Vector2, Vector3, type DataTexture, type Texture } from 'three'
+import { DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, type DataTexture, type Texture } from 'three'
 import { WATER_DEFAULT } from './colors'
 import { hexToUnit } from './textures'
 import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
@@ -38,6 +38,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeLine: { value: 2000 },
   uHasWater: { value: false },
+  uHasOcean: { value: false },
   uExaggeration: { value: 1 },
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: 0 },
@@ -91,6 +92,7 @@ const SHARED_WITH_WATER = [
   'uToOcean',
   'uToFresh',
   'uWaterStage',
+  'uHasOcean',
   'uBathymetry',
   'uUseBathymetry',
   'uCorrection',
@@ -135,6 +137,12 @@ export interface SceneMaterials {
   terrain3d: TerrainMaterial
   water2d: WaterMaterial
   water3d: WaterMaterial
+  /** The sea beyond its polygons */
+  sea2d: WaterMaterial
+  sea3d: WaterMaterial
+  /** The strip that carries the fresh water surface on into the banks */
+  shore2d: WaterMaterial
+  shore3d: WaterMaterial
   /** 3D only: the sides of the water along the area edges */
   wall: WaterMaterial
   /** 3D only: the cross-section of the ground along the area edges */
@@ -163,6 +171,13 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
   }
   const water2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
   const water3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
+  // Each pixel takes the water once: the sea and the strip overlap the polygons, and a surface on a slope can lie behind another
+  const once = { stencilWrite: true, stencilRef: 1, stencilFunc: NotEqualStencilFunc, stencilZPass: ReplaceStencilOp }
+  for (const material of [water2d, water3d]) Object.assign(material, once)
+  const sea2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
+  const sea3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
+  const shore2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
+  const shore3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
   const wall = new ShaderMaterial({
     vertexShader: waterWallVertexShader,
     fragmentShader: waterWallFragmentShader,
@@ -180,9 +195,11 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     side: DoubleSide,
   })
   if (stagedHeights) {
-    for (const material of [terrain2d, terrain3d, water2d, water3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
+    for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
   }
-  return { terrain2d, terrain3d, water2d, water3d, wall, strata }
+  for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
+  for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
+  return { terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, wall, strata }
 }
 
 /**
@@ -198,5 +215,5 @@ export const setWaterOverMesh = (m: SceneMaterials, on: boolean) => {
 }
 
 export const disposeMaterials = (m: SceneMaterials) => {
-  for (const material of [m.terrain2d, m.terrain3d, m.water2d, m.water3d, m.wall, m.strata]) material.dispose()
+  for (const material of [m.terrain2d, m.terrain3d, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.wall, m.strata]) material.dispose()
 }

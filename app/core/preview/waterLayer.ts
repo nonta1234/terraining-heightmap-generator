@@ -7,7 +7,9 @@
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
 import { createDataTexture, createProfileTexture } from './textures'
-import { createWaterGeometry } from './geometry'
+import { createShoreGeometry, createWaterGeometry, MAX_SEGMENTS } from './geometry'
+import { markSeaReach } from './seaReach'
+import { refineWaterMesh } from './waterMesh'
 import type { TerrainUniforms } from './materials'
 import { sameSize } from '~/utils/areaShape'
 import type { RasterSize } from '~/types/grid'
@@ -24,8 +26,12 @@ export class WaterLayer {
   readonly profileTexture = createProfileTexture(this.profileData)
   /** The type mask on the CPU (for the lowest land height) */
   maskData?: Uint8Array
+  /** There is sea on the grid */
+  hasOcean = false
   /** Water surface triangles, undefined without water */
   geometry?: BufferGeometry
+  /** Strip that carries the surface on into the banks */
+  shoreGeometry?: BufferGeometry
   stage: WaterStageParams | null = null
   showWater = true
   private showDistance = false
@@ -46,11 +52,15 @@ export class WaterLayer {
   private correction?: DataTexture
   private correctionMax = 0
 
-  setFields(size: RasterSize, water: WaterFieldsInput) {
+  /** heights: the preview DEM on the same grid, which the surface of the fresh water follows */
+  setFields(size: RasterSize, water: WaterFieldsInput, heights: Float32Array | undefined) {
     const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, mesh } = water
     this.maskData = mask
+    this.hasOcean = mask.some(m => (m & 1) !== 0)
     this.disposeFields()
-    this.mask = createDataTexture(mask, size, UnsignedByteType)
+    // A copy: the texture also takes the flag of updateSeaReach
+    this.mask = createDataTexture(mask.slice(), size, UnsignedByteType)
+    if (heights) this.updateSeaReach(size, heights)
     this.sdf = createDataTexture(sdf, size, FloatType)
     this.toOcean = createDataTexture(toOcean, size, FloatType)
     this.toFresh = createDataTexture(toFresh, size, FloatType)
@@ -59,14 +69,30 @@ export class WaterLayer {
     this.thinHalf = createDataTexture(thinHalf, size, FloatType)
     this.lineDist = createDataTexture(lineDist, size, FloatType)
     this.geometry?.dispose()
-    this.geometry = createWaterGeometry(mesh)
+    this.geometry = createWaterGeometry(heights?.length === sdf.length ? refineWaterMesh(mesh, size, heights) : mesh)
+    this.shoreGeometry?.dispose()
+    this.shoreGeometry = createShoreGeometry(mask, size, Math.ceil((Math.max(size.width, size.height) - 1) / MAX_SEGMENTS))
+  }
+
+  /**
+   * Mark the land the sea gets to at these heights. The preview DEM at first, then the final heights at every read-back
+   * (TerrainView.finalHeightRange): an offset of the land next to the water may lift ground out of the sea or shut it off
+   */
+  updateSeaReach(size: RasterSize, heights: Float32Array) {
+    const t = this.mask
+    if (!this.hasOcean || !t || !this.maskData || !sameSize(t.image, size) || heights.length !== this.maskData.length) return
+    markSeaReach(size, this.maskData, heights, t.image.data as Uint8Array)
+    t.needsUpdate = true
   }
 
   clearFields() {
     this.maskData = undefined
+    this.hasOcean = false
     this.disposeFields()
     this.geometry?.dispose()
     this.geometry = undefined
+    this.shoreGeometry?.dispose()
+    this.shoreGeometry = undefined
   }
 
   private disposeFields() {
@@ -152,6 +178,7 @@ export class WaterLayer {
     u.uWaterMask.value = this.mask ?? this.emptyMask
     u.uSdf.value = this.sdf ?? this.emptySdf
     u.uHasWater.value = has && !!this.sdf && !!this.toOcean
+    u.uHasOcean.value = has && this.hasOcean
     u.uShowWater.value = has && this.showWater
     u.uShowDistance.value = has && this.showDistance
     u.uToOcean.value = this.toOcean ?? this.emptySdf
@@ -190,6 +217,7 @@ export class WaterLayer {
   dispose() {
     this.disposeFields()
     this.geometry?.dispose()
+    this.shoreGeometry?.dispose()
     this.bathymetry?.dispose()
     this.correction?.dispose()
     this.profileTexture.dispose()

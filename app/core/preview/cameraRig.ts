@@ -523,6 +523,20 @@ export class CameraRig {
     }
   }
 
+  /**
+   * 3D: lift the camera out of the ground (called before each frame). From below, the ground is not drawn and the water
+   * would hang there as a sheet. Not while switching, when the relief is not at its full height
+   */
+  keepAboveGround() {
+    if (this.mode !== '3d' || this.finishSwitch) return
+    const c = this.camera3d
+    // What is closer than the near plane is cut off
+    const lowest = this.hooks.reliefAt(c.position.x, -c.position.z) + 2 * c.near
+    if (c.position.y >= lowest) return
+    c.position.y = lowest
+    this.controls3d.update()
+  }
+
   /** 3D: direction from the camera through a screen position (CSS pixels) */
   private ray3d(px: number, py: number) {
     return new Vector3(px / this.container.clientWidth * 2 - 1, 1 - py / this.container.clientHeight * 2, 0.5).unproject(this.camera3d).sub(this.camera3d.position).normalize()
