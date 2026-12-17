@@ -7,9 +7,6 @@ import type { RasterSize, SampleGrid } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 import type { WaterMesh } from '~/types/water'
 
-/** Maximum mesh segments along the longer side in 3D (ADR 0008: a coarse grid, details come from the fragment shader) */
-export const MAX_SEGMENTS = 511
-
 /** Water polygons as triangles (x, y = grid coordinates, z = 0; the vertex shader lifts them to the surface) */
 export const createWaterGeometry = (mesh: WaterMesh) => {
   const count = mesh.positions.length / 2
@@ -101,7 +98,7 @@ export const createShoreGeometry = (mask: Uint8Array, { width, height }: RasterS
   }
   const covered = (i: number) => isWater(i) ? (mask[i]! & 4) === 0 : banks.has(i)
   const cells = new Set<number>()
-  for (const key of banks.keys()) {
+  const addCellsAround = (key: number) => {
     const [x, y] = [key % width, Math.floor(key / width)]
     for (const [cx, cy] of [[x - 1, y - 1], [x, y - 1], [x - 1, y], [x, y]] as const) {
       if (cx < 0 || cy < 0 || cx >= width - 1 || cy >= height - 1) continue
@@ -113,6 +110,9 @@ export const createShoreGeometry = (mask: Uint8Array, { width, height }: RasterS
       indices.push(a, c, b, b, c, d)
     }
   }
+  for (const key of banks.keys()) addCellsAround(key)
+  // One cell into the water too: the polygons may leave out a corner between its samples
+  for (const key of [...vertices.keys()]) if (isWater(key)) addCellsAround(key)
   if (!indices.length) return undefined
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
@@ -123,8 +123,8 @@ export const createShoreGeometry = (mask: Uint8Array, { width, height }: RasterS
 }
 
 /**
- * Sides of the water and of the ground along the 4 edges of the area: a strip per edge with the terrain mesh's vertices along it (so the
- * bottom of the strip follows the terrain's edge exactly), each as a pair (x, y = grid coordinates, z = 0 bottom /
+ * Sides of the water and of the ground along the 4 edges of the area: a strip per edge with the vertices of the finest terrain mesh along it
+ * (TerrainMesh picks those of the levels drawn, so that the strip follows the terrain's edge exactly), each as a pair (x, y = grid coordinates, z = 0 bottom /
  * 1 top). The vertex shader raises the top to the water surface where the edge is in water
  */
 export const createWallGeometry = (grid: SampleGrid, segments: MeshSegments) => {

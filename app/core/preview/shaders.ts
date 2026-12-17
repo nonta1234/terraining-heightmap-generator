@@ -5,8 +5,8 @@
  */
 
 import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
-import { MAX_SEGMENTS } from './geometry'
 import { SEA_REACH, WATER_TYPES } from './seaReach'
+import { CHUNK } from './terrainMesh'
 import { THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
 /** Number as a GLSL float literal */
@@ -27,6 +27,8 @@ uniform vec2 uSide;
 uniform float uPadding;
 /** Inner width and height */
 uniform vec2 uInner;
+/** Samples per cell of the finest 3D mesh (terrainMesh.ts) */
+uniform vec2 uMeshCell;
 
 /** Bilinear sample of a float texture at continuous sample index g; sample i is the texel i (not i + 0.5) */
 float bilinear(sampler2D tex, vec2 g) {
@@ -223,28 +225,21 @@ float shoreHeightAt(vec2 g) {
 
 /** Height of the 3D mesh, which is coarser than the heights: between its vertices it may dip below the water where they do not */
 const meshHeight = /* glsl */ `
-/** Samples per mesh cell (meshSegments in TerrainView) */
-vec2 meshCell() {
-  vec2 n = uInner - 1.0;
-  float longest = max(n.x, n.y);
-  return n / max(floor(min(longest, ${glsl(MAX_SEGMENTS)}) * n / longest + 0.5), 1.0);
-}
 /** Height of a mesh vertex. sea: ground below the sea level that the sea does not reach counts as level with it */
 float meshVertexAt(vec2 g, bool sea) {
   float h = finalHeightAt(g);
   return sea && h < 0.0 && !seaReaches(g) ? 0.0 : h;
 }
 float meshHeightAt(vec2 g, bool sea) {
-  vec2 cell = meshCell();
-  vec2 p = (g - uPadding) / cell;
+  vec2 p = (g - uPadding) / uMeshCell;
   vec2 i = floor(p);
   vec2 f = p - i;
   // The two triangles of a cell meet on the diagonal from its lower left to its upper right corner
   vec2 near = f.x + f.y < 1.0 ? vec2(0.0) : vec2(1.0);
   vec2 t = abs(f - near);
-  float h = meshVertexAt((i + near) * cell + uPadding, sea);
-  float hx = meshVertexAt((i + vec2(1.0 - near.x, near.y)) * cell + uPadding, sea);
-  float hy = meshVertexAt((i + vec2(near.x, 1.0 - near.y)) * cell + uPadding, sea);
+  float h = meshVertexAt((i + near) * uMeshCell + uPadding, sea);
+  float hx = meshVertexAt((i + vec2(1.0 - near.x, near.y)) * uMeshCell + uPadding, sea);
+  float hy = meshVertexAt((i + vec2(near.x, 1.0 - near.y)) * uMeshCell + uPadding, sea);
   return h + (hx - h) * t.x + (hy - h) * t.y;
 }
 `
@@ -297,10 +292,22 @@ varying float vViewMeters;
 /** Height (m) of the mesh itself, which is coarser than the heights (3D only: the 2D quad has 4 vertices) */
 varying float vMeshHeight;
 
+#ifdef CHUNKED
+/** Column and row of the chunk; its vertices are 0 .. CHUNK (terrainMesh.ts) */
+attribute vec2 aChunk;
+#endif
+
 void main() {
+#ifdef CHUNKED
+  // From whole numbers, so that chunks meet in exactly the same points
+  vUv = (aChunk * ${glsl(CHUNK)} + position.xy) / floor((uInner - 1.0) / uMeshCell + 0.5);
+  vUv.y = 1.0 - vUv.y;
+  vec3 p = vec3((vUv - 0.5) * (uInner - 1.0) * uSpacing * uUnitsPerMeter, 0.0);
+#else
   vUv = uv;
   vec3 p = position;
-  vMeshHeight = finalHeightAt(uvToSample(uv));
+#endif
+  vMeshHeight = finalHeightAt(uvToSample(vUv));
   p.z += vMeshHeight * uExaggeration * uUnitsPerMeter * uDisplace;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   vViewMeters = 2.0 * gl_Position.w / (projectionMatrix[1][1] * uUnitsPerMeter);
@@ -537,13 +544,15 @@ vec3 treeLayer(vec2 p, float cell) {
       if (chance > most) continue;
       float r1 = fract(r0 * 61.7);
       float r2 = fract(r0 * 823.3);
-      vec2 d = f - vec2(o) - vec2(0.15 + 0.7 * r1, 0.15 + 0.7 * r2);
+      vec2 at = vec2(0.15 + 0.7 * r1, 0.15 + 0.7 * r2);
+      vec2 d = f - vec2(o) - at;
       float r = 0.3 + 0.45 * fract(r0 * 97.3);
       float t = 1.0 - length(d) / r;
       float dark = 1.0 - length(d - 0.3) / r;
-      // Only a tree that shows here needs the density at its foot
+      // Only a tree that shows here needs the density at its foot. Placed from the cell, the same for every pixel of the
+      // tree: from p the rounding would pick either sample when it stands between two
       if (t <= top && dark <= shadow) continue;
-      if (chance > densityAt(p - d * cell)) continue;
+      if (chance > densityAt((vec2(c + o) - 4096.0 + at) * cell)) continue;
       if (t > top) {
         top = t;
         // Lit from the upper left like the hillshade
@@ -684,6 +693,16 @@ float waterDepth(vec2 g, float h) {
     if (d > 1.5 * uSpacing) return gl_FragCoord.z;
     surface = surfaceAt(g, fresh);
   }
+  if (fresh && d > 0.0 && d < 1.5 * uSpacing) {
+    // On the bank the strip ends at the smoothed ground (shoreHeightAt): give way to it up to there, not up to the steps of
+    // the samples. Its level is that of the nearest water
+    vec2 away = vec2(bilinear(uSdf, g + vec2(1.0, 0.0)) - bilinear(uSdf, g - vec2(1.0, 0.0)), bilinear(uSdf, g + vec2(0.0, 1.0)) - bilinear(uSdf, g - vec2(0.0, 1.0)));
+    float level = surfaceAt(g - away / max(length(away), 1e-6) * (d / uSpacing + 0.5), true);
+    if (shoreHeightAt(g) < level && h < level + WATER_BANK_M) {
+      d = 0.0;
+      surface = min(surface, level) - 0.5;
+    }
+  }
   if (d > 0.5 * uSpacing ? h >= surface : d > 0.0 && h > surface + WATER_BANK_M) return gl_FragCoord.z;
   if (d > 0.0) surface = min(surface, h);
   if (vMeshHeight <= surface) return gl_FragCoord.z;
@@ -765,7 +784,7 @@ void main() {
       toOcean = bilinear(uToOcean, g);
       // In 3D the coarse mesh may dip into the sea where the heights do not yet: the lower of the two, within reach
       // of a mesh cell from the sea
-      float cell = max((max(uInner.x, uInner.y) - 1.0) / ${glsl(MAX_SEGMENTS)}, 1.0) * uSpacing;
+      float cell = max(max(uMeshCell.x, uMeshCell.y), 1.0) * uSpacing;
       bySea = 1.0 - smoothstep(cell, max(2.0 * cell, REAL_BEACH_M), toOcean);
       if (uDisplace > 0.5) shown = mix(h, min(h, vMeshHeight), bySea);
       // Under the water: from the shoreline on (shore < 0 in the water), and land by the sea below the sea level
@@ -951,8 +970,7 @@ ${meshHeight}
  */
 float seaCover(vec2 g) {
   float cover = seaReaches(g) ? smoothstep(0.0, FULL_DEPTH_M, -shoreHeightAt(g)) : 0.0;
-  vec2 cell = meshCell();
-  if (cover < 1.0 && uDisplace > 0.5 && bilinear(uToOcean, g) < 1.5 * max(cell.x, cell.y) * uSpacing) {
+  if (cover < 1.0 && uDisplace > 0.5 && bilinear(uToOcean, g) < 1.5 * max(uMeshCell.x, uMeshCell.y) * uSpacing) {
     cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, -meshHeightAt(g, true)));
   }
   return cover;

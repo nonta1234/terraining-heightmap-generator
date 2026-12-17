@@ -2,7 +2,7 @@
  * Terrain preview with Three.js (ADR 0008, ADR 0015 §3 / §6): the renderer and the scenes, the preview DEM as the
  * height texture, stages 2–4 on the GPU (effectPasses.ts, then the erosion delta) feeding the shaders, and the color
  * ramp. The cameras and their controls are in cameraRig.ts, the water state in waterLayer.ts.
- * - 3D: coarse mesh displaced in the vertex shader from the R32F height texture
+ * - 3D: mesh displaced in the vertex shader from the R32F height texture, coarser where that does not show (terrainMesh.ts)
  * - 2D: one quad in the output orientation
  * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
  * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
@@ -15,7 +15,8 @@ import { COLOR_PRESETS } from './colors'
 import { stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
 import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createRampTexture, hexToUnit, loadRockTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
-import { createSeaGeometry, createWallGeometry, MAX_SEGMENTS } from './geometry'
+import { createSeaGeometry, createWallGeometry } from './geometry'
+import { meshSegments, TerrainMesh } from './terrainMesh'
 import { CameraRig } from './cameraRig'
 import { WaterLayer } from './waterLayer'
 import { treeLineAt } from './treeLine'
@@ -24,19 +25,11 @@ import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { ColorStops, MeshSegments, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { ColorStops, ViewMode, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
-
-/** Mesh segments of a grid: cells as square as the count allows */
-const meshSegments = ({ nx, ny }: SampleGrid): MeshSegments => {
-  const long = Math.max(nx, ny) - 1
-  const segments = Math.min(long, MAX_SEGMENTS)
-  const along = (n: number) => Math.max(1, Math.round(segments * (n - 1) / long))
-  return { x: along(nx), y: along(ny) }
-}
 
 export class TerrainView {
   private renderer: WebGLRenderer
@@ -47,7 +40,7 @@ export class TerrainView {
   private scene2d = new Scene()
   private scene3d = new Scene()
   private mesh2d?: Mesh
-  private mesh3d?: Mesh
+  private mesh3d?: TerrainMesh
   private heightTexture?: DataTexture
   /** Stages 2–3 (Blur / Sharpen, Noise) on the GPU; their output feeds the later stages */
   private effects: EffectPipeline
@@ -177,6 +170,7 @@ export class TerrainView {
     this.demData = data
     this.updateLandMin()
     const m = this.materials
+    const segments = meshSegments(grid)
     // The plane spans the inner samples: (n - 1) * spacing on each axis
     const plane: RasterSize = {
       width: (grid.nx - 1) * grid.spacing * UNITS_PER_METER,
@@ -190,6 +184,7 @@ export class TerrainView {
       u.uPadding.value = grid.padding
       u.uInner.value.set(grid.nx, grid.ny)
       u.uSpacing.value = grid.spacing
+      u.uMeshCell.value.set((grid.nx - 1) / segments.x, (grid.ny - 1) / segments.y)
       u.uTreeLine.value = treeLineAt(grid.lat)
       u.uMinHeight.value = min
       u.uMaxHeight.value = max
@@ -198,20 +193,18 @@ export class TerrainView {
     const last = this.rig.plane
     const sizeChanged = Math.abs(plane.width - last.width) > 1e-9 || Math.abs(plane.height - last.height) > 1e-9 || !this.mesh2d
     this.rig.plane = plane
-    const segments = meshSegments(grid)
 
     this.mesh2d?.geometry.dispose()
-    this.mesh3d?.geometry.dispose()
+    this.mesh3d?.dispose()
     this.scene2d.clear()
     this.scene3d.clear()
     this.mesh2d = new Mesh(new PlaneGeometry(plane.width, plane.height, 1, 1), m.terrain2d)
-    this.mesh3d = new Mesh(new PlaneGeometry(plane.width, plane.height, segments.x, segments.y), m.terrain3d)
-    this.mesh3d.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
-    this.mesh3d.frustumCulled = false // displaced in the vertex shader
     this.scene2d.add(this.mesh2d)
-    this.scene3d.add(this.mesh3d)
     this.wallGeometry?.dispose()
     this.wallGeometry = createWallGeometry(grid, segments)
+    this.mesh3d = new TerrainMesh(plane, segments, m.terrain3d, this.wallGeometry)
+    this.mesh3d.setHeights(meshHeights(grid, data, segments))
+    this.scene3d.add(this.mesh3d.group)
     this.seaGeometry?.dispose()
     this.seaGeometry = createSeaGeometry(grid)
     this.strata3d = new Mesh(this.wallGeometry, m.strata)
@@ -293,10 +286,12 @@ export class TerrainView {
     const range = innerRange(g, data)
     if (!Number.isFinite(range.min)) return null
     this.water.updateSeaReach(g, data)
-    // The contour labels follow the same read-back (until the next one they stay as they were)
-    if (this.contourStep > 0) {
-      const segments = meshSegments(g)
-      this.labels.setCandidates(g, this.rig.plane, labelCandidates(g, data), meshHeights(g, data, segments), segments)
+    // The mesh and the contour labels follow the same read-back (until the next one they stay as they were)
+    const mesh = this.mesh3d
+    if (mesh) {
+      const heights = meshHeights(g, data, mesh.segments)
+      mesh.setHeights(heights)
+      if (this.contourStep > 0) this.labels.setCandidates(g, this.rig.plane, labelCandidates(g, data), heights, mesh.segments)
     }
     // The colors span the same range as the header shows
     this.finalRange = range
@@ -659,7 +654,7 @@ export class TerrainView {
     this.rig.dispose()
     this.resizeObserver.disconnect()
     this.mesh2d?.geometry.dispose()
-    this.mesh3d?.geometry.dispose()
+    this.mesh3d?.dispose()
     disposeMaterials(this.materials)
     this.wallGeometry?.dispose()
     this.seaGeometry?.dispose()
@@ -702,7 +697,12 @@ export class TerrainView {
       if (this.treesDirty && this.materials.terrain2d.uniforms.uRealistic.value) this.updateTrees()
       this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
       if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
-      else this.renderer.render(this.scene3d, this.rig.camera3d)
+      else {
+        const camera = this.rig.camera3d
+        camera.updateMatrixWorld()
+        this.mesh3d?.update(camera, this.renderer.domElement.height, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
+        this.renderer.render(this.scene3d, camera)
+      }
       this.onRender?.()
     })
   }

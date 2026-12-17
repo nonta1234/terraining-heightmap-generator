@@ -28,6 +28,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uSide: { value: new Vector2(1, 1) },
   uPadding: { value: 0 },
   uInner: { value: new Vector2(1, 1) },
+  uMeshCell: { value: new Vector2(1, 1) },
   uSpacing: { value: 1 },
   uMinHeight: { value: 0 },
   uMaxHeight: { value: 1 },
@@ -85,6 +86,7 @@ const SHARED_WITH_WATER = [
   'uSide',
   'uPadding',
   'uInner',
+  'uMeshCell',
   'uSpacing',
   'uExaggeration',
   'uWaterMask',
@@ -197,6 +199,7 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
   if (stagedHeights) {
     for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
   }
+  terrain3d.defines = { ...terrain3d.defines, CHUNKED: '' }
   for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
   for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
   return { terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, wall, strata }
