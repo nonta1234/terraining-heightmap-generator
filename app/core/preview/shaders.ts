@@ -378,6 +378,130 @@ float lineSurfaceAt(ivec2 i) {
 }
 `
 
+/**
+ * Sun of the realistic colors: from the upper left like the hillshade (north-west in the output orientation), lower
+ * than it (35 deg) so that the relief and the shadows read. x = grid i (right), y = grid j (down)
+ */
+const realisticSun = /* glsl */ `
+const vec3 REAL_SUN_DIR = vec3(-0.5792, -0.5792, 0.5736);
+`
+
+/**
+ * Aerial perspective of the realistic colors (3D only, display only): what lies farther from the camera than it is
+ * high above the ground fades towards the color of the haze. Shared by the terrain, the water and the cross-section
+ */
+const realisticHaze = /* glsl */ `
+uniform bool uRealistic;
+/** Distance (m) from which the haze starts: 1.5 times the height of the camera, so that a view straight down and the near ground stay clear */
+uniform float uHazeStart;
+const vec3 REAL_HAZE = vec3(0.66, 0.73, 0.82);
+/** Distance (m) over which the haze grows to 63 % of its most */
+const float REAL_HAZE_M = 50000.0;
+const float REAL_HAZE_MAX = 0.55;
+
+/** Color c at distance d (m) from the camera, with the relief displace (0 in 2D: no haze) */
+vec3 applyHaze(vec3 c, float d, float displace) {
+  if (!uRealistic || displace <= 0.0) return c;
+  return mix(c, REAL_HAZE, REAL_HAZE_MAX * displace * (1.0 - exp(-max(d - uHazeStart, 0.0) / REAL_HAZE_M)));
+}
+`
+
+/**
+ * Light of the realistic colors at every point of a grid no finer than the samples (TerrainView), drawn when the heights,
+ * the water stages or the exaggeration change: r = sunlight not hidden by the terrain toward the sun (cast shadow, soft
+ * edge), g = share of the sky seen over the horizon in 8 directions (ambient occlusion). Both with the exaggeration, as
+ * shown. The steps grow with the distance, and the march ends once the ray is above the highest height of the area
+ */
+export const lightFragmentShader = /* glsl */ `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uHeight;
+#ifdef STAGED_HEIGHTS
+uniform sampler2D uStaged;
+#endif
+uniform vec2 uSide;
+uniform float uSpacing;
+uniform float uExaggeration;
+uniform float uMaxHeight;
+/** Size of the light texture */
+uniform vec2 uLightSize;
+${realisticSun}
+/** Steps toward the sun and their growth, softness of the shadow edge (rise over run) */
+const int SHADOW_STEPS = 48;
+const float SHADOW_GROWTH = 1.08;
+const float SHADOW_SOFT = 0.07;
+/** Steps in each of the 8 directions of the sky and their growth */
+const int SKY_STEPS = 10;
+const float SKY_GROWTH = 1.5;
+
+/** Final height of a sample (without float render targets: before the water stages) */
+float sampleHeight(ivec2 i) {
+#ifdef STAGED_HEIGHTS
+  return texelFetch(uStaged, i, 0).r;
+#else
+  return texelFetch(uHeight, i, 0).r;
+#endif
+}
+
+float nearestHeight(vec2 g) {
+  return sampleHeight(ivec2(floor(g + 0.5)));
+}
+
+float bilinearHeight(vec2 g) {
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
+  vec2 f = floor(c);
+  vec2 t = c - f;
+  ivec2 i0 = ivec2(f);
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
+  return mix(mix(sampleHeight(i0), sampleHeight(ivec2(i1.x, i0.y)), t.x), mix(sampleHeight(ivec2(i0.x, i1.y)), sampleHeight(i1), t.x), t.y);
+}
+
+bool inside(vec2 g) {
+  return all(greaterThanEqual(g, vec2(0.0))) && all(lessThanEqual(g, uSide - 1.0));
+}
+
+void main() {
+  vec2 g = gl_FragCoord.xy * uSide / uLightSize - 0.5;
+  float h0 = bilinearHeight(g);
+  // Rise (m, as shown) per m of run up to the highest height: none of the farther steps can be higher
+  float room = max(uMaxHeight - h0, 0.0) * uExaggeration / uSpacing;
+
+  vec2 toSun = normalize(REAL_SUN_DIR.xy);
+  float tanSun = REAL_SUN_DIR.z / length(REAL_SUN_DIR.xy);
+  float occ = -1.0;
+  float d = 0.0;
+  float step = 1.0;
+  for (int k = 0; k < SHADOW_STEPS; k++) {
+    d += step;
+    step *= SHADOW_GROWTH;
+    vec2 q = g + toSun * d;
+    if (!inside(q) || room / d < max(occ, tanSun - SHADOW_SOFT)) break;
+    occ = max(occ, (bilinearHeight(q) - h0) * uExaggeration / (d * uSpacing));
+  }
+  float sun = 1.0 - smoothstep(tanSun - SHADOW_SOFT, tanSun + SHADOW_SOFT, occ);
+
+  float sky = 0.0;
+  for (int a = 0; a < 8; a++) {
+    float angle = (float(a) + 0.5) * 0.78539816;
+    vec2 dir = vec2(cos(angle), sin(angle));
+    float m = 0.0;
+    d = 0.0;
+    step = 1.0;
+    for (int k = 0; k < SKY_STEPS; k++) {
+      d += step;
+      step *= SKY_GROWTH;
+      vec2 q = g + dir * d;
+      if (!inside(q) || room / d <= m) break;
+      m = max(m, (nearestHeight(q) - h0) * uExaggeration / (d * uSpacing));
+    }
+    // Sky above the horizon of this direction: 1 - sin of its elevation
+    sky += 1.0 - m * inversesqrt(1.0 + m * m);
+  }
+  gl_FragColor = vec4(sun, sky / 8.0, 0.0, 1.0);
+}
+`
+
 export const terrainVertexShader = /* glsl */ `
 ${common}
 ${waterStage}
@@ -393,6 +517,8 @@ varying vec2 vUv;
 varying float vViewMeters;
 /** Height (m) of the mesh itself, which is coarser than the heights (3D only: the 2D quad has 4 vertices) */
 varying float vMeshHeight;
+/** Distance (m) of the vertex from the camera along the view (the haze) */
+varying float vDepthM;
 
 #ifdef CHUNKED
 /** Column and row of the chunk; its vertices are 0 .. CHUNK (terrainMesh.ts) */
@@ -413,6 +539,7 @@ void main() {
   p.z += vMeshHeight * uExaggeration * uUnitsPerMeter * uDisplace;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   vViewMeters = 2.0 * gl_Position.w / (projectionMatrix[1][1] * uUnitsPerMeter);
+  vDepthM = gl_Position.w / uUnitsPerMeter;
 }
 `
 
@@ -437,9 +564,16 @@ const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
 const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
 const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
 const vec3 REAL_SEDIMENT_DEEP = vec3(0.14, 0.17, 0.19);
-/** Light on the ground in full shade (bluish) and in full light (warm) */
-const vec3 REAL_LIT_SHADE = vec3(0.34, 0.39, 0.48);
-const vec3 REAL_LIT_SUN = vec3(1.20, 1.17, 1.09);
+/**
+ * Light on the ground: the sun (warm) where the terrain does not hide it, and the sky (bluish) as much of it as is seen
+ * over the horizon. Open level ground gets about the light of before, in full sun
+ */
+const vec3 REAL_SUN = vec3(0.99, 0.89, 0.70);
+const vec3 REAL_SKY = vec3(0.40, 0.45, 0.55);
+/** How much the horizon darkens the sky light (ambient occlusion) */
+const float REAL_SKY_OCCLUSION = 0.85;
+/** Brightness from which the colors roll off softly instead of clipping */
+const float REAL_SHOULDER = 0.8;
 /** Height (m) of the tree line at the latitude of the area (treeLine.ts) */
 uniform float uTreeLine;
 /** The snow line above the tree line (m) */
@@ -571,8 +705,10 @@ uniform float uMaxHeight;
 uniform bool uLandRamp;
 /** Lowest land height (m) inside the area, outside the water */
 uniform float uLandMin;
-/** Realistic colors: a procedural ground (forest, grass, rock, snow, sand) from the heights instead of the ramp */
-uniform bool uRealistic;
+${realisticSun}
+${realisticHaze}
+/** Sun and sky of the realistic colors (lightFragmentShader), over the whole grid */
+uniform sampler2D uLight;
 /** Seamless rock pattern around 0.5 (brightness only); a single 0.5 texel until it is loaded */
 uniform sampler2D uRockTexture;
 /** 1 in 3D, 0 in 2D, in between while switching */
@@ -592,6 +728,7 @@ uniform float uContourStep;
 varying vec2 vUv;
 varying float vViewMeters;
 varying float vMeshHeight;
+varying float vDepthM;
 
 /** Rock below the lowest land in the color mode: the color just under it and the color it darkens to with depth */
 const vec3 ROCK_SHALLOW = vec3(0.50, 0.48, 0.44);
@@ -930,7 +1067,9 @@ void main() {
       treeCover *= 1.0 - smoothstep(0.02, 0.3, sand);
     }
     vec3 ground = realisticLand(h, slope, kWide, pm, fw, normal, treeCover, under);
-    vec3 lit = mix(REAL_LIT_SHADE, REAL_LIT_SUN, shade);
+    vec2 light = texture(uLight, (g + 0.5) / uSide).rg;
+    vec3 lit = REAL_SUN * (max(dot(normal, REAL_SUN_DIR), 0.0) * light.r)
+      + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * normal.z));
     if (uHasWater) {
       ground = mix(ground, REAL_SAND, sand);
       ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * (1.0 - bySea) * flatness);
@@ -945,6 +1084,9 @@ void main() {
     float depthT = clamp(below / max(uLandMin - uMinHeight, 1.0), 0.0, 1.0);
     vec3 bed = mix(REAL_SEDIMENT_SHALLOW, REAL_SEDIMENT_DEEP, pow(depthT, 0.7));
     rgb = mix(ground, bed, smoothstep(0.0, REAL_BED_BLEND_M, below)) * lit;
+    // Soft shoulder: lit snow and sand keep their shape instead of clipping to white
+    vec3 over = max(rgb - REAL_SHOULDER, 0.0);
+    rgb = min(rgb, REAL_SHOULDER) + (1.0 - REAL_SHOULDER) * (1.0 - exp(-over / (1.0 - REAL_SHOULDER)));
   } else if (uLandRamp) {
     float landT = clamp((h - uLandMin) / max(uMaxHeight - uLandMin, 1.0), 0.0, 1.0);
     vec3 land = texture(uRamp, vec2(landT, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
@@ -986,7 +1128,7 @@ void main() {
     vec3 lc = c < 5.0 ? vec3(1.0) : vec3(1.0, 0.55, 0.1);
     rgb = mix(rgb, lc, correctionContour(c, 2.0) * 0.9);
   }
-  gl_FragColor = vec4(rgb, 1.0);
+  gl_FragColor = vec4(applyHaze(rgb, vDepthM, uDisplace), 1.0);
 #ifdef WATER_OVER_MESH
   gl_FragDepth = waterDepth(g, h);
 #endif
@@ -1015,6 +1157,8 @@ varying vec2 vArea;
 /** Grid coordinates (samples) */
 varying vec2 vGrid;
 varying float vType;
+/** Distance (m) from the camera along the view (the haze) */
+varying float vDepthM;
 #ifdef SHORE
 /** The water sample whose level the surface has here */
 attribute vec2 aBank;
@@ -1051,6 +1195,7 @@ void main() {
   vType = aType;
 #endif
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  vDepthM = gl_Position.w / uUnitsPerMeter;
 }
 `
 
@@ -1069,8 +1214,10 @@ uniform bool uCorrectionShade;
 uniform float uDisplace;
 /** Water color (0..1, as written: no color space conversion, like the ramp) */
 uniform vec3 uWaterColor;
+${realisticHaze}
 varying vec2 vArea;
 varying vec2 vGrid;
+varying float vDepthM;
 /** 1 sea, 2 fresh water */
 varying float vType;
 #ifdef SHORE
@@ -1143,7 +1290,7 @@ void main() {
   if (cover <= 0.0) discard;
   alpha *= cover;
 #endif
-  gl_FragColor = vec4(color, alpha);
+  gl_FragColor = vec4(applyHaze(color, vDepthM, uDisplace), alpha);
 }
 `
 
@@ -1167,6 +1314,7 @@ uniform float uDisplace;
 /** 1 where the edge has water; height above the bottom of the wall in scene units (for the rim) */
 varying float vWater;
 varying float vFromTop;
+varying float vDepthM;
 
 void main() {
   vec2 g = position.xy;
@@ -1187,6 +1335,7 @@ void main() {
   float v = 1.0 - (g.y - uPadding) / (uInner.y - 1.0);
   vec3 p = vec3((vec2(u, v) - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  vDepthM = gl_Position.w / uUnitsPerMeter;
 }
 `
 
@@ -1199,8 +1348,11 @@ export const waterWallFragmentShader = /* glsl */ `
 precision highp float;
 uniform float uOpacity;
 uniform vec3 uWaterColor;
+uniform float uDisplace;
+${realisticHaze}
 varying float vWater;
 varying float vFromTop;
+varying float vDepthM;
 
 /** Layers of the set opacity seen through the side */
 const float WALL_LAYERS = 1.5;
@@ -1212,7 +1364,7 @@ void main() {
   if (vWater < 0.5) discard;
   float alpha = 1.0 - pow(1.0 - uOpacity, WALL_LAYERS);
   float rim = 1.0 - smoothstep(0.0, RIM_PX, vFromTop / max(fwidth(vFromTop), 1e-9));
-  gl_FragColor = vec4(mix(uWaterColor, RIM, rim * 0.7), max(alpha, rim * 0.8));
+  gl_FragColor = vec4(applyHaze(mix(uWaterColor, RIM, rim * 0.7), vDepthM, uDisplace), max(alpha, rim * 0.8));
 }
 `
 
@@ -1235,6 +1387,7 @@ uniform float uMaxHeight;
 attribute float aFace;
 /** Face of the edge: 0 north, 1 east, 2 south, 3 west */
 varying float vFace;
+varying float vDepthM;
 
 void main() {
   vec2 g = position.xy;
@@ -1246,18 +1399,22 @@ void main() {
   float v = 1.0 - (g.y - uPadding) / (uInner.y - 1.0);
   vec3 p = vec3((vec2(u, v) - 0.5) * uSize, h * uExaggeration * uUnitsPerMeter * uDisplace);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  vDepthM = gl_Position.w / uUnitsPerMeter;
 }
 `
 
 export const strataFragmentShader = /* glsl */ `
 precision highp float;
+uniform float uDisplace;
+${realisticHaze}
 varying float vFace;
+varying float vDepthM;
 
 /** Ground color of the cross-section */
 const vec3 GROUND = vec3(0.54, 0.44, 0.31);
 
 void main() {
   // Light from the north-west like the terrain: the north and west faces are lit, the east and south ones in shade
-  gl_FragColor = vec4(GROUND * (vFace < 0.5 || vFace > 2.5 ? 0.9 : 0.65), 1.0);
+  gl_FragColor = vec4(applyHaze(GROUND * (vFace < 0.5 || vFace > 2.5 ? 0.9 : 0.65), vDepthM, uDisplace), 1.0);
 }
 `

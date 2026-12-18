@@ -2,7 +2,7 @@
  * Textures of the preview: the single-channel data textures the shaders read with texelFetch, the water profile
  * table and the color ramp
  */
-import { DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, TextureLoader, UnsignedByteType, WebGLRenderTarget } from 'three'
+import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, TextureLoader, UnsignedByteType, WebGLRenderTarget } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
 import type { RasterSize } from '~/types/grid'
 import type { ColorStops } from '~/types/preview'
@@ -75,6 +75,26 @@ export const createFloatTarget = ({ width, height }: RasterSize) => new WebGLRen
   depthBuffer: false,
   generateMipmaps: false,
 })
+
+/** Sun and sky of the realistic colors (lightFragmentShader), two 8-bit values filtered between the points */
+export const createLightTarget = ({ width, height }: RasterSize) => new WebGLRenderTarget(width, height, {
+  format: RGFormat,
+  type: UnsignedByteType,
+  internalFormat: 'RG8',
+  minFilter: LinearFilter,
+  magFilter: LinearFilter,
+  wrapS: ClampToEdgeWrapping,
+  wrapT: ClampToEdgeWrapping,
+  depthBuffer: false,
+  generateMipmaps: false,
+})
+
+/** Light until it is drawn: full sun and sky (no shadow) */
+export const createFullLightTexture = () => {
+  const texture = new DataTexture(new Uint8Array([255, 255]), 1, 1, RGFormat, UnsignedByteType)
+  texture.needsUpdate = true
+  return texture
+}
 
 /** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
 export const createEmptyRockTexture = () => {

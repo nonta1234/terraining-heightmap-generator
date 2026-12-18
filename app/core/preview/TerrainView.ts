@@ -12,8 +12,8 @@ import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrec
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
-import { stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
-import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createRampTexture, hexToUnit, loadRockTexture } from './textures'
+import { lightFragmentShader, stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
+import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLightTarget, createRampTexture, hexToUnit, loadRockTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
@@ -30,6 +30,14 @@ import type { WaterStageParams } from '~/types/water'
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
+
+/**
+ * Light of the realistic colors (sun and sky, lightFragmentShader): at most this many points on the longer side, so
+ * that drawing it stays short on large previews (the shadows are soft anyway)
+ */
+const LIGHT_MAX_SIDE = 2048
+/** While the heights keep changing (a slider dragged), the light is drawn again only once they have rested this long (ms) */
+const LIGHT_SETTLE_MS = 150
 
 export class TerrainView {
   private renderer: WebGLRenderer
@@ -58,6 +66,15 @@ export class TerrainView {
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
   private treesDirty = true
+  /** Sun and sky of the realistic colors; drawn again when the heights, the water or the exaggeration change */
+  private light?: WebGLRenderTarget
+  private lightMaterial?: ShaderMaterial
+  private fullLight = createFullLightTexture()
+  private lightDirty = true
+  /** The light texture belongs to the current grid (else it is drawn at once, without waiting for the heights to rest) */
+  private lightValid = false
+  private lightChangedAt = 0
+  private lightTimer = 0
   /**
    * Heights after the water stages at each sample, read by every shader of the scene; drawn again when the heights or the
    * water change. Without float render targets the shaders work them out at every read instead
@@ -116,7 +133,7 @@ export class TerrainView {
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
     this.effects = new EffectPipeline(this.renderer)
-    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture }, this.effects.supported)
+    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight }, this.effects.supported)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.rig = new CameraRig(canvas, container, {
@@ -218,6 +235,7 @@ export class TerrainView {
     this.addWaterMeshes()
 
     this.effectsDirty = true
+    this.lightValid = false
     this.onHeightsChange?.()
     if (sizeChanged) this.rig.resetCamera()
     this.requestRender()
@@ -262,6 +280,7 @@ export class TerrainView {
     const g = this.grid
     if (!g) return
     this.stagedDirty = false
+    this.markLightDirty()
     if (!this.effects.supported) return
     const u = this.materials.terrain2d.uniforms
     let out = u.uHeight.value
@@ -364,6 +383,50 @@ export class TerrainView {
       depthWrite: false,
     })
     this.effects.renderInto(this.treeMaterial, this.treeDensity)
+  }
+
+  private markLightDirty() {
+    this.lightDirty = true
+    this.lightChangedAt = performance.now()
+  }
+
+  /** Draw the light of the realistic colors once the heights have rested, or at once for a new grid */
+  private maybeUpdateLight() {
+    const wait = this.lightValid ? LIGHT_SETTLE_MS - (performance.now() - this.lightChangedAt) : 0
+    if (wait <= 0) {
+      this.updateLight()
+      return
+    }
+    if (this.lightTimer) return
+    this.lightTimer = window.setTimeout(() => {
+      this.lightTimer = 0
+      this.requestRender()
+    }, wait)
+  }
+
+  /** Draw the sun and the sky of the current heights (after the water stages) */
+  private updateLight() {
+    const g = this.grid
+    if (!g) return
+    this.lightDirty = false
+    this.lightValid = true
+    const scale = Math.min(1, LIGHT_MAX_SIDE / Math.max(g.width, g.height))
+    const size = { width: Math.max(1, Math.round(g.width * scale)), height: Math.max(1, Math.round(g.height * scale)) }
+    if (!this.light || !sameSize(this.light, size)) {
+      this.light?.dispose()
+      this.light = createLightTarget(size)
+    }
+    this.lightMaterial ??= new ShaderMaterial({
+      vertexShader: passVertexShader,
+      fragmentShader: lightFragmentShader,
+      uniforms: this.materials.terrain2d.uniforms,
+      defines: { ...this.materials.terrain2d.defines },
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.materials.terrain2d.uniforms.uLightSize.value.set(size.width, size.height)
+    this.effects.renderInto(this.lightMaterial, this.light)
+    for (const m of this.terrainMaterials) m.uniforms.uLight.value = this.light.texture
   }
 
   /**
@@ -636,6 +699,7 @@ export class TerrainView {
 
   public setExaggeration(value: number) {
     for (const m of this.terrainMaterials) m.uniforms.uExaggeration.value = value
+    this.markLightDirty()
     this.requestRender()
   }
 
@@ -682,6 +746,7 @@ export class TerrainView {
   public dispose() {
     this.disposed = true
     cancelAnimationFrame(this.frame)
+    clearTimeout(this.lightTimer)
     this.rig.dispose()
     this.resizeObserver.disconnect()
     this.mesh2d?.geometry.dispose()
@@ -697,6 +762,9 @@ export class TerrainView {
     this.rockTexture.dispose()
     this.treeDensity?.dispose()
     this.treeMaterial?.dispose()
+    this.light?.dispose()
+    this.lightMaterial?.dispose()
+    this.fullLight.dispose()
     this.staged?.dispose()
     this.stagedMaterial?.dispose()
     this.labels.dispose()
@@ -725,12 +793,16 @@ export class TerrainView {
       this.rig.keepAboveGround()
       if (this.effectsDirty) this.updateEffects()
       if (this.stagedDirty) this.updateStaged()
-      if (this.treesDirty && this.materials.terrain2d.uniforms.uRealistic.value) this.updateTrees()
+      const realistic = this.materials.terrain2d.uniforms.uRealistic.value
+      if (this.treesDirty && realistic) this.updateTrees()
+      if (this.lightDirty && realistic) this.maybeUpdateLight()
       this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
       if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
       else {
         const camera = this.rig.camera3d
         camera.updateMatrixWorld()
+        // The haze starts beyond the near ground: 1.5 times the height of the camera (world y is up)
+        this.materials.terrain3d.uniforms.uHazeStart.value = 1.5 * Math.max(camera.position.y, 0) / UNITS_PER_METER
         this.mesh3d?.update(camera, this.renderer.domElement.height, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
         this.renderer.render(this.scene3d, camera)
       }
@@ -741,6 +813,7 @@ export class TerrainView {
   private onContextRestored = () => {
     // Render targets lose their content
     this.effectsDirty = true
+    this.lightValid = false
     this.requestRender()
   }
 
