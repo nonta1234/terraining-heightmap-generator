@@ -20,6 +20,8 @@ interface UniformTextures {
   profile: DataTexture
   /** Full sun and sky until the light of the realistic colors is drawn */
   light: Texture
+  /** No land cover until it is fetched */
+  landCover: Texture
 }
 
 /** Uniforms of the terrain shaders (shaders.ts) */
@@ -42,6 +44,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uTreeLine: { value: 2000 },
   uLight: { value: t.light },
   uLightSize: { value: new Vector2(1, 1) },
+  uLandCover: { value: t.landCover },
   uHazeStart: { value: 0 },
   uSky: { value: true },
   uHasWater: { value: false },

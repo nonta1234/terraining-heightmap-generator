@@ -13,10 +13,11 @@ import { assembleDem, previewDownloadZoom, previewFetchZoom } from '~/core/fetch
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
 import { prepareWaterSurface } from '~/core/preview/waterSurface'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
+import { assembleLandCover } from '~/core/fetch/landCover'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
-import type { BathymetryRequest, BathymetryResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
+import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 
@@ -121,6 +122,17 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
    */
   public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
     const result = await assembleBathymetry(this.ctx, createSampleGrid(request.grid), request.source, request.keys, this.canceller())
+    return Comlink.transfer(result, [result.data.buffer])
+  }
+
+  /**
+   * Land cover of the grid range from ESA WorldCover (realistic colors only). Call right after buildPreviewDem; it does
+   * not cancel the running build
+   */
+  public async buildLandCover(request: LandCoverRequest): Promise<LandCoverResult> {
+    // The heights of the same Preview tell bare mountains from desert; taken now, before buildWater lets them go
+    const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
+    const result = await assembleLandCover(this.ctx, createSampleGrid(request.grid), this.canceller(), copy?.heights)
     return Comlink.transfer(result, [result.data.buffer])
   }
 

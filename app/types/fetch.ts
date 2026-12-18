@@ -160,6 +160,22 @@ export interface SourceTally {
   requestMs: number
 }
 
+export interface LandCoverRequest {
+  grid: SampleGridInput
+}
+
+/** Land cover of the sample grid (fetch/landCover.ts), display only */
+export interface LandCoverResult {
+  grid: SampleGrid
+  /**
+   * Four bytes per sample (row-major, padding included), 0..255: the share of bare ground or sparse vegetation
+   * (desert) and of shrubland or moss and lichen (dry scrub), blurred over the class edges, and the share of both over
+   * the surroundings (how dry the land is); the fourth is unused
+   */
+  data: Uint8Array
+  stats: { zoom: number, tiles: number, fromCache: number, missingTiles: number, ms: number }
+}
+
 export interface WaterRequest {
   grid: SampleGridInput
   source: WaterSource

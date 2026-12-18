@@ -5,6 +5,8 @@ import type { ErosionGrid, ErosionParams, ErosionPhase } from './effects'
 import type {
   BathymetryRequest,
   BathymetryResult,
+  LandCoverRequest,
+  LandCoverResult,
   PreviewDemProgress,
   PreviewDemRequest,
   PreviewDemResult,
@@ -34,6 +36,7 @@ export interface FetchCoordinatorWorkerApi {
   ): Promise<PreviewDemResult>
   buildWater(request: WaterRequest): Promise<WaterResult>
   buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult>
+  buildLandCover(request: LandCoverRequest): Promise<LandCoverResult>
   buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult>
   download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult>
   dispose(): void

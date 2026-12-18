@@ -96,6 +96,23 @@ export const createFullLightTexture = () => {
   return texture
 }
 
+/** Land cover (desert, scrub, dryness) of the realistic colors: 8-bit values filtered between the points */
+export const createLandCoverTexture = (data: Uint8Array, { width, height }: RasterSize) => {
+  const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType)
+  texture.minFilter = LinearFilter
+  texture.magFilter = LinearFilter
+  texture.wrapS = ClampToEdgeWrapping
+  texture.wrapT = ClampToEdgeWrapping
+  texture.generateMipmaps = false
+  texture.flipY = false
+  texture.unpackAlignment = 1
+  texture.needsUpdate = true
+  return texture
+}
+
+/** No land cover: grass everywhere, as before */
+export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array([0, 0, 0, 0]), { width: 1, height: 1 })
+
 /** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
 export const createEmptyRockTexture = () => {
   const texture = new DataTexture(new Uint8Array([128]), 1, 1, RedFormat, UnsignedByteType)

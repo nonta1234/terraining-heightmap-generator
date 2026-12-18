@@ -34,6 +34,9 @@ export const CONNECTIONS: Record<ConnectionId, ConnectionLimit> = {
   // TileJSON (scheduler) and the map images (mapImage/ofmRenderer.ts) share the same 4 over all threads and tabs
   'openfreemap': { initial: 4, max: 4, shared: 4 },
   'maptiler-vector': TILES,
+  // Run by VITO for ESA without a key; its terms allow any use that does not load it heavily. A handful of tiles per
+  // Preview, few at a time
+  'esa-worldcover': { initial: 4, max: 4 },
   // Images rendered by the services, up to 2560 px each in memory: not tiles
   'mapbox-map-image': { initial: 4, max: 4 },
   'maptiler-map-image': { initial: 4, max: 4 },

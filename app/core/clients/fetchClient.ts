@@ -3,7 +3,7 @@ import { residentWorker } from '~/core/clients/residentWorker'
 import FetchCoordinatorWorker from '~/core/workers/fetchCoordinatorWorker.ts?worker'
 import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
-import type { BathymetryRequest, BathymetryResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
+import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
 
 /** The resident fetch coordinator (ADR 0010 preview side). Created on first use. */
 const onCoordinator = residentWorker<FetchCoordinatorWorkerApi>(() => new FetchCoordinatorWorker(), 'Fetch worker')
@@ -27,6 +27,9 @@ export const buildWater = (request: WaterRequest): Promise<WaterResult> => onCoo
 
 /** Seabed from Mapzen or MapTiler Ocean on the sample grid (ADR 0006, ADR 0023); call right after buildPreviewDem */
 export const buildBathymetry = (request: BathymetryRequest): Promise<BathymetryResult> => onCoordinator(c => c.buildBathymetry(request))
+
+/** Land cover from ESA WorldCover for the realistic colors; call right after buildPreviewDem */
+export const buildLandCover = (request: LandCoverRequest): Promise<LandCoverResult> => onCoordinator(c => c.buildLandCover(request))
 
 /** Seabed detail field of a map range (ADR 0006 §2); call after buildBathymetry */
 export const buildSeabedDetail = (request: SeabedDetailRequest): Promise<SeabedDetailResult> => onCoordinator(c => c.buildSeabedDetail(request))

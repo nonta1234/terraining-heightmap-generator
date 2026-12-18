@@ -172,20 +172,29 @@ export const buildStyleLayers = (map: MapboxMap, grid: Grid, s: Area, o: StyleLa
 
 /**
  * Attributions of the data sources the map itself does not show, by the map's attribution (bottom right; user
- * decision 2026-12-12 for Mapterhorn, ADR 0023 for OpenFreeMap and Mapzen). The map already credits OpenStreetMap
+ * decision 2026-12-12 for Mapterhorn, ADR 0023 for OpenFreeMap and Mapzen, 2026-12-19 for ESA WorldCover). The map
+ * already credits OpenStreetMap
  */
+const MAPTILER_ATTRIBUTION = '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">© MapTiler</a>'
 const DATA_ATTRIBUTION: Record<string, string> = {
+  // The map is Mapbox's: MapTiler's terrain, water and seabed are credited here, once
+  'terrain:maptiler': MAPTILER_ATTRIBUTION,
+  'water:maptiler': MAPTILER_ATTRIBUTION,
+  'bathymetry:maptiler': MAPTILER_ATTRIBUTION,
   'terrain:mapterhorn': '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>',
   'water:openfreemap': '<a href="https://openfreemap.org" target="_blank" rel="noopener">© OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>',
   'bathymetry:mapzen': '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">© Mapzen</a>',
+  // The land cover of the realistic colors (fetch/landCover.ts), fetched with every Preview. CC BY 4.0: the link leads to
+  // the project's page with the full credit, as the others do
+  'landcover': '<a href="https://esa-worldcover.org/en" target="_blank" rel="noopener">© ESA WorldCover</a>',
 }
 
 /** Show the attributions of the chosen data sources in the map's attribution (on every style load and on a change) */
 export const setDataAttribution = (map: MapboxMap | undefined, sources: DataSources) => {
   if (!map) return
-  const attribution = [`terrain:${sources.demSource}`, `water:${sources.waterSource}`, `bathymetry:${sources.bathymetry}`]
+  const attribution = [`terrain:${sources.demSource}`, `water:${sources.waterSource}`, `bathymetry:${sources.bathymetry}`, 'landcover']
     .map(k => DATA_ATTRIBUTION[k])
-    .filter(Boolean)
+    .filter((v, i, all) => !!v && all.indexOf(v) === i)
     .join(' ') || undefined
   try {
     const current = map.getSource(SOURCE.demAttribution) as { attribution?: string } | undefined

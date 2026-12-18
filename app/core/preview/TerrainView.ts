@@ -13,7 +13,7 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
-import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLightTarget, createRampTexture, hexToUnit, loadRockTexture } from './textures'
+import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadRockTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
@@ -70,6 +70,8 @@ export class TerrainView {
   private light?: WebGLRenderTarget
   private lightMaterial?: ShaderMaterial
   private fullLight = createFullLightTexture()
+  private noLandCover = createNoLandCoverTexture()
+  private landCoverTexture?: DataTexture
   private lightDirty = true
   /** The light texture belongs to the current grid (else it is drawn at once, without waiting for the heights to rest) */
   private lightValid = false
@@ -142,7 +144,7 @@ export class TerrainView {
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
     this.effects = new EffectPipeline(this.renderer)
-    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight }, this.effects.supported)
+    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.rig = new CameraRig(canvas, container, {
@@ -462,6 +464,14 @@ export class TerrainView {
     this.effectsDirty = true
     this.addWaterMeshes()
     this.applyWaterUniforms()
+  }
+
+  /** Land cover on the sample grid (realistic colors: desert and scrub, fewer trees there); null removes it */
+  public setLandCover(size: RasterSize, data: Uint8Array | null) {
+    this.landCoverTexture?.dispose()
+    this.landCoverTexture = data ? createLandCoverTexture(data, size) : undefined
+    for (const m of this.terrainMaterials) m.uniforms.uLandCover.value = this.landCoverTexture ?? this.noLandCover
+    this.treesDirty = true
   }
 
   /** Seabed on the sample grid (ADR 0006); null removes it */
@@ -793,6 +803,8 @@ export class TerrainView {
     this.light?.dispose()
     this.lightMaterial?.dispose()
     this.fullLight.dispose()
+    this.noLandCover.dispose()
+    this.landCoverTexture?.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as ShaderMaterial).dispose()
     this.staged?.dispose()
