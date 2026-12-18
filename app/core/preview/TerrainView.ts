@@ -7,12 +7,12 @@
  * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
  * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
  */
-import { FloatType, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
+import { FloatType, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
-import { lightFragmentShader, stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
+import { lightFragmentShader, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
 import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLightTarget, createRampTexture, hexToUnit, loadRockTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
@@ -75,6 +75,15 @@ export class TerrainView {
   private lightValid = false
   private lightChangedAt = 0
   private lightTimer = 0
+  /** 3D only: the sky behind the terrain, with the realistic colors while the sky is on */
+  private sky = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({
+    vertexShader: skyVertexShader,
+    fragmentShader: skyFragmentShader,
+    uniforms: { uProjectionInverse: { value: new Matrix4() }, uCameraWorld: { value: new Matrix4() } },
+    depthTest: false,
+    depthWrite: false,
+  }))
+
   /**
    * Heights after the water stages at each sample, read by every shader of the scene; drawn again when the heights or the
    * water change. Without float render targets the shaders work them out at every read instead
@@ -145,6 +154,11 @@ export class TerrainView {
 
     canvas.addEventListener('webglcontextlost', this.onContextLost)
     canvas.addEventListener('webglcontextrestored', this.onContextRestored)
+
+    this.sky.frustumCulled = false
+    this.sky.renderOrder = -1
+    this.sky.visible = false
+    this.scene3d.add(this.sky)
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -224,6 +238,7 @@ export class TerrainView {
     this.wallGeometry = createWallGeometry(grid, segments)
     this.mesh3d = new TerrainMesh(plane, segments, m.terrain3d, this.wallGeometry)
     this.mesh3d.setHeights(meshHeights(grid, data, segments))
+    this.scene3d.add(this.sky)
     this.scene3d.add(this.mesh3d.group)
     this.seaGeometry?.dispose()
     this.seaGeometry = createSeaGeometry(grid)
@@ -706,7 +721,20 @@ export class TerrainView {
   /** Realistic colors (a procedural ground from the heights) over the ramp, or back to the ramp */
   public setRealistic(on: boolean) {
     for (const m of this.terrainMaterials) m.uniforms.uRealistic.value = on
+    this.updateSkyVisible()
     this.requestRender()
+  }
+
+  /** The sky behind the 3D terrain and the haze on it (realistic colors only); off: black and no haze */
+  public setSky(on: boolean) {
+    for (const m of this.terrainMaterials) m.uniforms.uSky.value = on
+    this.updateSkyVisible()
+    this.requestRender()
+  }
+
+  private updateSkyVisible() {
+    const u = this.materials.terrain3d.uniforms
+    this.sky.visible = u.uRealistic.value && u.uSky.value
   }
 
   /** Rock pattern image of the realistic colors, loaded once; the rock stays plain until then, or if it fails */
@@ -765,6 +793,8 @@ export class TerrainView {
     this.light?.dispose()
     this.lightMaterial?.dispose()
     this.fullLight.dispose()
+    this.sky.geometry.dispose()
+    ;(this.sky.material as ShaderMaterial).dispose()
     this.staged?.dispose()
     this.stagedMaterial?.dispose()
     this.labels.dispose()
@@ -803,6 +833,11 @@ export class TerrainView {
         camera.updateMatrixWorld()
         // The haze starts beyond the near ground: 1.5 times the height of the camera (world y is up)
         this.materials.terrain3d.uniforms.uHazeStart.value = 1.5 * Math.max(camera.position.y, 0) / UNITS_PER_METER
+        if (this.sky.visible) {
+          const su = (this.sky.material as ShaderMaterial).uniforms
+          ;(su.uProjectionInverse!.value as Matrix4).copy(camera.projectionMatrixInverse)
+          ;(su.uCameraWorld!.value as Matrix4).copy(camera.matrixWorld)
+        }
         this.mesh3d?.update(camera, this.renderer.domElement.height, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
         this.renderer.render(this.scene3d, camera)
       }
