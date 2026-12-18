@@ -4,7 +4,7 @@
  * sample coordinates (0 … nx − 1, 0 … ny − 1 is the core), so any part of the grid (the whole grid or a DL chunk) can be built
  * with the same values. Polygon edges are handed over like WaterRasterizer.finish() does.
  */
-import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
+import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import { coarseCorrection, correctionFromCoarse, defaultDepthPoints } from '~/core/water/depthCorrection'
 import type { SampleGrid } from '~/types/grid'
@@ -89,12 +89,14 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
     }
     const distance = buildWaterFieldsWasm(mask, g, g.spacing, local(segments))
     const thin = buildThinWater(local(freshShore), g, g.spacing)
+    const lineDist = buildLineDistance(local(lines), g, g.spacing)
     const fields: Omit<WaterStageFields, 'correction' | 'bathymetry'> = {
       mask,
       ...distance,
       thinDist: thin.thinDist,
       thinHalf: thin.thinHalf,
-      lineDist: buildLineDistance(local(lines), g, g.spacing),
+      lineDist,
+      channelEstuary: buildChannelEstuaryWasm(mask, g, g.spacing, { ...thin, lineDist }),
     }
     return { dem, bathymetry, correction: correctionFromCoarse(coarse, g), fields }
   }

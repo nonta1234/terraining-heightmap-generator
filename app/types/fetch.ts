@@ -179,6 +179,8 @@ export interface WaterResult extends WaterFields {
   thinHalf: Float32Array
   /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
   lineDist: Float32Array
+  /** Channel estuary distance d_c of thin water and line channels on land (m, ADR 0005 §28) */
+  channelEstuary: Float32Array
   /** The water surface data with the preview DEM of the same Preview (waterSurface.ts); missing when that DEM did not come */
   surface?: WaterSurfaceData
   stats: {

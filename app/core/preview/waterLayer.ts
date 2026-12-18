@@ -59,7 +59,7 @@ export class WaterLayer {
 
   /** heights: the preview DEM on the same grid, which the surface of the fresh water follows; spacing of the samples (m) */
   setFields(size: RasterSize, water: WaterFieldsInput, heights: Float32Array | undefined, spacing: number) {
-    const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, mesh } = water
+    const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, channelEstuary, mesh } = water
     this.maskData = mask
     this.hasOcean = mask.some(m => (m & 1) !== 0)
     this.disposeFields()
@@ -69,7 +69,9 @@ export class WaterLayer {
     this.sdf = createDataTexture(sdf, size, FloatType)
     this.toOcean = createDataTexture(toOcean, size, FloatType)
     this.toFresh = createDataTexture(toFresh, size, FloatType)
-    this.estuary = createDataTexture(estuary, size, FloatType)
+    // d_m on water samples and d_c on land samples in one texture (each field holds NO_SHORE_M on the other kind;
+    // the fragment shaders are at the limit of 16 textures)
+    this.estuary = createDataTexture(estuary.map((v, i) => Math.min(v, channelEstuary[i]!)), size, FloatType)
     this.thinDist = createDataTexture(thinDist, size, FloatType)
     this.thinHalf = createDataTexture(thinHalf, size, FloatType)
     this.lineDist = createDataTexture(lineDist, size, FloatType)

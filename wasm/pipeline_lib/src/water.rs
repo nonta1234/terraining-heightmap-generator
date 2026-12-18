@@ -57,6 +57,8 @@ pub struct WaterStageFields<'a> {
     pub thin_dist: &'a [f32],
     pub thin_half: &'a [f32],
     pub line_dist: &'a [f32],
+    /// Channel estuary distance d_c (m, §28; water_fields::channel_estuary)
+    pub channel_estuary: &'a [f32],
     pub correction: Option<&'a [f32]>,
     pub bathymetry: Option<&'a [f32]>,
 }
@@ -90,13 +92,15 @@ pub fn apply(
             1.0
         }
     };
-    let thin_lower = |i: usize, t_f: f64| {
+    // Channels through thin water (§25) and along waterway lines (§26) at a sample: (weight k, fresh profile at
+    // the half width, half width), k = 1 − smoothstep(core, core + 1 px, r) (thin water: times its fade)
+    let thin_channel = |i: usize| -> Option<(f64, f64, f64)> {
         if !s.thin_water {
-            return 0.0;
+            return None;
         }
         let dist = f.thin_dist[i] as f64;
         if dist >= 1e5 {
-            return 0.0;
+            return None;
         }
         let hw = f.thin_half[i] as f64;
         let core = fmax(THIN_CORE_PX * sp, hw);
@@ -107,15 +111,15 @@ pub fn apply(
         } else {
             1.0
         };
-        t_f * p * k * fade
+        Some((k * fade, p, hw))
     };
-    let line_lower = |i: usize, t_f: f64| {
+    let line_channel = |i: usize| -> Option<(f64, f64, f64)> {
         if !s.water_lines {
-            return 0.0;
+            return None;
         }
         let dist = f.line_dist[i] as f64;
         if dist >= 1e5 {
-            return 0.0;
+            return None;
         }
         let hw = 0.5 * s.line_width;
         let core = fmax(THIN_CORE_PX * sp, hw);
@@ -125,7 +129,65 @@ pub fn apply(
         } else {
             1.0
         };
-        t_f * p * k
+        Some((k, p, hw))
+    };
+    // Lowering of the channels in fresh water: Δ = T_f × P_f(half width / W_f) × k
+    let channels_in_water = |i: usize, t_f: f64| {
+        let one = |c: Option<(f64, f64, f64)>| c.map_or(0.0, |(k, p, _)| t_f * p * k);
+        fmax(one(thin_channel(i)), one(line_channel(i)))
+    };
+    // Distance (m) from the bank of the thin water and the waterway line channels (their core), for the taper of the
+    // land offset: like fresh water polygons, the channels stay at the DEM and only the land beside them is raised
+    let channel_bank = |i: usize| {
+        let mut b = f64::INFINITY;
+        if s.thin_water {
+            let dist = f.thin_dist[i] as f64;
+            if dist < 1e5 {
+                let core = fmax(THIN_CORE_PX * sp, f.thin_half[i] as f64);
+                b = fmax(dist - core, 0.0);
+            }
+        }
+        if s.water_lines {
+            let dist = f.line_dist[i] as f64;
+            if dist < 1e5 {
+                let core = fmax(THIN_CORE_PX * sp, 0.5 * s.line_width);
+                b = fmin(b, fmax(dist - core, 0.0));
+            }
+        }
+        b
+    };
+    // Lowering of the channels on land (§28). Towards the sea, through channels that reach it (channel estuary
+    // distance d_c), the channel centre moves from DEM − Δ_f to the ocean profile at the half width, as fresh water
+    // polygons do (§24): centre = land × s − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the
+    // weight k and never rise above the ground: Δ = k × max(mix(land + Δ_o, Δ_f, s), 0)
+    let channels_on_land = |i: usize, land: f64, t_f: f64, c: f64| {
+        let thin = thin_channel(i);
+        let line = line_channel(i);
+        if thin.is_none() && line.is_none() {
+            return 0.0;
+        }
+        let w = estuary_weight(f.channel_estuary[i] as f64);
+        let t_o = if w < 1.0 {
+            let base = match (s.use_bathymetry, f.bathymetry) {
+                (true, Some(b)) => fmax(-(b[i] as f64), 0.0),
+                _ => s.depth_ocean,
+            };
+            fmax(base + c, 0.0)
+        } else {
+            0.0
+        };
+        let one = |ch: Option<(f64, f64, f64)>| {
+            ch.map_or(0.0, |(k, p, hw)| {
+                let d_o = t_o
+                    * if s.width_ocean > 0.0 {
+                        profile_at(table, 0, hw / s.width_ocean)
+                    } else {
+                        1.0
+                    };
+                k * fmax(mix(land + d_o, t_f * p, w), 0.0)
+            })
+        };
+        fmax(one(thin), one(line))
     };
     let mut out = vec![0f32; heights.len()];
     for i in 0..heights.len() {
@@ -158,11 +220,8 @@ pub fn apply(
                 continue;
             }
             let w = estuary_weight(f.estuary[i] as f64);
-            out[i] = (h * w
-                - fmax(
-                    mix(d_o, d_f, w),
-                    fmax(thin_lower(i, t_f), line_lower(i, t_f)),
-                )) as f32;
+            // The channels move to the ocean profile towards the estuary with the polygon's own lowering (§28)
+            out[i] = (h * w - mix(d_o, fmax(d_f, channels_in_water(i, t_f)), w)) as f32;
             continue;
         }
         if m & 4 != 0 {
@@ -176,14 +235,18 @@ pub fn apply(
             } else {
                 1.0
             };
+            let to_fresh = fmin(f.to_fresh[i] as f64, channel_bank(i));
             let sf = if s.land_width_fresh > 0.0 {
-                profile_at(table, 3, f.to_fresh[i] as f64 / s.land_width_fresh)
+                profile_at(table, 3, to_fresh / s.land_width_fresh)
+            } else if to_fresh <= 0.0 {
+                // No band: the offset stops at the shore, as for the polygons (inside the channel core, to_fresh = 0)
+                0.0
             } else {
                 1.0
             };
             land += s.land_offset * fmin(so, sf);
         }
-        out[i] = (land - fmax(thin_lower(i, t_f), line_lower(i, t_f))) as f32;
+        out[i] = (land - channels_on_land(i, land, t_f, c)) as f32;
     }
     out
 }
@@ -202,6 +265,7 @@ pub fn apply_water_stage(
     thin_dist: &[f32],
     thin_half: &[f32],
     line_dist: &[f32],
+    channel_estuary: &[f32],
     correction: Option<Box<[f32]>>,
     bathymetry: Option<Box<[f32]>>,
     table: &[f32],
@@ -227,6 +291,7 @@ pub fn apply_water_stage(
         thin_dist,
         thin_half,
         line_dist,
+        channel_estuary,
         correction: correction.as_deref(),
         bathymetry: bathymetry.as_deref(),
     };
