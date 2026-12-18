@@ -152,7 +152,9 @@ export interface SeabedDetailNeed {
  * T_ocean = max((bathymetry ? max(−B, 0) : depthOcean) + C, 0), C = area depth correction.
  * Stage "Water Area Slope": ocean h = −T_o × P_ow(−d / W_o); fresh water (estuary blend, §24)
  * h = DEM × s − max(mix(Δ_o, Δ_f, s), thin, line), s = smoothstep(d_m / W_o); land
- * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh / Wl_f)) − max(thin, line); unknown water keeps the DEM.
+ * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh' / Wl_f)) − max(thin, line), where toFresh' also counts the
+ * distance from the bank of the thin water and waterway line channels (they stay at the DEM like fresh water
+ * polygons); unknown water keeps the DEM.
  */
 
 /** Parameters of the two water stages as edited on the Modify tab and kept in the project (ADR 0005 §22). Lengths in m */
@@ -177,6 +179,8 @@ export interface WaterStageFields {
   thinDist: Float32Array
   thinHalf: Float32Array
   lineDist: Float32Array
+  /** Channel estuary distance d_c (m, ADR 0005 §28) */
+  channelEstuary: Float32Array
   /** Area depth correction C (m) on the grid, or null */
   correction: Float32Array | null
   /** Seabed B (m, ≤ 0) on the grid, or null */

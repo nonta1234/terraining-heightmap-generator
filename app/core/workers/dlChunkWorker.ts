@@ -8,7 +8,7 @@ import init from '~~/wasm/pipeline_lib/pkg'
 import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
 import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
-import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
+import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater } from '~/core/water/thin'
 import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
@@ -36,6 +36,7 @@ class DlChunkWorker implements DlChunkWorkerApi {
     const { mask, segments, freshShore, lines } = task.water
     const fields = buildWaterFieldsWasm(mask, g, g.spacing, segments)
     const thin = buildThinWater(freshShore, g, g.spacing)
+    const lineDist = buildLineDistance(lines, g, g.spacing)
     const h = runChunkStages(dem, g, task.effects, task.erosion, {
       fields: {
         mask,
@@ -45,7 +46,8 @@ class DlChunkWorker implements DlChunkWorkerApi {
         estuary: fields.estuary,
         thinDist: thin.thinDist,
         thinHalf: thin.thinHalf,
-        lineDist: buildLineDistance(lines, g, g.spacing),
+        lineDist,
+        channelEstuary: buildChannelEstuaryWasm(mask, g, g.spacing, { ...thin, lineDist }),
         correction: task.coarse ? correctionFromCoarse(task.coarse, g) : null,
         bathymetry,
       },

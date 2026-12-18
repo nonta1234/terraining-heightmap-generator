@@ -109,6 +109,7 @@ export const runChunkStages = (
       f.thinDist,
       f.thinHalf,
       f.lineDist,
+      f.channelEstuary,
       f.correction,
       f.bathymetry,
       water.table,

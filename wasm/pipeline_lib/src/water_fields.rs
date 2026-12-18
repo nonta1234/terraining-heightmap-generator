@@ -756,3 +756,124 @@ pub fn build_water_fields(
     out.extend_from_slice(&estuary);
     out
 }
+
+/// Samples this close (px) to a waterway line or to a thin water centerline link the channel (any line width: a line
+/// always has a sample within 0.5 px in every step along it, so these samples form an 8-connected path)
+const CHANNEL_LINK_PX: f64 = 0.75;
+
+/// Channel estuary distance (m, ADR 0005 §28) on land samples near thin water and waterway line channels: the
+/// distance from the ocean measured through fresh water and the channels, so only channels that reach the sea are
+/// pulled to the ocean profile. Steps (8 neighbours) go from the ocean into "links" (fresh water, or land within
+/// the channel core) and from links into "banks" (other land samples the channel distances reach: the channel
+/// walls), and banks pass on only to banks, so a channel does not connect to the sea through the walls of another.
+/// NO_SHORE_M on water samples, farther than ESTUARY_LIMIT_M, or unconnected.
+pub fn channel_estuary(
+    mask: &[u8],
+    thin_dist: &[f32],
+    thin_half: &[f32],
+    line_dist: &[f32],
+    w: usize,
+    h: usize,
+    spacing: f64,
+) -> Vec<f32> {
+    const BLOCKED: u8 = 0;
+    const LINK: u8 = 1;
+    const BANK: u8 = 2;
+    const OCEAN: u8 = 3;
+    let n = w * h;
+    let link = CHANNEL_LINK_PX * spacing;
+    let class: Vec<u8> = (0..n)
+        .map(|i| {
+            let m = mask[i];
+            if m & WATER_OCEAN != 0 {
+                return OCEAN;
+            }
+            if m & WATER_FRESH != 0 {
+                return LINK;
+            }
+            let t = thin_dist[i] as f64;
+            let l = line_dist[i] as f64;
+            if l <= link || (t < 1e5 && t <= link.max(thin_half[i] as f64)) {
+                LINK
+            } else if (l < 1e5 || t < 1e5) && m & WATER_UNKNOWN == 0 {
+                BANK
+            } else {
+                BLOCKED
+            }
+        })
+        .collect();
+    let mut dist = vec![f64::INFINITY; n];
+    let mut heap = MinHeap {
+        keys: Vec::with_capacity(1024),
+        vals: Vec::with_capacity(1024),
+    };
+    for (i, &c) in class.iter().enumerate() {
+        if c == OCEAN {
+            dist[i] = 0.0;
+            heap.push(0.0, i);
+        }
+    }
+    let limit = ESTUARY_LIMIT_M / spacing;
+    let (s, rows) = (w as i32, h as i32);
+    while !heap.keys.is_empty() {
+        let (d, i) = heap.pop();
+        if d > dist[i] || d > limit {
+            continue;
+        }
+        let from = class[i];
+        let x = (i % w) as i32;
+        let y = (i / w) as i32;
+        for &(dx, dy) in &STEP_XY[..8] {
+            let nx = x + dx;
+            let ny = y + dy;
+            if nx < 0 || nx >= s || ny < 0 || ny >= rows {
+                continue;
+            }
+            let j = (ny * s + nx) as usize;
+            let to = class[j];
+            let ok = match from {
+                OCEAN => to == LINK,
+                LINK => to == LINK || to == BANK,
+                _ => to == BANK,
+            };
+            if !ok {
+                continue;
+            }
+            let nd = d + if dx != 0 && dy != 0 {
+                std::f64::consts::SQRT_2
+            } else {
+                1.0
+            };
+            if nd < dist[j] {
+                dist[j] = nd;
+                heap.push(nd, j);
+            }
+        }
+    }
+    (0..n)
+        .map(|i| {
+            if is_land(mask[i]) && dist[i] <= limit {
+                (dist[i] * spacing) as f32
+            } else {
+                NO_SHORE_M as f32
+            }
+        })
+        .collect()
+}
+
+/// Wasm entry: channel_estuary (width × height)
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn build_channel_estuary(
+    mask: &[u8],
+    thin_dist: &[f32],
+    thin_half: &[f32],
+    line_dist: &[f32],
+    width: usize,
+    height: usize,
+    spacing: f64,
+) -> Vec<f32> {
+    channel_estuary(
+        mask, thin_dist, thin_half, line_dist, width, height, spacing,
+    )
+}

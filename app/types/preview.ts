@@ -99,6 +99,7 @@ export interface WaterFieldsInput {
   thinDist: Float32Array
   thinHalf: Float32Array
   lineDist: Float32Array
+  channelEstuary: Float32Array
   mesh: WaterMesh
   /** The surface data, made with the same preview DEM; worked out in the viewer when missing */
   surface?: WaterSurfaceData
