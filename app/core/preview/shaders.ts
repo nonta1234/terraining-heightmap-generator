@@ -707,16 +707,17 @@ const float REAL_CURVE_WIDE = 4.0;
 
 /**
  * Land cover of the area, filtered between the samples: r = share of bare or sparsely grown ground, g = share of
- * shrubland or moss, b = share of both over a few km. 0 everywhere until it is fetched (grass, as before)
+ * shrubland or moss, b = share of both over a few km, a = share of snow and ice. 0 everywhere until it is fetched
+ * (grass, as before)
  */
 uniform sampler2D uLandCover;
 /** How dry the whole area is 0..1 (treeLine.ts aridityWeight): its mountains are dry too, whatever grows on them */
 uniform float uAridity;
 
-/** Land cover at grid position g (px): x = desert, y = scrub, z = how dry the land around is 0..1 */
-vec3 landCoverAt(vec2 g) {
-  vec3 c = texture(uLandCover, (g + 0.5) / uSide).rgb;
-  return vec3(c.rg, max(smoothstep(0.1, 0.5, c.b), uAridity));
+/** Land cover at grid position g (px): x = desert, y = scrub, z = how dry the land around is 0..1, w = snow and ice */
+vec4 landCoverAt(vec2 g) {
+  vec4 c = texture(uLandCover, (g + 0.5) / uSide);
+  return vec4(c.rg, max(smoothstep(0.1, 0.5, c.b), uAridity), c.a);
 }
 
 /** A land cover share made ragged by the noise e (around 0) where it fades out; 0 and 1 stay as they are */
@@ -793,8 +794,8 @@ float treeDensity(vec2 p) {
   }
   cover *= (1.0 - smoothstep(0.9, 1.4, slope)) * (1.0 - lineCover(g, 1.5));
   // No trees in the desert, few in the scrub
-  vec3 lc = landCoverAt(g);
-  cover *= (1.0 - smoothstep(0.15, 0.6, lc.x)) * (1.0 - 0.75 * smoothstep(0.1, 0.7, lc.y)) * (1.0 - 0.65 * lc.z);
+  vec4 lc = landCoverAt(g);
+  cover *= (1.0 - smoothstep(0.15, 0.6, lc.x)) * (1.0 - 0.75 * smoothstep(0.1, 0.7, lc.y)) * (1.0 - 0.65 * lc.z) * (1.0 - smoothstep(0.1, 0.5, lc.w));
   if (cover <= 0.0) return 0.0;
   // The noise as in realisticLand, in full detail: the zoom does not matter here
   float coarse = fbm(p, 0.0, 1600.0);
@@ -1002,7 +1003,7 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   vec3 c = mix(REAL_GRASS, REAL_GRASS_DRY, smoothstep(0.4, 0.7, mid) * 0.6 + 0.4 * smoothstep(-500.0, 100.0, alt));
   // Dry scrub and desert in place of the grass where the land cover says so, ragged where they meet it. Toward the tree
   // line the desert turns into the rock of the heights (WorldCover counts bare mountains as bare ground too)
-  vec3 lc = landCoverAt(p / uSpacing + uPadding);
+  vec4 lc = landCoverAt(p / uSpacing + uPadding);
   c = mix(c, REAL_STEPPE, 0.85 * lc.z * (1.0 - smoothstep(-300.0, 0.0, alt)));
   float edge = (mid - 0.5) * 0.6 + (fine - 0.5) * 0.4;
   float scrubW = raggedCover(lc.y, edge);
@@ -1026,10 +1027,13 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   c = mix(c, rock, rockW);
   float line = uTreeLine + REAL_SNOW_ABOVE_TREES + (coarse - 0.5) * 600.0;
   c = mix(c, REAL_SNOW, smoothstep(line - 150.0, line + 150.0, h) * (1.0 - smoothstep(0.8, 1.4, s)));
+  // Lasting snow and glaciers from the land cover, at any height; steep rock in them stays bare
+  float glacier = raggedCover(lc.w, edge) * (1.0 - smoothstep(1.0, 1.6, s));
+  c = mix(c, REAL_SNOW, glacier);
   // Forest up to the tree line, with clearings; thinner on rock
   float forest = REAL_FOREST_DENSITY * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(s, 0.6) - 0.04);
   forest *= (1.0 - smoothstep(-250.0, 80.0, alt)) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s)) * treeCover;
-  forest *= (1.0 - desertW) * (1.0 - 0.75 * scrubW) * (1.0 - 0.65 * lc.z);
+  forest *= (1.0 - desertW) * (1.0 - 0.75 * scrubW) * (1.0 - 0.65 * lc.z) * (1.0 - glacier);
   // The floor under the trees; the trees themselves are drawn over it later (drawTrees)
   c = mix(c, REAL_FOREST_FLOOR, forest * 0.5 * (1.0 - rockW));
   return c * (0.92 + 0.16 * fine);

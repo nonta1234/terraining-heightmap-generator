@@ -96,7 +96,7 @@ export const createFullLightTexture = () => {
   return texture
 }
 
-/** Land cover (desert, scrub, dryness) of the realistic colors: 8-bit values filtered between the points */
+/** Land cover (desert, scrub, dryness, snow) of the realistic colors: 8-bit values filtered between the points */
 export const createLandCoverTexture = (data: Uint8Array, { width, height }: RasterSize) => {
   const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType)
   texture.minFilter = LinearFilter

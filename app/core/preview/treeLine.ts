@@ -1,10 +1,14 @@
-/** Rough height of the tree line by latitude (degrees, m), for the realistic colors only */
+/**
+ * Rough height of the tree line by latitude (degrees, m), for the realistic colors only. North of the polar tree line
+ * (about 70°) it lies under the sea level, so that no trees grow there, and the snow line comes down to about 700 m
+ */
 const TREE_LINES = [
   [25, 3800],
   [35, 2600],
   [47, 1950],
   [60, 1000],
   [70, 100],
+  [72, -300],
 ] as const
 
 /**
