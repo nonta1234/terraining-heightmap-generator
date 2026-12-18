@@ -665,6 +665,10 @@ const vec3 REAL_DESERT_LIGHT = vec3(0.82, 0.73, 0.57);
 const vec3 REAL_SCRUB = vec3(0.53, 0.50, 0.35);
 /** Grass in a dry land: steppe */
 const vec3 REAL_STEPPE = vec3(0.57, 0.54, 0.37);
+/** Wetland: damp dark grass with patches of pale reed; the muddy floor of the mangroves */
+const vec3 REAL_MARSH = vec3(0.27, 0.33, 0.21);
+const vec3 REAL_REED = vec3(0.47, 0.45, 0.29);
+const vec3 REAL_MANGROVE_FLOOR = vec3(0.24, 0.25, 0.18);
 /**
  * Light on the ground: the sun (warm) where the terrain does not hide it, and the sky (bluish) as much of it as is seen
  * over the horizon. Open level ground gets about the light of before, in full sun
@@ -707,16 +711,31 @@ const float REAL_CURVE_WIDE = 4.0;
 
 /**
  * Land cover of the area, filtered between the samples: r = share of bare or sparsely grown ground, g = share of
- * shrubland or moss, b = share of both over a few km, a = share of snow and ice. 0 everywhere until it is fetched
- * (grass, as before)
+ * shrubland or moss, b = share of both over a few km, a = share of snow and ice; below them, one grid height down,
+ * r = share of herbaceous wetland, g = share of mangroves (TerrainView stackLandCover). 0 everywhere until it is
+ * fetched (grass, as before)
  */
 uniform sampler2D uLandCover;
 /** How dry the whole area is 0..1 (treeLine.ts aridityWeight): its mountains are dry too, whatever grows on them */
 uniform float uAridity;
 
+/**
+ * One of the two halves of the land cover texture at grid position g (px), filtered between the samples but never
+ * across the halves: 0 = the top (landCoverAt), 1 = the bottom (wetAt)
+ */
+vec4 landCoverHalf(vec2 g, float lower) {
+  vec2 q = clamp(g + 0.5, vec2(0.5), uSide - 0.5);
+  return texture(uLandCover, vec2(q.x / uSide.x, (q.y + lower * uSide.y) / (2.0 * uSide.y)));
+}
+
+/** Share of herbaceous wetland (x) and of mangroves (y) at grid position g (px) */
+vec2 wetAt(vec2 g) {
+  return landCoverHalf(g, 1.0).rg;
+}
+
 /** Land cover at grid position g (px): x = desert, y = scrub, z = how dry the land around is 0..1, w = snow and ice */
 vec4 landCoverAt(vec2 g) {
-  vec4 c = texture(uLandCover, (g + 0.5) / uSide);
+  vec4 c = landCoverHalf(g, 0.0);
   return vec4(c.rg, max(smoothstep(0.1, 0.5, c.b), uAridity), c.a);
 }
 
@@ -783,6 +802,9 @@ float treeDensity(vec2 p) {
   float cover = 1.0;
   float h = heightAt(g);
   float slope = length(vec2(heightAt(g + vec2(1.0, 0.0)) - heightAt(g - vec2(1.0, 0.0)), heightAt(g + vec2(0.0, 1.0)) - heightAt(g - vec2(0.0, 1.0)))) / (2.0 * uSpacing);
+  // Mangroves: a dense forest down to the shore, on the beach too and without clearings
+  vec2 wet = wetAt(g);
+  float mangrove = smoothstep(0.2, 0.6, wet.y);
   if (uHasWater) {
     cover = smoothstep(uSpacing, 2.0 * uSpacing, bilinear(uSdf, g));
     if (cover <= 0.0) return 0.0;
@@ -790,13 +812,16 @@ float treeDensity(vec2 p) {
     float beachWidth = max(REAL_BEACH_M, 2.5 * uSpacing);
     float sand = (1.0 - smoothstep(0.1, 1.0, toOcean / beachWidth)) * (1.0 - smoothstep(0.15, 1.0, h / REAL_BEACH_TOP)) * (1.0 - smoothstep(0.2, 0.7, slope));
     float low = (1.0 - smoothstep(0.5, 2.0, h)) * (1.0 - smoothstep(beachWidth, 2.0 * beachWidth, toOcean));
-    cover *= (1.0 - smoothstep(0.02, 0.3, sand)) * (1.0 - low);
+    cover *= mix((1.0 - smoothstep(0.02, 0.3, sand)) * (1.0 - low), 1.0, mangrove);
   }
   cover *= (1.0 - smoothstep(0.9, 1.4, slope)) * (1.0 - lineCover(g, 1.5));
   // No trees in the desert, few in the scrub
   vec4 lc = landCoverAt(g);
   cover *= (1.0 - smoothstep(0.15, 0.6, lc.x)) * (1.0 - 0.75 * smoothstep(0.1, 0.7, lc.y)) * (1.0 - 0.65 * lc.z) * (1.0 - smoothstep(0.1, 0.5, lc.w));
+  // Few trees in the marsh
+  cover *= 1.0 - 0.85 * smoothstep(0.15, 0.6, wet.x);
   if (cover <= 0.0) return 0.0;
+  float dense = REAL_FOREST_DENSITY * cover;
   // The noise as in realisticLand, in full detail: the zoom does not matter here
   float coarse = fbm(p, 0.0, 1600.0);
   float mid = fbm(p + 7000.0, 0.0, 320.0);
@@ -805,8 +830,9 @@ float treeDensity(vec2 p) {
   if (cover <= 0.0) return 0.0;
   float rs = slope + (mid - 0.5) * 0.9 + (fbm(p, 0.0, 60.0) - 0.5) * 0.8;
   float rockW = smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs);
-  return REAL_FOREST_DENSITY * cover * (1.0 - 0.7 * rockW)
+  float forest = REAL_FOREST_DENSITY * cover * (1.0 - 0.7 * rockW)
     * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(slope, 0.6) - 0.04);
+  return mix(forest, dense, mangrove);
 }
 
 void main() {
@@ -1013,6 +1039,12 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   desert = mix(desert, REAL_ROCK, 0.6 * smoothstep(-700.0, -100.0, alt));
   c = mix(c, scrub, scrubW);
   c = mix(c, desert, desertW);
+  // Marsh and the floor of the mangroves
+  vec2 wet = wetAt(p / uSpacing + uPadding);
+  float marshW = raggedCover(wet.x, edge);
+  float mangroveW = raggedCover(wet.y, edge);
+  c = mix(c, mix(REAL_MARSH, REAL_REED, 0.6 * smoothstep(0.4, 0.75, 0.5 * fine + 0.5 * grit)), marshW);
+  c = mix(c, REAL_MANGROVE_FLOOR, mangroveW);
   // Rock breaks through in patches with clear edges on steep ground, and takes over above the tree line
   float rs = s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8 + (grit - 0.5) * 0.25;
   float rockW = max(smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs), smoothstep(0.0, 260.0, alt + (s - 0.4) * 500.0 + (fine - 0.5) * 300.0));
@@ -1033,7 +1065,7 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   // Forest up to the tree line, with clearings; thinner on rock
   float forest = REAL_FOREST_DENSITY * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(s, 0.6) - 0.04);
   forest *= (1.0 - smoothstep(-250.0, 80.0, alt)) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s)) * treeCover;
-  forest *= (1.0 - desertW) * (1.0 - 0.75 * scrubW) * (1.0 - 0.65 * lc.z) * (1.0 - glacier);
+  forest *= (1.0 - desertW) * (1.0 - 0.75 * scrubW) * (1.0 - 0.65 * lc.z) * (1.0 - glacier) * (1.0 - 0.85 * marshW);
   // The floor under the trees; the trees themselves are drawn over it later (drawTrees)
   c = mix(c, REAL_FOREST_FLOOR, forest * 0.5 * (1.0 - rockW));
   return c * (0.92 + 0.16 * fine);
@@ -1210,6 +1242,9 @@ void main() {
       // and there is none in fresh water and at river mouths
       float sandUnder = awayFromMouths(g) * (1.0 - smoothstep(0.0, max(REAL_SAND_UNDER_M, uSpacing), -shore));
       sand *= mix(1.0, sandUnder, under);
+      // No beach in the marsh and the mangroves: their mud goes down to the water
+      vec2 wet = wetAt(g);
+      sand *= 1.0 - smoothstep(0.2, 0.6, max(wet.x, wet.y));
       // The trees end before the sand, not half buried in it
       treeCover *= 1.0 - smoothstep(0.02, 0.3, sand);
     }

@@ -133,7 +133,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     // The heights of the same Preview tell bare mountains from desert; taken now, before buildWater lets them go
     const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
     const result = await assembleLandCover(this.ctx, createSampleGrid(request.grid), this.canceller(), copy?.heights)
-    return Comlink.transfer(result, [result.data.buffer])
+    return Comlink.transfer(result, [result.data.buffer, result.wet.buffer])
   }
 
   /**

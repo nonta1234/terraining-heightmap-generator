@@ -1,7 +1,9 @@
 /**
  * Land cover of a sample grid from ESA WorldCover 2021 (10 m, CC BY 4.0), for the realistic colors of the preview only:
  * where the ground is bare or sparsely grown it turns into desert, where it is shrubland into dry scrub, and the trees
- * thin out there; lasting snow and glaciers turn white whatever their height. Antarctica is not covered. The map tiles of Terrascope's public WMTS (no key) are colored by class, so each pixel is matched to
+ * thin out there; lasting snow and glaciers turn white whatever their height; wetlands turn into marsh with few trees,
+ * and mangroves into a dense forest down to the shore. Built-up areas are left out on purpose: the terrain may get
+ * towns of its own (user decision 2026-12-19). Antarctica is not covered. The map tiles of Terrascope's public WMTS (no key) are colored by class, so each pixel is matched to
  * the class colors. A failed tile leaves its part as grass (the colors of before)
  */
 import { decode_png } from '~~/wasm/png_lib/pkg'
@@ -40,6 +42,8 @@ const NONE = 0
 const BARE = 1
 const SCRUB = 2
 const SNOW = 3
+const WETLAND = 4
+const MANGROVE = 5
 
 /** WorldCover's class colors (its legend), and what each class becomes */
 const PALETTE: [number, number, number, number][] = [
@@ -51,8 +55,8 @@ const PALETTE: [number, number, number, number][] = [
   [180, 180, 180, BARE], // 60 bare / sparse vegetation
   [240, 240, 240, SNOW], // 70 snow and ice
   [0, 100, 200, NONE], // 80 permanent water
-  [0, 150, 160, NONE], // 90 herbaceous wetland
-  [0, 207, 117, NONE], // 95 mangroves
+  [0, 150, 160, WETLAND], // 90 herbaceous wetland
+  [0, 207, 117, MANGROVE], // 95 mangroves
   [250, 230, 160, SCRUB], // 100 moss and lichen
 ]
 
@@ -164,6 +168,8 @@ export const assembleLandCover = async (
   const bare = new Float32Array(width * height)
   const scrub = new Float32Array(width * height)
   const snow = new Float32Array(width * height)
+  const wetland = new Float32Array(width * height)
+  const mangrove = new Float32Array(width * height)
   const ox = plan.tileX0 * TILE
   const oy = plan.tileY0 * TILE
   const mosaicHeight = rows * TILE
@@ -177,6 +183,8 @@ export const assembleLandCover = async (
       if (c === BARE) bare[j * width + i] = 1
       else if (c === SCRUB) scrub[j * width + i] = 1
       else if (c === SNOW) snow[j * width + i] = 1
+      else if (c === WETLAND) wetland[j * width + i] = 1
+      else if (c === MANGROVE) mangrove[j * width + i] = 1
     }
   }
   const dem = await heights
@@ -195,6 +203,8 @@ export const assembleLandCover = async (
   blur(bare, width, height, r)
   blur(scrub, width, height, r)
   blur(snow, width, height, r)
+  blur(wetland, width, height, r)
+  blur(mangrove, width, height, r)
   blur(arid, width, height, Math.max(1, Math.round(ARID_M / grid.spacing / 2)))
   const data = new Uint8Array(width * height * 4)
   for (let i = 0; i < width * height; i++) {
@@ -203,5 +213,10 @@ export const assembleLandCover = async (
     data[i * 4 + 2] = Math.round(arid[i]! * 255)
     data[i * 4 + 3] = Math.round(snow[i]! * 255)
   }
-  return { grid, data, aridity, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
+  const wet = new Uint8Array(width * height * 2)
+  for (let i = 0; i < width * height; i++) {
+    wet[i * 2] = Math.round(wetland[i]! * 255)
+    wet[i * 2 + 1] = Math.round(mangrove[i]! * 255)
+  }
+  return { grid, data, wet, aridity, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
 }

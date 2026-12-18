@@ -111,7 +111,7 @@ export const createLandCoverTexture = (data: Uint8Array, { width, height }: Rast
 }
 
 /** No land cover: grass everywhere, as before */
-export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array([0, 0, 0, 0]), { width: 1, height: 1 })
+export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array(8), { width: 1, height: 2 })
 
 /** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
 export const createEmptyRockTexture = () => {
