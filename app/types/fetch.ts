@@ -173,6 +173,8 @@ export interface LandCoverResult {
    * the surroundings (how dry the land is); the fourth is unused
    */
   data: Uint8Array
+  /** Share of desert and scrub below the tree line over the inner area, 0..1 (raises the tree line, treeLine.ts) */
+  aridity: number
   stats: { zoom: number, tiles: number, fromCache: number, missingTiles: number, ms: number }
 }
 

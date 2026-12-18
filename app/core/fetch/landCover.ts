@@ -182,6 +182,12 @@ export const assembleLandCover = async (
   const withHeights = dem?.length === width * height
   const arid = new Float32Array(width * height)
   for (let i = 0; i < arid.length; i++) arid[i] = (withHeights && dem[i]! > lowest ? 0 : bare[i]!) + scrub[i]!
+  // How dry the whole area is: the share of desert and scrub over its inner samples
+  let aridSum = 0
+  for (let j = grid.padding; j < grid.padding + grid.ny; j++) {
+    for (let i = grid.padding; i < grid.padding + grid.nx; i++) aridSum += arid[j * width + i]!
+  }
+  const aridity = aridSum / (grid.nx * grid.ny)
   const r = Math.max(1, Math.round(BLUR_M / grid.spacing / 2))
   blur(bare, width, height, r)
   blur(scrub, width, height, r)
@@ -192,5 +198,5 @@ export const assembleLandCover = async (
     data[i * 4 + 1] = Math.round(scrub[i]! * 255)
     data[i * 4 + 2] = Math.round(arid[i]! * 255)
   }
-  return { grid, data, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
+  return { grid, data, aridity, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
 }
