@@ -14,7 +14,7 @@ import { getView } from './view'
 import { showWater } from './display'
 import { describe } from './describe'
 import { sameSize } from '~/utils/areaShape'
-import type { BathymetryResult, PreviewDemResult, WaterResult } from '~/types/fetch'
+import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult } from '~/types/fetch'
 import type { SavedLayers } from '~/types/preview'
 import type { SeabedDetailFields, SeabedDetailNeed } from '~/types/water'
 
@@ -22,6 +22,7 @@ import type { SeabedDetailFields, SeabedDetailNeed } from '~/types/water'
 let dem: PreviewDemResult | undefined
 let water: WaterResult | undefined
 let seabed: BathymetryResult | undefined
+let landCover: LandCoverResult | undefined
 /**
  * Seabed detail fields on the seabed's grid (unit weights). Each is built when first needed in this Preview (Gullies
  * or Noise other than None) and kept; `pending` marks the ones asked for
@@ -35,6 +36,7 @@ let seabedShown: Float32Array | undefined
  * terrain of the last one */
 let nextWater: WaterResult | undefined
 let nextSeabed: BathymetryResult | undefined
+let nextLandCover: LandCoverResult | undefined
 /** Bumped whenever the layers are replaced (a new terrain coming, or the last one put back): a seabed detail asked for
  * older layers is dropped. Not the run id: a run that never showed its terrain leaves the layers as they were */
 let layersGen = 0
@@ -61,6 +63,7 @@ const clearLayers = () => {
   view?.clearWater()
   view?.setBathymetry({ width: 1, height: 1 }, null)
   view?.setUseBathymetry(false)
+  view?.setLandCover({ width: 1, height: 1 }, null)
 }
 
 /** Water layers need the preview DEM of the same grid */
@@ -89,6 +92,13 @@ export const applySeabed = () => {
     : seabed.data
   view.setBathymetry(seabed.grid, data)
   view.setUseBathymetry(true)
+}
+
+/** Land cover of the preview DEM's grid (realistic colors) */
+export const applyLandCover = () => {
+  const view = getView()
+  if (!view || !dem || !landCover || !sameSize(landCover.grid, dem.grid)) return
+  view.setLandCover(landCover.grid, landCover.data)
 }
 
 /** Seabed detail (ADR 0006 §2): built in the worker over the map range, then upsampled to the seabed's grid */
@@ -131,6 +141,7 @@ export const setLayersDem = (v: TerrainView, r: PreviewDemResult) => {
   stagesOnDem()
   applyWater()
   applySeabed()
+  applyLandCover()
 }
 
 /** Water of the running Preview: shown when its terrain is, kept for it until then */
@@ -153,12 +164,22 @@ export const receiveSeabed = (b: BathymetryResult, shown: boolean) => {
   applySeabed()
 }
 
-/** Forget the water and the seabed kept for a terrain not shown yet */
-export const dropNextLayers = () => {
-  nextWater = nextSeabed = undefined
+/** Land cover of the running Preview: as receiveWater */
+export const receiveLandCover = (c: LandCoverResult, shown: boolean) => {
+  if (!shown) {
+    nextLandCover = c
+    return
+  }
+  landCover = c
+  applyLandCover()
 }
 
-export const saveLayers = (): SavedLayers => ({ dem, water, seabed, seabedDetail })
+/** Forget the water, the seabed and the land cover kept for a terrain not shown yet */
+export const dropNextLayers = () => {
+  nextWater = nextSeabed = nextLandCover = undefined
+}
+
+export const saveLayers = (): SavedLayers => ({ dem, water, seabed, seabedDetail, landCover })
 
 /**
  * The running Preview's first terrain is coming: no terrain until setLayersDem sets it, so the new water / seabed never
@@ -168,7 +189,8 @@ export const startRunLayers = () => {
   dem = undefined
   water = nextWater
   seabed = nextSeabed
-  nextWater = nextSeabed = undefined
+  landCover = nextLandCover
+  nextWater = nextSeabed = nextLandCover = undefined
   layersGen++
   seabedDetail = noDetail()
   seabedDetailPending = { gullies: false, noise: false }
@@ -182,6 +204,7 @@ export const restoreLayers = (saved: SavedLayers) => {
   water = saved.water
   seabed = saved.seabed
   seabedDetail = saved.seabedDetail
+  landCover = saved.landCover
   layersGen++
   seabedDetailPending = { gullies: false, noise: false }
   seabedShown = undefined
@@ -191,5 +214,6 @@ export const restoreLayers = (saved: SavedLayers) => {
   stagesOnDem()
   applyWater()
   applySeabed()
+  applyLandCover()
   return true
 }

@@ -14,6 +14,8 @@ export type ConnectionId =
   | 'mapterhorn-region'
   /** Mapterhorn's PMTiles archives: the tiles of a DL, many in one byte range */
   | 'mapterhorn-archive'
+  /** ESA WorldCover land cover map tiles from Terrascope (preview only, fetch/landCover.ts) */
+  | 'esa-worldcover'
   /** Map images from the static map APIs or MapTiler's raster tiles (map image worker) */
   | 'mapbox-map-image'
   | 'maptiler-map-image'

@@ -659,6 +659,12 @@ const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
 const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
 const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
 const vec3 REAL_SEDIMENT_DEEP = vec3(0.14, 0.17, 0.19);
+/** Land cover (ESA WorldCover, fetch/landCover.ts): desert on bare or sparsely grown ground, dry scrub on shrubland */
+const vec3 REAL_DESERT = vec3(0.74, 0.62, 0.45);
+const vec3 REAL_DESERT_LIGHT = vec3(0.82, 0.73, 0.57);
+const vec3 REAL_SCRUB = vec3(0.53, 0.50, 0.35);
+/** Grass in a dry land: steppe */
+const vec3 REAL_STEPPE = vec3(0.57, 0.54, 0.37);
 /**
  * Light on the ground: the sun (warm) where the terrain does not hide it, and the sky (bluish) as much of it as is seen
  * over the horizon. Open level ground gets about the light of before, in full sun
@@ -698,6 +704,23 @@ const float REAL_BED_BLEND_SHORE_M = 150.0;
 const float REAL_ROCKY_COAST = 0.1;
 /** Sample radius of the concavity */
 const float REAL_CURVE_WIDE = 4.0;
+
+/**
+ * Land cover of the area, filtered between the samples: r = share of bare or sparsely grown ground, g = share of
+ * shrubland or moss, b = share of both over a few km. 0 everywhere until it is fetched (grass, as before)
+ */
+uniform sampler2D uLandCover;
+
+/** Land cover at grid position g (px): x = desert, y = scrub, z = how dry the land around is 0..1 */
+vec3 landCoverAt(vec2 g) {
+  vec3 c = texture(uLandCover, (g + 0.5) / uSide).rgb;
+  return vec3(c.rg, smoothstep(0.1, 0.5, c.b));
+}
+
+/** A land cover share made ragged by the noise e (around 0) where it fades out; 0 and 1 stay as they are */
+float raggedCover(float share, float e) {
+  return smoothstep(0.15, 0.85, clamp(share + e * 4.0 * share * (1.0 - share), 0.0, 1.0));
+}
 
 /** Integer hash of a cell to 0..1 (no sin: stable on mobile GPUs at large coordinates) */
 float hashCell(ivec2 c) {
@@ -767,6 +790,9 @@ float treeDensity(vec2 p) {
     cover *= (1.0 - smoothstep(0.02, 0.3, sand)) * (1.0 - low);
   }
   cover *= (1.0 - smoothstep(0.9, 1.4, slope)) * (1.0 - lineCover(g, 1.5));
+  // No trees in the desert, few in the scrub
+  vec3 lc = landCoverAt(g);
+  cover *= (1.0 - smoothstep(0.15, 0.6, lc.x)) * (1.0 - 0.75 * smoothstep(0.1, 0.7, lc.y)) * (1.0 - 0.65 * lc.z);
   if (cover <= 0.0) return 0.0;
   // The noise as in realisticLand, in full detail: the zoom does not matter here
   float coarse = fbm(p, 0.0, 1600.0);
@@ -972,6 +998,18 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   // Height above the tree line, ragged
   float alt = h - uTreeLine + (coarse - 0.5) * 700.0 + (mid - 0.5) * 300.0;
   vec3 c = mix(REAL_GRASS, REAL_GRASS_DRY, smoothstep(0.4, 0.7, mid) * 0.6 + 0.4 * smoothstep(-500.0, 100.0, alt));
+  // Dry scrub and desert in place of the grass where the land cover says so, ragged where they meet it. Toward the tree
+  // line the desert turns into the rock of the heights (WorldCover counts bare mountains as bare ground too)
+  vec3 lc = landCoverAt(p / uSpacing + uPadding);
+  c = mix(c, REAL_STEPPE, 0.85 * lc.z * (1.0 - smoothstep(-300.0, 0.0, alt)));
+  float edge = (mid - 0.5) * 0.6 + (fine - 0.5) * 0.4;
+  float scrubW = raggedCover(lc.y, edge);
+  float desertW = raggedCover(lc.x, edge);
+  vec3 scrub = mix(REAL_SCRUB, REAL_GRASS_DRY, 0.4 * smoothstep(0.3, 0.7, fine));
+  vec3 desert = mix(REAL_DESERT, REAL_DESERT_LIGHT, smoothstep(0.3, 0.7, 0.6 * mid + 0.4 * fine));
+  desert = mix(desert, REAL_ROCK, 0.6 * smoothstep(-700.0, -100.0, alt));
+  c = mix(c, scrub, scrubW);
+  c = mix(c, desert, desertW);
   // Rock breaks through in patches with clear edges on steep ground, and takes over above the tree line
   float rs = s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8 + (grit - 0.5) * 0.25;
   float rockW = max(smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs), smoothstep(0.0, 260.0, alt + (s - 0.4) * 500.0 + (fine - 0.5) * 300.0));
@@ -989,6 +1027,7 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   // Forest up to the tree line, with clearings; thinner on rock
   float forest = REAL_FOREST_DENSITY * smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(s, 0.6) - 0.04);
   forest *= (1.0 - smoothstep(-250.0, 80.0, alt)) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s)) * treeCover;
+  forest *= (1.0 - desertW) * (1.0 - 0.75 * scrubW) * (1.0 - 0.65 * lc.z);
   // The floor under the trees; the trees themselves are drawn over it later (drawTrees)
   c = mix(c, REAL_FOREST_FLOOR, forest * 0.5 * (1.0 - rockW));
   return c * (0.92 + 0.16 * fine);

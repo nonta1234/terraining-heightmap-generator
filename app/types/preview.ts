@@ -1,6 +1,6 @@
 // The preview: its state, the view and the display colors
 
-import type { BathymetryResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
+import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
 import type { SeabedDetailFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
 import type { GbsParams, RasterSize, SamplingMode } from './grid'
@@ -12,6 +12,7 @@ export interface SavedLayers {
   water: WaterResult | undefined
   seabed: BathymetryResult | undefined
   seabedDetail: SeabedDetailFields
+  landCover: LandCoverResult | undefined
 }
 
 /** Everything a Preview fixes: the area and the settings used for fetching */

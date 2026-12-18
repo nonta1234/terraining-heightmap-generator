@@ -1,12 +1,12 @@
 // Running a Preview (ADR 0008): start, cancel, and putting the last one back when a run does not finish. A Preview
 // replaces the last one only once it comes to the end (user decision 2026-12-10).
 
-import { buildBathymetry, buildPreviewDem, buildWater, cancelFetch } from '~/core/clients/fetchClient'
+import { buildBathymetry, buildLandCover, buildPreviewDem, buildWater, cancelFetch } from '~/core/clients/fetchClient'
 import { previewPaddingMeters } from '~/core/grid/padding'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { stagesOnPreviewStart, stagesOnView, stagesRestoreRange, stagesSaveRange } from '../usePipelineStages'
 import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './state'
-import { dropNextLayers, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers } from './layers'
+import { dropNextLayers, receiveLandCover, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers } from './layers'
 import { disposeView, ensureView } from './view'
 import { clearHeightRange, setupDisplay } from './display'
 import { bathymetrySourceOf, getSource, getWaterSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
@@ -188,6 +188,15 @@ export const start = async () => {
         if (!isCancelled(e)) seabedError.value = describe(e, label, 'Seabed')
       })
   }
+
+  // Land cover from ESA WorldCover for the realistic colors. Without it the land stays grass: no status, only a warning
+  buildLandCover({ grid })
+    .then((c) => {
+      if (id === runIds.run) receiveLandCover(c, runIds.shown === id)
+    })
+    .catch((e: unknown) => {
+      if (id === runIds.run && !isCancelled(e)) console.warn('Land cover:', e instanceof Error ? e.message : e)
+    })
 
   try {
     const r = await demPromise
