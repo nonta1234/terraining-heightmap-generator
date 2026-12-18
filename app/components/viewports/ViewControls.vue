@@ -2,7 +2,7 @@
 // Preview view controls (user decision 2026-12-07: type A). The same M3 vertical toolbar as the Map tab's controls, at
 // the same place (bottom right), so the controls do not move between the tabs. Top to bottom: camera reset | 2D / 3D |
 // height exaggeration (opens a vertical slider beside the toolbar) | colors (each click: grayscale, hypsometric,
-// realistic) | water surface on / off |
+// realistic) | water surface on / off | sky and haze on / off (3D, realistic colors only) |
 // elevation contours (each click: none, 5, 10, 20, 50, 100 m).
 // Display only: nothing here changes the output
 import { EXAGGERATION_STEPS } from '~/composables/usePreviewSession'
@@ -14,6 +14,12 @@ const is3d = computed(() => session.viewMode.value === '3d')
 const COLOR_NAMES = { grayscale: 'grayscale', hypsometric: 'hypsometric', realistic: 'realistic' } as const
 const NEXT_COLOR = { grayscale: 'hypsometric', hypsometric: 'realistic', realistic: 'grayscale' } as const
 const colorName = computed(() => COLOR_NAMES[session.colorMode.value])
+/** The sky and the haze are part of the realistic colors */
+const skyAvailable = computed(() => session.colorMode.value === 'realistic')
+const skyTitle = computed(() => {
+  if (!skyAvailable.value) return 'The sky shows with the realistic colors'
+  return session.showSky.value ? 'Hide the sky and the haze' : 'Show the sky and the haze'
+})
 const nextColorName = computed(() => COLOR_NAMES[NEXT_COLOR[session.colorMode.value]])
 
 // Height exaggeration popover
@@ -164,6 +170,23 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 3.5c-3 4-5.5 7-5.5 10.2a5.5 5.5 0 0 0 11 0C17.5 10.5 15 7.5 12 3.5z" :fill="session.showWater.value ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
           <path v-if="!session.showWater.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="tool"
+        :title="skyTitle"
+        aria-label="Sky and haze"
+        :aria-pressed="skyAvailable && session.showSky.value"
+        :disabled="!skyAvailable"
+        @click="session.setShowSky(!session.showSky.value)"
+      >
+        <!-- A mountain under the sky: the sky filled when on, struck through when off (not while disabled) -->
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" />
+          <path v-if="session.showSky.value" d="M5 6h14v7H5z" fill="currentColor" opacity=".35" />
+          <path d="M4 19l5.5-7.5 3.5 4.5 2.5-3L20 19z" fill="currentColor" />
+          <path v-if="skyAvailable && !session.showSky.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </button>
       <button

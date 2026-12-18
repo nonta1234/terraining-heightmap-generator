@@ -22,6 +22,8 @@ export const colorMode = ref<ColorMode>('grayscale')
 export const exaggeration = ref(1)
 /** Water surface shown (the view controls); the water stages still shape the heights */
 export const showWater = ref(true)
+/** Sky behind the 3D terrain and haze on it, with the realistic colors (the view controls) */
+export const showSky = ref(true)
 /** Intervals (m) of the elevation contours the view controls button cycles through; 0 = none */
 export const CONTOUR_STEPS = [0, 5, 10, 20, 50, 100] as const
 export const contourStep = ref<number>(0)
@@ -91,6 +93,7 @@ export const setupDisplay = (v: TerrainView) => {
   applyColors()
   v.setExaggeration(exaggeration.value)
   v.setContourStep(shownContourStep())
+  v.setSky(showSky.value)
 }
 
 export const setViewMode = (m: ViewMode) => {
@@ -113,6 +116,10 @@ export const setExaggeration = (x: number) => {
 export const setShowWater = (on: boolean) => {
   showWater.value = on
   getView()?.setWaterDisplay(on, false)
+}
+export const setShowSky = (on: boolean) => {
+  showSky.value = on
+  getView()?.setSky(on)
 }
 /** The contours button: the next interval of CONTOUR_STEPS, back to none after the last */
 export const cycleContourStep = () => {

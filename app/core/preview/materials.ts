@@ -43,6 +43,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uLight: { value: t.light },
   uLightSize: { value: new Vector2(1, 1) },
   uHazeStart: { value: 0 },
+  uSky: { value: true },
   uHasWater: { value: false },
   uHasOcean: { value: false },
   uExaggeration: { value: 1 },
@@ -123,6 +124,7 @@ const SHARED_WITH_WATER = [
   'uProfile',
   'uRealistic',
   'uHazeStart',
+  'uSky',
   'uLight',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 

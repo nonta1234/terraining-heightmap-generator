@@ -9,6 +9,9 @@ import { SEA_REACH, WATER_TYPES } from './seaReach'
 import { CHUNK } from './terrainMesh'
 import { LINE_MARGIN_PX, THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
+/** Color of the sky at the horizon and of the haze */
+const SKY_HORIZON = 'vec3(0.66, 0.73, 0.82)'
+
 /** Number as a GLSL float literal */
 const glsl = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v))
 
@@ -410,17 +413,91 @@ const vec3 REAL_SUN_DIR = vec3(-0.5792, -0.5792, 0.5736);
  */
 const realisticHaze = /* glsl */ `
 uniform bool uRealistic;
+/** The sky and the haze are on (view controls) */
+uniform bool uSky;
 /** Distance (m) from which the haze starts: 1.5 times the height of the camera, so that a view straight down and the near ground stay clear */
 uniform float uHazeStart;
-const vec3 REAL_HAZE = vec3(0.66, 0.73, 0.82);
+const vec3 REAL_HAZE = ${SKY_HORIZON};
 /** Distance (m) over which the haze grows to 63 % of its most */
 const float REAL_HAZE_M = 50000.0;
 const float REAL_HAZE_MAX = 0.55;
 
 /** Color c at distance d (m) from the camera, with the relief displace (0 in 2D: no haze) */
 vec3 applyHaze(vec3 c, float d, float displace) {
-  if (!uRealistic || displace <= 0.0) return c;
+  if (!uRealistic || !uSky || displace <= 0.0) return c;
   return mix(c, REAL_HAZE, REAL_HAZE_MAX * displace * (1.0 - exp(-max(d - uHazeStart, 0.0) / REAL_HAZE_M)));
+}
+`
+
+/**
+ * Sky behind the 3D terrain (realistic colors, display only): one quad over the whole view, drawn first, its color from
+ * the elevation of the view ray. The horizon has the color of the haze, so that the far terrain fades into it
+ */
+export const skyVertexShader = /* glsl */ `
+uniform mat4 uProjectionInverse;
+uniform mat4 uCameraWorld;
+varying vec3 vDir;
+void main() {
+  vec4 v = uProjectionInverse * vec4(position.xy, 1.0, 1.0);
+  vDir = mat3(uCameraWorld) * (v.xyz / v.w);
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+export const skyFragmentShader = /* glsl */ `
+precision highp float;
+precision highp int;
+varying vec3 vDir;
+const vec3 HORIZON = ${SKY_HORIZON};
+const vec3 ZENITH = vec3(0.32, 0.50, 0.74);
+/** Below the horizon (under the floating area): a little darker than the horizon */
+const vec3 BELOW = vec3(0.50, 0.56, 0.63);
+/**
+ * Thin clouds (user decision 2026-12-19): streaks of noise on a far plane above, stretched along one direction, at most
+ * CLOUD_MAX over the sky, fading out toward the horizon into the haze
+ */
+const vec3 CLOUD = vec3(0.93, 0.95, 0.97);
+const float CLOUD_MAX = 0.35;
+/** Share of the sky the clouds cover (noise level above which they show) and the softness of their edges */
+const float CLOUD_LEVEL = 0.45;
+const float CLOUD_SOFT = 0.22;
+
+float hash(ivec2 c) {
+  uvec2 q = uvec2(c) * uvec2(1597334673u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334673u;
+  return float(n) * (1.0 / 4294967295.0);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  ivec2 c = ivec2(i);
+  return mix(mix(hash(c), hash(c + ivec2(1, 0)), u.x), mix(hash(c + ivec2(0, 1)), hash(c + ivec2(1, 1)), u.x), u.y);
+}
+
+float clouds(vec2 p) {
+  float sum = 0.0;
+  float amp = 0.5;
+  for (int k = 0; k < 5; k++) {
+    sum += amp * noise(p + 512.0 + float(k) * 31.7);
+    p = mat2(1.6, 1.2, -1.2, 1.6) * p;
+    amp *= 0.5;
+  }
+  return sum / 0.96875;
+}
+
+void main() {
+  vec3 dir = normalize(vDir);
+  float e = dir.y;
+  vec3 c = e >= 0.0 ? mix(HORIZON, ZENITH, pow(clamp(e, 0.0, 1.0), 0.6)) : mix(HORIZON, BELOW, smoothstep(0.0, 0.4, -e));
+  if (e > 0.0) {
+    // On a plane above: farther toward the horizon, so the clouds get smaller there as they would
+    vec2 p = dir.xz / (e + 0.25) * vec2(1.2, 3.0);
+    float cover = smoothstep(CLOUD_LEVEL, CLOUD_LEVEL + CLOUD_SOFT, clouds(p));
+    c = mix(c, CLOUD, CLOUD_MAX * cover * smoothstep(0.0, 0.03, e));
+  }
+  gl_FragColor = vec4(c, 1.0);
 }
 `
 
