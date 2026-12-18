@@ -339,6 +339,24 @@ void main() {
  * water at the preview DEM height before the water stages (ADR 0005 §21), down to the water beside a bank the polygon reaches onto (waterLevel.ts), pulled to 0 m towards the estuary over the ocean
  * band width like the carving base (user decision 2026-12-05)
  */
+/**
+ * River mouths for the realistic colors: no sand under the water and no foam within this distance (m, at least 6 samples)
+ * of fresh water, a thin water or a waterway line channel. After the water stages (their uniforms)
+ */
+const riverMouths = /* glsl */ `
+const float REAL_MOUTH_M = 120.0;
+
+/** 1 away from river mouths, 0 at them */
+float awayFromMouths(vec2 g) {
+  float r = max(REAL_MOUTH_M, 6.0 * uSpacing);
+  float d = bilinear(uToFresh, g);
+  ivec2 i = ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0));
+  if (uThinWater) d = min(d, texelFetch(uThinDist, i, 0).r);
+  if (uWaterLines) d = min(d, texelFetch(uLineDist, i, 0).r);
+  return smoothstep(r, 2.0 * r, d);
+}
+`
+
 const waterSurface = /* glsl */ `
 /**
  * Smallest d_m of the 4 surrounding samples (d_c on land samples, ADR 0005 §28: thin water polygons over land samples
@@ -750,6 +768,9 @@ const float CONTOUR_INDEX_WIDTH = 1.5;
 const float CONTOUR_INDEX_M = 100.0;
 
 ${realisticCommon}
+${riverMouths}
+/** How far (m, at least a sample) the sand goes on under the water from the shoreline */
+const float REAL_SAND_UNDER_M = 15.0;
 /** Share of the ground that trees take at each sample (treeDensityFragmentShader) */
 uniform sampler2D uTreeDensity;
 
@@ -1063,6 +1084,10 @@ void main() {
       sand = max(beach, max(inWater * bySea, lowLand)) * flatness;
       // Ragged where it fades out; full sand and bare ground stay as they are
       sand = clamp(sand + 5.0 * (fbm(pm + 3000.0, fw, 70.0) - 0.5) * sand * (1.0 - sand), 0.0, 1.0);
+      // Under the water the sand ends soon after the shoreline, where the shallow water would show it as a light halo,
+      // and there is none in fresh water and at river mouths
+      float sandUnder = awayFromMouths(g) * (1.0 - smoothstep(0.0, max(REAL_SAND_UNDER_M, uSpacing), -shore));
+      sand *= mix(1.0, sandUnder, under);
       // The trees end before the sand, not half buried in it
       treeCover *= 1.0 - smoothstep(0.02, 0.3, sand);
     }
@@ -1165,10 +1190,10 @@ attribute vec2 aBank;
 /** Level of the water beside it (m) */
 varying float vLevel;
 #endif
-#if defined(SHORE) || defined(LINE)
 /** Height of the surface (m) */
 varying float vSurface;
-#endif
+/** Position in the scene (the view direction of the realistic water) */
+varying vec3 vWorld;
 
 void main() {
   vec2 g = position.xy;
@@ -1185,8 +1210,10 @@ void main() {
   vSurface = surface;
 #else
   float surface = surfaceAt(g, aType > 1.5);
+  vSurface = surface;
 #endif
   vec3 p = vec3((vec2(u, v) - 0.5) * uSize, surface * uExaggeration * uUnitsPerMeter * uDisplace);
+  vWorld = (modelMatrix * vec4(p, 1.0)).xyz;
   vArea = vec2(u, v);
   vGrid = g;
 #ifdef LINE
@@ -1223,9 +1250,8 @@ varying float vType;
 #ifdef SHORE
 varying float vLevel;
 #endif
-#if defined(SHORE) || defined(LINE)
 varying float vSurface;
-#endif
+varying vec3 vWorld;
 
 /** How fast the strip fades from the mapped shoreline on where the bank is gentle (m of depth per m of distance) */
 const float SHORE_FADE = 1.5;
@@ -1248,6 +1274,90 @@ float seaCover(vec2 g) {
 /** Correction for a full shade (m): DEPTH_CORRECTION_LIMIT */
 const float SHADE_FULL_M = ${glsl(DEPTH_CORRECTION_LIMIT)};
 
+${realisticCommon}
+${realisticSun}
+/** Sun and sky of the realistic colors (lightFragmentShader): the terrain's shadow on the water */
+uniform sampler2D uLight;
+/**
+ * Realistic water (display only, user decisions 2026-12-19): the deep water in the set color at the set opacity, as in
+ * the other color modes; turquoise and more see-through only in a narrow band of shallows, by the depth or, where the
+ * bottom is not carved, by the distance from the shore. Darker in the terrain's shadow; in 3D a little of the sky
+ * reflects toward the horizon (Fresnel) and the sun glints on fine ripples. Thin foam along the sea shore
+ */
+const vec3 REAL_WATER_TURQUOISE = vec3(0.20, 0.45, 0.45);
+/** Share of the turquoise in the shallows, and their opacity as a share of the set opacity */
+const float REAL_WATER_SHALLOW_TINT = 0.5;
+const float REAL_WATER_SHALLOW_ALPHA = 0.8;
+const vec3 REAL_WATER_SKY = vec3(0.60, 0.70, 0.82);
+/** Most of the sky reflection, at grazing views */
+const float REAL_WATER_SKY_MAX = 0.35;
+const vec3 REAL_WATER_GLINT = vec3(1.0, 0.95, 0.85);
+const vec3 REAL_FOAM = vec3(0.90, 0.93, 0.95);
+/** Depth (m) over which the shallows turn 63 % of the way to the deep water, and the distance from the shore (m) that does the same */
+const float REAL_WATER_DEPTH_M = 5.0;
+const float REAL_WATER_SHORE_M = 80.0;
+/** Wavelength (m) and slope of the ripples */
+const float REAL_RIPPLE_M = 6.0;
+const float REAL_RIPPLE_SLOPE = 0.12;
+/** Sharpness and strength of the sun's glint on the ripples */
+const float REAL_GLINT_POWER = 600.0;
+const float REAL_GLINT_STRENGTH = 0.8;
+/**
+ * Foam along the sea's shoreline (user decisions 2026-12-19): faint, strongest at the shoreline and fading out toward
+ * the open sea over at least REAL_FOAM_PX screen pixels or REAL_FOAM_M, a little uneven along its length (grain in m,
+ * and how much it thins out between the grains). None on fresh water and at river mouths
+ */
+const float REAL_FOAM_M = 12.0;
+const float REAL_FOAM_PX = 3.0;
+const float REAL_FOAM_STRENGTH = 0.3;
+const float REAL_FOAM_GRAIN_M = 4.0;
+const float REAL_FOAM_BREAKUP = 0.3;
+${riverMouths}
+
+/** Color and opacity of realistic water at continuous sample index g, depth (m) under the surface */
+vec4 realisticWater(vec2 g, float depth, bool sea) {
+  float off = max(-bilinear(uSdf, g), 0.0);
+  float deep = max(1.0 - exp(-max(depth, 0.0) / REAL_WATER_DEPTH_M), 0.85 * smoothstep(0.0, REAL_WATER_SHORE_M, off));
+  vec3 c = mix(mix(uWaterColor, REAL_WATER_TURQUOISE, REAL_WATER_SHALLOW_TINT), uWaterColor, deep);
+  float a = uOpacity * mix(REAL_WATER_SHALLOW_ALPHA, 1.0, deep);
+  float sun = texture(uLight, (g + 0.5) / uSide).r;
+  c *= mix(0.7, 1.05, sun);
+
+  vec2 p = (g - uPadding) * uSpacing;
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  // Ripples: the slope of a fractal noise, finer octaves fading out with the zoom like the ground
+  float h = max(fw, 1.0);
+  float f0 = fbm(p, fw, REAL_RIPPLE_M);
+  vec2 slope = vec2(fbm(p + vec2(h, 0.0), fw, REAL_RIPPLE_M) - f0, fbm(p + vec2(0.0, h), fw, REAL_RIPPLE_M) - f0) / h;
+  vec3 n = normalize(vec3(-slope * REAL_RIPPLE_SLOPE * REAL_RIPPLE_M, 1.0));
+  if (uDisplace > 0.0) {
+    // To the camera, from the scene (y up, z south) to the grid (x right, y down, z up)
+    vec3 v = normalize(cameraPosition - vWorld);
+    v = vec3(v.x, v.z, v.y);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    float sky = REAL_WATER_SKY_MAX * fresnel * uDisplace;
+    c = mix(c, REAL_WATER_SKY * mix(0.75, 1.0, sun), sky);
+    a = mix(a, 1.0, sky);
+    float glint = pow(max(dot(n, normalize(REAL_SUN_DIR + v)), 0.0), REAL_GLINT_POWER) * sun * uDisplace;
+    c += REAL_WATER_GLINT * glint * REAL_GLINT_STRENGTH;
+    a = max(a, min(glint * REAL_GLINT_STRENGTH, 1.0));
+  }
+#ifndef SEA
+  // Foam along the shoreline of the sea polygons (the sea beyond them has no line of its own to follow)
+  if (sea) {
+    float foam = 1.0 - clamp(off / max(REAL_FOAM_M, REAL_FOAM_PX * fw), 0.0, 1.0);
+    foam *= foam;
+    if (foam > 0.0) {
+      foam *= REAL_FOAM_STRENGTH * awayFromMouths(g);
+      foam *= mix(1.0 - REAL_FOAM_BREAKUP, 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
+      c = mix(c, REAL_FOAM, foam);
+      a = max(a, foam);
+    }
+  }
+#endif
+  return vec4(c, a);
+}
+
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
@@ -1267,6 +1377,15 @@ void main() {
     float k = clamp(bilinear(uCorrection, vGrid) / SHADE_FULL_M, 0.0, 1.0);
     color = mix(color, vec3(0.02, 0.05, 0.16), k);
     if (uDisplace < 0.5) alpha = mix(alpha, 0.85, k);
+  } else if (uRealistic) {
+#ifdef SHORE
+    float waterDepth = depth;
+#else
+    float waterDepth = vSurface - finalHeightAt(vGrid);
+#endif
+    vec4 r = realisticWater(vGrid, waterDepth, vType < 1.5);
+    color = r.rgb;
+    alpha = r.a;
   }
 #ifdef SHORE
   // Full at the mapped shoreline and over a steep bank, gone where the surface meets the ground

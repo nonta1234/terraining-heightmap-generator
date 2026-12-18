@@ -123,6 +123,7 @@ const SHARED_WITH_WATER = [
   'uProfile',
   'uRealistic',
   'uHazeStart',
+  'uLight',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 
 /**
