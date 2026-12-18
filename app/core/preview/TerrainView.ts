@@ -39,6 +39,23 @@ const LIGHT_MAX_SIDE = 2048
 /** While the heights keep changing (a slider dragged), the light is drawn again only once they have rested this long (ms) */
 const LIGHT_SETTLE_MS = 150
 
+/**
+ * The land cover in one texture (the terrain shader has no sampler to spare): the four values of each sample on top,
+ * the wetland and mangroves below, at the same position one grid height further down
+ */
+const stackLandCover = (data: Uint8Array, wet: Uint8Array | null, { width, height }: RasterSize) => {
+  const out = new Uint8Array(width * height * 8)
+  out.set(data)
+  if (wet) {
+    const below = width * height * 4
+    for (let i = 0; i < width * height; i++) {
+      out[below + i * 4] = wet[i * 2]!
+      out[below + i * 4 + 1] = wet[i * 2 + 1]!
+    }
+  }
+  return out
+}
+
 export class TerrainView {
   private renderer: WebGLRenderer
   private container: HTMLElement
@@ -470,15 +487,17 @@ export class TerrainView {
 
   /**
    * Land cover on the sample grid (realistic colors: desert and scrub, fewer trees there) and the dryness of the area
-   * (0..1, raises the tree line); null removes it
+   * (0..1, raises the tree line), with the wetland and mangroves (`wet`); null removes it
    */
-  public setLandCover(size: RasterSize, data: Uint8Array | null, aridity = 0) {
+  public setLandCover(size: RasterSize, data: Uint8Array | null, aridity = 0, wet: Uint8Array | null = null) {
     this.landCoverTexture?.dispose()
-    this.landCoverTexture = data ? createLandCoverTexture(data, size) : undefined
-    this.treeLineRise = data ? treeLineRise(aridity) : 0
+    // Twice the grid height: a device that cannot hold it shows the colors of before
+    const fits = 2 * size.height <= this.renderer.capabilities.maxTextureSize
+    this.landCoverTexture = data && fits ? createLandCoverTexture(stackLandCover(data, wet, size), { width: size.width, height: 2 * size.height }) : undefined
+    this.treeLineRise = data && fits ? treeLineRise(aridity) : 0
     for (const m of this.terrainMaterials) {
       m.uniforms.uLandCover.value = this.landCoverTexture ?? this.noLandCover
-      m.uniforms.uAridity.value = data ? aridityWeight(aridity) : 0
+      m.uniforms.uAridity.value = data && fits ? aridityWeight(aridity) : 0
       if (this.grid) m.uniforms.uTreeLine.value = treeLineAt(this.grid.lat) + this.treeLineRise
     }
     this.treesDirty = true

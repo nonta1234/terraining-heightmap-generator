@@ -98,7 +98,7 @@ export const applySeabed = () => {
 export const applyLandCover = () => {
   const view = getView()
   if (!view || !dem || !landCover || !sameSize(landCover.grid, dem.grid)) return
-  view.setLandCover(landCover.grid, landCover.data, landCover.aridity)
+  view.setLandCover(landCover.grid, landCover.data, landCover.aridity, landCover.wet)
 }
 
 /** Seabed detail (ADR 0006 §2): built in the worker over the map range, then upsampled to the seabed's grid */
