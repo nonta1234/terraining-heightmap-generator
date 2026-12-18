@@ -169,8 +169,8 @@ export interface LandCoverResult {
   grid: SampleGrid
   /**
    * Four bytes per sample (row-major, padding included), 0..255: the share of bare ground or sparse vegetation
-   * (desert) and of shrubland or moss and lichen (dry scrub), blurred over the class edges, and the share of both over
-   * the surroundings (how dry the land is); the fourth is unused
+   * (desert), of shrubland or moss and lichen (dry scrub), of both over the surroundings (how dry the land is), and of
+   * snow and ice; all but the third blurred over the class edges
    */
   data: Uint8Array
   /** Share of desert and scrub below the tree line over the inner area, 0..1 (raises the tree line, treeLine.ts) */

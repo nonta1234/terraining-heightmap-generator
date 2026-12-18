@@ -1,7 +1,7 @@
 /**
  * Land cover of a sample grid from ESA WorldCover 2021 (10 m, CC BY 4.0), for the realistic colors of the preview only:
  * where the ground is bare or sparsely grown it turns into desert, where it is shrubland into dry scrub, and the trees
- * thin out there. The map tiles of Terrascope's public WMTS (no key) are colored by class, so each pixel is matched to
+ * thin out there; lasting snow and glaciers turn white whatever their height. Antarctica is not covered. The map tiles of Terrascope's public WMTS (no key) are colored by class, so each pixel is matched to
  * the class colors. A failed tile leaves its part as grass (the colors of before)
  */
 import { decode_png } from '~~/wasm/png_lib/pkg'
@@ -35,10 +35,11 @@ const ARID_M = 3000
  */
 const ARID_BELOW_TREE_LINE_M = 300
 
-/** Classes kept: everything else (forest, grass, fields, towns, water, snow) stays as the colors of before */
+/** Classes kept: everything else (forest, grass, fields, towns, water) stays as the colors of before */
 const NONE = 0
 const BARE = 1
 const SCRUB = 2
+const SNOW = 3
 
 /** WorldCover's class colors (its legend), and what each class becomes */
 const PALETTE: [number, number, number, number][] = [
@@ -48,7 +49,7 @@ const PALETTE: [number, number, number, number][] = [
   [240, 150, 255, NONE], // 40 cropland
   [250, 0, 0, NONE], // 50 built-up
   [180, 180, 180, BARE], // 60 bare / sparse vegetation
-  [240, 240, 240, NONE], // 70 snow and ice
+  [240, 240, 240, SNOW], // 70 snow and ice
   [0, 100, 200, NONE], // 80 permanent water
   [0, 150, 160, NONE], // 90 herbaceous wetland
   [0, 207, 117, NONE], // 95 mangroves
@@ -162,6 +163,7 @@ export const assembleLandCover = async (
   const { width, height } = grid
   const bare = new Float32Array(width * height)
   const scrub = new Float32Array(width * height)
+  const snow = new Float32Array(width * height)
   const ox = plan.tileX0 * TILE
   const oy = plan.tileY0 * TILE
   const mosaicHeight = rows * TILE
@@ -174,6 +176,7 @@ export const assembleLandCover = async (
       const c = mosaic[y * mosaicWidth + x]
       if (c === BARE) bare[j * width + i] = 1
       else if (c === SCRUB) scrub[j * width + i] = 1
+      else if (c === SNOW) snow[j * width + i] = 1
     }
   }
   const dem = await heights
@@ -191,12 +194,14 @@ export const assembleLandCover = async (
   const r = Math.max(1, Math.round(BLUR_M / grid.spacing / 2))
   blur(bare, width, height, r)
   blur(scrub, width, height, r)
+  blur(snow, width, height, r)
   blur(arid, width, height, Math.max(1, Math.round(ARID_M / grid.spacing / 2)))
   const data = new Uint8Array(width * height * 4)
   for (let i = 0; i < width * height; i++) {
     data[i * 4] = Math.round(bare[i]! * 255)
     data[i * 4 + 1] = Math.round(scrub[i]! * 255)
     data[i * 4 + 2] = Math.round(arid[i]! * 255)
+    data[i * 4 + 3] = Math.round(snow[i]! * 255)
   }
   return { grid, data, aridity, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
 }
