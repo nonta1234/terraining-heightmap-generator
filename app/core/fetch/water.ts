@@ -3,7 +3,7 @@
  * waterway lines), and for the preview the distance fields, thin water, water lines and the water surface mesh. A DL
  * chunk takes the raster only: its chunk worker builds the fields
  */
-import { VectorTile } from 'mapbox-vector-tile'
+import { VectorTile } from '@flyxc/vector-tile'
 import { getSourceKey, getWaterSource } from '~/core/sources/definitions'
 import type { WaterSource, SourceKeys } from '~/types/sources'
 import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
