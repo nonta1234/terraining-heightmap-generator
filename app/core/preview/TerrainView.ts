@@ -19,7 +19,7 @@ import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
 import { CameraRig } from './cameraRig'
 import { WaterLayer } from './waterLayer'
-import { treeLineAt } from './treeLine'
+import { aridityWeight, treeLineAt, treeLineRise } from './treeLine'
 import { ContourLabels } from './contourLabels'
 import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
@@ -72,6 +72,8 @@ export class TerrainView {
   private fullLight = createFullLightTexture()
   private noLandCover = createNoLandCoverTexture()
   private landCoverTexture?: DataTexture
+  /** Rise (m) of the tree line in a dry land, from the land cover (treeLine.ts) */
+  private treeLineRise = 0
   private lightDirty = true
   /** The light texture belongs to the current grid (else it is drawn at once, without waiting for the heights to rest) */
   private lightValid = false
@@ -221,7 +223,7 @@ export class TerrainView {
       u.uInner.value.set(grid.nx, grid.ny)
       u.uSpacing.value = grid.spacing
       u.uMeshCell.value.set((grid.nx - 1) / segments.x, (grid.ny - 1) / segments.y)
-      u.uTreeLine.value = treeLineAt(grid.lat)
+      u.uTreeLine.value = treeLineAt(grid.lat) + this.treeLineRise
       u.uMinHeight.value = min
       u.uMaxHeight.value = max
     }
@@ -466,11 +468,19 @@ export class TerrainView {
     this.applyWaterUniforms()
   }
 
-  /** Land cover on the sample grid (realistic colors: desert and scrub, fewer trees there); null removes it */
-  public setLandCover(size: RasterSize, data: Uint8Array | null) {
+  /**
+   * Land cover on the sample grid (realistic colors: desert and scrub, fewer trees there) and the dryness of the area
+   * (0..1, raises the tree line); null removes it
+   */
+  public setLandCover(size: RasterSize, data: Uint8Array | null, aridity = 0) {
     this.landCoverTexture?.dispose()
     this.landCoverTexture = data ? createLandCoverTexture(data, size) : undefined
-    for (const m of this.terrainMaterials) m.uniforms.uLandCover.value = this.landCoverTexture ?? this.noLandCover
+    this.treeLineRise = data ? treeLineRise(aridity) : 0
+    for (const m of this.terrainMaterials) {
+      m.uniforms.uLandCover.value = this.landCoverTexture ?? this.noLandCover
+      m.uniforms.uAridity.value = data ? aridityWeight(aridity) : 0
+      if (this.grid) m.uniforms.uTreeLine.value = treeLineAt(this.grid.lat) + this.treeLineRise
+    }
     this.treesDirty = true
   }
 

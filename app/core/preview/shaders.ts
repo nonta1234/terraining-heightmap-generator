@@ -710,11 +710,13 @@ const float REAL_CURVE_WIDE = 4.0;
  * shrubland or moss, b = share of both over a few km. 0 everywhere until it is fetched (grass, as before)
  */
 uniform sampler2D uLandCover;
+/** How dry the whole area is 0..1 (treeLine.ts aridityWeight): its mountains are dry too, whatever grows on them */
+uniform float uAridity;
 
 /** Land cover at grid position g (px): x = desert, y = scrub, z = how dry the land around is 0..1 */
 vec3 landCoverAt(vec2 g) {
   vec3 c = texture(uLandCover, (g + 0.5) / uSide).rgb;
-  return vec3(c.rg, smoothstep(0.1, 0.5, c.b));
+  return vec3(c.rg, max(smoothstep(0.1, 0.5, c.b), uAridity));
 }
 
 /** A land cover share made ragged by the noise e (around 0) where it fades out; 0 and 1 stay as they are */

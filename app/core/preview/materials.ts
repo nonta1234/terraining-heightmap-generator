@@ -45,6 +45,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uLight: { value: t.light },
   uLightSize: { value: new Vector2(1, 1) },
   uLandCover: { value: t.landCover },
+  uAridity: { value: 0 },
   uHazeStart: { value: 0 },
   uSky: { value: true },
   uHasWater: { value: false },
