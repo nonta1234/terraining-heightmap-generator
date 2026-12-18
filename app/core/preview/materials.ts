@@ -18,6 +18,8 @@ interface UniformTextures {
   emptyMask: DataTexture
   emptySdf: DataTexture
   profile: DataTexture
+  /** Full sun and sky until the light of the realistic colors is drawn */
+  light: Texture
 }
 
 /** Uniforms of the terrain shaders (shaders.ts) */
@@ -38,6 +40,9 @@ const terrainUniforms = (t: UniformTextures) => ({
   uRockTexture: { value: t.rock },
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeLine: { value: 2000 },
+  uLight: { value: t.light },
+  uLightSize: { value: new Vector2(1, 1) },
+  uHazeStart: { value: 0 },
   uHasWater: { value: false },
   uHasOcean: { value: false },
   uExaggeration: { value: 1 },
@@ -116,6 +121,8 @@ const SHARED_WITH_WATER = [
   'uLandWidthFresh',
   'uLandOffset',
   'uProfile',
+  'uRealistic',
+  'uHazeStart',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 
 /**
