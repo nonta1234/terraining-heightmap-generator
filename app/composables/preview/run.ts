@@ -8,7 +8,7 @@ import { stagesOnPreviewStart, stagesOnView, stagesRestoreRange, stagesSaveRange
 import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './state'
 import { dropNextLayers, receiveLandCover, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers } from './layers'
 import { disposeView, ensureView } from './view'
-import { clearHeightRange, clearLandShares, setupDisplay } from './display'
+import { clearHeightRange, clearLandShares, clearPickedPoint, setupDisplay } from './display'
 import { bathymetrySourceOf, getSource, getWaterSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { describe } from './describe'
 import { historyEntryOf } from './history'
@@ -97,6 +97,7 @@ const showRunDem = async (r: PreviewDemResult, id: number, p: PreviewSnapshot) =
     stagesOnPreviewStart({ lng: p.lng, lat: p.lat, sizeKm: p.sizeKm, heightKm: p.heightKm, angle: p.angle })
     startRunLayers()
     clearLandShares()
+    clearPickedPoint()
     shownSnapshot.value = p
     runIds.shown = id
   }

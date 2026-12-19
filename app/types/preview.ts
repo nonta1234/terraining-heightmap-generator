@@ -101,6 +101,16 @@ export interface FinalHeights {
   shares?: LandShares
 }
 
+/** The final heights at one point of the area */
+export interface PointReading {
+  /** Final height (m): the ground, on water the bottom */
+  height: number
+  /** Depth of the water (m); undefined on land */
+  depth?: number
+  /** Slope of the land (m per m), measured as for the shares; undefined on water */
+  slope?: number
+}
+
 export type ViewMode = '2d' | '3d'
 
 /** Color ramp stops: position 0..1 of the color range and #rrggbb */

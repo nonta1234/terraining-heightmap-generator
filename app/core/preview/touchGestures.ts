@@ -1,12 +1,12 @@
 /**
  * Touch gestures of the preview, as on the Map tab (mapbox-gl's handlers: same thresholds and speeds):
- * - one finger: pan; tap and then drag up / down: zoom
+ * - one finger: pan; tap: pick the place; tap and then drag up / down: zoom
  * - two fingers: pan, pinch to zoom and twist to rotate, all at once; both up or down together: tilt (3D)
  * - two-finger tap: zoom out (the double tap that zooms in arrives as a dblclick, see mouseGestures.ts)
  * Touch events instead of pointer events: one event carries all fingers, so that they are compared at the same moment.
  * Positions are CSS pixels in the canvas
  */
-import type { Point } from './mouseGestures'
+import { distance, type Point } from './mouseGestures'
 
 /** Moves (px) up to which the view stays still under one or two fingers */
 const PAN_TOLERANCE_PX = 3
@@ -48,6 +48,10 @@ interface TouchHooks {
   rotateEnd: () => void
   /** Two-finger tap at p */
   zoomOut: (p: Point) => void
+  /** One-finger tap at p; a double tap arrives as two of them before its dblclick */
+  tap: (p: Point) => void
+  /** The last tap was the start of a tap and drag */
+  tapUsed: () => void
 }
 
 /** Two fingers down: what the gesture is so far */
@@ -147,6 +151,7 @@ export class TouchGestures {
     if (this.dragZoom) {
       const dy = points[0]!.y - this.dragZoom.y
       if (!this.dragZoom.active && Math.abs(dy) < PAN_TOLERANCE_PX) return
+      if (!this.dragZoom.active) this.hooks.tapUsed()
       this.dragZoom = { y: points[0]!.y, active: true }
       this.tap = undefined
       this.hooks.zoomCenter(dy / DRAG_ZOOM_PX)
@@ -221,6 +226,7 @@ export class TouchGestures {
   private onEnd = (e: TouchEvent) => {
     const left = this.read(e)
     if (!this.fingers.size) return
+    const { panning } = this
     this.hold(left)
     if (left.size) return
     const { tap, rotated } = this
@@ -228,8 +234,10 @@ export class TouchGestures {
     if (!this.hooks.ready()) return
     if (rotated) this.hooks.rotateEnd()
     if (!tap || e.timeStamp - tap.time > TAP_MS) return
-    if (tap.fingers === 1) this.lastTap = { at: tap.at, time: e.timeStamp }
-    else if (tap.fingers === 2) this.hooks.zoomOut(tap.at)
+    if (tap.fingers === 1) {
+      this.lastTap = { at: tap.at, time: e.timeStamp }
+      if (!panning) this.hooks.tap(tap.at)
+    } else if (tap.fingers === 2) this.hooks.zoomOut(tap.at)
   }
 
   private reset = () => {
@@ -250,8 +258,6 @@ export class TouchGestures {
     this.canvas.removeEventListener('touchcancel', this.reset)
   }
 }
-
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
 const center = (points: Point[]): Point => ({
   x: points.reduce((s, p) => s + p.x, 0) / points.length,

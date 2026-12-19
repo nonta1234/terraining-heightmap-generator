@@ -25,6 +25,7 @@ onBeforeUnmount(() => {
   <div class="preview-viewport">
     <div ref="viewRef" class="view"></div>
     <DepthPoints />
+    <PointReadout />
     <!-- Until the first terrain makes the viewer, the viewport says what is going on -->
     <p v-if="viewportNotice" class="notice" role="status">{{ viewportNotice }}</p>
     <ViewControls v-if="session.hasView.value" class="controls" />

@@ -5,7 +5,7 @@
  */
 import { MOUSE, OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
-import { MouseGestures, type Point } from './mouseGestures'
+import { MouseGestures, type PickButton, type Point } from './mouseGestures'
 import { TouchGestures, type TouchTransform } from './touchGestures'
 import type { RasterSize } from '~/types/grid'
 import type { ViewMode } from '~/types/preview'
@@ -64,6 +64,10 @@ interface CameraRigHooks {
   hasContent: () => boolean
   /** Height of the 3D relief (km, with the exaggeration) at a position of the plane (km, y north); 0 outside the plane */
   reliefAt: (x: number, y: number) => number
+  /** A click, right-click or tap on the view (CSS pixels in the container) */
+  pick: (p: Point, button: PickButton) => void
+  /** The last click or tap was part of a double-click or of a tap and drag, which zoom */
+  unpick: () => void
 }
 
 export class CameraRig {
@@ -107,13 +111,19 @@ export class CameraRig {
       },
       rotateEnd: this.snapToNorth,
       zoomOut: p => this.zoomAt(p, -1),
+      tap: p => hooks.pick(p, 'left'),
+      tapUsed: hooks.unpick,
     })
     this.gestures = new MouseGestures(canvas, container, {
       ready,
       rotate: this.rotateBy,
       rotateEnd: this.snapToNorth,
       box: this.zoomToBox,
-      zoomAt: this.zoomAt,
+      zoomAt: (p, direction) => {
+        hooks.unpick()
+        this.zoomAt(p, direction)
+      },
+      click: hooks.pick,
     })
 
     this.controls2d = new MapControls(this.camera2d, canvas)
@@ -521,6 +531,23 @@ export class CameraRig {
       const p = this.pick3d(at.x, at.y)
       if (p) this.easeTo3dCamera(p.clone().add(this.camera3d.position.clone().sub(p).divideScalar(factor)), KEY_EASE_MS)
     }
+  }
+
+  /** The place of the plane (km, y north) shown at a screen position, 2D and 3D; undefined in the sky */
+  placeAt(px: number, py: number): Point | undefined {
+    if (this.mode === '2d') return this.screenToPlane(px, py)
+    const p = this.pick3d(px, py)
+    return p && { x: p.x, y: -p.z }
+  }
+
+  /** Where a place of the plane at a height of the relief (km; no matter in 2D) is on the screen; undefined behind the camera */
+  placeToScreen(x: number, y: number, height: number): Point | undefined {
+    if (this.mode === '2d') return this.planeToScreen(x, y)
+    this.camera3d.updateMatrixWorld()
+    const p = new Vector3(x, height, -y).applyMatrix4(this.camera3d.matrixWorldInverse)
+    if (p.z > -this.camera3d.near) return undefined
+    p.applyMatrix4(this.camera3d.projectionMatrix)
+    return { x: (p.x + 1) / 2 * this.container.clientWidth, y: (1 - p.y) / 2 * this.container.clientHeight }
   }
 
   /**

@@ -27,13 +27,12 @@ export interface ShownLines {
 }
 
 /**
- * heights: the final heights; types: the water types with SEA_REACH (markSeaReach) on the same grid; part: share of the
- * side that counts, centered (the playable area). The lines count as water in their set width, also where the preview has
- * to draw them wider. undefined when nothing can be counted
+ * The ground as the shares count it: what is water and how steep the land is. heights: the final heights; types: the
+ * water types with SEA_REACH (markSeaReach) on the same grid, undefined without water
  */
-export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8Array, seaLevel: number, part = 1, lines?: ShownLines): LandShares | undefined => {
-  const { width, height, nx, ny, padding, spacing } = grid
+export const groundSampler = ({ width, height, spacing }: SampleGrid, heights: Float32Array, types: Uint8Array | undefined, seaLevel: number, lines?: ShownLines) => {
   const isWater = (i: number) => {
+    if (!types) return false
     const t = types[i]!
     return (t & WATER) !== 0 || (t === SEA_REACH && heights[i]! < seaLevel)
   }
@@ -66,6 +65,28 @@ export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8
     return hasAfter ? (after - h) / distance : 0
   }
 
+  return {
+    isWater: (i: number) => isWater(i) || (!!lines && lines.dist[i]! <= lines.width / 2),
+    /** Slope (m per m) of the land at sample (x, y) */
+    slopeAt: (x: number, y: number) => {
+      const i = y * width + x
+      const h = isDug(i) ? Number.NaN : heights[i]!
+      return Math.hypot(
+        slope(h, heightFrom(i, -1, x), heightFrom(i, 1, width - 1 - x)),
+        slope(h, heightFrom(i, -width, y), heightFrom(i, width, height - 1 - y)),
+      )
+    },
+  }
+}
+
+/**
+ * heights: the final heights; types: the water types with SEA_REACH (markSeaReach) on the same grid; part: share of the
+ * side that counts, centered (the playable area). The lines count as water in their set width, also where the preview has
+ * to draw them wider. undefined when nothing can be counted
+ */
+export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8Array, seaLevel: number, part = 1, lines?: ShownLines): LandShares | undefined => {
+  const { width, nx, ny, padding } = grid
+  const { isWater, slopeAt } = groundSampler(grid, heights, types, seaLevel, lines)
   const x0 = padding + Math.round(nx * (1 - part) / 2)
   const y0 = padding + Math.round(ny * (1 - part) / 2)
   const x1 = 2 * padding + nx - x0
@@ -78,16 +99,13 @@ export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8
   for (let y = y0; y < y1; y += step) {
     for (let x = x0; x < x1; x += step) {
       const i = y * width + x
-      if (isWater(i) || (lines && lines.dist[i]! <= lines.width / 2)) {
+      if (isWater(i)) {
         water++
         continue
       }
-      const h = isDug(i) ? Number.NaN : heights[i]!
       // No water data there (a failed tile)
       if ((types[i]! & WATER_UNKNOWN) !== 0 || Number.isNaN(heights[i]!)) continue
-      const sx = slope(h, heightFrom(i, -1, x), heightFrom(i, 1, width - 1 - x))
-      const sy = slope(h, heightFrom(i, -width, y), heightFrom(i, width, height - 1 - y))
-      const s = Math.hypot(sx, sy)
+      const s = slopeAt(x, y)
       if (s < FLAT_SLOPE) flat++
       else if (s < STEEP_SLOPE) hilly++
       else steep++
