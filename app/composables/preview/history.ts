@@ -12,6 +12,19 @@ import type { HistoryEntry } from '~/types/history'
 /** The stored entries, newest first (replaced as a whole) */
 const entries = shallowRef<HistoryEntry[]>(readHistory())
 
+/** The last change could not be saved (storage full or blocked) */
+const unsaved = ref(false)
+
+/**
+ * Show what is stored after a change. `late`: a part that came after its entry, which does not take back the notice of
+ * an earlier failure
+ */
+const keep = (r: ReturnType<typeof addHistory>, late = false) => {
+  entries.value = r.entries
+  if (!r.saved || !late) unsaved.value = !r.saved
+  return r.saved
+}
+
 /** What the list can be ordered by */
 const SORT_VALUES = {
   date: e => e.at,
@@ -65,7 +78,7 @@ const addPicture = async (at: number, area: Area) => {
   if (entries.value.find(e => e.at === at)?.image) return
   try {
     const image = await makeThumbnail({ ...area, heightKm: areaHeightKm(area) })
-    entries.value = updateHistory(at, { image })
+    keep(updateHistory(at, { image }), true)
   } catch (e) {
     console.warn('Preview history: no map picture:', e instanceof Error ? e.message : e)
   }
@@ -81,15 +94,17 @@ export const historyEntryOf = () => {
     terrainDone: guarded(() => {
       const range = fetchedRange()
       if (!range) return
-      at = Date.now()
-      entries.value = addHistory({ at, area, range, shares: shares() })
-      void addPicture(at, area)
+      const now = Date.now()
+      // Not stored: nothing to add the shares and the picture to
+      if (!keep(addHistory({ at: now, area, range, shares: shares() }))) return
+      at = now
+      void addPicture(now, area)
     }),
     /** The water is there: the shares, when the entry was stored without them */
     waterDone: guarded(() => {
-      if (at === undefined) return // terrainDone takes them
+      if (at === undefined) return // terrainDone takes them, or could not store the entry
       const now = shares()
-      if (now) entries.value = updateHistory(at, { shares: now })
+      if (now) keep(updateHistory(at, { shares: now }), true)
     }),
   }
 }
@@ -111,6 +126,7 @@ export const usePreviewHistory = () => {
     sortKey,
     sortUp,
     limit: HISTORY_LIMIT,
+    unsaved: readonly(unsaved),
     /** The area on the map is the one of this entry */
     isCurrent: (e: HistoryEntry) => sameArea(e.area, area),
     /** Put the area back on the map; nothing is fetched until Preview */
@@ -123,10 +139,10 @@ export const usePreviewHistory = () => {
     /** Something is there for clear() */
     clearable: computed(() => entries.value.some(e => !e.pinned)),
     setPinned: (at: number, on: boolean) => {
-      entries.value = updateHistory(at, { pinned: on || undefined })
+      keep(updateHistory(at, { pinned: on || undefined }))
     },
     remove: (at: number) => {
-      entries.value = removeHistory(at)
+      keep(removeHistory(at))
     },
     clear: async () => {
       if (!await confirmDialog({
@@ -136,7 +152,7 @@ export const usePreviewHistory = () => {
           : 'Every entry is removed. This cannot be undone.',
         confirmLabel: 'Clear',
       })) return
-      entries.value = removeHistory()
+      keep(removeHistory())
     },
   }
 }

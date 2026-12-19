@@ -192,7 +192,10 @@ export const runDownload = async (
     pool.close()
     ctx.scheduler.takeTally()
     archive?.close()
-    await clearDlDir(job.storage)
+    // A failure here must not hide the DL's own result or error, nor leave the cache open: the next DL clears it again
+    await clearDlDir(job.storage).catch((e: unknown) => {
+      console.warn('Download: temporary files not removed:', e instanceof Error ? e.message : e)
+    })
     await cache.end()
   }
 }

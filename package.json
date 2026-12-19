@@ -42,6 +42,10 @@
     "vue-tsc": "^3.4.3",
     "zod": "^4.6.7"
   },
+  "resolutions": {
+    "**/@mapbox/node-pre-gyp/tar": "^8.1.10",
+    "**/readdir-glob/minimatch": "^11.0.8"
+  },
   "dependencies": {
     "earcut": "3.2.5",
     "maplibre-gl": "6.22.0",

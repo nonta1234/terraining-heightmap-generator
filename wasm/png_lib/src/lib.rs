@@ -78,11 +78,23 @@ pub fn decode_png(data: &[u8]) -> Result<Vec<u8>, JsValue> {
     buf.truncate(info.buffer_size());
     let rgba = match color {
         png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => buf
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         // EXPAND turns a palette into RGB or RGBA
-        png::ColorType::Indexed => return Err(JsError::new("decode_png: Palette not expanded").into()),
+        png::ColorType::Indexed => {
+            return Err(JsError::new("decode_png: Palette not expanded").into())
+        }
     };
     Ok(rgba)
 }

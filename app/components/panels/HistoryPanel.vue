@@ -64,6 +64,7 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
         <button type="button" class="clear" :disabled="!history.clearable.value" @click="history.clear()">Clear all</button>
       </div>
     </div>
+    <p v-if="history.unsaved.value" class="notice" role="status">The last change to the history could not be saved: the browser's storage is full or blocked.{{ items.length ? ' Remove entries to make room.' : '' }}</p>
     <p v-if="!items.length" class="empty">No previews yet. Press Preview on the Map tab: each one that succeeds is listed here.</p>
     <ul v-else class="list">
       <li v-for="item in items" :key="item.entry.at" class="item" :class="{ current: history.isCurrent(item.entry) }">
@@ -213,6 +214,15 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
     color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
     cursor: default;
   }
+}
+
+// As the warning cards of the other panels
+.notice {
+  margin: 0;
+  padding: .75rem 1rem;
+  border-radius: 1rem;
+  background-color: var(--md-sys-color-surface-container-highest);
+  color: var(--md-custom-color-edit);
 }
 
 .empty,
