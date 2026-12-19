@@ -1,11 +1,43 @@
-// The history entry of a running Preview: the map picture and the area are taken when it starts (the map is hidden right
-// after), the entry is stored once the terrain came to the end, and gets its shares when the water is there too.
+// The preview history: its list, and the entry of a running Preview. The entry is stored once the terrain came to the
+// end; its shares and its map picture may come later.
 
-import { addHistory, setHistoryShares } from '~/core/storage/history'
-import { captureMap } from '../map/snapshot'
+import { addHistory, HISTORY_LIMIT, readHistory, removeHistory, sameArea, updateHistory } from '~/core/storage/history'
+import { makeThumbnail } from '~/core/mapImage/thumbnail'
 import { fetchedShares, fetchedRange } from './layers'
-import { mapSpec } from '~/utils/const'
+import { areaHeightKm, mapSpec } from '~/utils/const'
 import { clone } from '~/utils/clone'
+import type { Area } from '~/types/area'
+import type { HistoryEntry } from '~/types/history'
+
+/** The stored entries, newest first (replaced as a whole) */
+const entries = shallowRef<HistoryEntry[]>(readHistory())
+
+/** What the list can be ordered by */
+const SORT_VALUES = {
+  date: e => e.at,
+  lng: e => e.area.lng,
+  lat: e => e.area.lat,
+  water: e => e.shares?.water,
+  flat: e => e.shares?.flat,
+  hilly: e => e.shares?.hilly,
+  steep: e => e.shares?.steep,
+} satisfies Record<string, (e: HistoryEntry) => number | undefined>
+export type HistorySortKey = keyof typeof SORT_VALUES
+
+/** Newest first when the page opens; kept while it is open (the panel goes away with its tab) */
+const sortKey = ref<HistorySortKey>('date')
+/** Lowest first */
+const sortUp = ref(false)
+
+/** Entries without the value (no shares) go last both ways; equal ones stay newest first */
+const sorted = computed(() => {
+  const value: (e: HistoryEntry) => number | undefined = SORT_VALUES[sortKey.value]
+  return [...entries.value].sort((a, b) => {
+    const [x, y] = [value(a), value(b)]
+    if (x === undefined || y === undefined) return Number(x === undefined) - Number(y === undefined)
+    return sortUp.value ? x - y : y - x
+  })
+})
 
 /** A history that cannot be kept must not fail the Preview it is about */
 const guarded = (f: () => void) => () => {
@@ -16,28 +48,75 @@ const guarded = (f: () => void) => () => {
   }
 }
 
-/** Call in the task that starts the Preview */
+/** The map picture of an entry, unless it took over the one of an earlier Preview of the same area */
+const addPicture = async (at: number, area: Area) => {
+  if (entries.value.find(e => e.at === at)?.image) return
+  try {
+    const image = await makeThumbnail({ ...area, heightKm: areaHeightKm(area) })
+    entries.value = updateHistory(at, { image })
+  } catch (e) {
+    console.warn('Preview history: no map picture:', e instanceof Error ? e.message : e)
+  }
+}
+
+/** Call when a Preview starts: the area may be edited while it runs */
 export const historyEntryOf = () => {
   const area = clone(useArea())
-  const picture = captureMap()
   let at: number | undefined
-  let storing: Promise<void> | undefined
   const shares = () => fetchedShares(mapSpec[area.preset].grid.play)
   return {
     /** The terrain is there (and is what the viewer shows) */
     terrainDone: guarded(() => {
       const range = fetchedRange()
       if (!range) return
-      const id = at = Date.now()
-      const now = shares()
-      storing = picture.then(image => addHistory({ at: id, area, image, range, shares: now }))
+      at = Date.now()
+      entries.value = addHistory({ at, area, range, shares: shares() })
+      void addPicture(at, area)
     }),
     /** The water is there: the shares, when the entry was stored without them */
     waterDone: guarded(() => {
-      const id = at
-      if (id === undefined) return // terrainDone takes them
+      if (at === undefined) return // terrainDone takes them
       const now = shares()
-      if (now) void storing?.then(() => setHistoryShares(id, now))
+      if (now) entries.value = updateHistory(at, { shares: now })
     }),
+  }
+}
+
+/** The history for the History tab */
+export const usePreviewHistory = () => {
+  const area = useArea()
+  const hc = useHeightConversion()
+  const areaEdit = useAreaEdit()
+  // Another browser tab may have added some
+  onMounted(() => {
+    entries.value = readHistory()
+  })
+
+  return {
+    /** In the chosen order */
+    entries: sorted,
+    sortKey,
+    sortUp,
+    limit: HISTORY_LIMIT,
+    /** The area on the map is the one of this entry */
+    isCurrent: (e: HistoryEntry) => sameArea(e.area, area),
+    /** Put the area back on the map; nothing is fetched until Preview */
+    open: (e: HistoryEntry) => {
+      // As a change of the preset on the Map tab
+      if (e.area.preset !== area.preset) hc.elevationScale = mapSpec[e.area.preset].defaultEs
+      Object.assign(area, clone(e.area))
+      areaEdit.applyArea()
+    },
+    remove: (at: number) => {
+      entries.value = removeHistory(at)
+    },
+    clear: async () => {
+      if (!await confirmDialog({
+        title: 'Clear the history?',
+        message: 'Every entry is removed. This cannot be undone.',
+        confirmLabel: 'Clear',
+      })) return
+      entries.value = removeHistory()
+    },
   }
 }

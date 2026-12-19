@@ -20,23 +20,35 @@ export const readHistory = (): HistoryEntry[] => {
   })
 }
 
+/** Returns what is stored afterwards */
 const write = (entries: HistoryEntry[]) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
+    return entries
   } catch {
     // Storage full or blocked (private mode): the stored history stays as it was
+    return readHistory()
   }
 }
 
 /** The same place and shape, whatever the sources */
-const sameArea = (a: Area, b: Area) =>
+export const sameArea = (a: Area, b: Area) =>
   a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle && a.preset === b.preset
   && a.resolution === b.resolution && a.resolutionH === b.resolutionH
 
-/** Put an entry first, in place of an earlier one of the same area */
-export const addHistory = (entry: HistoryEntry) =>
-  write([entry, ...readHistory().filter(e => !sameArea(e.area, entry.area))].slice(0, HISTORY_LIMIT))
+// Each returns the new list
 
-/** The shares of an entry, which may come after it (the water is fetched apart from the terrain) */
-export const setHistoryShares = (at: number, shares: HistoryEntry['shares']) =>
-  write(readHistory().map(e => (e.at === at ? { ...e, shares } : e)))
+/** Put an entry first, in place of an earlier one of the same area, whose picture it takes over */
+export const addHistory = (entry: HistoryEntry) => {
+  const stored = readHistory()
+  const image = entry.image ?? stored.find(e => sameArea(e.area, entry.area))?.image
+  return write([{ ...entry, image }, ...stored.filter(e => !sameArea(e.area, entry.area))].slice(0, HISTORY_LIMIT))
+}
+
+/** What came after the entry was stored: the shares (the water is fetched apart from the terrain) or the picture */
+export const updateHistory = (at: number, patch: Partial<Pick<HistoryEntry, 'shares' | 'image'>>) =>
+  write(readHistory().map(e => (e.at === at ? { ...e, ...patch } : e)))
+
+/** Remove one entry, or all */
+export const removeHistory = (at?: number) =>
+  write(at === undefined ? [] : readHistory().filter(e => e.at !== at))

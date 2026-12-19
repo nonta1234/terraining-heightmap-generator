@@ -213,6 +213,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
         <AreaPanel v-if="tab === 'map'" />
         <PipelinePanel v-else-if="tab === 'modify'" />
         <ExportPanel v-else-if="tab === 'download'" />
+        <HistoryPanel v-else-if="tab === 'history'" />
         <SettingsPanel v-else />
       </aside>
     </main>

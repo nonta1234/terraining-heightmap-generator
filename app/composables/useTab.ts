@@ -1,8 +1,8 @@
-// The four independent tabs (ADR 0008). Moving between them never fetches or applies anything.
+// The five independent tabs (ADR 0008). Moving between them never fetches or applies anything.
 
 import type { TabId } from '~/types/ui'
 
-/** What the viewport shows: the map (Map tab) or the preview (Modify and Download tabs) */
+/** What the viewport shows: the map (Map and History tabs) or the preview (Modify and Download tabs) */
 type ViewportKind = 'map' | 'preview'
 
 const tab = ref<TabId>('map')
@@ -10,7 +10,7 @@ const tab = ref<TabId>('map')
 const lastViewport = ref<ViewportKind>('map')
 
 const viewportOf = (t: TabId): ViewportKind | undefined => {
-  if (t === 'map') return 'map'
+  if (t === 'map' || t === 'history') return 'map'
   if (t === 'modify' || t === 'download') return 'preview'
   return undefined
 }

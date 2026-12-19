@@ -50,6 +50,7 @@
   * For Cities: Skylines 2, both the playable map and the world map
   * Map images (OpenFreeMap, Mapbox or MapTiler)
   * OSM data (roads and railways)
+- A history of the last 20 previews, to compare places and go back to one
 - Project files to save and restore every setting
 
 ## How to
@@ -202,6 +203,15 @@ How heights become the 16-bit values of the file.
 
 - Roads and railways from OpenStreetMap (Overpass API), for the road and rail plugins. The coordinates are moved so that the roads land on the heightmap's pixels. For CS2, the playable area.
 - **Exclude paths**&#8202;: Leave out footways, paths, cycleways, steps and the like.
+
+## History tab
+
+The last 20 previews that succeeded, newest first, kept in your browser. A new preview of the same area replaces its earlier entry.
+
+- Each entry has a small map picture, the preset and size, the date, the longitude and latitude, the highest and lowest height, and the shares of water and of flat, hilly and steep land. The heights and shares are those of the fetched terrain, before the changes on the Modify tab.
+- Pick an entry to put its area back on the map. Nothing is fetched until you press Preview.
+- The list is sorted by date. Click **Date** to sort it by longitude, latitude, or the share of water, flat, hilly or steep land instead; the arrow next to it reverses the order.
+- The pictures are drawn from OpenFreeMap tiles, whatever the map image source on the Download tab. Previewing the same area again reuses its picture.
 
 ## Settings tab
 
