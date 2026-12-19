@@ -7,8 +7,11 @@ import { updateFrameSources } from './layers'
 import { useMapbox } from './state'
 import { AREA_MAX_LAT } from '~/utils/const'
 
-/** The area angle within -180 (included) to 180, whatever the turns that led to it */
-export const getGridAngle = () => ((useArea().angle + 180) % 360 + 360) % 360 - 180
+/** An angle within -180 (included) to 180, whatever the turns that led to it */
+export const wrapAngle = (angle: number) => ((angle + 180) % 360 + 360) % 360 - 180
+
+/** The area angle, wrapped */
+export const getGridAngle = () => wrapAngle(useArea().angle)
 
 /**
  * Put the area center at lnglat (lng wrapped, lat clamped to ±AREA_MAX_LAT) with the size and angle of useArea; panTo pans the

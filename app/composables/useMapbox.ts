@@ -3,4 +3,4 @@
 // (what the map draws), controls/ (the buttons)
 
 export { useMapbox } from './map/state'
-export { getGridAngle, setGrid } from './map/sync'
+export { getGridAngle, setGrid, wrapAngle } from './map/sync'

@@ -3,6 +3,7 @@
 // it (user decision 2026-12-20). Nothing is fetched until Preview
 
 import { areaInRange } from '~/utils/const'
+import type { Area } from '~/types/area'
 
 const NAME = 'loc'
 
@@ -21,8 +22,14 @@ export const applyUrlArea = () => {
   const inRange = areaInRange({ ...area, lng, lat })
   area.lng = inRange.lng
   area.lat = inRange.lat
-  area.angle = rotation || 0 // NaN: none given
-  area.angle = getGridAngle()
+  area.angle = wrapAngle(rotation || 0) // NaN: none given
+}
+
+/** The link to a center and rotation, as precise as the header shows them; no rotation: left out */
+export const areaUrl = ({ lng, lat, angle }: Pick<Area, 'lng' | 'lat' | 'angle'>) => {
+  const rotation = Number(wrapAngle(angle).toFixed(2))
+  const parts = [Number(lng.toFixed(5)), Number(lat.toFixed(5)), ...(rotation ? [rotation] : [])]
+  return `${window.location.origin}${window.location.pathname}?${NAME}=${parts.join('_')}`
 }
 
 /**

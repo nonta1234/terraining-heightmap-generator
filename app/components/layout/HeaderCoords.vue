@@ -5,7 +5,8 @@
 // there), the zoom zooms the map. Dragging or zooming the map updates the fields. Longitude first, as in Ver2.
 // Modify and Download (the preview viewport): the center and rotation the last Preview fetched, read-only, and in place
 // of the zoom the highest and lowest final height of the area (padding excluded), with the water depths, the area
-// correction and the land offset applied (user decision 2026-12-07)
+// correction and the land offset applied (user decision 2026-12-07).
+// On both, a button copies a link to the area they show
 import { AREA_MAX_LAT } from '~/utils/const'
 
 const mapbox = useMapbox()
@@ -95,6 +96,7 @@ const range = computed(() => {
         @change="onZoomChange"
       />
     </label>
+    <CopyLinkButton :area="area" />
   </div>
   </template>
 
@@ -123,6 +125,7 @@ const range = computed(() => {
         <span class="label">Min</span>
         <span class="value height" aria-label="Lowest height">{{ range.min }}<span v-if="session.heightRange.value" class="unit">m</span></span>
       </div>
+      <CopyLinkButton :area="snap" />
     </div>
   </template>
 </template>
