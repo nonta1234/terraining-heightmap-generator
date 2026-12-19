@@ -68,6 +68,16 @@
 - **Coordinates**&#8202;: The longitude, latitude and rotation of the area center, and the map zoom. You can type them directly. After a Preview, the fetched center, rotation and the lowest and highest final heights are shown.
 - **Help**&#8202;: Opens this page.
 
+### Links to a place
+
+Add `loc` with the longitude, latitude and rotation (degrees), joined by underscores, to the URL to open Terraining there&#8202;:
+
+```
+https://terraining.ateliernonta.com/?loc=139.15_35.28_30
+```
+
+Without a rotation it is 0. Whatever is not in the URL stays as you last had it, such as the preset, the size and the sources. Nothing is fetched until you press Preview. `loc` is taken out of the address bar once it is applied, so reloading the page keeps your later changes.
+
 ## Map tab
 
 ### Area
