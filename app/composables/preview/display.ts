@@ -6,9 +6,11 @@
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { getView } from './view'
+import { shownSnapshot } from './state'
+import { mapSpec } from '~/utils/const'
 // Poly Haven marble_cliff_02 (CC0, https://polyhaven.com/a/marble_cliff_02), reduced to an even grayscale pattern
 import rockImage from '~/assets/textures/rock.webp'
-import type { ViewMode, ColorMode } from '~/types/preview'
+import type { ViewMode, ColorMode, LandShares } from '~/types/preview'
 import { COLOR_MODES } from '~/types/preview'
 
 /** Values of the height exaggeration slider, evenly spaced on it: ×0.1, then ×0.5 to ×10 in steps of 0.5 */
@@ -40,20 +42,30 @@ let correctionShade = false
 const HEIGHT_RANGE_DELAY_MS = 300
 /** Lowest / highest final height inside the area of the last Preview (header of the preview tabs) */
 export const heightRange = shallowRef<{ min: number, max: number }>()
+/** Water and flat to steep land of the same heights (status bar), in the playable area where the preset has one; none until the water is there */
+export const landShares = shallowRef<LandShares>()
 let rangeTimer: ReturnType<typeof setTimeout> | undefined
 /** Read the range back a moment after the last change (a full-grid GPU read-back) */
 const scheduleHeightRange = () => {
   clearTimeout(rangeTimer)
   rangeTimer = setTimeout(() => {
     try {
-      heightRange.value = getView()?.finalHeightRange() ?? undefined
+      const preset = shownSnapshot.value?.gridType
+      const r = getView()?.readFinalHeights(preset && mapSpec[preset].grid.play)
+      heightRange.value = r?.range
+      landShares.value = r?.shares
     } catch {
-      heightRange.value = undefined
+      clearHeightRange()
     }
   }, HEIGHT_RANGE_DELAY_MS)
 }
+/** Another terrain is coming: no shares of the last one beside it until the next read-back */
+export const clearLandShares = () => {
+  landShares.value = undefined
+}
 export const clearHeightRange = () => {
   heightRange.value = undefined
+  clearLandShares()
 }
 
 type DisplaySettings = ReturnType<typeof useAppSettings>['display']

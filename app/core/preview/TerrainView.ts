@@ -21,11 +21,12 @@ import { CameraRig } from './cameraRig'
 import { WaterLayer } from './waterLayer'
 import { aridityWeight, treeLineAt, treeLineRise } from './treeLine'
 import { ContourLabels } from './contourLabels'
+import { landShares } from './landShares'
 import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { ColorStops, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { ColorStops, FinalHeights, ViewMode, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
 /** All effect stages off */
@@ -120,7 +121,7 @@ export class TerrainView {
   public onHeightsChange?: () => void
   private heightRange = { min: 0, max: 1 }
   /**
-   * Lowest / highest final height inside the area as last read back (finalHeightRange): the color range once known,
+   * Lowest / highest final height inside the area as last read back (readFinalHeights): the color range once known,
    * so the colors follow the heights as shown (depths after the area correction, effects, land offset). Until the first
    * read-back of a preview DEM, or without float read-back, the colors use an estimate from the DEM and the stage settings
    */
@@ -332,11 +333,12 @@ export class TerrainView {
   }
 
   /**
-   * Lowest and highest final height (m) inside the area, padding excluded: the heights as shown, after the effects,
+   * Lowest and highest final height (m) inside the area, padding excluded, and the shares of water and of flat to steep
+   * land in the centered `part` of its side (the playable area): the heights as shown, after the effects,
    * the erosion and the water stages (depths, area correction, land offset). Reads the whole grid back from the GPU,
    * so call it debounced. null before a preview DEM is shown or where float read-back is not supported
    */
-  public finalHeightRange(): { min: number, max: number } | null {
+  public readFinalHeights(part = 1): FinalHeights | null {
     const g = this.grid
     if (!this.heightTexture || !g || !this.effects.supported) return null
     if (this.effectsDirty) this.updateEffects()
@@ -355,7 +357,8 @@ export class TerrainView {
     this.finalRange = range
     this.applyColorRange()
     this.requestRender()
-    return range
+    const types = this.water.typesWithReach
+    return { range, shares: types?.length === data.length ? landShares(g, data, types, this.seaLevel, part) : undefined }
   }
 
   /** Color range of the terrain (and the base of the 3D cross-section): the final range once read back */
@@ -571,7 +574,7 @@ export class TerrainView {
   public setContourStep(step: number) {
     this.contourStep = step
     for (const m of this.terrainMaterials) m.uniforms.uContourStep.value = step
-    // Labels with any step; their candidates come with the next finalHeightRange(). Off drops them: the heights may
+    // Labels with any step; their candidates come with the next readFinalHeights(). Off drops them: the heights may
     // change while the contours are off (the correction editing screen), so old labels would be wrong when back on
     this.labels.setEnabled(step > 0)
     if (step === 0) this.labels.clear()

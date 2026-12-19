@@ -9,7 +9,7 @@ import { cancel, start } from './preview/run'
 import { attachView, detachView, hasView } from './preview/view'
 import { changesBetween, listChanges } from './preview/changes'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
-import { bindDisplaySettings, colorMode, contourStep, contourSuppressed, cycleColorMode, cycleContourStep, setContourSuppressed, exaggeration, heightRange, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowSky, setShowWater, setViewMode, showSky, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
+import { bindDisplaySettings, colorMode, contourStep, contourSuppressed, cycleColorMode, cycleContourStep, setContourSuppressed, exaggeration, heightRange, landShares, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowSky, setShowWater, setViewMode, showSky, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION_STEPS } from './preview/display'
 
@@ -49,6 +49,7 @@ export const usePreviewSession = () => {
     contourStep: readonly(contourStep),
     contourSuppressed: readonly(contourSuppressed),
     heightRange: readonly(heightRange),
+    landShares: readonly(landShares),
     busy,
     /** A Preview came to the end and none runs: the viewport shows its terrain, so the downloads can be made of it */
     previewDone: computed(() => !!snapshot.value && !busy.value),

@@ -85,6 +85,22 @@ export interface LabelCandidates {
   count: number
 }
 
+/** Shares of the area (0..1, together 1): water, and the land by its slope (core/preview/landShares.ts) */
+export interface LandShares {
+  water: number
+  flat: number
+  hilly: number
+  steep: number
+}
+
+/** What a read-back of the final heights tells about the area */
+export interface FinalHeights {
+  /** Lowest and highest final height (m) */
+  range: { min: number, max: number }
+  /** Until the water is there: none */
+  shares?: LandShares
+}
+
 export type ViewMode = '2d' | '3d'
 
 /** Color ramp stops: position 0..1 of the color range and #rrggbb */
