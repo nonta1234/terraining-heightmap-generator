@@ -20,14 +20,19 @@ export const readHistory = (): HistoryEntry[] => {
   })
 }
 
-/** Returns what is stored afterwards */
-const write = (entries: HistoryEntry[]) => {
+interface HistoryWrite {
+  /** What is stored afterwards */
+  entries: HistoryEntry[]
+  /** false: storage full or blocked (private mode), the stored history stayed as it was */
+  saved: boolean
+}
+
+const write = (entries: HistoryEntry[]): HistoryWrite => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
-    return entries
+    return { entries, saved: true }
   } catch {
-    // Storage full or blocked (private mode): the stored history stays as it was
-    return readHistory()
+    return { entries: readHistory(), saved: false }
   }
 }
 
@@ -36,7 +41,7 @@ export const sameArea = (a: Area, b: Area) =>
   a.lng === b.lng && a.lat === b.lat && a.sizeKm === b.sizeKm && a.angle === b.angle && a.preset === b.preset
   && a.resolution === b.resolution && a.resolutionH === b.resolutionH
 
-// Each returns the new list
+// Each returns the new list and whether it could be saved
 
 /** Put an entry first, in place of an earlier one of the same area, whose picture and pin it takes over */
 export const addHistory = (entry: HistoryEntry) => {
