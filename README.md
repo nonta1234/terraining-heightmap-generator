@@ -160,6 +160,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 - **Water surface**&#8202;: Show or hide the water surface.
 - **Sky and haze**&#8202;: Show or hide the sky and the haze in the 3D view. Realistic colors only.
 - **Contours**&#8202;: Elevation contours every 5, 10, 20, 50 or 100&#8202;m, or off. Each click goes to the next interval.
+- **Camera** (top right)&#8202;: Save the view as a PNG, as you see it in 2D or 3D. The buttons and labels on top are left out, and the credits of the map data are written in the corner.
 
 > [!NOTE]
 > During and after a Preview, the status bar shows its zoom&#8202;: the effective zoom of the area, the zoom the tiles were fetched at, and how much the terrain is enlarged (over 100%) or reduced. On the Download tab, it shows those of the heightmap download.

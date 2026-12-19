@@ -956,29 +956,49 @@ export class TerrainView {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
       if (!this.heightTexture) return
-      this.rig.keepAboveGround()
-      if (this.effectsDirty) this.updateEffects()
-      if (this.stagedDirty) this.updateStaged()
-      const realistic = this.materials.terrain2d.uniforms.uRealistic.value
-      if (this.treesDirty && realistic) this.updateTrees()
-      if (this.lightDirty && realistic) this.maybeUpdateLight()
-      this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
-      if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
-      else {
-        const camera = this.rig.camera3d
-        camera.updateMatrixWorld()
-        // The haze starts beyond the near ground: 1.5 times the height of the camera (world y is up)
-        this.materials.terrain3d.uniforms.uHazeStart.value = 1.5 * Math.max(camera.position.y, 0) / UNITS_PER_METER
-        if (this.sky.visible) {
-          const su = (this.sky.material as ShaderMaterial).uniforms
-          ;(su.uProjectionInverse!.value as Matrix4).copy(camera.projectionMatrixInverse)
-          ;(su.uCameraWorld!.value as Matrix4).copy(camera.matrixWorld)
-        }
-        this.mesh3d?.update(camera, this.renderer.domElement.height, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
-        this.renderer.render(this.scene3d, camera)
-      }
+      this.draw()
       this.onRender?.()
     })
+  }
+
+  /** Draw the scene into the canvas */
+  private draw() {
+    this.rig.keepAboveGround()
+    if (this.effectsDirty) this.updateEffects()
+    if (this.stagedDirty) this.updateStaged()
+    const realistic = this.materials.terrain2d.uniforms.uRealistic.value
+    if (this.treesDirty && realistic) this.updateTrees()
+    if (this.lightDirty && realistic) this.maybeUpdateLight()
+    this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
+    if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
+    else {
+      const camera = this.rig.camera3d
+      camera.updateMatrixWorld()
+      // The haze starts beyond the near ground: 1.5 times the height of the camera (world y is up)
+      this.materials.terrain3d.uniforms.uHazeStart.value = 1.5 * Math.max(camera.position.y, 0) / UNITS_PER_METER
+      if (this.sky.visible) {
+        const su = (this.sky.material as ShaderMaterial).uniforms
+        ;(su.uProjectionInverse!.value as Matrix4).copy(camera.projectionMatrixInverse)
+        ;(su.uCameraWorld!.value as Matrix4).copy(camera.matrixWorld)
+      }
+      this.mesh3d?.update(camera, this.renderer.domElement.height, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
+      this.renderer.render(this.scene3d, camera)
+    }
+  }
+
+  /** What is seen now, on a canvas of its own to draw on; scale: its pixels per CSS pixel. undefined before a preview DEM is shown */
+  public capture(): { ctx: CanvasRenderingContext2D, scale: number } | undefined {
+    if (!this.heightTexture) return undefined
+    // The drawing buffer is kept only until the browser shows it: draw and copy at once
+    this.draw()
+    const source = this.renderer.domElement
+    const canvas = document.createElement('canvas')
+    canvas.width = source.width
+    canvas.height = source.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return undefined
+    ctx.drawImage(source, 0, 0)
+    return { ctx, scale: this.renderer.getPixelRatio() }
   }
 
   private onContextRestored = () => {

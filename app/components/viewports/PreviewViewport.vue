@@ -28,6 +28,7 @@ onBeforeUnmount(() => {
     <PointReadout />
     <!-- Until the first terrain makes the viewer, the viewport says what is going on -->
     <p v-if="viewportNotice" class="notice" role="status">{{ viewportNotice }}</p>
+    <SavePictureButton v-if="session.hasView.value" class="save-picture" />
     <ViewControls v-if="session.hasView.value" class="controls" />
   </div>
 </template>
@@ -36,6 +37,7 @@ onBeforeUnmount(() => {
 .preview-viewport {
   position: absolute;
   inset: 0;
+  container-type: size;
   // Seen before the first Preview (otherwise the page white shows through). Once the viewer exists its canvas covers
   // this: the 3D background stays black (user decision 2026-12-06), so the renderer's clear color is not themed
   background: var(--md-sys-color-surface);
@@ -54,6 +56,18 @@ onBeforeUnmount(() => {
   justify-content: center;
   color: var(--md-sys-color-on-surface-variant);
   pointer-events: none;
+}
+
+// Top right (user decision 2026-12-20), over the view controls
+.save-picture {
+  position: absolute;
+  top: .75rem;
+  right: .75rem;
+
+  // Phones: no room above the controls, so beside them
+  @container (max-height: 401px) {
+    right: calc(1.25rem + 48px);
+  }
 }
 
 // Next to the side panel, low
