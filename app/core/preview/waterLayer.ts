@@ -104,13 +104,18 @@ export class WaterLayer {
 
   /**
    * Mark the land the sea gets to at these heights. The preview DEM at first, then the final heights at every read-back
-   * (TerrainView.finalHeightRange): an offset of the land next to the water may lift ground out of the sea or shut it off
+   * (TerrainView.readFinalHeights): an offset of the land next to the water may lift ground out of the sea or shut it off
    */
   updateSeaReach(size: RasterSize, heights: Float32Array) {
     const t = this.mask
     if (!this.hasOcean || !t || !this.maskData || !sameSize(t.image, size) || heights.length !== this.maskData.length) return
     markSeaReach(size, this.maskData, heights, this.seaLevel, t.image.data as Uint8Array)
     t.needsUpdate = true
+  }
+
+  /** The type mask with the flag of updateSeaReach; undefined without water fields */
+  get typesWithReach() {
+    return this.mask?.image.data as Uint8Array | undefined
   }
 
   clearFields() {
