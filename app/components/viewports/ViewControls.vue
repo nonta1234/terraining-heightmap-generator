@@ -4,7 +4,8 @@
 // height exaggeration (opens a vertical slider beside the toolbar) | colors (each click: grayscale, hypsometric,
 // realistic) | water surface on / off | sky and haze on / off (3D, realistic colors only) |
 // elevation contours (each click: none, 5, 10, 20, 50, 100 m).
-// Display only: nothing here changes the output
+// Where the stage is too low for it (phones) the toolbar lies along the bottom, as the Map tab's does (user decision
+// 2026-12-20). Display only: nothing here changes the output
 import { EXAGGERATION_STEPS } from '~/composables/usePreviewSession'
 
 const session = usePreviewSession()
@@ -425,6 +426,38 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   &:disabled {
     color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
     cursor: default;
+  }
+}
+// The stage (PreviewViewport.vue) is lower than the toolbar with its margins: a row along the bottom
+@container (max-height: 345px) {
+  .toolbar {
+    flex-direction: row;
+    max-width: calc(100cqw - 1.5rem);
+    padding: 4px 8px;
+  }
+
+  // Closer together where even the row is too long
+  .tool {
+    flex: 0 1 40px;
+    min-width: 0;
+  }
+
+  .divider {
+    flex: none;
+    width: 1px;
+    height: auto;
+    margin: 6px 2px;
+  }
+
+  // Over the height button, as high as the stage allows
+  .slider-card {
+    position: absolute;
+    bottom: calc(100% + .5rem);
+    left: 91px;
+  }
+
+  .slider {
+    height: min(160px, 100cqh - 180px);
   }
 }
 </style>
