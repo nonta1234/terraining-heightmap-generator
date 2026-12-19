@@ -72,8 +72,8 @@ const run = async () => {
       for (let k = 0; k < h.length; k++) delta[k] = h[k]! - read.input[k]!
       view.setErosionDelta(g, delta)
     }
-    // finalHeightRange runs the effects first (they are applied lazily, on the next frame)
-    view.finalHeightRange()
+    // readFinalHeights runs the effects first (they are applied lazily, on the next frame)
+    view.readFinalHeights()
     const preview = (view as unknown as { readStagedHeights(size: RasterSize): Float32Array }).readStagedHeights(g)
 
     // DL (undivided)

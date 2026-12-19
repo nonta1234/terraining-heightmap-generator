@@ -20,6 +20,8 @@ const BACKOFF_BASE_MS = 500
 const BACKUP_AFTER_MS = 4000
 /** Second requests of a lane at a time: when everything is slow, asking twice only makes it slower */
 const MAX_BACKUPS = 8
+/** Bytes before a range that may be read and dropped when the server sends the whole file instead */
+const MAX_RANGE_SKIP_BYTES = 1024 * 1024
 
 export class AuthError extends Error {
   constructor(public httpStatus: number) {
@@ -376,13 +378,18 @@ export const withTimeout = (parent: AbortSignal, ms: number) => {
 
 /**
  * The body of a range request (`onData` is called with every piece): as it is for a 206; for a 200 (the server ignored the range and sends the whole file,
- * e.g. a regional PMTiles file of tens of GB) only up to the range's end is read, then the stream is cancelled
+ * e.g. a regional PMTiles file of tens of GB) only up to the range's end is read, then the stream is cancelled.
+ * Empty (no data) when the range starts farther in than MAX_RANGE_SKIP_BYTES: asking again would not help
  */
 const readRange = async (response: Response, range: string, onData: () => void): Promise<ArrayBuffer> => {
   const m = /^bytes=(\d+)-(\d+)$/.exec(range)
   if (!m || !response.body) throw new Error(`Unsupported range: ${range}`)
   // Where the range starts in the body
   const start = response.status === 206 ? 0 : Number(m[1])
+  if (start > MAX_RANGE_SKIP_BYTES) {
+    void response.body.cancel().catch(() => {})
+    return new ArrayBuffer(0)
+  }
   const end = start + Number(m[2]) + 1 - Number(m[1])
   const out = new Uint8Array(end)
   let filled = 0
