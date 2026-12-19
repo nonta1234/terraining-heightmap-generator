@@ -14,7 +14,8 @@ import { acquireSlot, CONNECTIONS } from '~/core/fetch/connections'
 import type { OfmRenderer } from '~/types/mapImage'
 
 const ORIGIN = 'https://tiles.openfreemap.org/'
-const PROTOCOL = 'terraining-ofm'
+/** Each renderer has its own protocol: a map image and a history picture may be drawn at the same time */
+let renderers = 0
 /** A map image also does not start while a DL takes OpenFreeMap water (useMapImageSession) */
 const CONCURRENCY = CONNECTIONS.openfreemap.max
 const RETRY_DELAYS_MS = [1000, 2000, 4000]
@@ -56,6 +57,7 @@ export const createOfmRenderer = async (styleId: string, side: number, signal: A
     import('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'),
   ])
   maplibregl.setWorkerUrl(worker.default)
+  const PROTOCOL = `terraining-ofm-${++renderers}`
   const limit = limiter(CONCURRENCY)
   let requests = 0
   let retries = 0

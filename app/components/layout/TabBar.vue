@@ -13,6 +13,7 @@ const tabs: { id: TabId, label: string }[] = [
   { id: 'map', label: 'Map' },
   { id: 'modify', label: 'Modify' },
   { id: 'download', label: 'Download' },
+  { id: 'history', label: 'History' },
   { id: 'settings', label: 'Settings' },
 ]
 
@@ -85,9 +86,13 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     background-color: var(--md-sys-color-secondary-container);
   }
 
-  // Phones: narrower items so the four tabs fit one row
-  @media (max-width: 479px) {
-    padding: .375rem .625rem;
+  // Phones: narrower items so the five tabs and the help link fit one row
+  @media (max-width: 539px) {
+    padding: .375rem .375rem;
+  }
+
+  @media (max-width: 379px) {
+    padding: .375rem .25rem;
   }
 
   // 4px more at both ends of the block (user decision 2026-12-07), inside the end tabs so that the selected color
@@ -100,13 +105,23 @@ const onKeydown = (e: KeyboardEvent, index: number) => {
     padding-right: calc(1.25rem + 4px);
   }
 
-  @media (max-width: 479px) {
+  @media (max-width: 539px) {
     &:first-child {
-      padding-left: calc(.625rem + 4px);
+      padding-left: calc(.375rem + 4px);
     }
 
     &:last-child {
-      padding-right: calc(.625rem + 4px);
+      padding-right: calc(.375rem + 4px);
+    }
+  }
+
+  @media (max-width: 379px) {
+    &:first-child {
+      padding-left: calc(.25rem + 4px);
+    }
+
+    &:last-child {
+      padding-right: calc(.25rem + 4px);
     }
   }
 

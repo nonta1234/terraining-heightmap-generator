@@ -9,8 +9,8 @@ export const historyEntrySchema = z.object({
   at: z.number(),
   /** The area and its sources as they were previewed, enough to go back to it */
   area: areaSchema,
-  /** The map with the area frame as a small JPEG (data URL); missing when the map could not be drawn */
-  image: z.string().startsWith('data:image/').optional(),
+  /** Small map picture (JPEG data URL); missing until it is there, or when it failed */
+  image: z.string().startsWith('data:image/').optional().catch(undefined),
   /** Lowest and highest height (m) of the fetched terrain, before the Modify stages */
   range: z.object({ min: z.number(), max: z.number() }),
   /** Water and flat to steep land of the fetched terrain (0..1), in the playable area where the preset has one; missing without water data */

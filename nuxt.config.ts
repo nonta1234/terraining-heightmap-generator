@@ -2,12 +2,27 @@ import { visualizer } from 'rollup-plugin-visualizer'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import wasmpack from 'vite-plugin-wasm-pack'
 import wasm from 'vite-plugin-wasm'
-import type { OutputOptions } from 'rolldown'
+import type { OutputOptions, Plugin } from 'rolldown'
 import type { ViteConfig } from 'nuxt/schema'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 
 const mapboxToken = process.env.NODE_ENV !== 'production' ? process.env.MAPBOX_TOKEN : process.env.PUBLIC_MAPBOX_TOKEN
+
+/**
+ * MapLibre (OpenFreeMap map images, history pictures) marks the browser's own Set and Error classes with the property
+ * mapbox-gl uses for its classes too. mapbox-gl then takes a Set for a class of its own and throws on every tile
+ * request: the map stops loading once MapLibre is there. MapLibre gets a name of its own (same length, so that the
+ * source map still fits). Its worker has a global scope of its own and needs nothing
+ */
+const maplibreClassKey = (): Plugin => ({
+  name: 'maplibre-class-key',
+  transform(code, id) {
+    if (!/[\\/]maplibre-gl[\\/]dist[\\/]maplibre-gl\.mjs(\?|$)/.test(id)) return
+    if (!code.includes('_classRegistryKey')) this.error('maplibre-gl no longer has _classRegistryKey: check how it registers classes next to mapbox-gl')
+    return { code: code.replaceAll('_classRegistryKey', '_maplibreClassKey'), map: null }
+  },
+})
 
 export default defineNuxtConfig({
   devtools: {
@@ -114,6 +129,7 @@ export default defineNuxtConfig({
       },
     },
     plugins: [
+      maplibreClassKey(),
       wasm(),
       wasmpack(['./wasm/png_lib', './wasm/pipeline_lib']),
     ],
@@ -124,7 +140,8 @@ export default defineNuxtConfig({
       ],
     },
     optimizeDeps: {
-      exclude: ['@jsquash/webp'],
+      // maplibre-gl: pre-bundled, it would not go through maplibreClassKey
+      exclude: ['@jsquash/webp', 'maplibre-gl'],
     },
   },
 

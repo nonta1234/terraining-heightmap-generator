@@ -1,6 +1,6 @@
 // Screen parts shared by components and composables
 
-export type TabId = 'map' | 'modify' | 'download' | 'settings'
+export type TabId = 'map' | 'modify' | 'download' | 'history' | 'settings'
 
 export interface PlaceResult {
   id: string
