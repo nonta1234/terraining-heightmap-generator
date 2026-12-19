@@ -66,6 +66,7 @@
 
 - **Search place**&#8202;: Jump to a place by name. Needs a MapTiler key.
 - **Coordinates**&#8202;: The longitude, latitude and rotation of the area center, and the map zoom. You can type them directly. After a Preview, the fetched center, rotation and the lowest and highest final heights are shown.
+- **Tabs**&#8202;: The icons on the right open the tabs&#8202;: Map, Modify, Download, History and Settings. Point at one to see its name.
 - **Help**&#8202;: Opens this page.
 
 ### Links to a place

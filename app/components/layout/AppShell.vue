@@ -289,10 +289,19 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
 }
 
 .shell-tabs {
+  // Between the tabs (TabBar.vue) as well as before the help link: one even row
+  --tab-gap: .5rem;
+
   display: flex;
   align-items: center;
-  gap: .5rem;
+  gap: var(--tab-gap);
   margin-left: auto;
+
+  // With room to spare: as wide as the content of the side panel under it, 20rem for six icons of 2.25rem (user decision
+  // 2026-12-20). Narrower windows would need a second row for it (the Map tab's header under 1412 px)
+  @media (min-width: 1420px) {
+    --tab-gap: 1.3rem;
+  }
 }
 
 .shell-help {
@@ -372,6 +381,11 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
   .shell-main {
     grid-template-columns: minmax(0, 1fr) 18rem;
   }
+
+  // Over the content of the panel, whose padding is wider than the header's
+  .shell-header.compact .shell-tabs {
+    margin-right: .25rem;
+  }
 }
 
 .shell-split {
@@ -422,11 +436,13 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
     flex: 1 1 100%;
     margin-left: 0;
 
+    // Six equal parts: the five tabs with their gaps, and the help link
     .shell-tab-bar {
-      flex: 1 1 auto;
+      flex: 5 1 calc(4 * var(--tab-gap));
     }
 
-    :deep(.tab) {
+    :deep(.tab),
+    .shell-help {
       flex: 1 1 0;
     }
   }
