@@ -11,7 +11,7 @@ import { axisWeight, blendSamples, planChunks, storedRange } from '~/core/dl/pla
 import { dlPaddingMeters } from '~/core/dl/padding'
 import { chunkGrid, createSampleGrid } from '~/core/grid/sampleGrid'
 import type { SampleGrid } from '~/types/grid'
-import { CASES, caseParams, diff, line, reportOnly, stageSettings, verdict, type Case } from './cases'
+import { CASES, caseHeights, caseParams, diff, line, reportOnly, stageSettings, verdict, type Case } from './cases'
 import { makeWorld } from './world'
 
 const args = Object.fromEntries(process.argv.slice(2).map(a => a.split('=') as [string, string]))
@@ -38,8 +38,9 @@ const render = (whole: SampleGrid, cols: number, c: Case) => {
   for (const ch of plan.chunks) {
     const g = chunkGrid(whole, ch.x.start, ch.y.start, plan.coreX, plan.coreY)
     const inp = world.inputs(g, ch.x.start - P, ch.y.start - P)
-    const h = runChunkStages(inp.dem, g, effects, erosion, {
-      fields: { ...inp.fields, correction: c.correction ? inp.correction : null, bathymetry: c.bathymetry ? inp.bathymetry : null },
+    const heights = caseHeights(c, inp.dem, inp.bathymetry, inp.fields.mask)
+    const h = runChunkStages(heights.dem, g, effects, erosion, {
+      fields: { ...inp.fields, correction: c.correction ? inp.correction : null, bathymetry: c.bathymetry ? heights.bathymetry : null },
       settings: stageSettings(c, water, g.spacing),
       table,
     })

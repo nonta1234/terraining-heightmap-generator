@@ -133,7 +133,7 @@ export class TerrainView {
   private demData?: Float32Array
   private water2d?: Mesh
   private water3d?: Mesh
-  /** The sea at 0 m beyond its polygons, over all ground it gets to (seaReach.ts) */
+  /** The sea beyond its polygons, over all ground it gets to (seaReach.ts) */
   private seaGeometry?: BufferGeometry
   private sea2d?: Mesh
   private sea3d?: Mesh
@@ -475,6 +475,11 @@ export class TerrainView {
     this.addWaterMeshes()
     this.effectsDirty = true // noise is land only
     this.applyWaterUniforms()
+  }
+
+  /** Height of the sea (m) the water stages start from (seaLevel.ts); 0 without water */
+  public get seaLevel() {
+    return this.water.seaLevel
   }
 
   public clearWater() {

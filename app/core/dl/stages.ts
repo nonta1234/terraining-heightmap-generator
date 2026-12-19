@@ -113,6 +113,7 @@ export const runChunkStages = (
       f.correction,
       f.bathymetry,
       water.table,
+      s.seaLevel,
       s.depthOcean,
       s.depthFresh,
       s.widthOcean,

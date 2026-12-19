@@ -13,10 +13,10 @@ export const SEA_REACH = 8
 
 /**
  * The type mask with SEA_REACH on the samples the sea gets to, written into out. Spreads from the sea over the land
- * samples below 0 m, side by side; not through fresh water, whose banks may lie below the sea level behind levees. The
+ * samples below seaLevel (m), side by side; not through fresh water, whose banks may lie below the sea level behind levees. The
  * samples around them get the flag too, since the shaders cut the coast between the samples
  */
-export const markSeaReach = ({ width, height }: RasterSize, mask: Uint8Array, heights: Float32Array, out: Uint8Array) => {
+export const markSeaReach = ({ width, height }: RasterSize, mask: Uint8Array, heights: Float32Array, seaLevel: number, out: Uint8Array) => {
   out.set(mask)
   let stack = new Int32Array(1024)
   let count = 0
@@ -26,7 +26,7 @@ export const markSeaReach = ({ width, height }: RasterSize, mask: Uint8Array, he
       for (let dx = x > 0 ? -1 : 0; dx <= (x < width - 1 ? 1 : 0); dx++) {
         const n = k + dy * width + dx
         if ((out[n]! & SEA_REACH) !== 0) continue
-        if (mask[n] !== 0 || heights[n]! >= 0) {
+        if (mask[n] !== 0 || heights[n]! >= seaLevel) {
           out[n]! |= SEA_REACH
         } else if (dx === 0 || dy === 0) {
           out[n] = SEA_REACH

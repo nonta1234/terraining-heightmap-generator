@@ -66,6 +66,9 @@ const clearLayers = () => {
   view?.setLandCover({ width: 1, height: 1 }, null)
 }
 
+/** Height of the sea (m) in the Preview shown, for its DL */
+export const shownSeaLevel = () => getView()?.seaLevel ?? 0
+
 /** Water layers need the preview DEM of the same grid */
 export const applyWater = () => {
   const view = getView()

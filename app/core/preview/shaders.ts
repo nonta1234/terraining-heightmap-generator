@@ -19,6 +19,8 @@ const glsl = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v))
 const CONTOUR_EDGE_M = 0.5
 
 const common = /* glsl */ `
+/** Height (m) of the sea: 0, or lower for an inland sea (core/water/seaLevel.ts) */
+uniform float uSeaLevel;
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -91,9 +93,9 @@ float lineCover(vec2 g, float grow) {
  * interpolated, like the game interpolates the output samples.
  * Stage 6 (simplified): target depth T = ocean / fresh water depth, or −B of the bathymetry for the ocean
  * (ADR 0005 §22, ADR 0006), plus the area correction C (ADR 0007), clamped to T ≥ 0.
- * Stage 7: water side h = base − T × P(|d| / W) (base: 0 m for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
+ * Stage 7: water side h = base − T × P(|d| / W) (base: the sea level for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
  * P: profiles with free control points (ADR 0005 §14), sampled from a table.
- * Estuary (§24): on fresh water h = DEM × s − mix(Δ_ocean, Δ_fresh, s), s = smoothstep(d_m / W_ocean).
+ * Estuary (§24): on fresh water h = mix(sea level, DEM, s) − mix(Δ_ocean, Δ_fresh, s), s = smoothstep(d_m / W_ocean).
  */
 const waterStage = /* glsl */ `
 uniform sampler2D uWaterMask;
@@ -101,7 +103,7 @@ uniform sampler2D uSdf;
 uniform sampler2D uToOcean;
 uniform sampler2D uToFresh;
 uniform bool uWaterStage;
-/** There is sea on the grid: its surface lies at 0 m, over its polygons and on over lower ground beside them */
+/** There is sea on the grid: its surface lies at uSeaLevel, over its polygons and on over lower ground beside them */
 uniform bool uHasOcean;
 /** Seabed B (m, ≤ 0) on the sample grid (ADR 0006); used for the ocean target depth when uUseBathymetry */
 uniform sampler2D uBathymetry;
@@ -195,8 +197,8 @@ float channelsInWater(ivec2 i, float tF) {
  * Lowering of the channels on land (ADR 0005 §28), and how far their water surface comes down towards the sea (the
  * share of the height of the land given up). Towards the sea, through channels that reach it (channel estuary
  * distance d_c), the channel centre moves from DEM − Δ_f to the ocean profile at the half width, as fresh water
- * polygons do (§24): centre = land × s − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the weight
- * k and never rise above the ground: Δ = k × max(mix(land + Δ_o, Δ_f, s), 0)
+ * polygons do (§24): centre = mix(sea level, land, s) − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the weight
+ * k and never rise above the ground: Δ = k × max(mix(land − sea level + Δ_o, Δ_f, s), 0)
  */
 vec2 channelsOnLand(ivec2 i, float land, float tF, float c) {
   vec3 t = thinChannel(i);
@@ -204,11 +206,11 @@ vec2 channelsOnLand(ivec2 i, float land, float tF, float c) {
   if (t.x <= 0.0 && l.x <= 0.0) return vec2(0.0);
   float s = estuaryWeight(texelFetch(uEstuary, i, 0).r); // d_c on land
   float tO = 0.0;
-  if (s < 1.0) tO = max((uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
+  if (s < 1.0) tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
   float pT = uWidthOcean > 0.0 ? profile(0, t.z / uWidthOcean) : 1.0;
   float pL = uWidthOcean > 0.0 ? profile(0, l.z / uWidthOcean) : 1.0;
-  float dT = t.x * max(mix(land + tO * pT, tF * t.y, s), 0.0);
-  float dL = l.x * max(mix(land + tO * pL, tF * l.y, s), 0.0);
+  float dT = t.x * max(mix(land - uSeaLevel + tO * pT, tF * t.y, s), 0.0);
+  float dL = l.x * max(mix(land - uSeaLevel + tO * pL, tF * l.y, s), 0.0);
   return dT >= dL ? vec2(dT, t.x * (1.0 - s)) : vec2(dL, l.x * (1.0 - s));
 }
 
@@ -254,18 +256,18 @@ float stagedSample(ivec2 i) {
   float tF = max(uDepthFresh + c, 0.0);
   if ((m & 3) != 0) {
     bool ocean = (m & 1) != 0;
-    float tO = max((uUseBathymetry ? max(-texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
+    float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
     // Stage 7: lowering of each type, Δ = T × P(|d| / W) on the union distance d
     float dO = tO * (uWidthOcean > 0.0 ? profile(0, -d / uWidthOcean) : 1.0);
     float dF = tF * (uWidthFresh > 0.0 ? profile(2, -d / uWidthFresh) : 1.0);
-    if (ocean) return -dO; // ocean: from the sea level 0 m (user decision 2026-12-04)
+    if (ocean) return uSeaLevel - dO; // ocean: from the sea level (user decisions 2026-12-04, 2026-12-19)
     // Fresh water: carved down from the DEM at the same place (user decision 2026-12-04). Towards the estuary,
     // over the ocean water-side band width, both the base and the lowering move to the ocean ones
     // (smoothstep of d_m / W_ocean), so that rivers join the sea without a step and do not dig into the sea
     // (user decisions 2026-12-05). d_m is measured through water from the ocean / fresh water boundary
     float s = estuaryWeight(texelFetch(uEstuary, i, 0).r);
     // The channels move to the ocean profile with the polygon's own lowering (ADR 0005 §28)
-    return h * s - mix(dO, max(dF, channelsInWater(i, tF)), s);
+    return mix(uSeaLevel, h, s) - mix(dO, max(dF, channelsInWater(i, tF)), s);
   }
   if ((m & 4) != 0) return h;
   float land = landHeight(i, h);
@@ -312,7 +314,7 @@ const meshHeight = /* glsl */ `
 /** Height of a mesh vertex. sea: ground below the sea level that the sea does not reach counts as level with it */
 float meshVertexAt(vec2 g, bool sea) {
   float h = finalHeightAt(g);
-  return sea && h < 0.0 && !seaReaches(g) ? 0.0 : h;
+  return sea && h < uSeaLevel && !seaReaches(g) ? uSeaLevel : h;
 }
 float meshHeightAt(vec2 g, bool sea) {
   vec2 p = (g - uPadding) / uMeshCell;
@@ -338,8 +340,8 @@ void main() {
 `
 
 /**
- * Water surface height (m) at continuous sample index g: the sea at 0 m (ocean base, user decision 2026-12-04); fresh
- * water at the preview DEM height before the water stages (ADR 0005 §21), down to the water beside a bank the polygon reaches onto (waterLevel.ts), pulled to 0 m towards the estuary over the ocean
+ * Water surface height (m) at continuous sample index g: the sea at uSeaLevel (ocean base, user decision 2026-12-04); fresh
+ * water at the preview DEM height before the water stages (ADR 0005 §21), down to the water beside a bank the polygon reaches onto (waterLevel.ts), pulled to the sea level towards the estuary over the ocean
  * band width like the carving base (user decision 2026-12-05)
  */
 /**
@@ -377,15 +379,15 @@ float estuaryAt(vec2 g) {
 uniform sampler2D uLevelDrop;
 
 float surfaceAt(vec2 g, bool fresh) {
-  if (!fresh) return 0.0;
+  if (!fresh) return uSeaLevel;
   float s = heightAt(g) - bilinear(uLevelDrop, g);
-  if (uWaterStage && uWidthOcean > 0.0) s *= smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean);
+  if (uWaterStage && uWidthOcean > 0.0) s = mix(uSeaLevel, s, smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean));
   return s;
 }
 
 /**
  * Surface of a water line at a sample: the ground before the channel was cut, so that it follows the valley and fills
- * the channel; towards the sea, through channels that reach it, pulled to 0 m like the channel centre (ADR 0005 §28)
+ * the channel; towards the sea, through channels that reach it, pulled to the sea level like the channel centre (ADR 0005 §28)
  */
 float lineSurfaceAt(ivec2 i) {
   int m = maskAtSample(i);
@@ -395,7 +397,7 @@ float lineSurfaceAt(ivec2 i) {
   float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
   float land = landHeight(i, texelFetch(uHeight, i, 0).r);
   vec2 ch = channelsOnLand(i, land, max(uDepthFresh + c, 0.0), c);
-  return max(ground, land * (1.0 - ch.y));
+  return max(ground, mix(land, uSeaLevel, ch.y));
 }
 `
 
@@ -810,8 +812,8 @@ float treeDensity(vec2 p) {
     if (cover <= 0.0) return 0.0;
     float toOcean = bilinear(uToOcean, g);
     float beachWidth = max(REAL_BEACH_M, 2.5 * uSpacing);
-    float sand = (1.0 - smoothstep(0.1, 1.0, toOcean / beachWidth)) * (1.0 - smoothstep(0.15, 1.0, h / REAL_BEACH_TOP)) * (1.0 - smoothstep(0.2, 0.7, slope));
-    float low = (1.0 - smoothstep(0.5, 2.0, h)) * (1.0 - smoothstep(beachWidth, 2.0 * beachWidth, toOcean));
+    float sand = (1.0 - smoothstep(0.1, 1.0, toOcean / beachWidth)) * (1.0 - smoothstep(0.15, 1.0, (h - uSeaLevel) / REAL_BEACH_TOP)) * (1.0 - smoothstep(0.2, 0.7, slope));
+    float low = (1.0 - smoothstep(0.5, 2.0, h - uSeaLevel)) * (1.0 - smoothstep(beachWidth, 2.0 * beachWidth, toOcean));
     cover *= mix((1.0 - smoothstep(0.02, 0.3, sand)) * (1.0 - low), 1.0, mangrove);
   }
   cover *= (1.0 - smoothstep(0.9, 1.4, slope)) * (1.0 - lineCover(g, 1.5));
@@ -911,7 +913,7 @@ float densityAt(vec2 p) {
   ivec2 i = ivec2(clamp(p / uSpacing + uPadding + 0.5, vec2(0.0), uSide - 1.0));
 #ifdef STAGED_HEIGHTS
   // Land that the sea covers: depends on the water stages, which the density does not know
-  if (texelFetch(uStaged, i, 0).r < 0.5 && seaReaches(vec2(i))) return 0.0;
+  if (texelFetch(uStaged, i, 0).r < uSeaLevel + 0.5 && seaReaches(vec2(i))) return 0.0;
 #endif
   return texelFetch(uTreeDensity, i, 0).r;
 }
@@ -1097,12 +1099,12 @@ float waterDepth(vec2 g, float h) {
   if (!uShowWater || !uHasWater || uDisplace <= 0.0) return gl_FragCoord.z;
   float d = bilinear(uSdf, g);
   bool fresh = bilinear(uToOcean, g) > bilinear(uToFresh, g);
-  float surface = 0.0;
+  float surface = uSeaLevel;
   bool line = false;
   // High ground is far from the sea level: no need to look around
-  bool reached = h < 50.0 && seaReaches(g);
+  bool reached = h < uSeaLevel + 50.0 && seaReaches(g);
   float sea = reached ? shoreHeightAt(g) : h;
-  if (reached && sea < 0.0 && !(fresh && d <= 1.5 * uSpacing)) {
+  if (reached && sea < uSeaLevel && !(fresh && d <= 1.5 * uSpacing)) {
     // Under the sea
     d = 0.0;
   } else {
@@ -1209,11 +1211,11 @@ void main() {
       // Under the water: from the shoreline on (shore < 0 in the water), and land by the sea below the sea level
       float inWater = 1.0 - smoothstep(0.0, 0.5 * uSpacing, shore);
       // and farther inland what the sea covers there
-      float lowLand = max(bySea * (1.0 - smoothstep(-1.0, 1.0, shown)), seaReaches(g) ? 1.0 - smoothstep(-1.0, 0.0, shown) : 0.0);
+      float lowLand = max(bySea * (1.0 - smoothstep(-1.0, 1.0, shown - uSeaLevel)), seaReaches(g) ? 1.0 - smoothstep(-1.0, 0.0, shown - uSeaLevel) : 0.0);
       under = max(inWater, lowLand);
       // The channels of the water lines are under the water as well
       under = max(under, lineCover(g, 0.0));
-      treeCover = smoothstep(uSpacing, 2.0 * uSpacing, shore) * mix(1.0, smoothstep(0.5, 2.0, shown), bySea) * (1.0 - lineCover(g, 1.0));
+      treeCover = smoothstep(uSpacing, 2.0 * uSpacing, shore) * mix(1.0, smoothstep(0.5, 2.0, shown - uSeaLevel), bySea) * (1.0 - lineCover(g, 1.0));
       // Sand on low ground by the ocean, going on under the water; the flat bottom of fresh water is sediment. Steep
       // ground stays rock in both. At the sea the land around decides instead of the slope: the last samples drop to
       // the bottom even at a flat beach, and the bottom is flat even at the foot of a cliff. The land is looked for as
@@ -1226,7 +1228,7 @@ void main() {
         float total = 0.0;
         for (int k = 0; k < 12; k++) {
           float a = float(k) * 0.5235988;
-          float land = max(finalHeightAt(g + vec2(cos(a), sin(a)) * offshore / uSpacing), 0.0);
+          float land = max(finalHeightAt(g + vec2(cos(a), sin(a)) * offshore / uSpacing) - uSeaLevel, 0.0);
           highest = max(highest, land);
           total += land;
         }
@@ -1234,7 +1236,7 @@ void main() {
         float coast = mix(highest, total / 6.0, 0.5);
         flatness = mix(flatness, 1.0 - smoothstep(REAL_ROCKY_COAST, 4.0 * REAL_ROCKY_COAST, coast / offshore), atSea);
       }
-      float beach = (1.0 - smoothstep(0.1, 1.0, toOcean / max(REAL_BEACH_M, 2.5 * uSpacing))) * (1.0 - smoothstep(0.15, 1.0, h / REAL_BEACH_TOP));
+      float beach = (1.0 - smoothstep(0.1, 1.0, toOcean / max(REAL_BEACH_M, 2.5 * uSpacing))) * (1.0 - smoothstep(0.15, 1.0, (h - uSeaLevel) / REAL_BEACH_TOP));
       sand = max(beach, max(inWater * bySea, lowLand)) * flatness;
       // Ragged where it fades out; full sand and bare ground stay as they are
       sand = clamp(sand + 5.0 * (fbm(pm + 3000.0, fw, 70.0) - 0.5) * sand * (1.0 - sand), 0.0, 1.0);
@@ -1256,7 +1258,7 @@ void main() {
       ground = mix(ground, REAL_SAND, sand);
       ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * (1.0 - bySea) * flatness);
       // Into the bottom color with the depth, or with the distance from the shore where the bottom is not carved
-      float depth = max(mix(heightAt(g), 0.0, bySea) - shown, 0.0);
+      float depth = max(mix(heightAt(g), uSeaLevel, bySea) - shown, 0.0);
       ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * max(smoothstep(0.0, REAL_BED_BLEND_M, depth), smoothstep(0.0, offshore, -shore)));
     }
     // After the sand, which would cover the crowns at its edge. None far out on the water or far above the tree line
@@ -1422,9 +1424,9 @@ ${meshHeight}
  * and in 3D on into the dips of the mesh beside it, which would show as a gap
  */
 float seaCover(vec2 g) {
-  float cover = seaReaches(g) ? smoothstep(0.0, FULL_DEPTH_M, -shoreHeightAt(g)) : 0.0;
+  float cover = seaReaches(g) ? smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - shoreHeightAt(g)) : 0.0;
   if (cover < 1.0 && uDisplace > 0.5 && bilinear(uToOcean, g) < 1.5 * max(uMeshCell.x, uMeshCell.y) * uSpacing) {
-    cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, -meshHeightAt(g, true)));
+    cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - meshHeightAt(g, true)));
   }
   return cover;
 }
@@ -1554,8 +1556,8 @@ void main() {
   if (cover < 0.5 && bilinear(uSdf, vGrid) < 2.0 * uSpacing) discard;
   if (seaReaches(vGrid)) {
     // Where the sea comes up the channel: as much as it covers, so that no edge shows between the two
-    float sea = smoothstep(0.0, FULL_DEPTH_M, -shoreHeightAt(vGrid));
-    if (vSurface < 0.0 && sea >= 1.0) discard;
+    float sea = smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - shoreHeightAt(vGrid));
+    if (vSurface < uSeaLevel && sea >= 1.0) discard;
     cover = max(cover, sea);
   }
   if (cover <= 0.0) discard;
@@ -1598,7 +1600,7 @@ void main() {
   float bottom = finalHeightAt(g);
   bool fresh = (m & 3) == 2;
   // The sea stands over the ground below its level that is connected to it
-  bool water = fresh || (m & 1) != 0 || (bottom < 0.0 && seaReaches(g));
+  bool water = fresh || (m & 1) != 0 || (bottom < uSeaLevel && seaReaches(g));
   float top = water ? max(surfaceAt(g, fresh), bottom) : bottom;
   if (!water && lineCover(g, 0.0) > 0.0) {
     water = true;

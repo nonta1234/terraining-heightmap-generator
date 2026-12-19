@@ -149,9 +149,9 @@ export interface SeabedDetailNeed {
  * in step.
  *
  * Stage "Seabed & Depth": target depths T_fresh = max(depthFresh + C, 0) and
- * T_ocean = max((bathymetry ? max(−B, 0) : depthOcean) + C, 0), C = area depth correction.
- * Stage "Water Area Slope": ocean h = −T_o × P_ow(−d / W_o); fresh water (estuary blend, §24)
- * h = DEM × s − max(mix(Δ_o, Δ_f, s), thin, line), s = smoothstep(d_m / W_o); land
+ * T_ocean = max((bathymetry ? max(L − B, 0) : depthOcean) + C, 0), C = area depth correction, L = sea level.
+ * Stage "Water Area Slope": ocean h = L − T_o × P_ow(−d / W_o); fresh water (estuary blend, §24)
+ * h = mix(L, DEM, s) − max(mix(Δ_o, Δ_f, s), thin, line), s = smoothstep(d_m / W_o); land
  * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh' / Wl_f)) − max(thin, line), where toFresh' also counts the
  * distance from the bank of the thin water and waterway line channels (they stay at the DEM like fresh water
  * polygons); unknown water keeps the DEM.
@@ -188,6 +188,8 @@ export interface WaterStageFields {
 }
 
 export interface WaterStageSettings {
+  /** Height of the sea (m; core/water/seaLevel.ts): 0, or lower for an inland sea */
+  seaLevel: number
   depthOcean: number
   depthFresh: number
   /** Band widths (m) */
