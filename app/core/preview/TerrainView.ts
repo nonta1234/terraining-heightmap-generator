@@ -535,6 +535,7 @@ export class TerrainView {
       if (this.grid) m.uniforms.uTreeLine.value = treeLineAt(this.grid.lat) + this.treeLineRise
     }
     this.treesDirty = true
+    this.requestRender()
   }
 
   /** Seabed on the sample grid (ADR 0006); null removes it */
