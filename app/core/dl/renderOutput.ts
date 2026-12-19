@@ -35,6 +35,7 @@ const MAX_CHUNK_RETRIES = 2
 
 /** Water stage settings of a chunk from the DL's water settings */
 const waterSettings = (w: DownloadWater, spacing: number): WaterStageSettings => ({
+  seaLevel: w.seaLevel,
   depthOcean: w.depthOcean,
   depthFresh: w.depthFresh,
   widthOcean: w.ocean.waterWidth,

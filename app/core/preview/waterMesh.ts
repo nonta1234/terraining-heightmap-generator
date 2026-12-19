@@ -6,7 +6,7 @@
  * The triangles are cut along the lines of a quadtree over the samples: a square stays whole where its terrain is level
  * (lakes, slow rivers) and is cut down to single samples where it is not. The lines are the same for all triangles, so
  * their shared edges stay together; where a large square meets smaller ones the two sides differ by less than the
- * tolerance. The sea is at 0 m everywhere and stays as it is
+ * tolerance. The sea has one height everywhere and stays as it is
  */
 import type { SampleGrid } from '~/types/grid'
 import type { Pt } from '~/types/geometry'

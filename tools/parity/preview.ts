@@ -7,7 +7,7 @@ import init, { DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
 import { TerrainView } from '~/core/preview/TerrainView'
 import { runChunkStages } from '~/core/dl/stages'
 import { createSampleGrid } from '~/core/grid/sampleGrid'
-import { CASES, caseParams, diff, LINE_WIDTH_M, stageSettings, verdict, type Diff } from './cases'
+import { CASES, caseHeights, caseParams, diff, LINE_WIDTH_M, stageSettings, verdict, type Diff } from './cases'
 import { makeWorld } from './world'
 import type { RasterSize } from '~/types/grid'
 
@@ -38,10 +38,11 @@ const run = async () => {
   for (const c of CASES.filter(x => !only || x.name.includes(only))) {
     const { effects, water, erosion, table } = caseParams(c)
     const correction = c.correction ? inp.correction : null
-    const bathymetry = c.bathymetry ? inp.bathymetry : null
+    const heights = caseHeights(c, inp.dem, inp.bathymetry, inp.fields.mask)
+    const bathymetry = c.bathymetry ? heights.bathymetry : null
 
     // Preview
-    view.setDem(g, inp.dem.slice())
+    view.setDem(g, heights.dem.slice())
     view.setWater(g, { ...inp.fields, mesh: noMesh })
     view.setEffects(structuredClone(effects))
     view.setWaterStage(structuredClone(water))
@@ -76,7 +77,7 @@ const run = async () => {
     const preview = (view as unknown as { readStagedHeights(size: RasterSize): Float32Array }).readStagedHeights(g)
 
     // DL (undivided)
-    const dl = runChunkStages(inp.dem.slice(), g, effects, erosion, {
+    const dl = runChunkStages(heights.dem.slice(), g, effects, erosion, {
       fields: { ...inp.fields, correction, bathymetry },
       settings: stageSettings(c, water, g.spacing),
       table,

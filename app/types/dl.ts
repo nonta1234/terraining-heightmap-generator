@@ -52,6 +52,8 @@ export interface TileEstimate {
 
 /** Water stage settings of a DL (WaterStageParams of the preview plus its options) */
 export interface DownloadWater {
+  /** Height of the sea (m), found by the last Preview: one for every output and chunk */
+  seaLevel: number
   depthOcean: number
   depthFresh: number
   ocean: WaterProfile

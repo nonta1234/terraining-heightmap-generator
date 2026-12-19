@@ -64,6 +64,8 @@ pub struct WaterStageFields<'a> {
 }
 
 pub struct WaterStageSettings {
+    /// Height of the sea (m): 0, or lower for an inland sea (app/core/water/seaLevel.ts)
+    pub sea_level: f64,
     pub depth_ocean: f64,
     pub depth_fresh: f64,
     pub width_ocean: f64,
@@ -158,8 +160,8 @@ pub fn apply(
     };
     // Lowering of the channels on land (§28). Towards the sea, through channels that reach it (channel estuary
     // distance d_c), the channel centre moves from DEM − Δ_f to the ocean profile at the half width, as fresh water
-    // polygons do (§24): centre = land × s − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the
-    // weight k and never rise above the ground: Δ = k × max(mix(land + Δ_o, Δ_f, s), 0)
+    // polygons do (§24): centre = mix(sea level, land, s) − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the
+    // weight k and never rise above the ground: Δ = k × max(mix(land − sea level + Δ_o, Δ_f, s), 0)
     let channels_on_land = |i: usize, land: f64, t_f: f64, c: f64| {
         let thin = thin_channel(i);
         let line = line_channel(i);
@@ -169,7 +171,7 @@ pub fn apply(
         let w = estuary_weight(f.channel_estuary[i] as f64);
         let t_o = if w < 1.0 {
             let base = match (s.use_bathymetry, f.bathymetry) {
-                (true, Some(b)) => fmax(-(b[i] as f64), 0.0),
+                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, 0.0),
                 _ => s.depth_ocean,
             };
             fmax(base + c, 0.0)
@@ -184,7 +186,7 @@ pub fn apply(
                     } else {
                         1.0
                     };
-                k * fmax(mix(land + d_o, t_f * p, w), 0.0)
+                k * fmax(mix(land - s.sea_level + d_o, t_f * p, w), 0.0)
             })
         };
         fmax(one(thin), one(line))
@@ -199,7 +201,7 @@ pub fn apply(
         if m & 3 != 0 {
             let ocean = m & 1 != 0;
             let base = match (s.use_bathymetry, f.bathymetry) {
-                (true, Some(b)) => fmax(-(b[i] as f64), 0.0),
+                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, 0.0),
                 _ => s.depth_ocean,
             };
             let t_o = fmax(base + c, 0.0);
@@ -216,12 +218,13 @@ pub fn apply(
                     1.0
                 };
             if ocean {
-                out[i] = (-d_o) as f32;
+                out[i] = (s.sea_level - d_o) as f32;
                 continue;
             }
             let w = estuary_weight(f.estuary[i] as f64);
             // The channels move to the ocean profile towards the estuary with the polygon's own lowering (§28)
-            out[i] = (h * w - mix(d_o, fmax(d_f, channels_in_water(i, t_f)), w)) as f32;
+            out[i] =
+                (mix(s.sea_level, h, w) - mix(d_o, fmax(d_f, channels_in_water(i, t_f)), w)) as f32;
             continue;
         }
         if m & 4 != 0 {
@@ -269,6 +272,7 @@ pub fn apply_water_stage(
     correction: Option<Box<[f32]>>,
     bathymetry: Option<Box<[f32]>>,
     table: &[f32],
+    sea_level: f64,
     depth_ocean: f64,
     depth_fresh: f64,
     width_ocean: f64,
@@ -296,6 +300,7 @@ pub fn apply_water_stage(
         bathymetry: bathymetry.as_deref(),
     };
     let s = WaterStageSettings {
+        sea_level,
         depth_ocean,
         depth_fresh,
         width_ocean,

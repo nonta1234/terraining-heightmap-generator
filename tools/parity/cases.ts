@@ -16,6 +16,15 @@ export interface Case {
   bathymetry?: boolean
   correction?: boolean
   erosion?: Partial<ErosionParams>
+  /** Height of the sea (m), 0 when absent; everything else comes down with it */
+  seaLevel?: number
+}
+
+/** World heights of a case: its sea flat at the sea level, as the DEMs hold it, with the land and the seabed moved along */
+export const caseHeights = (c: Case, dem: Float32Array, bathymetry: Float32Array, mask: Uint8Array) => {
+  const level = c.seaLevel ?? 0
+  if (level === 0) return { dem, bathymetry }
+  return { dem: dem.map((v, i) => ((mask[i]! & 1) !== 0 ? level : v + level)), bathymetry: bathymetry.map(v => v + level) }
 }
 
 const clone = <T>(v: T): T => structuredClone(v)
@@ -72,6 +81,8 @@ export const CASES: Case[] = [
   { name: 'bathymetry', bathymetry: true },
   { name: 'depth correction', correction: true },
   { name: 'everything without erosion', ...all },
+  { name: 'low sea level', thinWater: true, waterLines: true, seaLevel: -28 },
+  { name: 'low sea level, everything', ...all, seaLevel: -28 },
   { name: 'hydraulic erosion', erosion: { hydraulic: true, seed: 3 } },
   { name: 'thermal erosion (after sharpen)', effects: blurSharpen, erosion: { thermal: true, talusAngle: 30 } },
   { name: 'everything', ...all, erosion: { hydraulic: true, thermal: true } },
@@ -103,6 +114,7 @@ export const caseParams = (c: Case) => {
 
 /** Water stage settings of a DL chunk (renderOutput's waterSettings) */
 export const stageSettings = (c: Case, w: WaterStageParams, spacing: number): WaterStageSettings => ({
+  seaLevel: c.seaLevel ?? 0,
   depthOcean: w.depthOcean,
   depthFresh: w.depthFresh,
   widthOcean: w.ocean.waterWidth,

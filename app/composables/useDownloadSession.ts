@@ -12,6 +12,7 @@ import { dlStorageId } from '~/core/dl/tabStorage'
 import { encodeFit } from '~/core/dl/encode'
 import type { HeightConversion } from '~/types/area'
 import { bathymetrySourceOf, getSource, getWaterSource } from '~/core/sources/definitions'
+import { shownSeaLevel } from './preview/layers'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { clone } from '~/utils/clone'
 import { estimateDownloadTiles } from '~/core/dl/estimate'
@@ -118,8 +119,9 @@ export const useDownloadSession = () => {
   /** Files of the result not saved yet: a new DL or leaving the page would lose them */
   const unsaved = computed(() => result.value?.files.filter(f => !f.saved) ?? [])
 
-  // The last Preview came to the end (its terrain is the one shown) and nothing else runs
-  const canStart = computed(() => !!session.snapshot.value && session.previewDone.value && !running.value)
+  // The last Preview came to the end (its terrain is the one shown), its water too (the sea level comes from it), and
+  // nothing else runs
+  const canStart = computed(() => !!session.snapshot.value && session.previewDone.value && session.waterStatus.value !== 'fetching' && !running.value)
 
   /** Terrain zooms of the last Preview's DL, per output: the expected ones, then those of the DL itself */
   const zooms = computed(() => {
@@ -151,6 +153,7 @@ export const useDownloadSession = () => {
       // The water stages always run (ADR 0015 §1)
       water: {
         ...clone(st.waterStage),
+        seaLevel: shownSeaLevel(),
         bathymetry: bathymetrySourceOf(p.bathymetry),
         thinWater: st.water.thinWater,
         waterLines: st.water.waterLines,

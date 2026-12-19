@@ -6,6 +6,7 @@
  */
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
 import { MAX_LINE_WIDTH_M, THIN_CORE_PX, THIN_FALLOFF_PX } from '~/core/water/thin'
+import { findSeaLevel } from '~/core/water/seaLevel'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
 import { createDataTexture, createProfileTexture } from './textures'
 import { createLineGeometry, createShoreGeometry, createWaterGeometry } from './geometry'
@@ -30,6 +31,8 @@ export class WaterLayer {
   maskData?: Uint8Array
   /** There is sea on the grid */
   hasOcean = false
+  /** Height of the sea (m; seaLevel.ts), from the preview DEM */
+  seaLevel = 0
   /** Water surface triangles, undefined without water */
   geometry?: BufferGeometry
   /** Strip that carries the surface on into the banks */
@@ -62,6 +65,7 @@ export class WaterLayer {
     const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, channelEstuary, mesh } = water
     this.maskData = mask
     this.hasOcean = mask.some(m => (m & 1) !== 0)
+    this.seaLevel = heights?.length === mask.length ? findSeaLevel(mask, heights) : 0
     this.disposeFields()
     // A copy: the texture also takes the flag of updateSeaReach
     this.mask = createDataTexture(mask.slice(), size, UnsignedByteType)
@@ -105,13 +109,14 @@ export class WaterLayer {
   updateSeaReach(size: RasterSize, heights: Float32Array) {
     const t = this.mask
     if (!this.hasOcean || !t || !this.maskData || !sameSize(t.image, size) || heights.length !== this.maskData.length) return
-    markSeaReach(size, this.maskData, heights, t.image.data as Uint8Array)
+    markSeaReach(size, this.maskData, heights, this.seaLevel, t.image.data as Uint8Array)
     t.needsUpdate = true
   }
 
   clearFields() {
     this.maskData = undefined
     this.hasOcean = false
+    this.seaLevel = 0
     this.disposeFields()
     this.geometry?.dispose()
     this.geometry = undefined
@@ -205,6 +210,7 @@ export class WaterLayer {
     u.uSdf.value = this.sdf ?? this.emptySdf
     u.uHasWater.value = has && !!this.sdf && !!this.toOcean
     u.uHasOcean.value = has && this.hasOcean
+    u.uSeaLevel.value = this.seaLevel
     u.uShowWater.value = has && this.showWater
     u.uShowDistance.value = has && this.showDistance
     u.uToOcean.value = this.toOcean ?? this.emptySdf
@@ -234,7 +240,7 @@ export class WaterLayer {
       u.uLandOffset.value = st.landOffset
     }
     // Extend the color range down to the carved bottom
-    const carve = has && st ? Math.max(bathy ? -this.bathymetryMin : st.depthOcean, st.depthFresh) + this.correctionMax : 0
+    const carve = has && st ? Math.max(bathy ? this.seaLevel - this.bathymetryMin : st.depthOcean, st.depthFresh) + this.correctionMax : 0
     u.uMinHeight.value = heightRange.min - carve
     u.uMaxHeight.value = heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
     // A negative land offset lowers the land next to the water
