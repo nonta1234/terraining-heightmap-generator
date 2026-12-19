@@ -22,5 +22,7 @@ watch(() => props.visible, async (v) => {
 .map-viewport {
   position: absolute;
   inset: 0;
+  // The map's toolbar follows the height of the stage (MapBox.vue)
+  container-type: size;
 }
 </style>

@@ -9,11 +9,74 @@ onMounted(() => mountMap(device))
 </script>
 
 <template>
-  <div id="map"></div>
+  <div id="map" :class="{ phone: device.isMobile }"></div>
   <slot />
 </template>
 
 <style lang="scss" scoped>
+// The toolbar as a row along the bottom (M3 horizontal toolbar), the attribution after it; the rounded ends and dividers
+// turn with it
+@mixin toolbar-row {
+  :deep(.mapboxgl-ctrl-bottom-right) {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+
+  :deep(.mapboxgl-ctrl-group) {
+    display: flex;
+    align-items: center;
+    padding: 4px 2px;
+  }
+
+  :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group:first-child) {
+    padding: 4px 2px 4px 8px;
+    border-radius: 9999px 0 0 9999px;
+  }
+
+  :deep(.mapboxgl-ctrl-group:has(+ .mapboxgl-ctrl-attrib)) {
+    margin-bottom: 0;
+    padding: 4px 8px 4px 2px;
+    border-radius: 0 9999px 9999px 0;
+  }
+
+  :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group + .mapboxgl-ctrl-group) {
+    margin-left: -.5rem;
+  }
+
+  :deep(.mapboxgl-ctrl-group:has(.mapboxgl-ctrl-zoom-in)),
+  :deep(.mapboxgl-ctrl-group:has(button[aria-label="Reset grid direction"])),
+  :deep(.mapboxgl-ctrl-group:has(.select-menu)) {
+    &::before {
+      width: 1px;
+      height: 24px;
+      margin: 0 4px 0 2px;
+    }
+  }
+
+  // On a wider map the attribution is written out (mapbox-gl: over 640 px): under the row, or it would push it aside
+  @container (min-width: 641px) {
+    :deep(.mapboxgl-ctrl-bottom-right) {
+      padding-bottom: 2rem;
+    }
+
+    :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-attrib) {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: max-content;
+      max-width: calc(100cqw - 1.5rem);
+    }
+  }
+
+  // Room for its second line
+  @container (min-width: 641px) and (max-width: 720px) {
+    :deep(.mapboxgl-ctrl-bottom-right) {
+      padding-bottom: 3.25rem;
+    }
+  }
+}
+
 #map {
   position: absolute;
   top: 0;
@@ -61,9 +124,9 @@ onMounted(() => mountMap(device))
     color: rgb(0 0 0 / 75%);
   }
 
-  // Phones (COMPACT_QUERY of useViewport): no zoom buttons, the map zooms by pinching (user decision 2026-12-08); the
-  // toolbar then fits the shorter stage
-  @media (max-width: 599px), (max-height: 499px) {
+  // Phones: no zoom buttons, the map zooms by pinching (user decision 2026-12-08). By the device, not by the window: a small
+  // window on a computer keeps them (user decision 2026-12-20)
+  &.phone {
     :deep(.mapboxgl-ctrl-zoom-in),
     :deep(.mapboxgl-ctrl-zoom-out) {
       display: none !important;
@@ -168,43 +231,28 @@ onMounted(() => mountMap(device))
     }
   }
 
-  // Short landscape phones: the stage is lower than the vertical toolbar, so it becomes a horizontal one along the bottom
-  // (M3 horizontal toolbar), the attribution after it; the rounded ends and dividers turn with it
-  @media (max-height: 499px) and (orientation: landscape) {
-    :deep(.mapboxgl-ctrl-bottom-right) {
-      display: flex;
-      align-items: center;
-      gap: .5rem;
+  // The stage (MapViewport.vue) is lower than the toolbar with its margins; without the zoom buttons it is shorter
+  &.phone {
+    @container (max-height: 345px) {
+      @include toolbar-row;
+    }
+  }
+
+  &:not(.phone) {
+    @container (max-height: 400px) and (min-width: 357px) {
+      @include toolbar-row;
     }
 
-    :deep(.mapboxgl-ctrl-group) {
-      display: flex;
-      align-items: center;
-      padding: 4px 2px;
-    }
+    // Too narrow for the row as well: the column stays, with the attribution beside it
+    @container (max-height: 400px) and (max-width: 356.98px) {
+      :deep(.mapboxgl-ctrl-group:has(+ .mapboxgl-ctrl-attrib)) {
+        margin-bottom: 0;
+      }
 
-    :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group:first-child) {
-      padding: 4px 2px 4px 8px;
-      border-radius: 9999px 0 0 9999px;
-    }
-
-    :deep(.mapboxgl-ctrl-group:has(+ .mapboxgl-ctrl-attrib)) {
-      margin-bottom: 0;
-      padding: 4px 8px 4px 2px;
-      border-radius: 0 9999px 9999px 0;
-    }
-
-    :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-group + .mapboxgl-ctrl-group) {
-      margin-left: -.5rem;
-    }
-
-    :deep(.mapboxgl-ctrl-group:has(.mapboxgl-ctrl-zoom-in)),
-    :deep(.mapboxgl-ctrl-group:has(button[aria-label="Reset grid direction"])),
-    :deep(.mapboxgl-ctrl-group:has(.select-menu)) {
-      &::before {
-        width: 1px;
-        height: 24px;
-        margin: 0 4px 0 2px;
+      :deep(.mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl-attrib) {
+        position: absolute;
+        right: calc(48px + .5rem);
+        bottom: 0;
       }
     }
   }
