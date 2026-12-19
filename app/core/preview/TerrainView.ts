@@ -358,7 +358,7 @@ export class TerrainView {
     this.applyColorRange()
     this.requestRender()
     const types = this.water.typesWithReach
-    return { range, shares: types?.length === data.length ? landShares(g, data, types, this.seaLevel, part) : undefined }
+    return { range, shares: types?.length === data.length ? landShares(g, data, types, this.seaLevel, part, this.water.shownLines) : undefined }
   }
 
   /** Color range of the terrain (and the base of the 3D cross-section): the final range once read back */
