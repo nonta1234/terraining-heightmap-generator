@@ -151,6 +151,8 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 > [!NOTE]
 > During and after a Preview, the status bar shows its zoom&#8202;: the effective zoom of the area, the zoom the tiles were fetched at, and how much the terrain is enlarged (over 100%) or reduced. On the Download tab, it shows those of the heightmap download.
+>
+> After a Preview, it also shows how much of the area is water and how much of the land is flat (slope below 5%), hilly (5–15%) or steep (15% and over), as percentages of the whole area. The slope is measured over about 100&#8202;m, and the shares follow the changes on the Modify tab. For CS1 and CS2, only the playable area is counted.
 
 ### Moving the view
 
