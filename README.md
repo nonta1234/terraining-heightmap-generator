@@ -226,6 +226,7 @@ The last 20 previews that succeeded, newest first, kept in your browser. A new p
 - Each entry has a small map picture, the preset and size, the date, the longitude and latitude, the highest and lowest height, and the shares of water and of flat, hilly and steep land. The heights and shares are those of the fetched terrain, before the changes on the Modify tab.
 - Pick an entry to put its area back on the map. Nothing is fetched until you press Preview.
 - The list is sorted by date. Click **Date** to sort it by longitude, latitude, or the share of water, flat, hilly or steep land instead; the arrow next to it reverses the order.
+- Click the pin of an entry to keep it. Pinned entries are listed first from the next time you open the tab or change the order, do not count towards the 20, and are not removed by **Clear all**. Unpin an entry to remove it.
 - The pictures are drawn from OpenFreeMap tiles, whatever the map image source on the Download tab. Previewing the same area again reuses its picture.
 
 ## Settings tab
