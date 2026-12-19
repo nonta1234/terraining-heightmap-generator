@@ -241,6 +241,8 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
   position: relative;
   border-radius: 12px;
   color: var(--md-sys-color-on-surface-variant);
+  // Narrower than the rest of the UI (user decision 2026-12-20)
+  font-family: 'Inter Tight', 'Inter', sans-serif;
 
   &:hover {
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);

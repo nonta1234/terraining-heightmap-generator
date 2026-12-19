@@ -191,10 +191,11 @@ export default defineNuxtConfig({
     },
   },
 
-  // Inter is the only font (400 / 700), self-hosted at build time from Google Fonts
+  // Inter (400 / 700), and Inter Tight (400) for the entries of the History tab; self-hosted at build time from Google Fonts
   fonts: {
     families: [
       { name: 'Inter', provider: 'google', weights: [400, 700], styles: ['normal'], display: 'swap', preload: true },
+      { name: 'Inter Tight', provider: 'google', weights: [400], styles: ['normal'], display: 'swap' },
     ],
   },
 
