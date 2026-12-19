@@ -69,7 +69,7 @@ export class WaterLayer {
     this.disposeFields()
     // A copy: the texture also takes the flag of updateSeaReach
     this.mask = createDataTexture(mask.slice(), size, UnsignedByteType)
-    if (heights) this.updateSeaReach(size, heights)
+    if (heights) this.updateSeaReach(size, heights, heights)
     this.sdf = createDataTexture(sdf, size, FloatType)
     this.toOcean = createDataTexture(toOcean, size, FloatType)
     this.toFresh = createDataTexture(toFresh, size, FloatType)
@@ -104,12 +104,13 @@ export class WaterLayer {
 
   /**
    * Mark the land the sea gets to at these heights. The preview DEM at first, then the final heights at every read-back
-   * (TerrainView.readFinalHeights): an offset of the land next to the water may lift ground out of the sea or shut it off
+   * (TerrainView.readFinalHeights): an offset of the land next to the water may lift ground out of the sea or shut it off.
+   * source: the preview DEM, whose low land stays dry
    */
-  updateSeaReach(size: RasterSize, heights: Float32Array) {
+  updateSeaReach(size: RasterSize, heights: Float32Array, source: Float32Array) {
     const t = this.mask
-    if (!this.hasOcean || !t || !this.maskData || !sameSize(t.image, size) || heights.length !== this.maskData.length) return
-    markSeaReach(size, this.maskData, heights, this.seaLevel, t.image.data as Uint8Array)
+    if (!this.hasOcean || !t || !this.maskData || !sameSize(t.image, size) || heights.length !== this.maskData.length || source.length !== heights.length) return
+    markSeaReach(size, this.maskData, heights, source, this.seaLevel, t.image.data as Uint8Array)
     t.needsUpdate = true
   }
 
