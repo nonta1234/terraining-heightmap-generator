@@ -118,6 +118,11 @@ export class WaterLayer {
     return this.mask?.image.data as Uint8Array | undefined
   }
 
+  /** The water lines while their channels are cut (landShares.ts) */
+  get shownLines() {
+    return this.waterLinesOn ? { dist: this.lineDist!.image.data as Float32Array, width: this.waterLines.width } : undefined
+  }
+
   clearFields() {
     this.maskData = undefined
     this.hasOcean = false
