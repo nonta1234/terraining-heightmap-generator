@@ -20,8 +20,8 @@
 >
 > #### Hourly limit without a key
 >
-> - Mapterhorn and OpenFreeMap are open data projects. Downloads that use them (heightmaps and OpenFreeMap map images) may take up to 6,000 tiles an hour from each, counted in your browser across all tabs. Previews are not counted.
-> - A download over the limit is refused with the time to wait. With a key, choose MapTiler or Mapbox instead.
+> - OpenFreeMap is an open data project. Downloads that use it (the water of heightmaps and OpenFreeMap map images) may take up to 6,000 tiles an hour, counted in your browser across all tabs. Previews are not counted.
+> - A download over the limit is refused with the time to wait. With a key, choose MapTiler for the water, or MapTiler or Mapbox for map images.
 >
 > #### Migration to Ver.3
 >
@@ -37,12 +37,14 @@
 - Fetches real terrain for any area, at any rotation, with geodesically correct distances
 - Works without an API key (Mapterhorn, OpenFreeMap, Mapzen); MapTiler and Mapbox can be added with a key
 - 2D and 3D preview with grayscale, hypsometric or realistic colors, the water surface and elevation contours
+- Realistic colors with forest, rock, snow, shadows and sky, and with deserts, wetlands and glaciers from real land cover data (ESA WorldCover)
 - A fixed-order pipeline of terrain stages, applied to the preview in real time&#8202;: Blur / Sharpen, Noise, Erosion, Seabed & Depth, Water Area Slope
 - Oversampling (pseudo super-resolution) for areas where the terrain data is coarse
 - Presets for Cities: Skylines 1 & 2, Unity, Unreal Engine, and Custom&#8202;:
   + Cities: Skylines 1&#8202;: 8.64&#8202;km to 69.12&#8202;km
   + Cities: Skylines 2&#8202;: 28.672&#8202;km to 229.376&#8202;km
   + Unity, Unreal Engine and Custom&#8202;: 0.5&#8202;km to 100&#8202;km
+  + Custom can also be a rectangle, up to 8:1
 - Downloads&#8202;:
   * Heightmap in RAW (16-bit big-endian) or 16-bit grayscale PNG
   * For Cities: Skylines 2, both the playable map and the world map
@@ -70,9 +72,10 @@
 ### Area
 
 - **Preset**&#8202;: CS1, CS2, Unity, UE or Custom. Sets the size and resolution for the game.
-- **World size**&#8202;: The side of the area in km. For CS1 and CS2, the size includes the unplayable area.
+- **World size**&#8202;: The side of the area in km. For CS1 and CS2, the size includes the unplayable area. Custom has a width (w) and a height (h); changing one changes the other, as the resolution sets the shape.
 - **World Partition & Cells**&#8202;: For UE5 World Partition. The resolution follows the cells.
-- **Resolution**&#8202;: The heightmap resolution. Fixed for CS1 (1081&#8202;px) and CS2 (4096&#8202;px). Custom takes any resolution from 16 to 8193&#8202;px.
+- **Resolution**&#8202;: The heightmap resolution. Fixed for CS1 (1081&#8202;px) and CS2 (4096&#8202;px). Custom takes any width (w) and height (h) from 16 to 8193&#8202;px, up to a ratio of 8:1. The pixels are always square.
+- **Aspect ratio**&#8202;: Custom only. The resulting shape of the area.
 - **Sampling**&#8202;: Custom only. **Vertex** (pixels on the grid corners, like CS1, Unity and UE) or **Cell center** (pixels in the middle of the cells, like CS2).
 - **Distance per pixel**&#8202;: The resulting meters per pixel. For CS2, the playable map's is shown in parentheses.
 - **Terrain source**&#8202;: Where the heights come from&#8202;: **Mapterhorn** (no key; finer in some regions), **MapTiler** or **Mapbox** (with their keys).
@@ -119,7 +122,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 ### Seabed & Depth
 
-- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor instead.
+- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor instead. The sea level is 0&#8202;m, or the level in the terrain data where the sea lies lower (the Caspian Sea).
 - **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs a Bathymetry source.
 - **Area depth correction**&#8202;: Makes parts of the water deeper with points on the 2D preview. Each point adds 0 to 100&#8202;m, spread smoothly between the points. **Contours** show the correction every 10&#8202;m.
   * Double-click to add a point, drag to move, right-click or Delete to delete.
@@ -141,12 +144,25 @@ Computed in the background. After changing an earlier stage, press **Update**.
 - **Reset camera**
 - **2D / 3D**&#8202;: Switch between the 2D and 3D views.
 - **Height exaggeration**&#8202;: Stretch or flatten the heights in the 3D view (×0.1 to ×10).
-- **Colors**&#8202;: Grayscale, hypsometric or realistic colors.
+- **Colors**&#8202;: Grayscale, hypsometric or realistic colors. Realistic draws a natural landscape, without towns or roads, from the heights and the ESA WorldCover land cover. Display only.
 - **Water surface**&#8202;: Show or hide the water surface.
+- **Sky and haze**&#8202;: Show or hide the sky and the haze in the 3D view. Realistic colors only.
 - **Contours**&#8202;: Elevation contours every 5, 10, 20, 50 or 100&#8202;m, or off. Each click goes to the next interval.
 
 > [!NOTE]
-> During and after a Preview, the status bar shows its zoom&#8202;: the effective zoom of the area and the zoom the tiles were fetched at.
+> During and after a Preview, the status bar shows its zoom&#8202;: the effective zoom of the area, the zoom the tiles were fetched at, and how much the terrain is enlarged (over 100%) or reduced. On the Download tab, it shows those of the heightmap download.
+
+### Moving the view
+
+The preview moves like the map.
+
+| | Mouse | Touch | Keyboard |
+|---|---|---|---|
+| Pan | Left drag | One-finger drag | Arrow keys |
+| Zoom | Wheel, double-click (Shift to zoom out) | Pinch, double tap, two-finger tap to zoom out, tap then drag | + / − |
+| Zoom to a rectangle | Shift + left drag | | |
+| Rotate | Right drag or Ctrl + left drag | Two-finger twist | Shift + ← / → |
+| Tilt (3D) | Right drag or Ctrl + left drag | Two-finger drag up or down | Shift + ↑ / ↓ |
 
 ## Download tab
 
