@@ -64,8 +64,8 @@ onBeforeUnmount(() => {
   top: .75rem;
   right: .75rem;
 
-  // Phones: no room above the controls, so beside them
-  @container (max-height: 401px) {
+  // No room above the controls, so beside them; lower still, the controls lie along the bottom (ViewControls.vue)
+  @container (min-height: 345.02px) and (max-height: 401px) {
     right: calc(1.25rem + 48px);
   }
 }
