@@ -13,7 +13,8 @@
     "wasm:png": "wasm-pack build ./wasm/png_lib --target web",
     "wasm:pipeline": "wasm-pack build ./wasm/pipeline_lib --target web",
     "parity:preview": "node tools/parity/build.mjs && node tools/parity/run-preview.mjs",
-    "parity:split": "node tools/parity/build.mjs && node tools/parity/.out/split.mjs"
+    "parity:split": "node tools/parity/build.mjs && node tools/parity/.out/split.mjs",
+    "deploy": "wasm-pack build ./wasm/png_lib --target web && wasm-pack build ./wasm/pipeline_lib --target web && nuxt generate && sh deploy.sh"
   },
   "devDependencies": {
     "@flyxc/vector-tile": "^1.3.0",
