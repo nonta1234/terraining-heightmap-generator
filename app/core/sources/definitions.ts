@@ -185,6 +185,9 @@ const waterSources = {
   },
 } as const satisfies Record<WaterSource, VectorWaterSource>
 
+/** The land cover of the realistic colors (fetch/landCover.ts) */
+export const LAND_COVER_CREDIT = '© ESA WorldCover'
+
 export const getWaterSource = (choice: WaterSource): VectorWaterSource => waterSources[choice]
 
 /** The water source a Preview uses for a choice: MapTiler without its key gives way to OpenFreeMap (as usableDemSource) */
