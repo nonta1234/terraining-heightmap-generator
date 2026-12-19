@@ -10,7 +10,7 @@ import { shownSnapshot } from './state'
 import { mapSpec } from '~/utils/const'
 // Poly Haven marble_cliff_02 (CC0, https://polyhaven.com/a/marble_cliff_02), reduced to an even grayscale pattern
 import rockImage from '~/assets/textures/rock.webp'
-import type { ViewMode, ColorMode, LandShares } from '~/types/preview'
+import type { ViewMode, ColorMode, LandShares, PointReading } from '~/types/preview'
 import { COLOR_MODES } from '~/types/preview'
 
 /** Values of the height exaggeration slider, evenly spaced on it: ×0.1, then ×0.5 to ×10 in steps of 0.5 */
@@ -44,6 +44,44 @@ const HEIGHT_RANGE_DELAY_MS = 300
 export const heightRange = shallowRef<{ min: number, max: number }>()
 /** Water and flat to steep land of the same heights (status bar), in the playable area where the preset has one; none until the water is there */
 export const landShares = shallowRef<LandShares>()
+/** The point picked in the view with a click, right-click or tap (normalized area coordinates) and what it reads */
+export const pickedPoint = shallowRef<{ x: number, y: number, reading: PointReading }>()
+/** The last pick and the point before it: a double-click, which zooms, puts that back. Its two clicks count as one pick */
+let lastPick: { time: number, before: typeof pickedPoint.value } | undefined
+const DOUBLE_CLICK_MS = 500
+
+const readPoint = (x: number, y: number) => {
+  try {
+    const reading = getView()?.readPoint(x, y)
+    return reading && { x, y, reading }
+  } catch {
+    return undefined
+  }
+}
+/** Beside the area the point goes away */
+const pickPoint = (px: number, py: number, button: 'left' | 'right') => {
+  // Where the depth points are edited a left click clears their selection, a right-click still reads
+  if (contourSuppressed.value && button === 'left') return
+  const time = performance.now()
+  lastPick = { time, before: lastPick && time - lastPick.time < DOUBLE_CLICK_MS ? lastPick.before : pickedPoint.value }
+  const p = getView()?.pointAt(px, py)
+  pickedPoint.value = p && readPoint(p.x, p.y)
+}
+const undoPick = () => {
+  if (!lastPick) return
+  pickedPoint.value = lastPick.before
+  lastPick = undefined
+}
+export const clearPickedPoint = () => {
+  pickedPoint.value = undefined
+  lastPick = undefined
+}
+/** Where the picked point is on the screen (CSS pixels in the stage), on the water where there is some; undefined behind the camera */
+export const pickedOnScreen = () => {
+  const p = pickedPoint.value
+  return p && getView()?.pointToScreen(p.x, p.y, p.reading.height + (p.reading.depth ?? 0))
+}
+
 let rangeTimer: ReturnType<typeof setTimeout> | undefined
 /** Read the range back a moment after the last change (a full-grid GPU read-back) */
 const scheduleHeightRange = () => {
@@ -54,6 +92,8 @@ const scheduleHeightRange = () => {
       const r = getView()?.readFinalHeights(preset && mapSpec[preset].grid.play)
       heightRange.value = r?.range
       landShares.value = r?.shares
+      const p = pickedPoint.value
+      if (p) pickedPoint.value = readPoint(p.x, p.y)
     } catch {
       clearHeightRange()
     }
@@ -101,6 +141,8 @@ export const setupDisplay = (v: TerrainView) => {
   v.setMode(viewMode.value)
   v.onRender = () => { viewTick.value++ }
   v.onHeightsChange = scheduleHeightRange
+  v.onPick = (p, button) => pickPoint(p.x, p.y, button)
+  v.onUnpick = undoPick
   v.setCorrectionShade(correctionShade)
   applyColors()
   v.setExaggeration(exaggeration.value)

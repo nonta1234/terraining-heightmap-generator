@@ -7,28 +7,40 @@
  * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
  * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
  */
-import { FloatType, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
+import { FloatType, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, Vector2, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
-import { lightFragmentShader, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader } from './shaders'
+import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
 import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadRockTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
 import { CameraRig } from './cameraRig'
+import type { PickButton, Point } from './mouseGestures'
 import { WaterLayer } from './waterLayer'
 import { aridityWeight, treeLineAt, treeLineRise } from './treeLine'
 import { ContourLabels } from './contourLabels'
-import { landShares } from './landShares'
+import { groundSampler, landShares } from './landShares'
 import { innerRange } from '~/core/grid/range'
+import { WATER_FRESH, WATER_OCEAN } from '~/core/water/rasterize'
 import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { ColorStops, FinalHeights, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { ColorStops, FinalHeights, PointReading, ViewMode, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
+
+/** Height between the four samples around a position, as the shaders read it */
+const heightBetween = ({ width, height }: RasterSize, data: Float32Array, x: number, y: number) => {
+  const i = Math.min(Math.floor(x), width - 2)
+  const j = Math.min(Math.floor(y), height - 2)
+  const u = x - i
+  const v = y - j
+  const k = j * width + i
+  return (data[k]! * (1 - u) + data[k + 1]! * u) * (1 - v) + (data[k + width]! * (1 - u) + data[k + width + 1]! * u) * v
+}
 
 /** All effect stages off */
 const NO_EFFECTS: EffectParams = EFFECT_DEFAULTS
@@ -120,6 +132,10 @@ export class TerrainView {
   public onRender?: () => void
   /** Called when the shown heights may have changed (a new preview DEM, a stage parameter, the erosion, the water layers) */
   public onHeightsChange?: () => void
+  /** A click, right-click or tap on the view (CSS pixels in the container) */
+  public onPick?: (p: Point, button: PickButton) => void
+  /** The last pick was part of a gesture that zooms (double-click, tap and drag) */
+  public onUnpick?: () => void
   private heightRange = { min: 0, max: 1 }
   /**
    * Lowest / highest final height inside the area as last read back (readFinalHeights): the color range once known,
@@ -131,8 +147,11 @@ export class TerrainView {
   private landMin = 0
   /** Interval of the contours (m), 0 = none */
   private contourStep = 0
-  /** Kept by reference for the lowest land height */
+  /** Kept by reference for the lowest land height and the 3D relief */
   private demData?: Float32Array
+  /** The final heights as last read back (readFinalHeights) */
+  private finalData?: Float32Array
+  private waterLevelMaterial?: ShaderMaterial
   private water2d?: Mesh
   private water3d?: Mesh
   /** The sea beyond its polygons, over all ground it gets to (seaReach.ts) */
@@ -173,6 +192,8 @@ export class TerrainView {
       setDisplace: v => this.setDisplace(v),
       hasContent: () => !!this.heightTexture,
       reliefAt: (x, y) => this.reliefAt(x, y),
+      pick: (p, button) => this.onPick?.(p, button),
+      unpick: () => this.onUnpick?.(),
     })
 
     canvas.addEventListener('webglcontextlost', this.onContextLost)
@@ -188,7 +209,7 @@ export class TerrainView {
     this.resize()
   }
 
-  /** Height of the 3D relief in scene units at a plane position (km, y north), from the preview DEM before the stages; 0 outside the area */
+  /** Height of the 3D relief in scene units at a plane position (km, y north), 0 outside the area. The final heights as last read back, on water the preview DEM: its surface */
   private reliefAt(x: number, y: number) {
     const g = this.grid
     if (!g || !this.demData) return 0
@@ -196,7 +217,9 @@ export class TerrainView {
     const i = Math.round((x / width + 0.5) * (g.nx - 1))
     const j = Math.round((0.5 - y / height) * (g.ny - 1))
     if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return 0
-    return this.demData[(j + g.padding) * g.width + i + g.padding]! * this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER
+    const k = (j + g.padding) * g.width + i + g.padding
+    const water = ((this.water.maskData?.[k] ?? 0) & (WATER_OCEAN | WATER_FRESH)) !== 0
+    return ((water ? undefined : this.finalData) ?? this.demData)[k]! * this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER
   }
 
   /** The terrain materials (2D and 3D): what the height, color and water uniforms are set on */
@@ -224,6 +247,7 @@ export class TerrainView {
     const { min, max } = innerRange(grid, data)
     this.heightRange = { min, max }
     this.finalRange = undefined
+    this.finalData = undefined
     this.demData = data
     this.updateLandMin()
     const m = this.materials
@@ -346,6 +370,7 @@ export class TerrainView {
     const data = this.readStagedHeights(g)
     const range = innerRange(g, data)
     if (!Number.isFinite(range.min)) return null
+    this.finalData = data
     this.water.updateSeaReach(g, data)
     // The mesh and the contour labels follow the same read-back (until the next one they stay as they were)
     const mesh = this.mesh3d
@@ -531,17 +556,77 @@ export class TerrainView {
   public normalizedToScreen(x: number, y: number): { x: number, y: number } | undefined {
     const g = this.grid
     if (!g) return undefined
-    const { width, height } = this.rig.plane
-    return this.rig.planeToScreen(
-      ((normalizedToSample(g, x, 'x') - g.padding) / (g.nx - 1) - 0.5) * width,
-      -((normalizedToSample(g, y, 'y') - g.padding) / (g.ny - 1) - 0.5) * height,
-    )
+    const p = this.normalizedToPlane(g, x, y)
+    return this.rig.planeToScreen(p.x, p.y)
   }
 
   public screenToNormalized(px: number, py: number): { x: number, y: number } | undefined {
+    const p = this.rig.screenToPlane(px, py)
+    return p && this.planeToNormalized(p)
+  }
+
+  /** 2D and 3D: the point of the area shown at a screen position (CSS pixels in the container), in normalized coordinates; undefined beside the area */
+  public pointAt(px: number, py: number): Point | undefined {
+    const p = this.grid && this.rig.placeAt(px, py)
+    const { width, height } = this.rig.plane
+    if (!p || Math.abs(p.x) > width / 2 || Math.abs(p.y) > height / 2) return undefined
+    return this.planeToNormalized(p)
+  }
+
+  /** 2D and 3D: where a point of the area (normalized) at a height (m) is on the screen; undefined behind the camera */
+  public pointToScreen(x: number, y: number, height: number): Point | undefined {
     const g = this.grid
-    const p = g ? this.rig.screenToPlane(px, py) : undefined
-    if (!g || !p) return undefined
+    if (!g) return undefined
+    const p = this.normalizedToPlane(g, x, y)
+    const u = this.materials.terrain3d.uniforms
+    return this.rig.placeToScreen(p.x, p.y, height * u.uExaggeration.value * UNITS_PER_METER * u.uDisplace.value)
+  }
+
+  /**
+   * The final height, and the water depth or the slope, at a point of the area (normalized). After a change of the
+   * heights it is up to date from the next readFinalHeights on. undefined where there is no height
+   */
+  public readPoint(x: number, y: number): PointReading | undefined {
+    const g = this.grid
+    const data = this.finalData ?? this.demData
+    if (!g || !data) return undefined
+    const sx = Math.min(Math.max(normalizedToSample(g, x, 'x'), g.padding), g.padding + g.nx - 1)
+    const sy = Math.min(Math.max(normalizedToSample(g, y, 'y'), g.padding), g.padding + g.ny - 1)
+    const height = heightBetween(g, data, sx, sy)
+    if (!Number.isFinite(height)) return undefined
+    const level = this.waterLevelAt(sx, sy)
+    if (level !== undefined) return { height, depth: Math.max(level - height, 0) }
+    const ground = groundSampler(g, data, this.water.typesWithReach, this.seaLevel, this.water.shownLines)
+    return { height, slope: ground.slopeAt(Math.round(sx), Math.round(sy)) }
+  }
+
+  /** Height of the water surface (m) at a position in samples; undefined on land */
+  private waterLevelAt(sx: number, sy: number) {
+    if (!this.water.typesWithReach || !this.effects.supported) return undefined
+    if (this.effectsDirty) this.updateEffects()
+    this.waterLevelMaterial ??= new ShaderMaterial({
+      vertexShader: passVertexShader,
+      fragmentShader: waterLevelFragmentShader,
+      uniforms: { ...this.materials.terrain2d.uniforms, uPoint: { value: new Vector2() } },
+      depthTest: false,
+      depthWrite: false,
+    })
+    ;(this.waterLevelMaterial.uniforms.uPoint!.value as Vector2).set(sx, sy)
+    const level = this.effects.renderAndRead(this.waterLevelMaterial, { width: 1, height: 1 })[0]!
+    return level > NO_WATER / 2 ? level : undefined
+  }
+
+  private normalizedToPlane(g: SampleGrid, x: number, y: number): Point {
+    const { width, height } = this.rig.plane
+    return {
+      x: ((normalizedToSample(g, x, 'x') - g.padding) / (g.nx - 1) - 0.5) * width,
+      y: -((normalizedToSample(g, y, 'y') - g.padding) / (g.ny - 1) - 0.5) * height,
+    }
+  }
+
+  private planeToNormalized(p: Point): Point | undefined {
+    const g = this.grid
+    if (!g) return undefined
     const { width, height } = this.rig.plane
     return {
       x: sampleToNormalized(g, g.padding + (p.x / width + 0.5) * (g.nx - 1), 'x'),
@@ -847,6 +932,7 @@ export class TerrainView {
     ;(this.sky.material as ShaderMaterial).dispose()
     this.staged?.dispose()
     this.stagedMaterial?.dispose()
+    this.waterLevelMaterial?.dispose()
     this.labels.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)

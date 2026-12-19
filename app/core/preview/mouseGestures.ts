@@ -4,6 +4,7 @@
  * - right drag, or Ctrl + left drag: rotate and tilt; let go close to north, the view snaps to north
  * - Shift + left drag: zoom to a rectangle (Escape cancels)
  * - double-click: zoom in there, with Shift zoom out
+ * - click or right-click without moving: pick the place
  * Pan (left drag) and wheel stay with the controls; touch: touchGestures.ts, but a double tap arrives here. Positions are CSS pixels in the canvas
  */
 
@@ -15,6 +16,11 @@ export interface Point {
   y: number
 }
 
+export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+
+/** What a place was picked with; a tap is left */
+export type PickButton = 'left' | 'right'
+
 interface GestureHooks {
   /** Whether gestures are accepted now (a terrain is shown, no 2D <-> 3D switch under way) */
   ready: () => boolean
@@ -25,6 +31,8 @@ interface GestureHooks {
   box: (a: Point, b: Point) => void
   /** Double-click: 1 in, -1 out */
   zoomAt: (p: Point, direction: 1 | -1) => void
+  /** Click; a double-click arrives as two of them before zoomAt */
+  click: (p: Point, button: PickButton) => void
 }
 
 type Gesture = 'rotate' | 'box'
@@ -32,6 +40,8 @@ type Gesture = 'rotate' | 'box'
 export class MouseGestures {
   private drag?: { gesture: Gesture, id: number, start: Point, last: Point, moved: boolean }
   private boxElement?: HTMLDivElement
+  /** A plain left press, while it may still be a click (the controls pan with it) */
+  private press?: { id: number, start: Point }
 
   constructor(private canvas: HTMLCanvasElement, private container: HTMLElement, private hooks: GestureHooks) {
     canvas.addEventListener('pointermove', this.onPointerMove)
@@ -47,10 +57,14 @@ export class MouseGestures {
    * so the moves outside the canvas arrive too
    */
   start(e: PointerEvent): boolean {
+    this.press = undefined
     if (e.pointerType === 'touch' || this.drag) return false
     const left = e.button === 0
     const gesture: Gesture | undefined = e.button === 2 || (left && e.ctrlKey) ? 'rotate' : left && e.shiftKey ? 'box' : undefined
-    if (!gesture) return false
+    if (!gesture) {
+      if (left && this.hooks.ready()) this.press = { id: e.pointerId, start: this.position(e) }
+      return false
+    }
     if (this.hooks.ready()) {
       const p = this.position(e)
       this.drag = { gesture, id: e.pointerId, start: p, last: p, moved: false }
@@ -64,11 +78,12 @@ export class MouseGestures {
   }
 
   private onPointerMove = (e: PointerEvent) => {
+    if (this.press && distance(this.position(e), this.press.start) >= CLICK_TOLERANCE_PX) this.press = undefined
     const d = this.drag
     if (!d || d.id !== e.pointerId) return
     if (!this.hooks.ready()) return this.cancel()
     const p = this.position(e)
-    if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) < CLICK_TOLERANCE_PX) return
+    if (!d.moved && distance(p, d.start) < CLICK_TOLERANCE_PX) return
     d.moved = true
     if (d.gesture === 'rotate') this.hooks.rotate(p.x - d.last.x, p.y - d.last.y)
     else this.drawBox(d.start, p)
@@ -76,12 +91,18 @@ export class MouseGestures {
   }
 
   private onPointerUp = (e: PointerEvent) => {
-    const d = this.drag
+    const { drag: d, press } = this
+    this.press = undefined
+    if (press?.id === e.pointerId && e.button === 0 && this.hooks.ready()) this.hooks.click(press.start, 'left')
     if (!d || d.id !== e.pointerId) return
     this.cancel()
-    if (!d.moved || !this.hooks.ready()) return
-    if (d.gesture === 'rotate') this.hooks.rotateEnd()
-    else this.hooks.box(d.start, d.last)
+    if (!this.hooks.ready()) return
+    if (d.gesture === 'rotate') {
+      if (d.moved) this.hooks.rotateEnd()
+      else this.hooks.click(d.start, 'right')
+    } else if (d.moved) {
+      this.hooks.box(d.start, d.last)
+    }
   }
 
   private onDoubleClick = (e: MouseEvent) => {
@@ -107,6 +128,7 @@ export class MouseGestures {
   }
 
   private cancel = () => {
+    this.press = undefined
     this.drag = undefined
     this.boxElement?.remove()
     this.boxElement = undefined

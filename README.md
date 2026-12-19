@@ -178,6 +178,10 @@ The preview moves like the map.
 | Rotate | Right drag or Ctrl + left drag | Two-finger twist | Shift + ← / → |
 | Tilt (3D) | Right drag or Ctrl + left drag | Two-finger drag up or down | Shift + ↑ / ↓ |
 
+### Elevation of a point
+
+Click or right-click the preview (tap on a touch screen) to see the elevation and the slope there, or on water its depth and the height of the bottom. The values include the changes on the Modify tab. The slope is measured over about 100&#8202;m. Close it with ×, Escape or a click beside the area. While depth points are edited in 2D, only a right-click does this.
+
 ## Download tab
 
 - **Output**&#8202;: What the downloads are made from&#8202;: the area of the last Preview, at the output resolution.

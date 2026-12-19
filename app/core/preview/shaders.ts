@@ -401,6 +401,26 @@ float lineSurfaceAt(ivec2 i) {
 }
 `
 
+/** No water at the point of waterLevelFragmentShader */
+export const NO_WATER = -1e9
+
+/** Height of the water surface (m) at one point, NO_WATER on land; read back for the point readout (TerrainView.readPoint) */
+export const waterLevelFragmentShader = /* glsl */ `
+${common}
+${waterStage}
+${waterSurface}
+/** Continuous sample index */
+uniform vec2 uPoint;
+void main() {
+  int m = maskAtSample(ivec2(clamp(floor(uPoint + 0.5), vec2(0.0), uSide - 1.0)));
+  bool fresh = (m & 3) == 2;
+  float level = ${glsl(NO_WATER)};
+  if (fresh || (m & 1) != 0 || (finalHeightAt(uPoint) < uSeaLevel && seaReaches(uPoint))) level = surfaceAt(uPoint, fresh);
+  else if (lineCover(uPoint, 0.0) > 0.0) level = lineSurfaceAt(ivec2(uPoint + 0.5));
+  gl_FragColor = vec4(level, 0.0, 0.0, 1.0);
+}
+`
+
 /**
  * Sun of the realistic colors: from the upper left like the hillshade (north-west in the output orientation), lower
  * than it (35 deg) so that the relief and the shadows read. x = grid i (right), y = grid j (down)
