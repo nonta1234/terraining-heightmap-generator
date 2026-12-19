@@ -4,6 +4,8 @@
 
 import { buildSeabedDetail } from '~/core/clients/fetchClient'
 import { applySeabedDetail, seabedDetailNeed, seabedDetailOnGrid } from '~/core/water/seabedDetail'
+import { innerRange } from '~/core/grid/range'
+import { fetchedLandShares } from '~/core/preview/landShares'
 import type { TerrainView } from '~/core/preview/TerrainView'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { bathymetrySourceOf } from '~/core/sources/definitions'
@@ -68,6 +70,18 @@ const clearLayers = () => {
 
 /** Height of the sea (m) in the Preview shown, for its DL */
 export const shownSeaLevel = () => getView()?.seaLevel ?? 0
+
+/** Lowest and highest height (m) of the fetched terrain, before the stages; undefined without one */
+export const fetchedRange = () => {
+  const r = dem && innerRange(dem.grid, dem.data)
+  return r && Number.isFinite(r.min) ? r : undefined
+}
+
+/** Water and flat to steep land of the fetched terrain, before the stages; undefined until its water is there */
+export const fetchedShares = (part?: number) => {
+  const w = waterOfDem()
+  return dem && w && fetchedLandShares(dem.grid, dem.data, w.mask, part)
+}
 
 /** Water layers need the preview DEM of the same grid */
 export const applyWater = () => {

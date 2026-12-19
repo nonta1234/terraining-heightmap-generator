@@ -3,7 +3,8 @@
  * follow the pipeline stages. The slope is taken over a fixed distance, not between neighboring samples, so that the
  * shares hardly depend on the preview resolution
  */
-import { SEA_REACH } from './seaReach'
+import { markSeaReach, SEA_REACH } from './seaReach'
+import { findSeaLevel } from '~/core/water/seaLevel'
 import { THIN_CORE_PX, THIN_FALLOFF_PX } from '~/core/water/thin'
 import { WATER_FRESH, WATER_OCEAN, WATER_UNKNOWN } from '~/core/water/rasterize'
 import type { SampleGrid } from '~/types/grid'
@@ -94,6 +95,14 @@ export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8
   }
   const total = water + flat + hilly + steep
   return total > 0 ? { water: water / total, flat: flat / total, hilly: hilly / total, steep: steep / total } : undefined
+}
+
+/** The shares of the fetched terrain, before the pipeline stages; mask: the water types on its grid */
+export const fetchedLandShares = (grid: SampleGrid, heights: Float32Array, mask: Uint8Array, part?: number) => {
+  const types = new Uint8Array(mask.length)
+  const seaLevel = findSeaLevel(mask, heights)
+  markSeaReach(grid, mask, heights, seaLevel, types)
+  return landShares(grid, heights, types, seaLevel, part)
 }
 
 /** Shares as whole percents that add up to 100 (the largest remainders are rounded up); `<1` for anything above 0 and below 1 % */
