@@ -371,7 +371,7 @@ export class TerrainView {
     const range = innerRange(g, data)
     if (!Number.isFinite(range.min)) return null
     this.finalData = data
-    this.water.updateSeaReach(g, data)
+    this.water.updateSeaReach(g, data, this.demData ?? data)
     // The mesh and the contour labels follow the same read-back (until the next one they stay as they were)
     const mesh = this.mesh3d
     if (mesh) {
