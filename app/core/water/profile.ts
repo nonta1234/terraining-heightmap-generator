@@ -16,7 +16,7 @@ import type { ProfilePoint, WaterProfile, ProfilePreset } from '~/types/water'
 export const PROFILE_LIMITS = {
   ocean: { water: 500, land: 100 },
   fresh: { water: 100, land: 100 },
-  landOffset: 10,
+  landOffset: 20,
 } as const
 
 /** Ver2 `littoralArray` presets as interior points at x = 0.1 .. 0.9 (ADR 0005 §14 migration) */
