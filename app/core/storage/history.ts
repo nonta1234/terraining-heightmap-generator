@@ -7,7 +7,7 @@ import { historyEntrySchema, type HistoryEntry } from '~/types/history'
 import type { Area } from '~/types/area'
 
 const STORAGE_KEY = 'terraining-history'
-/** The oldest entries beyond this are dropped */
+/** The oldest entries beyond this are dropped; pinned ones stay and do not count */
 export const HISTORY_LIMIT = 20
 
 /** The stored entries; those that do not read as one are left out */
@@ -38,17 +38,19 @@ export const sameArea = (a: Area, b: Area) =>
 
 // Each returns the new list
 
-/** Put an entry first, in place of an earlier one of the same area, whose picture it takes over */
+/** Put an entry first, in place of an earlier one of the same area, whose picture and pin it takes over */
 export const addHistory = (entry: HistoryEntry) => {
   const stored = readHistory()
-  const image = entry.image ?? stored.find(e => sameArea(e.area, entry.area))?.image
-  return write([{ ...entry, image }, ...stored.filter(e => !sameArea(e.area, entry.area))].slice(0, HISTORY_LIMIT))
+  const last = stored.find(e => sameArea(e.area, entry.area))
+  const next = { ...entry, image: entry.image ?? last?.image, pinned: last?.pinned }
+  let count = 0
+  return write([next, ...stored.filter(e => !sameArea(e.area, entry.area))].filter(e => e.pinned || ++count <= HISTORY_LIMIT))
 }
 
-/** What came after the entry was stored: the shares (the water is fetched apart from the terrain) or the picture */
-export const updateHistory = (at: number, patch: Partial<Pick<HistoryEntry, 'shares' | 'image'>>) =>
+/** What came after the entry was stored: the shares (the water is fetched apart from the terrain) or the picture; or the pin */
+export const updateHistory = (at: number, patch: Partial<Pick<HistoryEntry, 'shares' | 'image' | 'pinned'>>) =>
   write(readHistory().map(e => (e.at === at ? { ...e, ...patch } : e)))
 
-/** Remove one entry, or all */
+/** Remove one entry, or all that are not pinned */
 export const removeHistory = (at?: number) =>
-  write(at === undefined ? [] : readHistory().filter(e => e.at !== at))
+  write(readHistory().filter(e => (at === undefined ? e.pinned : e.at !== at)))

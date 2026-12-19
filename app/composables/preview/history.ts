@@ -29,10 +29,22 @@ const sortKey = ref<HistorySortKey>('date')
 /** Lowest first */
 const sortUp = ref(false)
 
-/** Entries without the value (no shares) go last both ways; equal ones stay newest first */
+/**
+ * The entries on top: those pinned when the tab was opened or the order was last changed. One pinned or unpinned since
+ * then stays where it is: if it moved at once, the next one would come up under the pointer and the click would seem to do nothing
+ */
+const onTop = shallowRef(new Set<number>())
+const gatherPinned = () => {
+  onTop.value = new Set(entries.value.filter(e => e.pinned).map(e => e.at))
+}
+watch([sortKey, sortUp], gatherPinned, { flush: 'sync' })
+
+/** Pinned entries first (onTop). Entries without the value (no shares) go last both ways; equal ones stay newest first */
 const sorted = computed(() => {
   const value: (e: HistoryEntry) => number | undefined = SORT_VALUES[sortKey.value]
   return [...entries.value].sort((a, b) => {
+    const top = Number(onTop.value.has(b.at)) - Number(onTop.value.has(a.at))
+    if (top) return top
     const [x, y] = [value(a), value(b)]
     if (x === undefined || y === undefined) return Number(x === undefined) - Number(y === undefined)
     return sortUp.value ? x - y : y - x
@@ -88,8 +100,9 @@ export const usePreviewHistory = () => {
   const hc = useHeightConversion()
   const areaEdit = useAreaEdit()
   // Another browser tab may have added some
-  onMounted(() => {
+  onBeforeMount(() => {
     entries.value = readHistory()
+    gatherPinned()
   })
 
   return {
@@ -107,13 +120,20 @@ export const usePreviewHistory = () => {
       Object.assign(area, clone(e.area))
       areaEdit.applyArea()
     },
+    /** Something is there for clear() */
+    clearable: computed(() => entries.value.some(e => !e.pinned)),
+    setPinned: (at: number, on: boolean) => {
+      entries.value = updateHistory(at, { pinned: on || undefined })
+    },
     remove: (at: number) => {
       entries.value = removeHistory(at)
     },
     clear: async () => {
       if (!await confirmDialog({
         title: 'Clear the history?',
-        message: 'Every entry is removed. This cannot be undone.',
+        message: entries.value.some(e => e.pinned)
+          ? 'Every entry that is not pinned is removed. This cannot be undone.'
+          : 'Every entry is removed. This cannot be undone.',
         confirmLabel: 'Clear',
       })) return
       entries.value = removeHistory()

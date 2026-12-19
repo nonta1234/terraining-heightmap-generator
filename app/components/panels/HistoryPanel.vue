@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // History tab: the last Previews, newest first or sorted, to compare places and go back to one. Picking an entry puts its area
-// back on the map and fetches nothing. The heights and the shares are the fetched terrain's, before the Modify stages
+// back on the map and fetches nothing. Pinned entries stay on top and are kept until unpinned (user decision
+// 2026-12-20): they have no remove button. The heights and the shares are the fetched terrain's, before the Modify stages
 import { wholePercents } from '~/core/preview/landShares'
 import { THUMBNAIL_ATTRIBUTION } from '~/core/mapImage/thumbnail'
 import { areaHeightKm, mapSpec } from '~/utils/const'
@@ -51,7 +52,7 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
 <template>
   <div class="history-panel">
     <div class="head">
-      <h2 class="title"><SectionIcon name="history" />History<HelpTip label="History">The last {{ history.limit }} previews, kept in this browser. Pick one to put its area back on the map; nothing is fetched until Preview. The heights and the shares are those of the fetched terrain, before the Modify stages. The pictures are drawn from OpenFreeMap tiles; previewing the same area again reuses its picture.</HelpTip></h2>
+      <h2 class="title"><SectionIcon name="history" />History<HelpTip label="History">The last {{ history.limit }} previews, kept in this browser. Pick one to put its area back on the map; nothing is fetched until Preview. Pinned previews are listed first from the next time you open this tab or change the order, are kept beyond the last {{ history.limit }} and are not cleared. The heights and the shares are those of the fetched terrain, before the Modify stages. The pictures are drawn from OpenFreeMap tiles; previewing the same area again reuses its picture.</HelpTip></h2>
       <div v-if="items.length" class="actions">
         <label for="history-sort" class="sort-label">Sort by: {{ SORTS[sortKey].label }}</label>
         <SelectMenu id="history-sort" v-model="sortKey" class="sort" title="Sort by" :options="sortOptions" menu-position="left" :menu-width="160">
@@ -60,7 +61,7 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
         <button type="button" class="direction" :title="sortTitle" :aria-label="sortTitle" @click="sortUp = !sortUp">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="sortUp ? 'M11 6h4M11 12h7M11 18h10M5 19V5M2 8l3-3 3 3' : 'M11 6h10M11 12h7M11 18h4M5 5v14M2 16l3 3 3-3'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
-        <button type="button" class="clear" @click="history.clear()">Clear all</button>
+        <button type="button" class="clear" :disabled="!history.clearable.value" @click="history.clear()">Clear all</button>
       </div>
     </div>
     <p v-if="!items.length" class="empty">No previews yet. Press Preview on the Map tab: each one that succeeds is listed here.</p>
@@ -77,7 +78,10 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
           </span>
           <span v-if="item.shares" class="shares" :title="item.sharesTitle"><span v-for="s in item.shares" :key="s">{{ s }}</span></span>
         </button>
-        <button type="button" class="remove" title="Remove from the history" :aria-label="`Remove ${item.title}, ${item.date}`" @click="history.remove(item.entry.at)">
+        <button type="button" class="pin" :class="{ pinned: item.entry.pinned }" :title="item.entry.pinned ? 'Unpin' : 'Pin: keep this preview'" :aria-label="`Pin ${item.title}, ${item.date}`" :aria-pressed="!!item.entry.pinned" @click="history.setPinned(item.entry.at, !item.entry.pinned)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" :fill="item.entry.pinned ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+        <button v-if="!item.entry.pinned" type="button" class="remove" title="Remove from the history" :aria-label="`Remove ${item.title}, ${item.date}`" @click="history.remove(item.entry.at)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
         </button>
       </li>
@@ -112,6 +116,7 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
 .clear,
 .direction,
 .open,
+.pin,
 .remove {
   border: none;
   background: transparent;
@@ -200,8 +205,13 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
   border-radius: 9999px;
   color: var(--md-sys-color-primary);
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent);
+  }
+
+  &:disabled {
+    color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+    cursor: default;
   }
 }
 
@@ -283,16 +293,62 @@ const hasPictures = computed(() => history.entries.value.some(e => e.image))
   color: color-mix(in srgb, currentColor 75%, transparent);
 }
 
+.pin,
 .remove {
   position: absolute;
-  top: .25rem;
-  right: .25rem;
   display: grid;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
   padding: 0;
   border-radius: 9999px;
+}
+
+// On the top left corner of the picture. Black in the shape of the pin with a soft edge behind it, to be seen on any map
+// (user decision 2026-12-20); not themed, as the pictures are light in either theme
+.pin {
+  --halo: drop-shadow(0 0 1.5px rgb(0 0 0 / 60%));
+
+  top: .5rem;
+  left: .375rem;
+  width: 1.875rem;
+  height: 1.875rem;
+  color: #fff;
+
+  svg {
+    width: 1.375rem;
+    height: 1.375rem;
+    overflow: visible;
+    filter: var(--halo) var(--halo) var(--halo);
+  }
+
+  &:not(.pinned) path {
+    fill: rgb(0 0 0 / 50%);
+  }
+
+  &:hover {
+    --halo: drop-shadow(0 0 2px rgb(0 0 0 / 80%));
+  }
+
+  // Red, which the maps hardly have, with a white edge and a light shadow (user decision 2026-12-20)
+  &.pinned {
+    --halo: drop-shadow(0 0 1px #fff);
+
+    color: #e5252a;
+
+    svg {
+      filter: var(--halo) var(--halo) var(--halo) var(--halo) var(--halo) drop-shadow(0 1px 1.5px rgb(0 0 0 / 45%));
+    }
+
+    &:hover {
+      color: #b8151a;
+    }
+  }
+}
+
+.remove {
+  top: .25rem;
+  right: .25rem;
+  width: 2rem;
+  height: 2rem;
 
   svg {
     width: 1.25rem;

@@ -15,5 +15,7 @@ export const historyEntrySchema = z.object({
   range: z.object({ min: z.number(), max: z.number() }),
   /** Water and flat to steep land of the fetched terrain (0..1), in the playable area where the preset has one; missing without water data */
   shares: z.object({ water: share, flat: share, hilly: share, steep: share }).optional(),
+  /** Kept until it is unpinned: not dropped for newer entries, not cleared */
+  pinned: z.boolean().optional().catch(undefined),
 })
 export type HistoryEntry = z.infer<typeof historyEntrySchema>
