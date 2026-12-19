@@ -168,6 +168,7 @@ export const useDownloadSession = () => {
       cs2,
       mobile: isMobileOrTablet(),
       storage: dlStorageId(),
+      archiveCacheBytes: app.mapterhornCacheMb.value * 1024 ** 2,
     }
     // The hourly limit of OpenFreeMap (ADR 0023)
     const estimates = estimateDownloadTiles(job)

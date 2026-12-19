@@ -35,6 +35,14 @@ export const buildLandCover = (request: LandCoverRequest): Promise<LandCoverResu
 export const buildSeabedDetail = (request: SeabedDetailRequest): Promise<SeabedDetailResult> => onCoordinator(c => c.buildSeabedDetail(request))
 
 /** DL M1 (ADR 0009 / 0013); cancelled by cancelFetch or a new buildPreviewDem */
-export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> =>
-  onCoordinator(c => c.download(job, onProgress ? Comlink.proxy(onProgress) : undefined))
+export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> => {
+  downloaded = true
+  return onCoordinator(c => c.download(job, onProgress ? Comlink.proxy(onProgress) : undefined))
+}
+
+/** Only a DL fills the archive tile cache: before the first one there is nothing to limit, and no worker to start */
+let downloaded = false
+export const limitArchiveCache = async (bytes: number) => {
+  if (downloaded) await onCoordinator(c => c.limitArchiveCache(bytes)).catch(() => undefined)
+}
 

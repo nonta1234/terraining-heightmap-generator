@@ -102,6 +102,8 @@ export interface DownloadJob {
   cs2: boolean
   /** This page's DL folder (tabStorage.ts dlStorageId): the work files and the finished files go there */
   storage: string
+  /** Most bytes of archive tiles kept for later DLs when this one ends (archiveCache.ts); 0: none */
+  archiveCacheBytes: number
   /** Phone or tablet (useMobileOrTablet on the page): the memory assumption when the browser does not tell */
   mobile: boolean
 }

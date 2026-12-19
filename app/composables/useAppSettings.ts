@@ -5,6 +5,7 @@
 // Display: the land colors of the color mode (the toolbar's grayscale stays fixed) and the water color (ADR 0008).
 // OSM: the Overpass endpoint (empty: the public instances, ADR 0016)
 // Download: the PNG compression (lossless either way: Fast is several times quicker, Best makes smaller files)
+// Cache for Mapterhorn: the terrain tiles of the DLs kept while the page is open (core/dl/archiveCache.ts)
 
 import { z } from 'zod'
 import { GBS_DEFAULTS, GBS_LIMITS } from '~/core/grid/gbs'
@@ -25,6 +26,10 @@ const PNG_COMPRESSIONS = ['fast', 'best'] as const
 const PREVIEW_RESOLUTIONS = [512, 1024, 2048, 4096] as const
 type PreviewResolution = typeof PREVIEW_RESOLUTIONS[number]
 const LARGE_PREVIEW = 4096
+
+/** Cache for Mapterhorn (MB, 0: Off) */
+export const MAPTERHORN_CACHE_SIZES = [0, 100, 200, 500] as const
+type MapterhornCacheMb = typeof MAPTERHORN_CACHE_SIZES[number]
 
 let maxTextureSize: number | undefined
 /** WebGL2 MAX_TEXTURE_SIZE of this device (0 without WebGL2), read once */
@@ -77,6 +82,8 @@ const schema = z.object({
   download: z.object({
     pngCompression: z.enum(PNG_COMPRESSIONS),
   }),
+  /** undefined: the device default (phones and tablets Off, desktop 200) */
+  mapterhornCacheMb: z.literal(MAPTERHORN_CACHE_SIZES).optional(),
 })
 type AppSettings = z.infer<typeof schema>
 
@@ -84,7 +91,7 @@ const defaultDisplay = (): AppSettings['display'] => {
   const w = defaultWater()
   return { landStops: defaultLandStops(), waterColor: w.color, waterOpacity: w.opacity }
 }
-const defaults = (): AppSettings => ({ apiKeys: { mapbox: '', maptiler: '' }, map: { zoom: 10, hillshade: false }, previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' }, download: { pngCompression: 'best' } })
+const defaults = (): AppSettings => ({ apiKeys: { mapbox: '', maptiler: '' }, map: { zoom: 10, hillshade: false }, previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' }, download: { pngCompression: 'best' }, mapterhornCacheMb: undefined })
 
 const state = reactive<AppSettings>(defaults())
 
@@ -138,6 +145,13 @@ export const useAppSettings = () => {
       state.previewResolution = v
     },
   })
+  /** The chosen size or the device default: phones and tablets are short of storage */
+  const mapterhornCacheMb = computed<MapterhornCacheMb>({
+    get: () => state.mapterhornCacheMb ?? (isMobileOrTablet() ? 0 : 200),
+    set: (v) => {
+      state.mapterhornCacheMb = v
+    },
+  })
   const oversampling = state.oversampling as GbsParams
   /** Margin, enhance and damping back to the defaults; the steps stay (like the stage resets) */
   const resetOversampling = () => {
@@ -153,5 +167,5 @@ export const useAppSettings = () => {
     display.waterColor = w.color
     display.waterOpacity = w.opacity
   }
-  return { previewResolution, previewResolutions, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm, download: state.download }
+  return { previewResolution, previewResolutions, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm, download: state.download, mapterhornCacheMb }
 }
