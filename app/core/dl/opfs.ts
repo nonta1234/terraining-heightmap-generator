@@ -2,11 +2,13 @@
  * Chunk results in the Origin Private File System (ADR 0013). Worker only (createSyncAccessHandle), except the cleanup
  * and removeOutFile. Each chunk is stored as raw f32 of its owned part, row by row.
  * One folder per page (`terraining-dl/<page id>`, tabStorage.ts), with `work` (chunks and assembled images, cleared
- * when a DL ends) and `out` (the finished files, until the next DL of the page): two tabs never clear each other's files
+ * when a DL ends), `tiles` (archiveCache.ts) and `out` (the finished files, until the next DL of the page): two tabs
+ * never clear each other's files
  */
 const ROOT = 'terraining-dl'
 const WORK = 'work'
 const OUT = 'out'
+const TILES = 'tiles'
 /** The finished files of builds before the folder per page, shared by all tabs: removed by the cleanup */
 const OLD_OUT_DIR = 'terraining-dl-out'
 
@@ -22,6 +24,13 @@ export const openDlDir = async (page: string) => (await pageDir(page)).getDirect
 export const clearDlDir = async (page: string) => {
   const dir = await pageDir(page)
   await dir.removeEntry(WORK, { recursive: true }).catch(() => undefined)
+}
+
+export const openTilesDir = async (page: string) => (await pageDir(page)).getDirectoryHandle(TILES, { create: true })
+
+export const clearTilesDir = async (page: string) => {
+  const dir = await pageDir(page)
+  await dir.removeEntry(TILES, { recursive: true }).catch(() => undefined)
 }
 
 export const writeChunk = async (dir: FileSystemDirectoryHandle, name: string, data: Float32Array) => {
@@ -68,33 +77,6 @@ export const openAppender = async (dir: FileSystemDirectoryHandle, name: string)
       handle.close()
     },
     file: () => file.getFile(),
-  }
-}
-
-/**
- * A file written and read in turn by this worker while it stays open (the tile ranges of a DL, archiveTiles.ts);
- * close() must be called before the folder is cleared
- */
-export const openScratch = async (dir: FileSystemDirectoryHandle, name: string) => {
-  const file = await dir.getFileHandle(name, { create: true })
-  const handle = await file.createSyncAccessHandle()
-  handle.truncate(0)
-  let end = 0
-  return {
-    append(bytes: ArrayBuffer) {
-      const at = end
-      const written = handle.write(bytes, { at })
-      if (written !== bytes.byteLength) throw new Error(`OPFS: wrote ${written} of ${bytes.byteLength} bytes to ${name}`)
-      end += written
-      return at
-    },
-    read(at: number, length: number) {
-      const out = new ArrayBuffer(length)
-      const read = handle.read(out, { at })
-      if (read !== length) throw new Error(`OPFS: read ${read} of ${length} bytes from ${name}`)
-      return out
-    },
-    close: () => handle.close(),
   }
 }
 

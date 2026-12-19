@@ -39,6 +39,8 @@ export interface FetchCoordinatorWorkerApi {
   buildLandCover(request: LandCoverRequest): Promise<LandCoverResult>
   buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult>
   download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult>
+  /** Changes the size of the archive tile cache (archiveCache.ts): now, or when the running DL ends */
+  limitArchiveCache(bytes: number): Promise<void>
   dispose(): void
 }
 

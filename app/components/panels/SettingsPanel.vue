@@ -5,6 +5,8 @@
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
 // PNG option: the PNG compression of the heightmap (app setting)
+// Cache for Mapterhorn: the size of the terrain tile cache of the downloads (app setting)
+import { limitArchiveCache } from '~/core/clients/fetchClient'
 import { GBS_LIMITS } from '~/core/grid/gbs'
 import { isOverpassUrl } from '~/core/osm/overpass'
 import type { KeyCheck, KeyService } from '~/types/sources'
@@ -87,6 +89,8 @@ const compressionOptions = [
   { value: 'fast', label: 'Fast' },
   { value: 'best', label: 'Best' },
 ]
+const cacheOptions = MAPTERHORN_CACHE_SIZES.map(v => ({ value: v, label: v ? `${v} MB` : 'Off' }))
+watch(app.mapterhornCacheMb, mb => void limitArchiveCache(mb * 1024 ** 2))
 const stepOptions = [
   { value: 0, label: 'Off' },
   { value: 1, label: 'x2' },
@@ -307,6 +311,19 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         <label class="row" for="png-compression">
           <span class="label">PNG</span>
           <SelectMenu id="png-compression" v-model="app.download.pngCompression" class="control" :options="compressionOptions" />
+        </label>
+      </div>
+    </div>
+
+    <!-- Cache for Mapterhorn: terrain tiles of the downloads -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title"><SectionIcon name="cache" />Cache for Mapterhorn<HelpTip label="Cache for Mapterhorn">Keeps the terrain tiles of Mapterhorn downloads, so that downloading the same place again is quicker and uses less data. Other sources use the browser's own cache, but Mapterhorn downloads read parts of very large files (PMTiles), which that cache does not handle well. The oldest tiles go first when it is full, and nothing is kept while storage is low. Closing or reloading the page ends the cache. Default: 200 MB on desktop, Off on phones and tablets.</HelpTip></h2>
+      </div>
+      <div class="rows">
+        <label class="row" for="mapterhorn-cache">
+          <span class="label">Size</span>
+          <SelectMenu id="mapterhorn-cache" v-model="app.mapterhornCacheMb.value" class="control" :options="cacheOptions" />
         </label>
       </div>
     </div>

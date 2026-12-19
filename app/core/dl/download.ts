@@ -6,15 +6,19 @@ import { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
 import { seabedDetailActive } from '~/core/water/seabedDetail'
 import { encodeRow, encodeTransform } from './encode'
-import { clearDlDir, openAppender, openDlDir, openOutDir, openScratch, readFloats } from './opfs'
+import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from './opfs'
 import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from './cs2'
 import { dlPaddingMeters } from './padding'
 import { BAND_SAMPLES, prefetchTerrain, prepareTerrain, renderOutput } from './renderOutput'
 import type { OutputTerrain } from './renderOutput'
 import { getSource } from '~/core/sources/definitions'
+import type { ArchiveCache } from './archiveCache'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { DownloadJob, DownloadOutputStats, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { SampleGrid } from '~/types/grid'
+
+/** Storage of the other files of a DL per output sample: its chunks and the assembled image (f32), the encoded file */
+const WORK_BYTES_PER_SAMPLE = 12
 
 /**
  * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled
@@ -25,6 +29,7 @@ import type { SampleGrid } from '~/types/grid'
 export const runDownload = async (
   ctx: FetchContext,
   pool: ChunkWorkerPool,
+  cache: ArchiveCache,
   job: DownloadJob,
   check: () => void,
   onProgress?: (p: DownloadProgress) => void,
@@ -46,6 +51,7 @@ export const runDownload = async (
   const aborted = pool.open()
   let archive: ArchiveTiles | null = null
   try {
+    await cache.begin(job.storage, job.archiveCacheBytes, WORK_BYTES_PER_SAMPLE * (world.nx * world.ny + (playable ? playable.nx * playable.ny : 0)))
     const waterTiles = await waterReady
     const dir = await openDlDir(job.storage)
     const images: { name: string, file: string, nx: number, ny: number }[] = []
@@ -76,7 +82,7 @@ export const runDownload = async (
       }
     }
     const demSource = getSource(job.sourceId)
-    if (demSource.archives) archive = new ArchiveTiles(ctx.scheduler, demSource, demSource.archives, await openScratch(dir, 'tiles.bin'))
+    if (demSource.archives) archive = new ArchiveTiles(ctx.scheduler, demSource, demSource.archives, cache)
     // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
     const worldCap = job.zoomCaps?.world ?? demSource.maxZoom
     const playableCap = job.zoomCaps?.playable ?? demSource.maxZoom
@@ -187,5 +193,6 @@ export const runDownload = async (
     ctx.scheduler.takeTally()
     archive?.close()
     await clearDlDir(job.storage)
+    await cache.end()
   }
 }

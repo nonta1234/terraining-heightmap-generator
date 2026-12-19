@@ -4,7 +4,8 @@
  * settleZoom asks for none.
  * - plan() groups the tiles of an output into ranges; a range is fetched when its first tile is asked for
  * - Archive requests bypass the browser's HTTP cache (Chrome handles the ranges of one URL in turn there), so fetched
- *   ranges are kept in a scratch file until the DL ends: overlapping chunks and chunks run again read them from it
+ *   ranges are kept in a store of our own (dl/archiveCache.ts): overlapping chunks, chunks run again and later DLs read
+ *   them from it. The head of each archive is asked for on every DL: its Last-Modified tells whether they still hold
  * - Whatever goes wrong with an archive (refused, not readable, replaced meanwhile), its tiles are fetched one by one
  *   from the source's tile URL
  */
@@ -20,20 +21,33 @@ const MERGE_GAP_BYTES = 64 * 1024
 /** Longest range: what one failed request costs */
 const MERGE_MAX_BYTES = 4 * 1024 * 1024
 
-/** Where the fetched ranges are kept (opfs.ts openScratch) */
-export interface TileScratch {
-  /** Returns where the bytes went */
-  append: (bytes: ArrayBuffer) => number
-  read: (at: number, length: number) => ArrayBuffer
-  close: () => void
+/** Part of an archive: a tile content or a leaf directory */
+interface Content {
+  offset: number
+  length: number
+}
+
+/** The kept parts of one version of an archive, by their offset in it */
+export interface StoredArchive {
+  has: (offset: number) => boolean
+  /** undefined: not kept */
+  read: (offset: number) => Promise<ArrayBuffer | undefined>
+  /** Keep the bytes from `start` on, which hold `contents` */
+  add: (start: number, bytes: ArrayBuffer, contents: Content[]) => Promise<void>
+}
+
+/** Where the fetched ranges are kept (dl/archiveCache.ts) */
+export interface ArchiveStore {
+  /** `version`: the file's Last-Modified; what is kept of another version is dropped */
+  open: (url: string, version?: string) => StoredArchive
 }
 
 interface Range {
   start: number
   end: number
-  tiles: number
-  /** The fetch, once asked for: where the range lies in the scratch file, or null when it failed for now */
-  stored?: Promise<number | null>
+  contents: Content[]
+  /** The fetch, once asked for: whether the range is in the store now (false: it failed for now) */
+  stored?: Promise<boolean>
   /** Failed after the scheduler's retries: its tiles are then asked for one by one */
   failed?: boolean
 }
@@ -45,6 +59,7 @@ interface Archive {
   leaves: Map<number, Promise<ArchiveEntry[]>>
   /** Of the first response: another one later means that the file was replaced and the offsets no longer hold */
   lastModified?: string
+  store: StoredArchive
   /** Range of each planned tile content, by its offset */
   ranges: Map<number, Range>
 }
@@ -62,15 +77,18 @@ export class ArchiveTiles {
     private scheduler: FetchScheduler,
     private source: RasterDemSource,
     private config: TileArchives,
-    private scratch: TileScratch,
+    private store: ArchiveStore,
   ) {}
 
-  /** Group the tiles of an output into ranges. Tiles that are not planned (ancestors) get a range of their own */
+  /**
+   * Group the tiles of an output that are not kept yet into ranges. Tiles that are not planned (ancestors) get a range
+   * of their own
+   */
   async plan(tiles: TileCoord[]) {
     const located = await Promise.all(tiles.map(t => this.locate(t)))
     const perArchive = new Map<Archive, Map<number, number>>()
     for (const l of located) {
-      if (!l || l === 'direct' || l.archive.ranges.has(l.offset)) continue
+      if (!l || l === 'direct' || l.archive.ranges.has(l.offset) || l.archive.store.has(l.offset)) continue
       let contents = perArchive.get(l.archive)
       if (!contents) perArchive.set(l.archive, contents = new Map())
       contents.set(l.offset, l.length)
@@ -81,9 +99,9 @@ export class ArchiveTiles {
         const end = offset + length
         if (range && offset - range.end <= MERGE_GAP_BYTES && end - range.start <= MERGE_MAX_BYTES) {
           range.end = Math.max(range.end, end)
-          range.tiles++
+          range.contents.push({ offset, length })
         } else {
-          range = { start: offset, end, tiles: 1 }
+          range = { start: offset, end, contents: [{ offset, length }] }
         }
         archive.ranges.set(offset, range)
       }
@@ -102,15 +120,17 @@ export class ArchiveTiles {
     if (l === 'direct') return this.direct(t)
     if (!l) return { status: 'nodata', httpStatus: 404 }
     const { archive, offset, length } = l
-    let range = archive.ranges.get(offset)
-    if (!range) archive.ranges.set(offset, range = { start: offset, end: offset + length, tiles: 1 })
-    // Only after the delayed refetch of dem.ts, so the retries do not multiply at once
-    if (range.failed) return this.direct(t)
     try {
-      const at = await (range.stored ??= this.store(archive, range))
-      if (at === null) return { status: 'transient', reason: 'archive range failed' }
-      if (this.closed) throw new CancelledError()
-      return { status: 'ok', bytes: this.scratch.read(at + offset - range.start, length) }
+      const kept = await archive.store.read(offset)
+      if (kept) return { status: 'ok', bytes: kept }
+      let range = archive.ranges.get(offset)
+      if (!range) archive.ranges.set(offset, range = { start: offset, end: offset + length, contents: [{ offset, length }] })
+      // Only after the delayed refetch of dem.ts, so the retries do not multiply at once
+      if (range.failed) return this.direct(t)
+      if (!await (range.stored ??= this.fetchRange(archive, range))) return { status: 'transient', reason: 'archive range failed' }
+      const bytes = await archive.store.read(offset)
+      if (!bytes) throw new Error('fetched range not kept')
+      return { status: 'ok', bytes }
     } catch (error) {
       this.giveUp(archive.url, error)
       return this.direct(t)
@@ -122,12 +142,11 @@ export class ArchiveTiles {
     const l = await this.locate(t)
     if (!l || l === 'direct') return
     const range = l.archive.ranges.get(l.offset)
-    if (range && !range.failed) await (range.stored ??= this.store(l.archive, range))
+    if (range && !range.failed) await (range.stored ??= this.fetchRange(l.archive, range))
   }
 
   close() {
     this.closed = true
-    this.scratch.close()
   }
 
   private direct({ z, x, y }: TileCoord) {
@@ -174,28 +193,32 @@ export class ArchiveTiles {
     const rootEnd = header.rootOffset + header.rootLength
     if (rootEnd > outcome.bytes.byteLength) throw new Error('PMTiles: root directory cut off')
     const root = await parseDirectory(outcome.bytes.slice(header.rootOffset, rootEnd), header.gzip)
-    return { url, header, root, leaves: new Map(), lastModified: outcome.lastModified, ranges: new Map() }
+    const { lastModified } = outcome
+    return { url, header, root, leaves: new Map(), lastModified, store: this.store.open(url, lastModified), ranges: new Map() }
   }
 
   private leaf(archive: Archive, entry: ArchiveEntry) {
     let leaf = archive.leaves.get(entry.offset)
     if (!leaf) {
       const start = archive.header.leavesOffset + entry.offset
-      leaf = this.part(archive, start, start + entry.length, 1).then((bytes) => {
+      leaf = (async () => {
+        const kept = await archive.store.read(start)
+        const bytes = kept ?? await this.part(archive, start, start + entry.length, 1)
         if (!bytes) throw new Error('directory request failed')
+        if (!kept) await archive.store.add(start, bytes, [{ offset: start, length: entry.length }])
         return parseDirectory(bytes, archive.header.gzip)
-      })
+      })()
       archive.leaves.set(entry.offset, leaf)
     }
     return leaf
   }
 
-  private async store(archive: Archive, range: Range): Promise<number | null> {
-    const bytes = await this.part(archive, range.start, range.end, range.tiles)
+  private async fetchRange(archive: Archive, range: Range): Promise<boolean> {
+    const bytes = await this.part(archive, range.start, range.end, range.contents.length)
     if (this.closed) throw new CancelledError()
-    if (bytes) return this.scratch.append(bytes)
-    range.failed = true
-    return null
+    range.failed = !bytes
+    if (bytes) await archive.store.add(range.start, bytes, range.contents)
+    return !!bytes
   }
 
   /** Bytes [start, end) of an opened archive; null when the request failed for now */

@@ -14,6 +14,7 @@ import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~
 import { prepareWaterSurface } from '~/core/preview/waterSurface'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { assembleLandCover } from '~/core/fetch/landCover'
+import { ArchiveCache } from '~/core/dl/archiveCache'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
@@ -24,6 +25,7 @@ import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private ctx = new FetchContext()
   private chunks = new ChunkWorkerPool()
+  private archiveCache = new ArchiveCache()
   private generation = 0
   /**
    * A copy of the preview DEM being built, for the water surface of the same Preview (buildWater); undefined if it fails.
@@ -149,7 +151,11 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
 
   /** DL (ADR 0009 / 0013, core/dl/download.ts). Cancelled by cancel() or a new buildPreviewDem */
   public download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> {
-    return runDownload(this.ctx, this.chunks, job, this.canceller(), onProgress)
+    return runDownload(this.ctx, this.chunks, this.archiveCache, job, this.canceller(), onProgress)
+  }
+
+  public limitArchiveCache(bytes: number): Promise<void> {
+    return this.archiveCache.setLimit(bytes)
   }
 
   public dispose() {
