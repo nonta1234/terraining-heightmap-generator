@@ -70,7 +70,7 @@
 
 ### Links to a place
 
-Add `loc` with the longitude, latitude and rotation (degrees), joined by underscores, to the URL to open Terraining there&#8202;:
+The link button next to the coordinates copies a link to the place they show. You can also write one yourself&#8202;: `loc` is the longitude, latitude and rotation (degrees), joined by underscores.
 
 ```
 https://terraining.ateliernonta.com/?loc=139.15_35.28_30
