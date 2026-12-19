@@ -11,6 +11,7 @@ import { disposeView, ensureView } from './view'
 import { clearHeightRange, clearLandShares, setupDisplay } from './display'
 import { bathymetrySourceOf, getSource, getWaterSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import { describe } from './describe'
+import { historyEntryOf } from './history'
 import { clearUnexpectedError } from '~/composables/useUnexpectedError'
 import type { PreviewDemResult } from '~/types/fetch'
 import type { LoadStatus, PreviewSnapshot, SavedLayers } from '~/types/preview'
@@ -122,6 +123,7 @@ const putBack = () => {
 export const start = async () => {
   const id = ++runIds.run
   const p = takeSnapshot()
+  const history = historyEntryOf()
   runSnapshot.value = p
   dropNextLayers()
   backup = undefined
@@ -168,6 +170,7 @@ export const start = async () => {
       if (id !== runIds.run) return
       waterStatus.value = 'ready'
       receiveWater(w, runIds.shown === id)
+      history.waterDone()
     })
     .catch((e: unknown) => {
       if (id !== runIds.run) return
@@ -213,6 +216,7 @@ export const start = async () => {
     runSnapshot.value = undefined
     backup = undefined
     demStatus.value = 'ready'
+    history.terrainDone()
   } catch (e) {
     if (id !== runIds.run) return
     if (isCancelled(e)) {

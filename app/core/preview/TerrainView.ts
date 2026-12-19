@@ -22,6 +22,7 @@ import { WaterLayer } from './waterLayer'
 import { aridityWeight, treeLineAt, treeLineRise } from './treeLine'
 import { ContourLabels } from './contourLabels'
 import { landShares } from './landShares'
+import { innerRange } from '~/core/grid/range'
 import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
@@ -904,19 +905,4 @@ export class TerrainView {
   private onContextLost = (e: Event) => {
     e.preventDefault() // allow restoring; Three.js re-uploads the textures from the CPU data
   }
-}
-
-/** Min / max of the inner samples (padding excluded) */
-const innerRange = (grid: SampleGrid, data: Float32Array) => {
-  let min = Infinity
-  let max = -Infinity
-  for (let y = grid.padding; y < grid.padding + grid.ny; y++) {
-    const row = y * grid.width
-    for (let x = grid.padding; x < grid.padding + grid.nx; x++) {
-      const v = data[row + x]!
-      if (v < min) min = v
-      if (v > max) max = v
-    }
-  }
-  return { min, max }
 }
