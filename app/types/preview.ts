@@ -141,3 +141,9 @@ export const GROUND_MATERIALS = ['rock', 'grass', 'sand'] as const
 export type GroundMaterial = typeof GROUND_MATERIALS[number]
 /** The images, seamless squares; a material without one looks as it does by default */
 export type GroundImages = Partial<Record<GroundMaterial, Blob>>
+/** An image as it is kept in the browser, with the name of its file */
+export interface GroundTexture {
+  blob: Blob
+  name: string
+}
+export type GroundTextures = Partial<Record<GroundMaterial, GroundTexture>>

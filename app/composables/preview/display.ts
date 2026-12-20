@@ -7,10 +7,11 @@ import type { TerrainView } from '~/core/preview/TerrainView'
 import { COLOR_PRESETS } from '~/core/preview/colors'
 import { getView } from './view'
 import { shownSnapshot } from './state'
+import { groundImages, loadGroundTextures } from '~/composables/useGroundTextures'
 import { mapSpec } from '~/utils/const'
 // Poly Haven marble_cliff_02 (CC0, https://polyhaven.com/a/marble_cliff_02), reduced to an even grayscale pattern
 import rockImage from '~/assets/textures/rock.webp'
-import type { ViewMode, ColorMode, GroundImages, LandShares, PointReading } from '~/types/preview'
+import type { ViewMode, ColorMode, LandShares, PointReading } from '~/types/preview'
 import { COLOR_MODES } from '~/types/preview'
 
 /** Values of the height exaggeration slider, evenly spaced on it: ×0.1, then ×0.5 to ×10 in steps of 0.5 */
@@ -108,11 +109,10 @@ export const clearHeightRange = () => {
   clearLandShares()
 }
 
-/** Images of the user on the ground of the realistic colors (ADR 0025) */
-let groundImages: GroundImages = {}
-export const setGroundImages = (images: GroundImages) => {
-  groundImages = images
-  applyColors()
+/** The ground of the realistic colors, with the images of the user (ADR 0025) once the saved ones are read */
+const showGround = async () => {
+  await loadGroundTextures()
+  if (colorMode.value === 'realistic') await getView()?.setGroundImages(rockImage, groundImages.value)
 }
 
 type DisplaySettings = ReturnType<typeof useAppSettings>['display']
@@ -131,7 +131,7 @@ const applyColors = () => {
   else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
   const realistic = colorMode.value === 'realistic'
   view.setRealistic(realistic)
-  if (realistic) void view.setGroundImages(rockImage, groundImages)
+  if (realistic) void showGround()
   view.setWaterColor(d.waterColor, d.waterOpacity / 100)
 }
 
@@ -140,7 +140,10 @@ export const bindDisplaySettings = (settings: () => DisplaySettings) => {
   if (displaySettings) return
   displaySettings = settings
   // Detached: lives with the module, not with the first component that called the session
-  effectScope(true).run(() => watch(settings, applyColors, { deep: true }))
+  effectScope(true).run(() => {
+    watch(settings, applyColors, { deep: true })
+    watch(groundImages, applyColors)
+  })
 }
 
 /** A new viewer takes the current display */
