@@ -6,11 +6,12 @@ import type { GroundMaterial } from '~/types/preview'
 
 const ground = useGroundTextures()
 
-/** color: about how the material looks without an image (shaders.ts REAL_GRASS, REAL_ROCK, REAL_SAND) */
+/** color: about how the material looks without an image (shaders.ts REAL_GRASS, REAL_ROCK, REAL_SAND, REAL_DESERT) */
 const MATERIALS: readonly { id: GroundMaterial, label: string, color: string }[] = [
   { id: 'grass', label: 'Grass', color: '#596b36' },
   { id: 'rock', label: 'Rock', color: '#6e6659' },
   { id: 'sand', label: 'Sand', color: '#ccbd91' },
+  { id: 'desert', label: 'Desert', color: '#c7ac82' },
 ]
 
 // Pictures: object URLs of the images in use
