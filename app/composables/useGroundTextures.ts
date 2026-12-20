@@ -14,7 +14,7 @@ const textures = shallowRef<GroundTextures>({})
 /** What went wrong with the last change of a material, in words for the user */
 const messages = reactive<Partial<Record<GroundMaterial, string>>>({})
 /** Bumped by every change of a material: an image still being read for an older one is dropped */
-const changes: Record<GroundMaterial, number> = { rock: 0, grass: 0, sand: 0 }
+const changes: Record<GroundMaterial, number> = { rock: 0, grass: 0, sand: 0, desert: 0 }
 
 /** The images for the viewer; the same object until one changes */
 export const groundImages = computed<GroundImages>(() =>

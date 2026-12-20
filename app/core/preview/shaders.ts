@@ -1007,6 +1007,7 @@ float grain(vec2 p, float fw) {
 const int GROUND_ROCK = ${GROUND_MATERIALS.indexOf('rock')};
 const int GROUND_GRASS = ${GROUND_MATERIALS.indexOf('grass')};
 const int GROUND_SAND = ${GROUND_MATERIALS.indexOf('sand')};
+const int GROUND_DESERT = ${GROUND_MATERIALS.indexOf('desert')};
 /** Size of the tiles of the images (m) */
 const float GROUND_TILE_M = 120.0;
 /**
@@ -1117,6 +1118,8 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   float desertW = raggedCover(lc.x, edge);
   vec3 scrub = mix(REAL_SCRUB, REAL_GRASS_DRY, 0.4 * smoothstep(0.3, 0.7, fine));
   vec3 desert = mix(REAL_DESERT, REAL_DESERT_LIGHT, smoothstep(0.3, 0.7, 0.6 * mid + 0.4 * fine));
+  // The image takes the variation of the desert
+  if (desertW > 0.0 && hasGroundImage(GROUND_DESERT)) desert *= groundImage(q, qdx, qdy, n, GROUND_DESERT, groundNear(GROUND_DESERT)) / mix(REAL_DESERT, REAL_DESERT_LIGHT, 0.5);
   desert = mix(desert, REAL_ROCK, 0.6 * smoothstep(-700.0, -100.0, alt));
   c = mix(c, scrub, scrubW);
   c = mix(c, desert, desertW);

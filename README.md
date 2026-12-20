@@ -38,7 +38,7 @@
 - Works without an API key (Mapterhorn, OpenFreeMap, Mapzen); MapTiler and Mapbox can be added with a key
 - 2D and 3D preview with grayscale, hypsometric or realistic colors, the water surface and elevation contours
 - Realistic colors with forest, rock, snow, shadows and sky, and with deserts, wetlands and glaciers from real land cover data (ESA WorldCover)
-- Your own images for the grass, rock and sand of the realistic colors
+- Your own images for the grass, rock, beaches and deserts of the realistic colors
 - A fixed-order pipeline of terrain stages, applied to the preview in real time&#8202;: Blur / Sharpen, Noise, Erosion, Seabed & Depth, Water Area Slope
 - Oversampling (pseudo super-resolution) for areas where the terrain data is coarse
 - Presets for Cities: Skylines 1 & 2, Unity, Unreal Engine, and Custom&#8202;:
@@ -237,7 +237,7 @@ The last 20 previews that succeeded, newest first, kept in your browser. A new p
 - **Preview resolution**&#8202;: Up to the output resolution. Default&#8202;: 2048&#8202;px on desktop, 1024&#8202;px on phones and tablets. 4096&#8202;px is offered on desktop GPUs that take it.
 - **Oversampling**&#8202;: Off, x2, x4 or x8. The terrain is fetched at a lower zoom and each step subdivides it with generated detail. The detail is plausible, not measured.
 - **Land colors & Water**&#8202;: The colors of the preview. Display only.
-- **Ground textures**&#8202;: Your own images for the grass, rock and sand of the realistic colors (PNG, JPEG or WebP, up to 20&#8202;MB; the middle square is used). Close up the image shows; farther away only its mean color is left, with a rock pattern taken from the image for the rock. The images are kept in your browser, never sent anywhere, and are not part of project files. Display only.
+- **Ground textures**&#8202;: Your own images for the grass, the rock, the beaches (Sand) and the deserts and other bare land (Desert) of the realistic colors (PNG, JPEG or WebP, up to 20&#8202;MB; the middle square is used). Close up the image shows; farther away only its mean color is left, with a rock pattern taken from the image for the rock. The images are kept in your browser, never sent anywhere, and are not part of project files. Display only.
 - **OSM data**&#8202;: The Overpass API instance. Empty uses the public instances.
 - **PNG option**&#8202;: Fast or Best compression. Both are lossless.
 - **Cache for Mapterhorn**&#8202;: Off, 100, 200 or 500&#8202;MB. Keeps the terrain tiles of Mapterhorn heightmap downloads, so that downloading the same place again is quicker and uses less data. The oldest tiles go first when it is full, and nothing is kept while storage is low. Closing or reloading the page ends the cache. Default&#8202;: 200&#8202;MB on desktop, Off on phones and tablets.
