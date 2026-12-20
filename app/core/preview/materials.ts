@@ -14,7 +14,7 @@ export const UNITS_PER_METER = 1 / 1000
 /** Textures the uniforms start with */
 interface UniformTextures {
   ramp: DataTexture
-  rock: Texture
+  ground: Texture
   emptyMask: DataTexture
   emptySdf: DataTexture
   profile: DataTexture
@@ -40,7 +40,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uLandRamp: { value: false },
   uLandMin: { value: 0 },
   uRealistic: { value: false },
-  uRockTexture: { value: t.rock },
+  uGround: { value: t.ground },
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeLine: { value: 2000 },
   uLight: { value: t.light },

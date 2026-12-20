@@ -2,7 +2,7 @@
  * Textures of the preview: the single-channel data textures the shaders read with texelFetch, the water profile
  * table and the color ramp
  */
-import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, TextureLoader, UnsignedByteType, WebGLRenderTarget } from 'three'
+import { ClampToEdgeWrapping, DataArrayTexture, DataTexture, FloatType, ImageLoader, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, UnsignedByteType, WebGLRenderTarget } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
 import type { RasterSize } from '~/types/grid'
 import type { ColorStops } from '~/types/preview'
@@ -113,23 +113,45 @@ export const createLandCoverTexture = (data: Uint8Array, { width, height }: Rast
 /** No land cover: grass everywhere, as before */
 export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array(8), { width: 1, height: 2 })
 
-/** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
-export const createEmptyRockTexture = () => {
-  const texture = new DataTexture(new Uint8Array([128]), 1, 1, RedFormat, UnsignedByteType)
+/** Width and height (px) of the layers of the ground texture */
+const GROUND_SIZE = 512
+
+/**
+ * Ground texture until the rock pattern is loaded: one mid-gray texel (no pattern). Layer 0: the rock, its pattern in the
+ * alpha (ADR 0025)
+ */
+export const createEmptyGroundTexture = () => {
+  const texture = new DataArrayTexture(new Uint8Array(4).fill(128), 1, 1, 1)
   texture.needsUpdate = true
   return texture
 }
 
-/** Seamless grayscale rock pattern: one channel, repeating, with mipmaps */
-export const loadRockTexture = async (url: string) => {
-  const texture = await new TextureLoader().loadAsync(url)
-  texture.format = RedFormat
+/** Pixels (RGBA) of an image at the size of the ground layers, bottom row first like the images Three.js uploads */
+const groundPixels = (image: HTMLImageElement) => {
+  const canvas = document.createElement('canvas')
+  canvas.width = GROUND_SIZE
+  canvas.height = GROUND_SIZE
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) throw new Error('No 2D canvas')
+  ctx.setTransform(1, 0, 0, -1, 0, GROUND_SIZE)
+  ctx.drawImage(image, 0, 0, GROUND_SIZE, GROUND_SIZE)
+  return ctx.getImageData(0, 0, GROUND_SIZE, GROUND_SIZE).data
+}
+
+/** Ground texture with the seamless grayscale rock pattern of the app: repeating, with mipmaps */
+export const loadGroundTexture = async (patternUrl: string) => {
+  const pixels = groundPixels(await new ImageLoader().loadAsync(patternUrl))
+  const data = new Uint8Array(pixels.length)
+  for (let i = 0; i < pixels.length; i += 4) data[i + 3] = pixels[i]!
+  const texture = new DataArrayTexture(data, GROUND_SIZE, GROUND_SIZE, 1)
   texture.colorSpace = NoColorSpace
+  texture.generateMipmaps = true
   texture.wrapS = RepeatWrapping
   texture.wrapT = RepeatWrapping
   texture.minFilter = LinearMipmapLinearFilter
   texture.magFilter = LinearFilter
   texture.anisotropy = 8
+  texture.needsUpdate = true
   return texture
 }
 

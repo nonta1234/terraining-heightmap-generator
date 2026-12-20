@@ -881,8 +881,11 @@ ${realisticSun}
 ${realisticHaze}
 /** Sun and sky of the realistic colors (lightFragmentShader), over the whole grid */
 uniform sampler2D uLight;
-/** Seamless rock pattern around 0.5 (brightness only); a single 0.5 texel until it is loaded */
-uniform sampler2D uRockTexture;
+/**
+ * Images of the ground, one layer each (ADR 0025). Layer 0: the rock, with its seamless pattern around 0.5 (brightness
+ * only) in the alpha; a single 0.5 texel until it is loaded
+ */
+uniform highp sampler2DArray uGround;
 /** 1 in 3D, 0 in 2D, in between while switching */
 uniform float uDisplace;
 /** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
@@ -998,11 +1001,13 @@ float grain(vec2 p, float fw) {
   return mix(valueNoise(p * f + 4096.0), valueNoise(p * f * 0.5 + 4096.0), l - floor(l));
 }
 
+const float GROUND_ROCK = 0.0;
+
 /** Rock texture on one plane (dx, dy: screen derivatives of p): two unrelated scales and angles hide the repeats */
 float rockPlane(vec2 p, vec2 dx, vec2 dy, float tile) {
   mat2 r = mat2(0.8, 0.6, -0.6, 0.8) / (tile * 2.7);
-  float a = textureGrad(uRockTexture, p / tile, dx / tile, dy / tile).r;
-  float b = textureGrad(uRockTexture, r * p + 0.37, r * dx, r * dy).r;
+  float a = textureGrad(uGround, vec3(p / tile, GROUND_ROCK), dx / tile, dy / tile).a;
+  float b = textureGrad(uGround, vec3(r * p + 0.37, GROUND_ROCK), r * dx, r * dy).a;
   return 0.5 + 0.65 * (a - 0.5) + 0.6 * (b - 0.5);
 }
 

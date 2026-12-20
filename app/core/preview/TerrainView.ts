@@ -13,7 +13,7 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
-import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadRockTexture } from './textures'
+import { createByteTarget, createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadGroundTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
@@ -90,9 +90,9 @@ export class TerrainView {
   /** Called when stage 2 cannot run (message), or with '' when it runs again */
   public onEffectError?: (message: string) => void
   private rampTexture: DataTexture
-  /** Rock pattern of the realistic colors: mid-gray until the image is loaded */
-  private rockTexture: Texture = createEmptyRockTexture()
-  private rockRequested = false
+  /** Images of the ground of the realistic colors: no rock pattern until it is loaded */
+  private groundTexture: Texture = createEmptyGroundTexture()
+  private groundRequested = false
   /** Share of the ground that trees take at each sample (realistic colors); drawn again when the heights or the water change */
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
@@ -184,7 +184,7 @@ export class TerrainView {
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
     this.effects = new EffectPipeline(this.renderer)
-    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
+    this.materials = createMaterials({ ramp: this.rampTexture, ground: this.groundTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.rig = new CameraRig(canvas, container, {
@@ -873,18 +873,18 @@ export class TerrainView {
 
   /** Rock pattern image of the realistic colors, loaded once; the rock stays plain until then, or if it fails */
   public async setRockImage(url: string) {
-    if (this.rockRequested) return
-    this.rockRequested = true
+    if (this.groundRequested) return
+    this.groundRequested = true
     try {
-      const texture = await loadRockTexture(url)
+      const texture = await loadGroundTexture(url)
       if (this.disposed) return texture.dispose()
-      this.rockTexture.dispose()
-      this.rockTexture = texture
-      for (const m of this.terrainMaterials) m.uniforms.uRockTexture.value = texture
+      this.groundTexture.dispose()
+      this.groundTexture = texture
+      for (const m of this.terrainMaterials) m.uniforms.uGround.value = texture
       this.requestRender()
     } catch {
       // Tried again the next time the realistic colors are chosen
-      this.rockRequested = false
+      this.groundRequested = false
     }
   }
 
@@ -921,7 +921,7 @@ export class TerrainView {
     this.erosionTexture?.dispose()
     this.effects.dispose()
     this.rampTexture.dispose()
-    this.rockTexture.dispose()
+    this.groundTexture.dispose()
     this.treeDensity?.dispose()
     this.treeMaterial?.dispose()
     this.light?.dispose()
