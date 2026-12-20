@@ -10,7 +10,7 @@
  * straight line, kinks included (user decision 2026-12-07).
  */
 
-import type { ProfilePoint, WaterProfile, ProfilePreset } from '~/types/water'
+import type { ProfilePoint, WaterProfile, ProfilePreset, ProfileSide } from '~/types/water'
 
 /** Upper limits of the band widths (m, ADR 0005 §13) */
 export const PROFILE_LIMITS = {
@@ -29,6 +29,18 @@ export const PROFILE_PRESETS = {
   concave: [{ x: 0.5, y: 0.25 }],
   convex: [{ x: 0.5, y: 0.75 }],
 } satisfies Record<ProfilePreset, ProfilePoint[]>
+
+/**
+ * Points of a preset on one side. Concave and Convex name the shape of the ground (hollow / bulging). The water side
+ * is drawn as −P, which turns the curve upside down, so it takes the points of the other one
+ */
+export const profilePreset = (side: ProfileSide, name: ProfilePreset): ProfilePoint[] => {
+  if (side === 'water') {
+    if (name === 'concave') return PROFILE_PRESETS.convex
+    if (name === 'convex') return PROFILE_PRESETS.concave
+  }
+  return PROFILE_PRESETS[name]
+}
 
 /** Smallest gap between control points in x, so that no interval has zero width */
 export const MIN_GAP = 0.001

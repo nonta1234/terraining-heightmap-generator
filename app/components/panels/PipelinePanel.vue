@@ -8,7 +8,7 @@ import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'
-import { PROFILE_LIMITS, PROFILE_PRESETS } from '~/core/water/profile'
+import { PROFILE_LIMITS, profilePreset } from '~/core/water/profile'
 import { MAX_LINE_WIDTH_M } from '~/core/water/thin'
 import { CORNER_COUNT, DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 import type { ViewMode } from '~/types/preview'
@@ -113,9 +113,9 @@ const presetOptions = PROFILE_PRESET_NAMES
 const samePoints = (a: ProfilePoint[], b: ProfilePoint[]) =>
   a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i]!.x) < 1e-9 && Math.abs(p.y - b[i]!.y) < 1e-9)
 const presetModel = (side: ProfileSide) => computed({
-  get: () => PROFILE_PRESET_NAMES.find(name => samePoints(waterStage[editing.value][side], PROFILE_PRESETS[name])) ?? '',
+  get: () => PROFILE_PRESET_NAMES.find(name => samePoints(waterStage[editing.value][side], profilePreset(side, name))) ?? '',
   set: (name: string) => {
-    if (name) waterStage[editing.value][side] = PROFILE_PRESETS[name as ProfilePreset].map(p => ({ ...p }))
+    if (name) waterStage[editing.value][side] = profilePreset(side, name as ProfilePreset).map(p => ({ ...p }))
   },
 })
 const waterPreset = presetModel('water')
