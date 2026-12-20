@@ -4,7 +4,7 @@
  * the same cells, so that a tree keeps its place, kind, width and color when it turns into a model.
  * Which cells have a tree is worked out in the vertex shader: here only the blocks of cells in view are listed
  */
-import { Box3, CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Matrix4, Mesh, RepeatWrapping, ShaderMaterial, type Camera, type Texture } from 'three'
+import { Box3, CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Matrix4, Mesh, RepeatWrapping, ShaderMaterial, Vector2, type Camera, type Texture } from 'three'
 import type { SampleGrid } from '~/types/grid'
 import { UNITS_PER_METER, type SceneMaterials } from './materials'
 import { nearTreeFragmentShader, nearTreeVertexShader, NEAR_TREE_PART, TREE_CELL_M, TREE_CELL_ORIGIN } from './shaders'
@@ -18,6 +18,11 @@ const MAX_BLOCKS = (2 * Math.ceil(RANGE_M / BLOCK_M) + 2) ** 2
 /** Height (m) of the tallest trees, and room (m) for ground between the points where a block looks up its height */
 const TREE_MAX_M = 25
 const RELIEF_MARGIN_M = 20
+/**
+ * Distance (m) from which the trees are lighter models (each between 0.8 and 1.2 times it): there they are a few dozen
+ * pixels high, and the finer models cost time for detail that does not show
+ */
+const LIGHT_FROM_M = 300
 
 /** About how many times its crown radius a broadleaf tree is high: keeps what is round in a model round in the scene */
 const HEIGHT = 2.2
@@ -58,7 +63,10 @@ class Model {
     this.index.push(k, k + 1, k + 2, k, k + 2, k + 3)
   }
 
-  /** A piece of trunk or limb between two points, thinner at its end. Heights count HEIGHT times as much as widths */
+  /**
+   * A piece of trunk or limb between two points, thinner at its end. Heights count HEIGHT times as much as widths.
+   * sides 2: a flat strip, lit as facing across it
+   */
   wood(from: Vec3, to: Vec3, r0: number, r1: number, sides: number, open0: number, open1: number) {
     const along = unit([to[0] - from[0], to[1] - from[1], (to[2] - from[2]) * HEIGHT])
     const x = unit(Math.abs(along[2]) > 0.9 ? cross(along, [0, 1, 0]) : cross(along, [0, 0, 1]))
@@ -67,9 +75,9 @@ class Model {
       const a = n / sides * 2 * Math.PI
       const side = add(scale(x, Math.cos(a)), y, Math.sin(a))
       const p = add(end ? to : from, [side[0], side[1], side[2] / HEIGHT], end ? r1 : r0)
-      return [p, side, 0, 0, end ? open1 : open0]
+      return [p, sides === 2 ? y : side, 0, 0, end ? open1 : open0]
     }
-    for (let k = 0; k < sides; k++) this.quad(NEAR_TREE_PART.wood, at(k, false), at(k + 1, false), at(k + 1, true), at(k, true))
+    for (let k = 0; k < (sides === 2 ? 1 : sides); k++) this.quad(NEAR_TREE_PART.wood, at(k, false), at(k + 1, false), at(k + 1, true), at(k, true))
   }
 
   geometry(cells: InstancedBufferAttribute) {
@@ -108,18 +116,21 @@ const SHAPES: Shape[] = [
 ]
 
 /** Limbs from the trunk to clumps of leaves over the whole crown, with gaps between them */
-const broadleaf = (shape: Shape, seed: number) => {
+const broadleaf = (shape: Shape, seed: number, light = false) => {
   const random = createRandom(seed)
   const model = new Model()
   // Not quite straight
   const axis = (z: number): Vec3 => [0.07 * Math.sin(z * 5 + seed), 0.07 * Math.sin(z * 4 + 2 * seed), z]
   const thick = (z: number) => 0.075 * (1 - 0.8 * Math.min(z / shape.trunk, 1))
-  const STEPS = 3
+  // The lighter model: the same leaves (they make the tree, and the same random numbers keep them in place), simpler
+  // wood: most of the triangles
+  const STEPS = light ? 1 : 3
+  const SIDES = light ? 4 : 6
   // Down into the ground, which may be a slope
-  model.wood(add(axis(0.04), [0, 0, -0.16]), axis(0.04), 0.12, thick(0.04) + 0.01, 6, 0.9, 0.9)
+  model.wood(add(axis(0.04), [0, 0, -0.16]), axis(0.04), 0.12, thick(0.04) + 0.01, SIDES, 0.9, 0.9)
   for (let k = 0; k < STEPS; k++) {
     const [z0, z1] = [k, k + 1].map(n => 0.04 + (shape.trunk - 0.04) * n / STEPS) as [number, number]
-    model.wood(axis(z0), axis(z1), thick(z0) + 0.01, thick(z1) + 0.01, 6, z0 < shape.bottom ? 0.9 : 0.4, z1 < shape.bottom ? 0.9 : 0.4)
+    model.wood(axis(z0), axis(z1), thick(z0) + 0.01, thick(z1) + 0.01, SIDES, z0 < shape.bottom ? 0.9 : 0.4, z1 < shape.bottom ? 0.9 : 0.4)
   }
   for (let k = 0; k < shape.clumps; k++) {
     const t = (k + 0.5) / shape.clumps
@@ -133,8 +144,11 @@ const broadleaf = (shape: Shape, seed: number) => {
     const start = axis(root)
     const bend: Vec3 = [start[0] + (center[0] - start[0]) * 0.55, start[1] + (center[1] - start[1]) * 0.55, root + (z - root) * 0.45]
     const r = Math.max(thick(root) * 0.6, 0.016)
-    model.wood(start, bend, r, r * 0.65, 4, 0.6, 0.5)
-    model.wood(bend, center, r * 0.65, r * 0.25, 3, 0.5, 0.4)
+    if (light) model.wood(start, center, r, r * 0.25, 2, 0.6, 0.4)
+    else {
+      model.wood(start, bend, r, r * 0.65, 4, 0.6, 0.5)
+      model.wood(bend, center, r * 0.65, r * 0.25, 3, 0.5, 0.4)
+    }
     const CARDS = 5
     for (let n = 0; n < CARDS; n++) {
       const a = n / CARDS * 2 * Math.PI + random()
@@ -165,17 +179,18 @@ const broadleaf = (shape: Shape, seed: number) => {
 }
 
 /** Skirts of twigs, one above the other */
-const conifer = () => {
+const conifer = (light = false) => {
   const random = createRandom()
   const model = new Model()
-  model.wood([0, 0, -0.12], [0, 0, 0.85], 0.11, 0.03, 5, 1, 0.2)
-  const SKIRTS = 9
-  const SIDES = 7
+  model.wood([0, 0, -0.12], [0, 0, 0.85], 0.11, 0.03, light ? 4 : 5, 1, 0.2)
+  // The lighter model: fewer and deeper skirts
+  const SKIRTS = light ? 7 : 9
+  const SIDES = light ? 6 : 7
   for (let s = 0; s < SKIRTS; s++) {
     const f = s / (SKIRTS - 1)
     const z = 0.1 + 0.78 * f
     const radius = (1 - 0.86 * f) * (0.92 + 0.16 * random())
-    const rise = 0.1 + 0.1 * (1 - f)
+    const rise = (0.1 + 0.1 * (1 - f)) * (light ? 1.3 : 1)
     const turn = random() * 2 * Math.PI
     for (let k = 0; k < SIDES; k++) {
       const reach = 0.88 + 0.24 * random()
@@ -270,9 +285,17 @@ const shapeOf = (x: number, y: number) => {
   return (h >>> 16) % SHAPES.length
 }
 
+/** The kinds of model: the conifer and the broadleaf shapes, each also lighter */
+const KINDS = 1 + SHAPES.length
+
 export class NearTrees {
   readonly group = new Group()
-  /** Cells (counted as in the shader) of the blocks in view: for the conifers all, for each broadleaf shape its share */
+  /** Distance (m) from which the trees are lighter models; 0: none */
+  lightFrom = LIGHT_FROM_M
+  /**
+   * Cells (counted as in the shader) of the blocks in view: for the conifers all, for each broadleaf shape its share;
+   * the finer models first, then the lighter ones (KINDS on)
+   */
   private cells: InstancedBufferAttribute[]
   private counts: number[]
   private meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[]
@@ -283,7 +306,7 @@ export class NearTrees {
 
   constructor(private terrain: SceneMaterials['terrain3d']) {
     this.textures = [leafTexture(), twigTexture()]
-    const models = [conifer(), ...SHAPES.map((shape, k) => broadleaf(shape, k + 3))]
+    const models = [false, true].flatMap(light => [conifer(light), ...SHAPES.map((shape, k) => broadleaf(shape, k + 3, light))])
     this.counts = models.map(() => 0)
     this.cells = models.map(() => new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS * BLOCK * BLOCK * 2), 2).setUsage(DynamicDrawUsage))
     this.meshes = models.map((model, k) => {
@@ -291,7 +314,7 @@ export class NearTrees {
         vertexShader: nearTreeVertexShader,
         fragmentShader: nearTreeFragmentShader,
         // The uniform objects of the terrain: the trees follow its heights, water and light
-        uniforms: { ...terrain.uniforms, uConifer: { value: k === 0 }, uCards: { value: this.textures[k === 0 ? 1 : 0] } },
+        uniforms: { ...terrain.uniforms, uConifer: { value: k % KINDS === 0 }, uCards: { value: this.textures[k % KINDS === 0 ? 1 : 0] }, uModelLod: { value: new Vector2(0, k < KINDS ? 0 : 1) } },
         defines: 'STAGED_HEIGHTS' in terrain.defines ? { STAGED_HEIGHTS: '' } : {},
         side: DoubleSide,
         // Smooth edges of the leaves without sorting the cards
@@ -320,8 +343,9 @@ export class NearTrees {
     const ez = camera.position.y / UNITS_PER_METER
     this.counts.fill(0)
     if (on) this.list(camera, ex, ey, ez, halfX, halfY, reliefAt)
-    this.terrain.uniforms.uTreeEye.value.set(ex, ey, ez, this.counts[0] ? RANGE_M : 0)
+    this.terrain.uniforms.uTreeEye.value.set(ex, ey, ez, this.counts[0] || this.counts[KINDS] ? RANGE_M : 0)
     for (const [k, mesh] of this.meshes.entries()) {
+      ;(mesh.material.uniforms.uModelLod!.value as Vector2).x = this.lightFrom
       const count = this.counts[k]!
       mesh.visible = count > 0
       mesh.geometry.instanceCount = count
@@ -359,11 +383,17 @@ export class NearTrees {
         this.box.min.set(x0 - halfX - TREE_CELL_M, low - margin, y0 - halfY - TREE_CELL_M).multiplyScalar(UNITS_PER_METER)
         this.box.max.set(x0 + BLOCK_M - halfX + TREE_CELL_M, high + margin + TREE_MAX_M, y0 + BLOCK_M - halfY + TREE_CELL_M).multiplyScalar(UNITS_PER_METER)
         if (!this.frustum.intersectsBox(this.box)) continue
+        // Which models the trees of the block may be, as they turn lighter between 0.8 and 1.2 times lightFrom
+        const nearest = Math.sqrt(dx * dx + dy * dy + dz * dz)
+        const farthest = nearest + Math.SQRT2 * BLOCK_M + 2 * margin + TREE_CELL_M
+        const sets = (!this.lightFrom || nearest < 1.2 * this.lightFrom ? [0] : []).concat(this.lightFrom && farthest >= 0.8 * this.lightFrom ? [KINDS] : [])
         for (let y = 0; y < BLOCK; y++) {
           for (let x = 0; x < BLOCK; x++) {
             const cellX = bx * BLOCK + x + TREE_CELL_ORIGIN
             const cellY = by * BLOCK + y + TREE_CELL_ORIGIN
-            for (const k of [0, 1 + shapeOf(cellX, cellY)]) this.cells[k]!.setXY(this.counts[k]!++, cellX, cellY)
+            for (const set of sets) {
+              for (const k of [set, set + 1 + shapeOf(cellX, cellY)]) this.cells[k]!.setXY(this.counts[k]!++, cellX, cellY)
+            }
           }
         }
       }
