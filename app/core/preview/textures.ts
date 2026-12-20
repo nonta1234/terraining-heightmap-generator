@@ -56,15 +56,17 @@ export const createRampTexture = (stops: ColorStops) => {
   return texture
 }
 
-/** One 8-bit value per sample, drawn on the GPU (the tree density), read with texelFetch */
-export const createByteTarget = ({ width, height }: RasterSize) => new WebGLRenderTarget(width, height, {
-  format: RedFormat,
+/**
+ * Four 8-bit values per sample, drawn on the GPU (treeDensityFragmentShader): single samples are read with texelFetch, the
+ * noises filtered and from the mipmaps
+ */
+export const createTreeTarget = ({ width, height }: RasterSize) => new WebGLRenderTarget(width, height, {
+  format: RGBAFormat,
   type: UnsignedByteType,
-  internalFormat: 'R8',
-  minFilter: NearestFilter,
-  magFilter: NearestFilter,
+  minFilter: LinearMipmapLinearFilter,
+  magFilter: LinearFilter,
   depthBuffer: false,
-  generateMipmaps: false,
+  generateMipmaps: true,
 })
 
 /** One 32-bit float per sample, drawn on the GPU, read with texelFetch; needs EXT_color_buffer_float */

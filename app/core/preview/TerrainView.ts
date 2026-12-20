@@ -13,7 +13,7 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
-import { createByteTarget, createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadGroundTexture } from './textures'
+import { createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, createTreeTarget, hexToUnit, loadGroundTexture } from './textures'
 import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
@@ -93,7 +93,7 @@ export class TerrainView {
   /** Images of the ground of the realistic colors: no rock pattern until it is loaded */
   private groundTexture: Texture = createEmptyGroundTexture()
   private groundRequested?: GroundImages
-  /** Share of the ground that trees take at each sample (realistic colors); drawn again when the heights or the water change */
+  /** Tree density, conifers and the large noises of the ground at each sample (realistic colors); drawn again when the heights or the water change */
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
   private treesDirty = true
@@ -437,7 +437,7 @@ export class TerrainView {
     this.treesDirty = false
     if (!this.treeDensity || !sameSize(this.treeDensity, g)) {
       this.treeDensity?.dispose()
-      this.treeDensity = createByteTarget(g)
+      this.treeDensity = createTreeTarget(g)
       for (const m of this.terrainMaterials) m.uniforms.uTreeDensity.value = this.treeDensity.texture
     }
     this.treeMaterial ??= new ShaderMaterial({
