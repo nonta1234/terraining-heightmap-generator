@@ -892,13 +892,20 @@ Tree treeOf(ivec2 cell) {
 }
 
 /** Share of the model range (> 1: beyond it) at which the tree with its foot at this position (m) stands. Not all end at the same distance, so that no edge shows */
-float modelReach(vec2 foot, float seed) {
+float modelReach(vec2 foot, float seed, out float away) {
   float most = uTreeEye.w * (MODEL_REACH_MIN + (1.0 - MODEL_REACH_MIN) * fract(seed * 431.3));
   vec2 d = foot - uTreeEye.xy;
   float flat2 = dot(d, d);
+  away = 1e9;
   if (flat2 >= most * most) return 2.0;
   float z = finalHeightAt(vec2(sampleOf(foot))) * uExaggeration - uTreeEye.z;
-  return sqrt(flat2 + z * z) / most;
+  away = sqrt(flat2 + z * z);
+  return away / most;
+}
+
+float modelReach(vec2 foot, float seed) {
+  float away;
+  return modelReach(foot, seed, away);
 }
 
 /** Whether the tree with its foot at this position (m) is a model */
@@ -1702,6 +1709,8 @@ ${realisticCommon}
 ${treeCells}
 uniform sampler2D uLight;
 uniform bool uConifer;
+/** x: distance (m) from which the trees are lighter models, about (0: none); y: 1 for the lighter models */
+uniform vec2 uModelLod;
 /** The models are taller than the trees on the ground, which would look stretched from above: round ones, conifers */
 const vec2 MODEL_TALLER = vec2(1.6, 1.35);
 /** Conifers are slimmer */
@@ -1733,8 +1742,12 @@ void main() {
   vec2 foot = (tree.foot - TREE_CELLS) * REAL_TREE_M;
   float conifers;
   float stand;
-  float reach = modelReach(foot, tree.seed);
-  if (reach >= 1.0 || !treeStands(foot, tree.chance, conifers, stand)) return;
+  float away;
+  float reach = modelReach(foot, tree.seed, away);
+  if (reach >= 1.0) return;
+  // Each tree turns lighter at a distance of its own, so that no line shows
+  bool lighter = uModelLod.x > 0.0 && away >= uModelLod.x * (0.8 + 0.4 * fract(tree.seed * 719.3));
+  if (lighter != (uModelLod.y > 0.5) || !treeStands(foot, tree.chance, conifers, stand)) return;
   float fade = smoothstep(MODEL_FADE_FROM, 1.0, reach);
   vFade = fade;
   if ((fract(tree.seed * 331.7) < conifers) != uConifer) return;
