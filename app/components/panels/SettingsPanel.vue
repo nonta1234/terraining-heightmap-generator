@@ -3,6 +3,7 @@
 // the Modify panel. API keys are app settings (never exported, ADR 0022); the preview
 // resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
+// Ground textures: the user's images, kept in IndexedDB (GroundTextures.vue, ADR 0025)
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
 // PNG option: the PNG compression of the heightmap (app setting)
 // Cache for Mapterhorn: the size of the terrain tile cache of the downloads (app setting)
@@ -252,6 +253,14 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         </button>
       </div>
       <ColorRampEditor v-model="app.display.landStops" />
+    </div>
+
+    <!-- Ground textures (ADR 0025): the user's images on the ground of the realistic colors -->
+    <div class="section">
+      <div class="section-head">
+        <h2 class="section-title"><SectionIcon name="landscape" />Ground textures<HelpTip label="Ground textures">Your own images for the grass, the rock and the beaches of the realistic colors (the swatch button on the preview). The image shows near the camera and turns into its mean color farther away; the rock keeps a pattern made from its image. Seamless images that show nothing but the material work best: moss in a rock image, for example, tints all the rock. PNG, JPEG or WebP, up to 20 MB; the square in the middle is used. The images stay in this browser and are not uploaded. Display only: nothing here changes the output.</HelpTip></h2>
+      </div>
+      <GroundTextures />
     </div>
 
     <!-- Water (ADR 0008): the same color for ocean and fresh water -->
