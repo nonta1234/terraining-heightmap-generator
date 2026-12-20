@@ -883,19 +883,27 @@ struct Tree {
   vec2 foot;
 };
 
+/** The models end between this share of the range and all of it */
+const float MODEL_REACH_MIN = 0.75;
+
 Tree treeOf(ivec2 cell) {
   float r = hashCell(cell);
   return Tree(r, fract(r * 7919.1), fract(r * 97.3), vec2(cell) + FOOT_MARGIN + (1.0 - 2.0 * FOOT_MARGIN) * vec2(fract(r * 61.7), fract(r * 823.3)));
 }
 
-/** Whether the tree with its foot at this position (m) is a model. Not all end at the same distance, so that no edge shows */
-bool isModel(vec2 foot, float seed) {
-  float most = uTreeEye.w * (0.75 + 0.25 * fract(seed * 431.3));
+/** Share of the model range (> 1: beyond it) at which the tree with its foot at this position (m) stands. Not all end at the same distance, so that no edge shows */
+float modelReach(vec2 foot, float seed) {
+  float most = uTreeEye.w * (MODEL_REACH_MIN + (1.0 - MODEL_REACH_MIN) * fract(seed * 431.3));
   vec2 d = foot - uTreeEye.xy;
   float flat2 = dot(d, d);
-  if (flat2 >= most * most) return false;
+  if (flat2 >= most * most) return 2.0;
   float z = finalHeightAt(vec2(sampleOf(foot))) * uExaggeration - uTreeEye.z;
-  return flat2 + z * z < most * most;
+  return sqrt(flat2 + z * z) / most;
+}
+
+/** Whether the tree with its foot at this position (m) is a model */
+bool isModel(vec2 foot, float seed) {
+  return modelReach(foot, seed) < 1.0;
 }
 `
 
@@ -1674,6 +1682,8 @@ uniform bool uConifer;
 const vec2 MODEL_TALLER = vec2(1.6, 1.35);
 /** Conifers are slimmer */
 const float MODEL_CONIFER_WIDTH = 0.8;
+/** Toward the end of its range (from this share of it) a model turns into a tree of the ground: shape and light */
+const float MODEL_FADE_FROM = 0.5;
 
 /** Texture coordinates, part (NEAR_TREE_PART) and how much light gets there between the leaves 0..1 */
 attribute vec4 aPart;
@@ -1688,6 +1698,8 @@ varying vec3 vLight;
 /** Light that this tree gains or loses */
 varying float vOwn;
 varying float vDepthM;
+/** 0 near, 1 where the trees of the ground take over */
+varying float vFade;
 
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1695,14 +1707,17 @@ void main() {
   vec2 foot = (tree.foot - TREE_CELLS) * REAL_TREE_M;
   float conifers;
   float stand;
-  if (!isModel(foot, tree.seed) || !treeStands(foot, tree.chance, conifers, stand)) return;
+  float reach = modelReach(foot, tree.seed);
+  if (reach >= 1.0 || !treeStands(foot, tree.chance, conifers, stand)) return;
+  float fade = smoothstep(MODEL_FADE_FROM, 1.0, reach);
+  vFade = fade;
   if ((fract(tree.seed * 331.7) < conifers) != uConifer) return;
 
   // Size, light and color as in treeLayer
   float r = REAL_TREE_M * (uConifer ? CONIFER_MIN + CONIFER_RANGE * tree.size : CROWN_MIN + CROWN_RANGE * tree.size);
   float tall = 1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand);
-  float top = r * tall * (uConifer ? CONIFER_HEIGHT * MODEL_TALLER.y : ROUND_HEIGHT * MODEL_TALLER.x);
-  if (uConifer) r *= MODEL_CONIFER_WIDTH;
+  float top = r * tall * (uConifer ? CONIFER_HEIGHT * mix(MODEL_TALLER.y, 1.0, fade) : ROUND_HEIGHT * mix(MODEL_TALLER.x, 1.0, fade));
+  if (uConifer) r *= mix(MODEL_CONIFER_WIDTH, 1.0, fade);
   vOwn = 0.22 * (fract(tree.seed * 61.7) - 0.5) + STAND_LIGHT * stand;
   vec3 tint = 1.0 + (TREE_TINT.x * (2.0 * fract(tree.seed * 2741.3) - 1.0) + TREE_TINT.y * stand) * REAL_TREE_TINT;
   vDark = (uConifer ? REAL_CONIFER_DARK : REAL_TREE_DARK) * tint;
@@ -1745,7 +1760,10 @@ varying vec3 vDark;
 varying vec3 vLight;
 varying float vOwn;
 varying float vDepthM;
+varying float vFade;
 
+/** Light of the leaves where the trees of the ground take over: they are darker */
+const float MODEL_FADE_LIGHT = 0.75;
 const vec3 BARK = vec3(0.36, 0.31, 0.25);
 
 void main() {
@@ -1764,6 +1782,7 @@ void main() {
     cover = clamp((shape - 0.45) / edge + 0.5, 0.0, 1.0);
     if (cover < 0.05) discard;
     float light = sun * mix(0.3, 1.1, vPart.w) * (0.2 + 1.25 * card.r / max(card.a, 0.1));
+    light *= mix(1.0, MODEL_FADE_LIGHT, vFade);
     c = mix(vDark, vLight, clamp(light + 0.5 * vOwn, 0.0, 1.25));
   }
   gl_FragColor = vec4(applyHaze(c * vLit, vDepthM, uDisplace), cover);
