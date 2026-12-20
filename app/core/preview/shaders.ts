@@ -1061,6 +1061,13 @@ ${treeCells}
  */
 const float SHADOW_HEIGHT = 0.35;
 const float SHADOW_DARK = 0.38;
+/**
+ * Shadow of a conifer: round on the side of the sun as wide as the tree, and pointed away from it, longer by this share
+ * of the height of the cone times the lean of the sun (at most CROWN_MAX, which the cells around reach)
+ */
+const float CONIFER_SHADOW_TAIL = 0.5;
+/** How much narrower the shadow gets toward its point (0: half an ellipse) */
+const float CONIFER_SHADOW_POINT = 0.6;
 /** Height (cells) of the middle of most crowns */
 const float CROWN_MIDDLE = 0.42;
 /**
@@ -1184,17 +1191,34 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean, bool crown
   }
   if (result.x > 0.98) return result;
 
-  // Where the ground shows: the shadows, as round spots
+  // Where the ground shows: the shadows, round spots and conifers pointed away from the sun
   q += sunLean * SHADOW_HEIGHT;
+  float sunRun = length(sunLean);
+  vec2 away = -sunLean / max(sunRun, 1e-4);
   from = ivec2(ceil(q - CROWN_MAX - 1.0 + FOOT_MARGIN));
   to = ivec2(floor(q + CROWN_MAX - FOOT_MARGIN));
   for (int y = from.y; y <= to.y; y++) {
     for (int x = from.x; x <= to.x; x++) {
       Tree tree = treeOf(ivec2(x, y));
       if (tree.chance > most) continue;
-      float dark = 1.0 - length(q - tree.foot) / (CROWN_MIN + CROWN_RANGE * tree.size);
-      if (dark <= result.z || !treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers, stand)) continue;
-      result.z = dark;
+      vec2 d = q - tree.foot;
+      float crown = CROWN_MIN + CROWN_RANGE * tree.size;
+      float cone = CONIFER_MIN + CONIFER_RANGE * tree.size;
+      float tail = min(cone + CONIFER_SHADOW_TAIL * CONIFER_HEIGHT * cone * sunRun, CROWN_MAX);
+      // The darkest either shape can be here, before the density at the foot is needed
+      if (1.0 - length(d) / max(crown, tail) <= result.z || !treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers, stand)) continue;
+      float dark = 1.0 - length(d) / crown;
+      if (fract(tree.seed * 331.7) < conifers) {
+        // Along the shadow (> 0 toward the point) and across it
+        float along = dot(d, away);
+        float across = abs(dot(d, vec2(-away.y, away.x)));
+        float tall = 1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand);
+        tail = min(cone + CONIFER_SHADOW_TAIL * CONIFER_HEIGHT * cone * tall * sunRun, CROWN_MAX);
+        // Toward the point an ellipse that narrows: rounded sides that meet in a point, as a drop
+        float t = max(along, 0.0) / tail;
+        dark = along <= 0.0 ? 1.0 - length(d) / cone : 1.0 - length(vec2(across / (cone * (1.0 - CONIFER_SHADOW_POINT * t)), t));
+      }
+      result.z = max(result.z, dark);
     }
   }
   result.z = smoothstep(0.0, 0.4, result.z);
