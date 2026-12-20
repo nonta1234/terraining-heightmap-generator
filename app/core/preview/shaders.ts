@@ -1129,9 +1129,9 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   float mangroveW = raggedCover(wet.y, edge);
   c = mix(c, mix(REAL_MARSH, REAL_REED, 0.6 * smoothstep(0.4, 0.75, 0.5 * fine + 0.5 * grit)), marshW);
   c = mix(c, REAL_MANGROVE_FLOOR, mangroveW);
-  // Rock breaks through in patches with clear edges on steep ground, and takes over above the tree line
-  float rs = s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8 + (grit - 0.5) * 0.25;
-  float rockW = max(smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs), smoothstep(0.0, 260.0, alt + (s - 0.4) * 500.0 + (fine - 0.5) * 300.0));
+  // Rock breaks through in patches with soft edges on steep ground, and takes over above the tree line
+  float rs = s + 0.5 * max(-k, 0.0) + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8 + (grit - 0.5) * 0.15;
+  float rockW = max(smoothstep(REAL_ROCK_SLOPE - 0.08, REAL_ROCK_SLOPE + 0.22, rs), smoothstep(0.0, 260.0, alt + (s - 0.4) * 500.0 + (fine - 0.5) * 300.0));
   rockW = max(rockW, bare);
   vec3 rock = mix(REAL_ROCK_DARK, REAL_ROCK, smoothstep(0.25, 0.6, 0.5 * fine + 0.25));
   rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.4, 0.7, 0.6 * mid + 0.2) * 0.7);
