@@ -157,6 +157,12 @@ type WaterMaterial = ShaderMaterial & { uniforms: ReturnType<typeof waterUniform
 export interface SceneMaterials {
   terrain2d: TerrainMaterial
   terrain3d: TerrainMaterial
+  /**
+   * 3D only: the depth of the terrain, drawn again over a cleared depth once its colors are there, while a water surface
+   * is shown. It keeps small water from being hidden by the coarse mesh (waterDepth in shaders.ts). Writing the depth
+   * turns off the early depth test of the GPU: in the pass of the colors, that made Safari 5 to 20 times slower
+   */
+  terrainDepth: TerrainMaterial
   water2d: WaterMaterial
   water3d: WaterMaterial
   /** The sea beyond its polygons */
@@ -225,24 +231,19 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
   }
   terrain3d.defines = { ...terrain3d.defines, CHUNKED: '' }
+  const terrainDepth = new ShaderMaterial({
+    ...terrainParams,
+    uniforms: terrain3d.uniforms,
+    defines: { ...terrain3d.defines, WATER_OVER_MESH: '' },
+    colorWrite: false,
+    visible: false,
+  }) as TerrainMaterial
   for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
   for (const material of [line2d, line3d]) material.defines = { ...material.defines, LINE: '' }
   for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
-  return { terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata }
-}
-
-/**
- * Keep small water from being hidden by the coarse 3D mesh (waterDepth in shaders.ts). Writing the depth turns off the
- * early depth test of the GPU, so it is compiled in only while a water surface is shown
- */
-export const setWaterOverMesh = (m: SceneMaterials, on: boolean) => {
-  const material = m.terrain3d
-  const { WATER_OVER_MESH: current, ...others } = material.defines ?? {}
-  if (on === (current !== undefined)) return
-  material.defines = on ? { ...others, WATER_OVER_MESH: '' } : others
-  material.needsUpdate = true
+  return { terrain2d, terrain3d, terrainDepth, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata }
 }
 
 export const disposeMaterials = (m: SceneMaterials) => {
-  for (const material of [m.terrain2d, m.terrain3d, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) material.dispose()
+  for (const material of [m.terrain2d, m.terrain3d, m.terrainDepth, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) material.dispose()
 }

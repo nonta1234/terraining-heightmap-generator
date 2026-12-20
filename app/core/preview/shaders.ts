@@ -1255,6 +1255,14 @@ float correctionContour(float c, float widthPx) {
   return 1.0 - smoothstep(0.0, max(w, 1e-6), abs(c - level));
 }
 
+#ifdef WATER_OVER_MESH
+/** The depth alone, in a pass of its own (materials.ts terrainDepth) */
+void main() {
+  vec2 g = uvToSample(vUv);
+  gl_FragColor = vec4(0.0);
+  gl_FragDepth = waterDepth(g, finalHeightAt(g));
+}
+#else
 void main() {
   vec2 g = uvToSample(vUv);
   float h = finalHeightAt(g);
@@ -1410,10 +1418,8 @@ void main() {
     rgb = mix(rgb, lc, correctionContour(c, 2.0) * 0.9);
   }
   gl_FragColor = vec4(applyHaze(rgb, vDepthM, uDisplace), 1.0);
-#ifdef WATER_OVER_MESH
-  gl_FragDepth = waterDepth(g, h);
-#endif
 }
+#endif
 `
 
 /**
