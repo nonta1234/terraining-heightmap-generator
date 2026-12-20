@@ -238,6 +238,7 @@ The last 20 previews that succeeded, newest first, kept in your browser. A new p
 - **Land colors & Water**&#8202;: The colors of the preview. Display only.
 - **OSM data**&#8202;: The Overpass API instance. Empty uses the public instances.
 - **PNG option**&#8202;: Fast or Best compression. Both are lossless.
+- **Cache for Mapterhorn**&#8202;: Off, 100, 200 or 500&#8202;MB. Keeps the terrain tiles of Mapterhorn heightmap downloads, so that downloading the same place again is quicker and uses less data. The oldest tiles go first when it is full, and nothing is kept while storage is low. Closing or reloading the page ends the cache. Default&#8202;: 200&#8202;MB on desktop, Off on phones and tablets.
 - **Project**&#8202;:
   * Export&#8202;: Save the area, the height conversion, every Modify setting and the download choices to a `.terraining.json` file, without the API keys or any fetched data.
   * Import&#8202;: Read a project file, or a Ver.2 settings file.
