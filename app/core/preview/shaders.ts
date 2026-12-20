@@ -1524,6 +1524,12 @@ void main() {
   gl_FragDepth = waterDepth(g, finalHeightAt(g));
 }
 #else
+/**
+ * Directions in which the land around is looked for at the sea (COAST_TAPS in materials.ts). A uniform, not a
+ * constant: an unrolled loop of height reads slows the whole shader by a sixth, also where it does not run
+ */
+uniform int uCoastTaps;
+
 void main() {
   vec2 g = uvToSample(vUv);
   float h = finalHeightAt(g);
@@ -1589,14 +1595,14 @@ void main() {
       if (atSea > 0.0 && shore > -offshore) {
         float highest = 0.0;
         float total = 0.0;
-        for (int k = 0; k < 12; k++) {
-          float a = float(k) * 0.5235988;
+        for (int k = 0; k < uCoastTaps; k++) {
+          float a = float(k) * 6.2831853 / float(uCoastTaps);
           float land = max(finalHeightAt(g + vec2(cos(a), sin(a)) * offshore / uSpacing) - uSeaLevel, 0.0);
           highest = max(highest, land);
           total += land;
         }
         // Between the highest and the mean, so that single directions do not show as steps
-        float coast = mix(highest, total / 6.0, 0.5);
+        float coast = mix(highest, 2.0 * total / float(uCoastTaps), 0.5);
         flatness = mix(flatness, 1.0 - smoothstep(REAL_ROCKY_COAST, 4.0 * REAL_ROCKY_COAST, coast / offshore), atSea);
       }
       float beach = (1.0 - smoothstep(0.1, 1.0, toOcean / max(REAL_BEACH_M, 2.5 * uSpacing))) * (1.0 - smoothstep(0.15, 1.0, (h - uSeaLevel) / REAL_BEACH_TOP));

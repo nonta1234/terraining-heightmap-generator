@@ -25,6 +25,9 @@ interface UniformTextures {
   landCover: Texture
 }
 
+/** Directions in which the realistic colors look for the land around at the sea (uCoastTaps) */
+const COAST_TAPS = 12
+
 /** Uniforms of the terrain shaders (shaders.ts) */
 const terrainUniforms = (t: UniformTextures) => ({
   uHeight: { value: null as Texture | null },
@@ -54,6 +57,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uSky: { value: true },
   uHasWater: { value: false },
   uHasOcean: { value: false },
+  uCoastTaps: { value: COAST_TAPS },
   uExaggeration: { value: 1 },
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: 0 },
