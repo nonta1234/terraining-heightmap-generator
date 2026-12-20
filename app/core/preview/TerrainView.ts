@@ -18,6 +18,7 @@ import { MotionRatio } from './motionRatio'
 import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
+import { NearTrees } from './nearTrees'
 import { CameraRig } from './cameraRig'
 import type { PickButton, Point } from './mouseGestures'
 import { WaterLayer } from './waterLayer'
@@ -177,6 +178,7 @@ export class TerrainView {
   /** Lowers the pixel ratio while the camera moves and the GPU cannot keep up */
   private motion = new MotionRatio()
   private motionFrame = 0
+  private nearTrees?: NearTrees
   /** Camera of the last frame, to see whether it has moved */
   private lastView = new Matrix4()
 
@@ -293,6 +295,7 @@ export class TerrainView {
     this.mesh3d.setHeights(meshHeights(grid, data, segments))
     this.scene3d.add(this.sky)
     this.scene3d.add(this.mesh3d.group)
+    if (this.nearTrees) this.scene3d.add(this.nearTrees.group)
     this.seaGeometry?.dispose()
     this.seaGeometry = createSeaGeometry(grid)
     this.strata3d = new Mesh(this.wallGeometry, m.strata)
@@ -938,6 +941,7 @@ export class TerrainView {
     this.groundTexture.dispose()
     this.treeDensity?.dispose()
     this.treeMaterial?.dispose()
+    this.nearTrees?.dispose()
     this.light?.dispose()
     this.lightMaterial?.dispose()
     this.fullLight.dispose()
@@ -1032,8 +1036,21 @@ export class TerrainView {
       }
       // The detail of the mesh for the full pixels: it stays the same during a move
       this.mesh3d?.update(camera, this.container.clientHeight * this.fullRatio, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
+      this.updateNearTrees(realistic)
       this.renderer.render(this.scene3d, camera)
     }
+  }
+
+  /** Trees around the camera as models, made when they are first needed. Not while the relief rises */
+  private updateNearTrees(realistic: boolean) {
+    const { terrain3d } = this.materials
+    const on = realistic && !!this.treeDensity && terrain3d.uniforms.uDisplace.value === 1
+    if (!this.grid || !(on || this.nearTrees)) return
+    if (!this.nearTrees) {
+      this.nearTrees = new NearTrees(terrain3d)
+      this.scene3d.add(this.nearTrees.group)
+    }
+    this.nearTrees.update(this.rig.camera3d, this.grid, (x, y) => this.reliefAt(x, y), on)
   }
 
   /** What is seen now, on a canvas of its own to draw on; scale: its pixels per CSS pixel. undefined before a preview DEM is shown */

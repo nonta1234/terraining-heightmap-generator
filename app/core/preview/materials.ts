@@ -44,6 +44,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uGround: { value: t.ground },
   uGroundMean: { value: GROUND_MATERIALS.map(() => new Vector4()) },
   uTreeDensity: { value: t.emptyMask as Texture },
+  uTreeEye: { value: new Vector4() },
   uTreeLine: { value: 2000 },
   uLight: { value: t.light },
   uLightSize: { value: new Vector2(1, 1) },
