@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Settings > Ground textures (ADR 0025): the user's images for the ground of the realistic colors, one row per material:
-// its picture and file name in a button that picks an image, and the reset
+// its picture and file name in a button that picks an image, and the delete button (back to the default)
 import { GROUND_IMAGE_TYPES } from '~/composables/useGroundTextures'
 import type { GroundMaterial } from '~/types/preview'
 
@@ -39,13 +39,13 @@ const onFile = (e: Event) => {
 }
 
 const pickButtons = ref<HTMLButtonElement[]>([])
-const reset = (material: GroundMaterial, index: number) => {
-  // The reset button is disabled from now on: keep the keyboard in the row
+const remove = (material: GroundMaterial, index: number) => {
+  // The delete button is disabled from now on: keep the keyboard in the row
   pickButtons.value[index]?.focus()
   void ground.reset(material)
 }
 
-const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
+const TRASH = 'M5 7h14M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3'
 </script>
 
 <template>
@@ -59,8 +59,8 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
             <span v-else class="picture" :style="{ backgroundColor: m.color }" aria-hidden="true"></span>
             <span class="name" :class="{ none: !urls[m.id] }">{{ ground.textures.value[m.id]?.name ?? 'Default' }}</span>
           </button>
-          <button type="button" class="icon-button" title="Back to the default" :aria-label="`Reset ${m.label.toLowerCase()}`" :disabled="!ground.textures.value[m.id]" @click="reset(m.id, i)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <button type="button" class="icon-button" title="Delete the image" :aria-label="`Delete the ${m.label.toLowerCase()} image`" :disabled="!ground.textures.value[m.id]" @click="remove(m.id, i)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="TRASH" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
         </div>
       </div>
