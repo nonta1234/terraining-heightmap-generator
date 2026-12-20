@@ -10,7 +10,7 @@ import { shownSnapshot } from './state'
 import { mapSpec } from '~/utils/const'
 // Poly Haven marble_cliff_02 (CC0, https://polyhaven.com/a/marble_cliff_02), reduced to an even grayscale pattern
 import rockImage from '~/assets/textures/rock.webp'
-import type { ViewMode, ColorMode, LandShares, PointReading } from '~/types/preview'
+import type { ViewMode, ColorMode, GroundImages, LandShares, PointReading } from '~/types/preview'
 import { COLOR_MODES } from '~/types/preview'
 
 /** Values of the height exaggeration slider, evenly spaced on it: ×0.1, then ×0.5 to ×10 in steps of 0.5 */
@@ -108,6 +108,13 @@ export const clearHeightRange = () => {
   clearLandShares()
 }
 
+/** Images of the user on the ground of the realistic colors (ADR 0025) */
+let groundImages: GroundImages = {}
+export const setGroundImages = (images: GroundImages) => {
+  groundImages = images
+  applyColors()
+}
+
 type DisplaySettings = ReturnType<typeof useAppSettings>['display']
 /** Settings > Display, bound by the session in setup (Nuxt composables are not called here) */
 let displaySettings: (() => DisplaySettings) | undefined
@@ -124,7 +131,7 @@ const applyColors = () => {
   else view.setColorStops(d.landStops.map(s => [s.at / 100, s.color] as const), true)
   const realistic = colorMode.value === 'realistic'
   view.setRealistic(realistic)
-  if (realistic) void view.setRockImage(rockImage)
+  if (realistic) void view.setGroundImages(rockImage, groundImages)
   view.setWaterColor(d.waterColor, d.waterOpacity / 100)
 }
 

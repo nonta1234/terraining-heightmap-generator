@@ -7,6 +7,7 @@
 import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 import { SEA_REACH, WATER_TYPES } from './seaReach'
 import { CHUNK } from './terrainMesh'
+import { GROUND_MATERIALS } from '~/types/preview'
 import { LINE_MARGIN_PX, THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
 /** Color of the sky at the horizon and of the haze */
@@ -886,6 +887,8 @@ uniform sampler2D uLight;
  * only) in the alpha; a single 0.5 texel until it is loaded
  */
 uniform highp sampler2DArray uGround;
+/** Mean colors of the images of the user; a = 1 where the material has one, else 0 (its own colors, as by default) */
+uniform vec4 uGroundMean[${GROUND_MATERIALS.length}];
 /** 1 in 3D, 0 in 2D, in between while switching */
 uniform float uDisplace;
 /** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
@@ -1001,13 +1004,23 @@ float grain(vec2 p, float fw) {
   return mix(valueNoise(p * f + 4096.0), valueNoise(p * f * 0.5 + 4096.0), l - floor(l));
 }
 
-const float GROUND_ROCK = 0.0;
+const int GROUND_ROCK = ${GROUND_MATERIALS.indexOf('rock')};
+const int GROUND_GRASS = ${GROUND_MATERIALS.indexOf('grass')};
+const int GROUND_SAND = ${GROUND_MATERIALS.indexOf('sand')};
+/** Size of the tiles of the images (m) */
+const float GROUND_TILE_M = 120.0;
+/**
+ * View height (m) up to which an image shows in full, and from which on only its mean color is left. The rock goes over
+ * to its pattern, which has more contrast than most images, sooner
+ */
+const vec2 GROUND_FADE_M = vec2(1500.0, 8000.0);
+const vec2 GROUND_FADE_ROCK_M = vec2(800.0, 3000.0);
 
 /** Rock texture on one plane (dx, dy: screen derivatives of p): two unrelated scales and angles hide the repeats */
 float rockPlane(vec2 p, vec2 dx, vec2 dy, float tile) {
   mat2 r = mat2(0.8, 0.6, -0.6, 0.8) / (tile * 2.7);
-  float a = textureGrad(uGround, vec3(p / tile, GROUND_ROCK), dx / tile, dy / tile).a;
-  float b = textureGrad(uGround, vec3(r * p + 0.37, GROUND_ROCK), r * dx, r * dy).a;
+  float a = textureGrad(uGround, vec3(p / tile, float(GROUND_ROCK)), dx / tile, dy / tile).a;
+  float b = textureGrad(uGround, vec3(r * p + 0.37, float(GROUND_ROCK)), r * dx, r * dy).a;
   return 0.5 + 0.65 * (a - 0.5) + 0.6 * (b - 0.5);
 }
 
@@ -1037,6 +1050,45 @@ float rockPattern(vec3 q, vec3 dx, vec3 dy, vec3 n) {
   return mix(rockTriplanar(q, dx, dy, w, tile), rockTriplanar(q, dx, dy, w, tile * 2.0), t);
 }
 
+bool hasGroundImage(int layer) {
+  return uGroundMean[layer].a > 0.5;
+}
+
+/** Share of the image 0..1, the rest being its mean color */
+float groundNear(int layer) {
+  vec2 range = log2(layer == GROUND_ROCK ? GROUND_FADE_ROCK_M : GROUND_FADE_M);
+  return 1.0 - smoothstep(range.x, range.y, log2(max(vViewMeters, 1.0)));
+}
+
+/** Image on one plane less its mean color, from two scales and angles like rockPlane */
+vec3 groundPlane(vec2 p, vec2 dx, vec2 dy, int layer) {
+  float tile = GROUND_TILE_M;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8) / (tile * 2.7);
+  vec3 mean = uGroundMean[layer].rgb;
+  vec3 a = textureGrad(uGround, vec3(p / tile, float(layer)), dx / tile, dy / tile).rgb - mean;
+  vec3 b = textureGrad(uGround, vec3(r * p + 0.37, float(layer)), r * dx, r * dy).rgb - mean;
+  return 0.65 * a + 0.6 * b;
+}
+
+/**
+ * Color of the image of a layer at position q (m, as shown), normal n: the image near the camera, its mean color from
+ * afar. The rock from three sides like its pattern, the others from the top only. near: groundNear
+ */
+vec3 groundImage(vec3 q, vec3 dx, vec3 dy, vec3 n, int layer, float near) {
+  vec3 mean = uGroundMean[layer].rgb;
+  if (near <= 0.0) return mean;
+  vec3 w = vec3(0.0, 0.0, 1.0);
+  if (layer == GROUND_ROCK) {
+    w = pow(abs(n), vec3(4.0));
+    w.xy *= uDisplace;
+    w /= w.x + w.y + w.z;
+  }
+  vec3 d = w.z * groundPlane(q.xy, dx.xy, dy.xy, layer);
+  if (w.x > 0.01) d += w.x * groundPlane(q.yz, dx.yz, dy.yz, layer);
+  if (w.y > 0.01) d += w.y * groundPlane(q.xz, dx.xz, dy.xz, layer);
+  return max(mean + near * d, 0.0);
+}
+
 /**
  * Ground color of land at height h (m), slope s (rise over run), concavity k (mean height around minus the height,
  * over the distance: > 0 in hollows and valleys, < 0 on ridges), position p (m), fw (m per pixel), normal n (as shown),
@@ -1054,6 +1106,8 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   // Height above the tree line, ragged
   float alt = h - uTreeLine + (coarse - 0.5) * 700.0 + (mid - 0.5) * 300.0;
   vec3 c = mix(REAL_GRASS, REAL_GRASS_DRY, smoothstep(0.4, 0.7, mid) * 0.6 + 0.4 * smoothstep(-500.0, 100.0, alt));
+  // The image takes the variation of the grass
+  if (hasGroundImage(GROUND_GRASS)) c *= groundImage(q, qdx, qdy, n, GROUND_GRASS, groundNear(GROUND_GRASS)) / mix(REAL_GRASS, REAL_GRASS_DRY, 0.3);
   // Dry scrub and desert in place of the grass where the land cover says so, ragged where they meet it. Toward the tree
   // line the desert turns into the rock of the heights (WorldCover counts bare mountains as bare ground too)
   vec4 lc = landCoverAt(p / uSpacing + uPadding);
@@ -1080,8 +1134,18 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   rock = mix(rock, REAL_ROCK_LIGHT, smoothstep(0.4, 0.7, 0.6 * mid + 0.2) * 0.7);
   rock = mix(rock, REAL_ROCK_HIGH * 0.95, 0.75 * smoothstep(0.0, 500.0, alt));
   if (rockW > 0.0) {
-    float e = 2.0 * rockPattern(q, qdx, qdy, n) - 1.0;
-    rock *= max(1.0 + e * (e > 0.0 ? REAL_ROCK_TEX_LIGHT : REAL_ROCK_TEX_DARK), 0.3);
+    // Share of the pattern: it takes over where the image of the rock fades out
+    float pattern = 1.0;
+    if (hasGroundImage(GROUND_ROCK)) {
+      float near = groundNear(GROUND_ROCK);
+      pattern = 1.0 - near;
+      // With some of the variation of the rock
+      rock = groundImage(q, qdx, qdy, n, GROUND_ROCK, near) * mix(vec3(1.0), rock / REAL_ROCK, 0.6);
+    }
+    if (pattern > 0.0) {
+      float e = 2.0 * rockPattern(q, qdx, qdy, n) - 1.0;
+      rock *= mix(1.0, max(1.0 + e * (e > 0.0 ? REAL_ROCK_TEX_LIGHT : REAL_ROCK_TEX_DARK), 0.3), pattern);
+    }
   }
   c = mix(c, rock, rockW);
   float line = uTreeLine + REAL_SNOW_ABOVE_TREES + (coarse - 0.5) * 600.0;
@@ -1280,7 +1344,12 @@ void main() {
     vec3 lit = REAL_SUN * (max(dot(normal, REAL_SUN_DIR), 0.0) * light.r)
       + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * normal.z));
     if (uHasWater) {
-      ground = mix(ground, REAL_SAND, sand);
+      vec3 sandColor = REAL_SAND;
+      if (hasGroundImage(GROUND_SAND)) {
+        vec3 q = vec3(pm, h * uExaggeration);
+        sandColor = groundImage(q, dFdx(q), dFdy(q), normal, GROUND_SAND, groundNear(GROUND_SAND));
+      }
+      ground = mix(ground, sandColor, sand);
       ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * (1.0 - bySea) * flatness);
       // Into the bottom color with the depth, or with the distance from the shore where the bottom is not carved
       float depth = max(mix(heightAt(g), uSeaLevel, bySea) - shown, 0.0);

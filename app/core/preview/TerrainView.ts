@@ -29,7 +29,7 @@ import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { ColorStops, FinalHeights, PointReading, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { ColorStops, FinalHeights, GroundImages, PointReading, ViewMode, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
 /** Height between the four samples around a position, as the shaders read it */
@@ -92,7 +92,7 @@ export class TerrainView {
   private rampTexture: DataTexture
   /** Images of the ground of the realistic colors: no rock pattern until it is loaded */
   private groundTexture: Texture = createEmptyGroundTexture()
-  private groundRequested = false
+  private groundRequested?: GroundImages
   /** Share of the ground that trees take at each sample (realistic colors); drawn again when the heights or the water change */
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
@@ -871,20 +871,27 @@ export class TerrainView {
     this.sky.visible = u.uRealistic.value && u.uSky.value
   }
 
-  /** Rock pattern image of the realistic colors, loaded once; the rock stays plain until then, or if it fails */
-  public async setRockImage(url: string) {
-    if (this.groundRequested) return
-    this.groundRequested = true
+  /**
+   * Ground of the realistic colors (ADR 0025): the rock pattern of the app and the images of the user. Loaded once for the
+   * same images object; until then, or if it fails, the ground stays as it is (the rock plain at first)
+   */
+  public async setGroundImages(patternUrl: string, images: GroundImages) {
+    if (this.groundRequested === images) return
+    this.groundRequested = images
     try {
-      const texture = await loadGroundTexture(url)
-      if (this.disposed) return texture.dispose()
+      const { texture, means } = await loadGroundTexture(patternUrl, images)
+      // Replaced by other images meanwhile
+      if (this.disposed || this.groundRequested !== images) return texture.dispose()
       this.groundTexture.dispose()
       this.groundTexture = texture
-      for (const m of this.terrainMaterials) m.uniforms.uGround.value = texture
+      for (const m of this.terrainMaterials) {
+        m.uniforms.uGround.value = texture
+        means.forEach((c, i) => m.uniforms.uGroundMean.value[i]!.set(c?.[0] ?? 0, c?.[1] ?? 0, c?.[2] ?? 0, c ? 1 : 0))
+      }
       this.requestRender()
     } catch {
       // Tried again the next time the realistic colors are chosen
-      this.groundRequested = false
+      if (this.groundRequested === images) this.groundRequested = undefined
     }
   }
 

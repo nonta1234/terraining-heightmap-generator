@@ -135,3 +135,9 @@ export interface WaterFieldsInput {
 /** Colors of the heights, in the order of the colors button's cycle */
 export const COLOR_MODES = ['grayscale', 'hypsometric', 'realistic'] as const
 export type ColorMode = typeof COLOR_MODES[number]
+
+/** Ground of the realistic colors that takes an image of the user (ADR 0025), in the order of the layers of the ground texture */
+export const GROUND_MATERIALS = ['rock', 'grass', 'sand'] as const
+export type GroundMaterial = typeof GROUND_MATERIALS[number]
+/** The images, seamless squares; a material without one looks as it does by default */
+export type GroundImages = Partial<Record<GroundMaterial, Blob>>

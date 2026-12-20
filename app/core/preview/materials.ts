@@ -3,9 +3,10 @@
  * sides along the area edges and the ground cross-section (strata). The water materials share the terrain material's
  * uniform objects for the grid, the heights and the water stages, so a change to the terrain reaches them at once
  */
-import { DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, type DataTexture, type Texture } from 'three'
+import { DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, Vector4, type DataTexture, type Texture } from 'three'
 import { WATER_DEFAULT } from './colors'
 import { hexToUnit } from './textures'
+import { GROUND_MATERIALS } from '~/types/preview'
 import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
 
 /** The scene is in km */
@@ -41,6 +42,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uLandMin: { value: 0 },
   uRealistic: { value: false },
   uGround: { value: t.ground },
+  uGroundMean: { value: GROUND_MATERIALS.map(() => new Vector4()) },
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeLine: { value: 2000 },
   uLight: { value: t.light },

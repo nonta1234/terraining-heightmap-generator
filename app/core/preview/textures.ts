@@ -5,7 +5,8 @@
 import { ClampToEdgeWrapping, DataArrayTexture, DataTexture, FloatType, ImageLoader, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, UnsignedByteType, WebGLRenderTarget } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
 import type { RasterSize } from '~/types/grid'
-import type { ColorStops } from '~/types/preview'
+import { GROUND_MATERIALS, type ColorStops, type GroundImages } from '~/types/preview'
+import { extractPattern, GROUND_SIZE, groundPixels, meanColor } from './groundImage'
 
 /** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */
 export const createDataTexture = (data: Float32Array | Uint8Array, size: RasterSize, type: typeof FloatType | typeof UnsignedByteType) => {
@@ -113,9 +114,6 @@ export const createLandCoverTexture = (data: Uint8Array, { width, height }: Rast
 /** No land cover: grass everywhere, as before */
 export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array(8), { width: 1, height: 2 })
 
-/** Width and height (px) of the layers of the ground texture */
-const GROUND_SIZE = 512
-
 /**
  * Ground texture until the rock pattern is loaded: one mid-gray texel (no pattern). Layer 0: the rock, its pattern in the
  * alpha (ADR 0025)
@@ -126,24 +124,35 @@ export const createEmptyGroundTexture = () => {
   return texture
 }
 
-/** Pixels (RGBA) of an image at the size of the ground layers, bottom row first like the images Three.js uploads */
-const groundPixels = (image: HTMLImageElement) => {
-  const canvas = document.createElement('canvas')
-  canvas.width = GROUND_SIZE
-  canvas.height = GROUND_SIZE
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) throw new Error('No 2D canvas')
-  ctx.setTransform(1, 0, 0, -1, 0, GROUND_SIZE)
-  ctx.drawImage(image, 0, 0, GROUND_SIZE, GROUND_SIZE)
-  return ctx.getImageData(0, 0, GROUND_SIZE, GROUND_SIZE).data
-}
-
-/** Ground texture with the seamless grayscale rock pattern of the app: repeating, with mipmaps */
-export const loadGroundTexture = async (patternUrl: string) => {
-  const pixels = groundPixels(await new ImageLoader().loadAsync(patternUrl))
-  const data = new Uint8Array(pixels.length)
-  for (let i = 0; i < pixels.length; i += 4) data[i + 3] = pixels[i]!
-  const texture = new DataArrayTexture(data, GROUND_SIZE, GROUND_SIZE, 1)
+/**
+ * Ground texture, repeating, with mipmaps: a layer for each of GROUND_MATERIALS, only the rock's without images of the
+ * user. The alpha of the rock is its pattern: that of its image, or the seamless grayscale pattern of the app.
+ * means: the mean colors of the images (0..1), undefined for a material without one (or whose image cannot be read)
+ */
+export const loadGroundTexture = async (patternUrl: string, images: GroundImages) => {
+  const pattern = groundPixels(await new ImageLoader().loadAsync(patternUrl))
+  const layers = await Promise.all(GROUND_MATERIALS.map(async (m) => {
+    const blob = images[m]
+    if (!blob) return undefined
+    try {
+      const bitmap = await createImageBitmap(blob)
+      const pixels = groundPixels(bitmap)
+      bitmap.close()
+      return pixels
+    } catch {
+      return undefined
+    }
+  }))
+  const count = layers.some(Boolean) ? layers.length : 1
+  const data = new Uint8Array(pattern.length * count)
+  layers.forEach((pixels, i) => {
+    if (pixels) data.set(pixels, pattern.length * i)
+  })
+  // Layer 0
+  const rock = layers[GROUND_MATERIALS.indexOf('rock')]
+  if (rock) extractPattern(rock, pattern).forEach((v, i) => { data[i * 4 + 3] = v })
+  else for (let i = 0; i < pattern.length; i += 4) data[i + 3] = pattern[i]!
+  const texture = new DataArrayTexture(data, GROUND_SIZE, GROUND_SIZE, count)
   texture.colorSpace = NoColorSpace
   texture.generateMipmaps = true
   texture.wrapS = RepeatWrapping
@@ -152,7 +161,7 @@ export const loadGroundTexture = async (patternUrl: string) => {
   texture.magFilter = LinearFilter
   texture.anisotropy = 8
   texture.needsUpdate = true
-  return texture
+  return { texture, means: layers.map(pixels => pixels && meanColor(pixels)) }
 }
 
 const hexToRgb = (hex: string): [number, number, number] => {
