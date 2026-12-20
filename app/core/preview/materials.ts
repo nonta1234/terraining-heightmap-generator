@@ -56,6 +56,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uExaggeration: { value: 1 },
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: 0 },
+  uPixelShare: { value: 1 },
   uWaterMask: { value: t.emptyMask },
   uSdf: { value: t.emptySdf },
   uToOcean: { value: t.emptySdf },

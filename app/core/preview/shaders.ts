@@ -916,6 +916,8 @@ uniform vec4 uGroundMean[${GROUND_MATERIALS.length}];
 uniform float uDisplace;
 /** World units per meter (the scene is in km) */
 uniform float uUnitsPerMeter;
+/** Pixel ratio drawn with over the full one: lower during slow moves (motionRatio.ts) */
+uniform float uPixelShare;
 /** Water data is loaded (uSdf and uToOcean hold fields, not the 1 x 1 placeholder) */
 uniform bool uHasWater;
 uniform float uExaggeration;
@@ -980,6 +982,8 @@ const float TREE_TOP = 1.05;
 const float FOOT_MARGIN = 0.15;
 /** Height (cells) of the middle of a crown, which throws the shadow */
 const float SHADOW_HEIGHT = 0.5;
+/** Height (cells) of the middle of most crowns */
+const float CROWN_MIDDLE = 0.42;
 /** Cells are counted from here, so that those of the padding are positive too (hashCell) */
 const float TREE_CELLS = 4096.0;
 /**
@@ -1089,6 +1093,11 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
   float ww = max(dot(lean, lean), 1e-6);
   ivec2 from = ivec2(ceil(q + min(reach, vec2(0.0)) - CROWN_MAX - 1.0 + FOOT_MARGIN));
   ivec2 to = ivec2(floor(q + max(reach, vec2(0.0)) + CROWN_MAX - FOOT_MARGIN));
+  if (fw > TREE_FAR_M.x) {
+    // Small trees: the four cells around the line of sight at the height of the crowns hold all but a few edges
+    from = ivec2(floor(q + CROWN_MIDDLE * lean - 0.5));
+    to = from + 1;
+  }
   for (int y = from.y; y <= to.y; y++) {
     for (int x = from.x; x <= to.x; x++) {
       Tree tree = treeOf(ivec2(x, y));
@@ -1444,7 +1453,8 @@ void main() {
   vec3 rgb;
   if (uRealistic) {
     vec2 pm = (g - uPadding) * uSpacing;
-    float fw = max(fwidth(pm.x), fwidth(pm.y));
+    // Of a full pixel, so that the trees and the grain keep their size while the pixels are larger during a move
+    float fw = max(fwidth(pm.x), fwidth(pm.y)) * uPixelShare;
     // True slope for the ground types; the shading keeps the exaggerated normal like the other modes
     float slope = length(vec2(dzdx, dzdy)) / max(uExaggeration, 1e-6);
     // Concavity over the wide radius only (valley floors and ridges): the narrow gullies would show as streaks

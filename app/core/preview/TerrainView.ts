@@ -14,6 +14,7 @@ import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses
 import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
 import { createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, createTreeTarget, hexToUnit, loadGroundTexture } from './textures'
+import { MotionRatio } from './motionRatio'
 import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
@@ -173,11 +174,16 @@ export class TerrainView {
   /** Elevation labels of the contours (contourLabels.ts) */
   private labels: ContourLabels
   private frame = 0
+  /** Lowers the pixel ratio while the camera moves and the GPU cannot keep up */
+  private motion = new MotionRatio()
+  private motionFrame = 0
+  /** Camera of the last frame, to see whether it has moved */
+  private lastView = new Matrix4()
 
   constructor(container: HTMLElement) {
     this.container = container
     this.renderer = new WebGLRenderer({ antialias: true, stencil: true })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(this.fullRatio)
     container.appendChild(this.renderer.domElement)
     const canvas = this.renderer.domElement
 
@@ -915,6 +921,7 @@ export class TerrainView {
   public dispose() {
     this.disposed = true
     cancelAnimationFrame(this.frame)
+    cancelAnimationFrame(this.motionFrame)
     clearTimeout(this.lightTimer)
     this.rig.dispose()
     this.resizeObserver.disconnect()
@@ -964,9 +971,43 @@ export class TerrainView {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
       if (!this.heightTexture) return
+      this.watchMotion()
+      this.setPixelShare(this.motion.share(this.fullRatio))
       this.draw()
       this.onRender?.()
     })
+  }
+
+  /** Pixel ratio at rest; the window may move to another screen */
+  private get fullRatio() {
+    return Math.min(window.devicePixelRatio, 2)
+  }
+
+  /** Pixel ratio to draw with, as a share of the full one. A change clears the canvas: only right before drawing */
+  private setPixelShare(share: number) {
+    const ratio = this.fullRatio * share
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio)
+    for (const m of this.terrainMaterials) m.uniforms.uPixelShare.value = share
+  }
+
+  /** Follows the frames of the browser from the first move of the camera until it rests */
+  private watchMotion() {
+    const { camera } = this.rig
+    camera.updateMatrixWorld()
+    const view = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    if (view.equals(this.lastView)) return
+    this.lastView.copy(view)
+    if (!this.motion.moved(performance.now())) return
+    const follow = () => {
+      if (this.motion.frame(performance.now(), this.fullRatio)) {
+        this.motionFrame = requestAnimationFrame(follow)
+        return
+      }
+      this.motionFrame = 0
+      // Sharp again
+      if (this.renderer.getPixelRatio() !== this.fullRatio) this.requestRender()
+    }
+    this.motionFrame = requestAnimationFrame(follow)
   }
 
   /** Draw the scene into the canvas */
@@ -989,7 +1030,8 @@ export class TerrainView {
         ;(su.uProjectionInverse!.value as Matrix4).copy(camera.projectionMatrixInverse)
         ;(su.uCameraWorld!.value as Matrix4).copy(camera.matrixWorld)
       }
-      this.mesh3d?.update(camera, this.renderer.domElement.height, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
+      // The detail of the mesh for the full pixels: it stays the same during a move
+      this.mesh3d?.update(camera, this.container.clientHeight * this.fullRatio, this.materials.terrain3d.uniforms.uExaggeration.value * UNITS_PER_METER)
       this.renderer.render(this.scene3d, camera)
     }
   }
@@ -997,7 +1039,8 @@ export class TerrainView {
   /** What is seen now, on a canvas of its own to draw on; scale: its pixels per CSS pixel. undefined before a preview DEM is shown */
   public capture(): { ctx: CanvasRenderingContext2D, scale: number } | undefined {
     if (!this.heightTexture) return undefined
-    // The drawing buffer is kept only until the browser shows it: draw and copy at once
+    // The drawing buffer is kept only until the browser shows it: draw and copy at once, in full even during a move
+    this.setPixelShare(1)
     this.draw()
     const source = this.renderer.domElement
     const canvas = document.createElement('canvas')

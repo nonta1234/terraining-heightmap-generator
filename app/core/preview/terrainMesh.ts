@@ -18,8 +18,8 @@ export const CHUNK = 64
 const MAX_LEVEL = 5
 /** A level is good enough while the shape is off by less than this on the screen (device pixels) */
 const ERROR_PX = 3
-/** Cells get at least this large on the screen (device pixels), whatever the shape */
-const MIN_CELL_PX = 4
+/** Cells get at least this large on the screen (device pixels), whatever the shape: smaller ones cost far views a third of their speed */
+const MIN_CELL_PX = 8
 /** Order in the scene, after the sky (-1) and before all that is tested against the depth: the colors, then the depth anew */
 const ORDER_COLOR = -0.75
 const ORDER_CLEAR = -0.5
