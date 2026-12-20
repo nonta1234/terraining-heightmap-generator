@@ -19,6 +19,11 @@ const glsl = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v))
 /** How far inside the correction's clamp range (m) the 0 m and limit contour lines are drawn */
 const CONTOUR_EDGE_M = 0.5
 
+/** Side (m) of the cells of the trees, at most one in each; the cells double with the distance (trees) */
+export const TREE_CELL_M = 12
+/** Cells are counted from here */
+export const TREE_CELL_ORIGIN = 4096
+
 const common = /* glsl */ `
 /** Height (m) of the sea: 0, or lower for an inland sea (core/water/seaLevel.ts) */
 uniform float uSeaLevel;
@@ -729,7 +734,9 @@ const float REAL_ROCK_TILE_VIEW = 0.35;
 const float REAL_ROCK_TEX_LIGHT = 0.4;
 const float REAL_ROCK_TEX_DARK = 0.9;
 /** Smallest tree cell (m), and its size in screen pixels when zoomed out: near and over wide areas */
-const float REAL_TREE_M = 12.0;
+const float REAL_TREE_M = ${glsl(TREE_CELL_M)};
+/** Crown color at the yellow end of its range (factor - 1); the blue-green end is as far the other way */
+const vec3 REAL_TREE_TINT = vec3(0.30, 0.08, -0.16);
 const float REAL_TREE_PX = 3.8;
 const float REAL_TREE_PX_WIDE = 2.5;
 /** Wavelengths (m) of the two noises that decide where grass, rock and forest lie, and the shift of the second one */
@@ -816,6 +823,79 @@ float fbm(vec2 p, float fw, float base) {
     amp *= 0.5;
   }
   return 0.5 + sum / total;
+}
+`
+
+/** The trees of the cells, whether drawn on the ground or as models (nearTrees.ts). Sizes are in cells. After realisticCommon */
+const treeCells = /* glsl */ `
+/** Tree density, share of conifers and the two large noises of the ground at each sample (treeDensityFragmentShader) */
+uniform sampler2D uTreeDensity;
+/** Where the models are drawn from, in m on the grid: x right, y down, z up; w = the distance at which they end, 0 without models */
+uniform vec4 uTreeEye;
+const float CROWN_MIN = 0.31;
+const float CROWN_RANGE = 0.24;
+const float CONIFER_MIN = 0.27;
+const float CONIFER_RANGE = 0.15;
+/** Height of the trees over the radius of their crown */
+const float ROUND_HEIGHT = 1.75;
+const float CONIFER_HEIGHT = 2.5;
+/** Most that a tree stays below the full height of its width (share), by itself and by its stand */
+const vec2 TREE_LOWER = vec2(0.27, 0.18);
+/** Most that the color of a tree leaves the middle of its range, by itself and by its stand */
+const vec2 TREE_TINT = vec2(0.7, 0.9);
+/** Light that the crowns of a whole stand gain or lose at most */
+const float STAND_LIGHT = 0.22;
+/** Largest radius, and a height that no tree exceeds: how far around the trees are looked for */
+const float CROWN_MAX = CROWN_MIN + CROWN_RANGE;
+const float TREE_TOP = 1.05;
+/** The foot of a tree lies in its cell from this share of the side to 1 minus it */
+const float FOOT_MARGIN = 0.15;
+/** Cells are counted from here, so that those of the padding are positive too (hashCell) */
+const float TREE_CELLS = ${glsl(TREE_CELL_ORIGIN)};
+
+/** Sample nearest to position p (m) */
+ivec2 sampleOf(vec2 p) {
+  return ivec2(clamp(p / uSpacing + uPadding + 0.5, vec2(0.0), uSide - 1.0));
+}
+
+/**
+ * Whether the tree of this chance stands with its foot at this position (m); conifers: their share there; stand: -1..1,
+ * what the trees around have in common. From the noises of the ground, but not along with the clearings: those follow their sum
+ */
+bool treeStands(vec2 foot, float chance, out float conifers, out float stand) {
+  ivec2 i = sampleOf(foot);
+  vec4 t = texelFetch(uTreeDensity, i, 0);
+  conifers = t.g;
+  stand = clamp(2.6 * (t.a - t.b), -1.0, 1.0);
+  if (chance > t.r) return false;
+#ifdef STAGED_HEIGHTS
+  // Land that the sea covers: depends on the water stages, which the density does not know
+  if (uHasOcean && texelFetch(uStaged, i, 0).r < uSeaLevel + 0.5 && seaReaches(vec2(i))) return false;
+#endif
+  return true;
+}
+
+/** A random number 0..1 of the tree, and others made from it */
+struct Tree {
+  float seed;
+  float chance;
+  float size;
+  vec2 foot;
+};
+
+Tree treeOf(ivec2 cell) {
+  float r = hashCell(cell);
+  return Tree(r, fract(r * 7919.1), fract(r * 97.3), vec2(cell) + FOOT_MARGIN + (1.0 - 2.0 * FOOT_MARGIN) * vec2(fract(r * 61.7), fract(r * 823.3)));
+}
+
+/** Whether the tree with its foot at this position (m) is a model. Not all end at the same distance, so that no edge shows */
+bool isModel(vec2 foot, float seed) {
+  float most = uTreeEye.w * (0.75 + 0.25 * fract(seed * 431.3));
+  vec2 d = foot - uTreeEye.xy;
+  float flat2 = dot(d, d);
+  if (flat2 >= most * most) return false;
+  float z = finalHeightAt(vec2(sampleOf(foot))) * uExaggeration - uTreeEye.z;
+  return flat2 + z * z < most * most;
 }
 `
 
@@ -958,34 +1038,23 @@ ${realisticCommon}
 ${riverMouths}
 /** How far (m, at least a sample) the sand goes on under the water from the shoreline */
 const float REAL_SAND_UNDER_M = 15.0;
-/** Tree density, share of conifers and the two large noises of the ground at each sample (treeDensityFragmentShader) */
-uniform sampler2D uTreeDensity;
 /** Widest spacing (m) of the samples that still holds the finest waves of the mid noise (an eighth of it) */
 const float BAKED_NOISE_SPACING = 20.0;
 
 /**
  * Trees that stand on the ground, without any geometry: each pixel looks along its line of sight for the crowns it meets
  * (an ellipsoid, or a cone for a conifer). The ground around counts as a plane, and heights are measured up from it.
- * All sizes are in cells (treeLayer). A crown cannot reach past the edge of the ground, e.g. into the sky over a ridge
+ * A crown cannot reach past the edge of the ground, e.g. into the sky over a ridge. Close trees are models instead (nearTrees.ts)
  */
-const float CROWN_MIN = 0.31;
-const float CROWN_RANGE = 0.24;
-const float CONIFER_MIN = 0.27;
-const float CONIFER_RANGE = 0.15;
-/** Height of the trees over the radius of their crown */
-const float ROUND_HEIGHT = 1.75;
-const float CONIFER_HEIGHT = 2.5;
-/** Largest radius, and a height that no tree exceeds: how far around the trees are looked for */
-const float CROWN_MAX = CROWN_MIN + CROWN_RANGE;
-const float TREE_TOP = 1.05;
-/** The foot of a tree lies in its cell from this share of the side to 1 minus it */
-const float FOOT_MARGIN = 0.15;
-/** Height (cells) of the middle of a crown, which throws the shadow */
-const float SHADOW_HEIGHT = 0.5;
+${treeCells}
+/**
+ * Height (cells) that throws the shadow, and how much it darkens the ground. Below the middle of the crowns and light:
+ * longer and darker shadows join the trees to slanting streaks, much shorter ones show the rows of the cells
+ */
+const float SHADOW_HEIGHT = 0.35;
+const float SHADOW_DARK = 0.38;
 /** Height (cells) of the middle of most crowns */
 const float CROWN_MIDDLE = 0.42;
-/** Cells are counted from here, so that those of the padding are positive too (hashCell) */
-const float TREE_CELLS = 4096.0;
 /**
  * Most that the line of sight may lean (m per m of height), near and far: the more it leans, the more cells a pixel has to
  * look through. From a lower angle the trees look as if seen from this one. The same for the light of their shadows
@@ -995,50 +1064,19 @@ const vec2 TREE_SHADOW_LEAN = vec2(0.9, 0.5);
 /** Ground size of a pixel (m) at which a view counts as near, and from which on as far */
 const vec2 TREE_FAR_M = vec2(4.0, 12.0);
 
-/** Sample nearest to position p (m) */
-ivec2 sampleOf(vec2 p) {
-  return ivec2(clamp(p / uSpacing + uPadding + 0.5, vec2(0.0), uSide - 1.0));
-}
-
 /** Horizontal way per height over a ground of this slope, along the direction dir (z up), leaning most at the most */
 vec2 leanOver(vec2 slope, vec3 dir, float most) {
   float run = max(length(dir.xy), 1e-4);
   return dir.xy / max(dir.z - dot(slope, dir.xy), run / most);
 }
 
-/** Whether the tree of this chance stands with its foot at this position (m); conifers: their share there */
-bool treeStands(vec2 foot, float chance, out float conifers) {
-  ivec2 i = sampleOf(foot);
-  vec2 t = texelFetch(uTreeDensity, i, 0).rg;
-  conifers = t.g;
-  if (chance > t.r) return false;
-#ifdef STAGED_HEIGHTS
-  // Land that the sea covers: depends on the water stages, which the density does not know
-  if (uHasOcean && texelFetch(uStaged, i, 0).r < uSeaLevel + 0.5 && seaReaches(vec2(i))) return false;
-#endif
-  return true;
-}
-
-/** A random number 0..1 of the tree, and others made from it */
-struct Tree {
-  float seed;
-  float chance;
-  float size;
-  vec2 foot;
-};
-
-Tree treeOf(ivec2 cell) {
-  float r = hashCell(cell);
-  return Tree(r, fract(r * 7919.1), fract(r * 97.3), vec2(cell) + FOOT_MARGIN + (1.0 - 2.0 * FOOT_MARGIN) * vec2(fract(r * 61.7), fract(r * 823.3)));
-}
-
 /**
- * The line of sight (d + lean z, z) against a round crown of radius r; d: from the foot of the tree.
+ * The line of sight (d + lean z, z) against a round crown of radius r; d: from the foot of the tree; tall: share of the full height.
  * x = how far inside, 0 at the edge to 1; y = height of the point that is seen; zw = its normal (horizontal part). x = 0: missed
  */
-vec4 hitRound(vec2 d, vec2 lean, float r) {
-  float rz = 0.8 * r;
-  vec3 o = vec3(d / r, -(ROUND_HEIGHT * r - rz) / rz);
+vec4 hitRound(vec2 d, vec2 lean, float r, float tall) {
+  float rz = 0.8 * r * tall;
+  vec3 o = vec3(d / r, -(ROUND_HEIGHT * r * tall - rz) / rz);
   vec3 v = vec3(lean / r, 1.0 / rz);
   float vv = dot(v, v);
   float t = -dot(o, v) / vv;
@@ -1050,9 +1088,9 @@ vec4 hitRound(vec2 d, vec2 lean, float r) {
 }
 
 /** The same for a conifer: a cone of radius r on the ground */
-vec4 hitCone(vec2 d, vec2 lean, float r) {
-  float top = CONIFER_HEIGHT * r;
-  float k = 1.0 / CONIFER_HEIGHT;
+vec4 hitCone(vec2 d, vec2 lean, float r, float tall) {
+  float top = CONIFER_HEIGHT * r * tall;
+  float k = 1.0 / (CONIFER_HEIGHT * tall);
   float ww = dot(lean, lean);
   // The height at which the line runs deepest inside
   float z = 0.0;
@@ -1073,9 +1111,11 @@ vec4 hitCone(vec2 d, vec2 lean, float r) {
 
 /**
  * Trees in square cells of a side (m), one at most in each, at position p (m): x = cover, y = light on the crown 0..1,
- * z = shadow on the ground, w = 1 for a conifer. fw: m per pixel; lean and sunLean: leanOver of the line of sight and the sun
+ * z = shadow on the ground, w = 1 for a conifer. fw: m per pixel; lean and sunLean: leanOver of the line of sight and the sun;
+ * tint: of the crown, in units of REAL_TREE_TINT; crowns: false where all of them are models, which leaves the shadows
  */
-vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
+vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean, bool crowns, out float tint) {
+  tint = 0.0;
   // Highest density around, with a margin for what lies between: most trees that are not there drop out early
   vec2 mid = p + 0.5 * lean * cell;
   float most = texelFetch(uTreeDensity, sampleOf(mid), 0).r;
@@ -1088,6 +1128,7 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
   vec4 result = vec4(0.0, 0.5, 0.0, 0.0);
   float front = 0.0;
   float conifers;
+  float stand;
   // The cells whose trees the line of sight can meet
   vec2 reach = lean * TREE_TOP;
   float ww = max(dot(lean, lean), 1e-6);
@@ -1098,6 +1139,7 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
     from = ivec2(floor(q + CROWN_MIDDLE * lean - 0.5));
     to = from + 1;
   }
+  if (!crowns) to = from - 1;
   for (int y = from.y; y <= to.y; y++) {
     for (int x = from.x; x <= to.x; x++) {
       Tree tree = treeOf(ivec2(x, y));
@@ -1109,10 +1151,12 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
       if (dot(off, off) >= r * r) continue;
       // Only a tree that shows here needs the density at its foot. Placed from the cell, the same for every pixel of the
       // tree: from p the rounding would pick either sample when it stands between two
-      if (!treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers)) continue;
+      if (!treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers, stand)) continue;
+      if (uTreeEye.w > 0.0 && isModel((tree.foot - TREE_CELLS) * cell, tree.seed)) continue;
       bool conifer = fract(tree.seed * 331.7) < conifers;
       if (conifer) r = CONIFER_MIN + CONIFER_RANGE * tree.size;
-      vec4 hit = conifer ? hitCone(d, lean, r) : hitRound(d, lean, r);
+      float tall = 1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand);
+      vec4 hit = conifer ? hitCone(d, lean, r, tall) : hitRound(d, lean, r, tall);
       if (hit.x <= 0.0) continue;
       float cover = smoothstep(0.0, 0.25, hit.x);
       // The highest point is the nearest to the eye; the soft edge of a crown comes after the body of another
@@ -1122,8 +1166,9 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
       vec3 n = vec3(hit.zw, sqrt(max(1.0 - dot(hit.zw, hit.zw), 0.0)));
       float light = 0.5 + 0.5 * dot(n, REAL_SUN_DIR);
       // Darker toward the foot, where the crowns shade each other, and not all trees the same
-      light *= 0.45 + 0.55 * smoothstep(0.0, 0.85, hit.y / ((conifer ? CONIFER_HEIGHT : ROUND_HEIGHT) * r));
-      light += 0.22 * (fract(tree.seed * 61.7) - 0.5);
+      light *= 0.45 + 0.55 * smoothstep(0.0, 0.85, hit.y / ((conifer ? CONIFER_HEIGHT : ROUND_HEIGHT) * r * tall));
+      light += 0.22 * (fract(tree.seed * 61.7) - 0.5) + STAND_LIGHT * stand;
+      tint = TREE_TINT.x * (2.0 * fract(tree.seed * 2741.3) - 1.0) + TREE_TINT.y * stand;
       // Clumps of leaves where a tree is large enough to show them
       if (cell > 10.0 * fw) light += 0.35 * smoothstep(10.0, 16.0, cell / fw) * (valueNoise(hit.zw * 2.4 + tree.seed * 500.0 + 64.0) - 0.5);
       result = vec4(max(result.x, cover), clamp(light, 0.0, 1.0), 0.0, conifer ? 1.0 : 0.0);
@@ -1140,7 +1185,7 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
       Tree tree = treeOf(ivec2(x, y));
       if (tree.chance > most) continue;
       float dark = 1.0 - length(q - tree.foot) / (CROWN_MIN + CROWN_RANGE * tree.size);
-      if (dark <= result.z || !treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers)) continue;
+      if (dark <= result.z || !treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers, stand)) continue;
       result.z = dark;
     }
   }
@@ -1152,9 +1197,9 @@ vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean) {
  * Trees at position p (m), as treeLayer: the cells double with the distance so that a tree keeps a size of a few screen
  * pixels (fw: m per pixel). In between each pixel takes either size by a pattern that the eye evens out (interleaved
  * gradient noise), so that they do not jump while zooming. Working out both and blending them takes a third longer in
- * far views. slope: of the ground as shown; eye: direction to the camera (z up)
+ * far views. slope: of the ground as shown; eye: direction to the camera (z up), away: its distance (m)
  */
-vec4 trees(vec2 p, float fw, vec2 slope, vec3 eye) {
+vec4 trees(vec2 p, float fw, vec2 slope, vec3 eye, float away, out float tint) {
   float far = smoothstep(TREE_FAR_M.x, TREE_FAR_M.y, fw);
   // 2D looks straight down
   vec2 lean = leanOver(slope, eye, mix(TREE_LEAN.x, TREE_LEAN.y, far)) * uDisplace;
@@ -1162,7 +1207,11 @@ vec4 trees(vec2 p, float fw, vec2 slope, vec3 eye) {
   float l = max(log2(fw * mix(REAL_TREE_PX, REAL_TREE_PX_WIDE, smoothstep(12.0, 50.0, fw)) / REAL_TREE_M), 0.0);
   float pattern = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
   float level = floor(l) + (smoothstep(0.42, 0.58, fract(l)) > pattern ? 1.0 : 0.0);
-  return treeLayer(p, REAL_TREE_M * exp2(level), fw, lean, sunLean);
+  float cell = REAL_TREE_M * exp2(level);
+  // All that the line of sight can meet are models: their feet are this far away from here at most
+  float rise = length(slope);
+  bool crowns = uTreeEye.w <= 0.0 || away + (TREE_TOP * TREE_LEAN.x + 1.5) * cell * (1.0 + rise) + uSpacing * rise > 0.75 * uTreeEye.w;
+  return treeLayer(p, cell, fw, lean, sunLean, crowns, tint);
 }
 
 /** Grain that keeps a size of a few screen pixels at any zoom */
@@ -1337,10 +1386,12 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
 }
 
 /** Trees with their shadows over the ground color c (the rest as in trees) */
-vec3 drawTrees(vec3 c, vec2 p, float fw, vec2 slope, vec3 eye) {
-  vec4 t = trees(p, fw, slope, eye);
-  c *= 1.0 - 0.5 * t.z;
+vec3 drawTrees(vec3 c, vec2 p, float fw, vec2 slope, vec3 eye, float away) {
+  float tint;
+  vec4 t = trees(p, fw, slope, eye, away, tint);
+  c *= 1.0 - SHADOW_DARK * t.z;
   vec3 crown = mix(mix(REAL_TREE_DARK, REAL_TREE_LIGHT, t.y), mix(REAL_CONIFER_DARK, REAL_CONIFER_LIGHT, t.y), t.w);
+  crown *= 1.0 + tint * REAL_TREE_TINT;
   return mix(c, crown, t.x);
 }
 
@@ -1547,7 +1598,9 @@ void main() {
     if (shore > -40.0 - 8.0 * fw && h < uTreeLine + 800.0) {
       // Direction to the camera in the axes of the grid: x right, y down, z up (in the scene y is up)
       vec3 here = vec3((g - uPadding - 0.5 * (uInner - 1.0)) * uSpacing, h * uExaggeration);
-      ground = drawTrees(ground, pm, fw, vec2(dzdx, dzdy), normalize(cameraPosition.xzy / uUnitsPerMeter - here));
+      vec3 toEye = cameraPosition.xzy / uUnitsPerMeter - here;
+      float away = length(toEye);
+      ground = drawTrees(ground, pm, fw, vec2(dzdx, dzdy), toEye / away, away);
     }
     // Below the lowest land: sediment darkening with depth, like the rock of the color mode
     float below = uLandMin - h;
@@ -1601,6 +1654,120 @@ void main() {
   gl_FragColor = vec4(applyHaze(rgb, vDepthM, uDisplace), 1.0);
 }
 #endif
+`
+
+/** Parts of the models of trees (aPart.z) */
+export const NEAR_TREE_PART = { wood: 0, leaves: 1 }
+
+/** Trees as models (nearTrees.ts): one instance for each cell in view, of no size where the cell has no tree of this kind */
+export const nearTreeVertexShader = /* glsl */ `
+${common}
+uniform float uExaggeration;
+uniform float uUnitsPerMeter;
+${waterStage}
+${realisticSun}
+${realisticCommon}
+${treeCells}
+uniform sampler2D uLight;
+uniform bool uConifer;
+/** The models are taller than the trees on the ground, which would look stretched from above: round ones, conifers */
+const vec2 MODEL_TALLER = vec2(1.6, 1.35);
+/** Conifers are slimmer */
+const float MODEL_CONIFER_WIDTH = 0.8;
+
+/** Texture coordinates, part (NEAR_TREE_PART) and how much light gets there between the leaves 0..1 */
+attribute vec4 aPart;
+attribute vec2 aCell;
+
+varying vec4 vPart;
+varying vec3 vNormal;
+/** Sun and sky on the ground at the foot, as for the terrain around */
+varying vec3 vLit;
+varying vec3 vDark;
+varying vec3 vLight;
+/** Light that this tree gains or loses */
+varying float vOwn;
+varying float vDepthM;
+
+void main() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  Tree tree = treeOf(ivec2(aCell));
+  vec2 foot = (tree.foot - TREE_CELLS) * REAL_TREE_M;
+  float conifers;
+  float stand;
+  if (!isModel(foot, tree.seed) || !treeStands(foot, tree.chance, conifers, stand)) return;
+  if ((fract(tree.seed * 331.7) < conifers) != uConifer) return;
+
+  // Size, light and color as in treeLayer
+  float r = REAL_TREE_M * (uConifer ? CONIFER_MIN + CONIFER_RANGE * tree.size : CROWN_MIN + CROWN_RANGE * tree.size);
+  float tall = 1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand);
+  float top = r * tall * (uConifer ? CONIFER_HEIGHT * MODEL_TALLER.y : ROUND_HEIGHT * MODEL_TALLER.x);
+  if (uConifer) r *= MODEL_CONIFER_WIDTH;
+  vOwn = 0.22 * (fract(tree.seed * 61.7) - 0.5) + STAND_LIGHT * stand;
+  vec3 tint = 1.0 + (TREE_TINT.x * (2.0 * fract(tree.seed * 2741.3) - 1.0) + TREE_TINT.y * stand) * REAL_TREE_TINT;
+  vDark = (uConifer ? REAL_CONIFER_DARK : REAL_TREE_DARK) * tint;
+  vLight = (uConifer ? REAL_CONIFER_LIGHT : REAL_TREE_LIGHT) * tint;
+
+  // Each turned, a little out of round and not quite upright
+  float a = 6.2832 * fract(tree.seed * 3137.1);
+  mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
+  vec3 p = vec3(turn * position.xy * r * (1.0 + 0.15 * (vec2(fract(tree.seed * 911.0), fract(tree.seed * 677.9)) - 0.5)), position.z * top);
+  p.xy += (vec2(fract(tree.seed * 517.3), fract(tree.seed * 1291.9)) - 0.5) * 0.12 * max(p.z, 0.0);
+  vNormal = vec3(turn * normal.xy, normal.z);
+  vPart = aPart;
+
+  vec2 g = foot / uSpacing + uPadding;
+  vec2 slope = vec2(finalHeightAt(g + vec2(1.0, 0.0)) - finalHeightAt(g - vec2(1.0, 0.0)), finalHeightAt(g + vec2(0.0, 1.0)) - finalHeightAt(g - vec2(0.0, 1.0)));
+  vec3 ground = normalize(vec3(-slope / (2.0 * uSpacing) * uExaggeration, 1.0));
+  vec2 light = textureLod(uLight, (g + 0.5) / uSide, 0.0).rg;
+  vLit = REAL_SUN * (max(dot(ground, REAL_SUN_DIR), 0.0) * light.r)
+    + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * ground.z));
+
+  // x right, y down, z up on the grid; in the scene y is up
+  vec3 world = vec3(foot - 0.5 * (uInner - 1.0) * uSpacing + p.xy, finalHeightAt(g) * uExaggeration + p.z);
+  gl_Position = projectionMatrix * viewMatrix * vec4(world.xzy * uUnitsPerMeter, 1.0);
+  vDepthM = gl_Position.w / uUnitsPerMeter;
+}
+`
+
+export const nearTreeFragmentShader = /* glsl */ `
+precision highp float;
+${realisticSun}
+${realisticHaze}
+uniform float uDisplace;
+/** Leaves or twigs: brightness, times the alpha, and shape */
+uniform sampler2D uCards;
+
+varying vec4 vPart;
+varying vec3 vNormal;
+varying vec3 vLit;
+varying vec3 vDark;
+varying vec3 vLight;
+varying float vOwn;
+varying float vDepthM;
+
+const vec3 BARK = vec3(0.36, 0.31, 0.25);
+
+void main() {
+  float sun = 0.5 + 0.5 * dot(normalize(vNormal), REAL_SUN_DIR);
+  float cover = 1.0;
+  vec3 c;
+  // In the smaller sizes of the texture the gaps fill the leaves up with their emptiness: the crown would thin out far away
+  vec2 texel = fwidth(vPart.xy) * vec2(textureSize(uCards, 0));
+  vec4 card = texture(uCards, vPart.xy);
+  float shape = card.a * (1.0 + 0.2 * max(log2(max(texel.x, texel.y)), 0.0));
+  float edge = max(fwidth(shape), 1e-3);
+  if (vPart.z < 0.5) {
+    c = BARK * (0.35 + 0.75 * sun) * (0.4 + 0.6 * vPart.w);
+  } else {
+    // An edge one pixel wide at any distance
+    cover = clamp((shape - 0.45) / edge + 0.5, 0.0, 1.0);
+    if (cover < 0.05) discard;
+    float light = sun * mix(0.3, 1.1, vPart.w) * (0.2 + 1.25 * card.r / max(card.a, 0.1));
+    c = mix(vDark, vLight, clamp(light + 0.5 * vOwn, 0.0, 1.25));
+  }
+  gl_FragColor = vec4(applyHaze(c * vLit, vDepthM, uDisplace), cover);
+}
 `
 
 /**
