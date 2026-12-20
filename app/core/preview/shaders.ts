@@ -1683,7 +1683,7 @@ const vec2 MODEL_TALLER = vec2(1.6, 1.35);
 /** Conifers are slimmer */
 const float MODEL_CONIFER_WIDTH = 0.8;
 /** Toward the end of its range (from this share of it) a model turns into a tree of the ground: shape and light */
-const float MODEL_FADE_FROM = 0.5;
+const float MODEL_FADE_FROM = 0.25;
 
 /** Texture coordinates, part (NEAR_TREE_PART) and how much light gets there between the leaves 0..1 */
 attribute vec4 aPart;
@@ -1700,6 +1700,8 @@ varying float vOwn;
 varying float vDepthM;
 /** 0 near, 1 where the trees of the ground take over */
 varying float vFade;
+/** Height in the tree 0..1 */
+varying float vUp;
 
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1729,6 +1731,7 @@ void main() {
   vec3 p = vec3(turn * position.xy * r * (1.0 + 0.15 * (vec2(fract(tree.seed * 911.0), fract(tree.seed * 677.9)) - 0.5)), position.z * top);
   p.xy += (vec2(fract(tree.seed * 517.3), fract(tree.seed * 1291.9)) - 0.5) * 0.12 * max(p.z, 0.0);
   vNormal = vec3(turn * normal.xy, normal.z);
+  vUp = clamp(position.z, 0.0, 1.0);
   vPart = aPart;
 
   vec2 g = foot / uSpacing + uPadding;
@@ -1761,9 +1764,10 @@ varying vec3 vLight;
 varying float vOwn;
 varying float vDepthM;
 varying float vFade;
+varying float vUp;
 
 /** Light of the leaves where the trees of the ground take over: they are darker */
-const float MODEL_FADE_LIGHT = 0.75;
+const float MODEL_FADE_LIGHT = 0.65;
 const vec3 BARK = vec3(0.36, 0.31, 0.25);
 
 void main() {
@@ -1782,7 +1786,8 @@ void main() {
     cover = clamp((shape - 0.45) / edge + 0.5, 0.0, 1.0);
     if (cover < 0.05) discard;
     float light = sun * mix(0.3, 1.1, vPart.w) * (0.2 + 1.25 * card.r / max(card.a, 0.1));
-    light *= mix(1.0, MODEL_FADE_LIGHT, vFade);
+    // Toward the trees of the ground: darker, and darker toward the foot as they are (treeLayer)
+    light *= mix(1.0, MODEL_FADE_LIGHT * (0.45 + 0.55 * smoothstep(0.0, 0.85, vUp)), vFade);
     c = mix(vDark, vLight, clamp(light + 0.5 * vOwn, 0.0, 1.25));
   }
   gl_FragColor = vec4(applyHaze(c * vLit, vDepthM, uDisplace), cover);
