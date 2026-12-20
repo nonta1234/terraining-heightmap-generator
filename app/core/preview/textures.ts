@@ -2,10 +2,11 @@
  * Textures of the preview: the single-channel data textures the shaders read with texelFetch, the water profile
  * table and the color ramp
  */
-import { ClampToEdgeWrapping, DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, TextureLoader, UnsignedByteType, WebGLRenderTarget } from 'three'
+import { ClampToEdgeWrapping, DataArrayTexture, DataTexture, FloatType, ImageLoader, LinearFilter, LinearMipmapLinearFilter, NearestFilter, NoColorSpace, RedFormat, RepeatWrapping, RGBAFormat, RGFormat, UnsignedByteType, WebGLRenderTarget } from 'three'
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
 import type { RasterSize } from '~/types/grid'
-import type { ColorStops } from '~/types/preview'
+import { GROUND_MATERIALS, type ColorStops, type GroundImages } from '~/types/preview'
+import { extractPattern, GROUND_SIZE, groundPixels, meanColor } from './groundImage'
 
 /** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */
 export const createDataTexture = (data: Float32Array | Uint8Array, size: RasterSize, type: typeof FloatType | typeof UnsignedByteType) => {
@@ -113,24 +114,54 @@ export const createLandCoverTexture = (data: Uint8Array, { width, height }: Rast
 /** No land cover: grass everywhere, as before */
 export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array(8), { width: 1, height: 2 })
 
-/** Rock pattern until the image is loaded: one mid-gray texel (no pattern) */
-export const createEmptyRockTexture = () => {
-  const texture = new DataTexture(new Uint8Array([128]), 1, 1, RedFormat, UnsignedByteType)
+/**
+ * Ground texture until the rock pattern is loaded: one mid-gray texel (no pattern). Layer 0: the rock, its pattern in the
+ * alpha (ADR 0025)
+ */
+export const createEmptyGroundTexture = () => {
+  const texture = new DataArrayTexture(new Uint8Array(4).fill(128), 1, 1, 1)
   texture.needsUpdate = true
   return texture
 }
 
-/** Seamless grayscale rock pattern: one channel, repeating, with mipmaps */
-export const loadRockTexture = async (url: string) => {
-  const texture = await new TextureLoader().loadAsync(url)
-  texture.format = RedFormat
+/**
+ * Ground texture, repeating, with mipmaps: a layer for each of GROUND_MATERIALS, only the rock's without images of the
+ * user. The alpha of the rock is its pattern: that of its image, or the seamless grayscale pattern of the app.
+ * means: the mean colors of the images (0..1), undefined for a material without one (or whose image cannot be read)
+ */
+export const loadGroundTexture = async (patternUrl: string, images: GroundImages) => {
+  const pattern = groundPixels(await new ImageLoader().loadAsync(patternUrl))
+  const layers = await Promise.all(GROUND_MATERIALS.map(async (m) => {
+    const blob = images[m]
+    if (!blob) return undefined
+    try {
+      const bitmap = await createImageBitmap(blob)
+      const pixels = groundPixels(bitmap)
+      bitmap.close()
+      return pixels
+    } catch {
+      return undefined
+    }
+  }))
+  const count = layers.some(Boolean) ? layers.length : 1
+  const data = new Uint8Array(pattern.length * count)
+  layers.forEach((pixels, i) => {
+    if (pixels) data.set(pixels, pattern.length * i)
+  })
+  // Layer 0
+  const rock = layers[GROUND_MATERIALS.indexOf('rock')]
+  if (rock) extractPattern(rock, pattern).forEach((v, i) => { data[i * 4 + 3] = v })
+  else for (let i = 0; i < pattern.length; i += 4) data[i + 3] = pattern[i]!
+  const texture = new DataArrayTexture(data, GROUND_SIZE, GROUND_SIZE, count)
   texture.colorSpace = NoColorSpace
+  texture.generateMipmaps = true
   texture.wrapS = RepeatWrapping
   texture.wrapT = RepeatWrapping
   texture.minFilter = LinearMipmapLinearFilter
   texture.magFilter = LinearFilter
   texture.anisotropy = 8
-  return texture
+  texture.needsUpdate = true
+  return { texture, means: layers.map(pixels => pixels && meanColor(pixels)) }
 }
 
 const hexToRgb = (hex: string): [number, number, number] => {

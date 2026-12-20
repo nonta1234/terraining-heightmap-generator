@@ -13,7 +13,7 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
-import { createByteTarget, createDataTexture, createEmptyRockTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadRockTexture } from './textures'
+import { createByteTarget, createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, hexToUnit, loadGroundTexture } from './textures'
 import { createMaterials, disposeMaterials, setWaterOverMesh, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
@@ -29,7 +29,7 @@ import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { ColorStops, FinalHeights, PointReading, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { ColorStops, FinalHeights, GroundImages, PointReading, ViewMode, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
 /** Height between the four samples around a position, as the shaders read it */
@@ -90,9 +90,9 @@ export class TerrainView {
   /** Called when stage 2 cannot run (message), or with '' when it runs again */
   public onEffectError?: (message: string) => void
   private rampTexture: DataTexture
-  /** Rock pattern of the realistic colors: mid-gray until the image is loaded */
-  private rockTexture: Texture = createEmptyRockTexture()
-  private rockRequested = false
+  /** Images of the ground of the realistic colors: no rock pattern until it is loaded */
+  private groundTexture: Texture = createEmptyGroundTexture()
+  private groundRequested?: GroundImages
   /** Share of the ground that trees take at each sample (realistic colors); drawn again when the heights or the water change */
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
@@ -184,7 +184,7 @@ export class TerrainView {
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
     this.effects = new EffectPipeline(this.renderer)
-    this.materials = createMaterials({ ramp: this.rampTexture, rock: this.rockTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
+    this.materials = createMaterials({ ramp: this.rampTexture, ground: this.groundTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.rig = new CameraRig(canvas, container, {
@@ -871,20 +871,27 @@ export class TerrainView {
     this.sky.visible = u.uRealistic.value && u.uSky.value
   }
 
-  /** Rock pattern image of the realistic colors, loaded once; the rock stays plain until then, or if it fails */
-  public async setRockImage(url: string) {
-    if (this.rockRequested) return
-    this.rockRequested = true
+  /**
+   * Ground of the realistic colors (ADR 0025): the rock pattern of the app and the images of the user. Loaded once for the
+   * same images object; until then, or if it fails, the ground stays as it is (the rock plain at first)
+   */
+  public async setGroundImages(patternUrl: string, images: GroundImages) {
+    if (this.groundRequested === images) return
+    this.groundRequested = images
     try {
-      const texture = await loadRockTexture(url)
-      if (this.disposed) return texture.dispose()
-      this.rockTexture.dispose()
-      this.rockTexture = texture
-      for (const m of this.terrainMaterials) m.uniforms.uRockTexture.value = texture
+      const { texture, means } = await loadGroundTexture(patternUrl, images)
+      // Replaced by other images meanwhile
+      if (this.disposed || this.groundRequested !== images) return texture.dispose()
+      this.groundTexture.dispose()
+      this.groundTexture = texture
+      for (const m of this.terrainMaterials) {
+        m.uniforms.uGround.value = texture
+        means.forEach((c, i) => m.uniforms.uGroundMean.value[i]!.set(c?.[0] ?? 0, c?.[1] ?? 0, c?.[2] ?? 0, c ? 1 : 0))
+      }
       this.requestRender()
     } catch {
       // Tried again the next time the realistic colors are chosen
-      this.rockRequested = false
+      if (this.groundRequested === images) this.groundRequested = undefined
     }
   }
 
@@ -921,7 +928,7 @@ export class TerrainView {
     this.erosionTexture?.dispose()
     this.effects.dispose()
     this.rampTexture.dispose()
-    this.rockTexture.dispose()
+    this.groundTexture.dispose()
     this.treeDensity?.dispose()
     this.treeMaterial?.dispose()
     this.light?.dispose()
