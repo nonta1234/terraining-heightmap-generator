@@ -5,7 +5,7 @@
  * All chunks share one grid of vertices, which the vertex shader (CHUNKED) puts in place; those with the same triangles are
  * drawn together
  */
-import { Box3, BufferAttribute, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, type BufferGeometry, type Camera, type Material } from 'three'
+import { Box3, BufferAttribute, BufferGeometry, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, type Camera, type Material } from 'three'
 import type { RasterSize } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 
@@ -20,6 +20,10 @@ const MAX_LEVEL = 5
 const ERROR_PX = 3
 /** Cells get at least this large on the screen (device pixels), whatever the shape */
 const MIN_CELL_PX = 4
+/** Order in the scene, after the sky (-1) and before all that is tested against the depth: the colors, then the depth anew */
+const ORDER_COLOR = -0.75
+const ORDER_CLEAR = -0.5
+const ORDER_DEPTH = -0.25
 /** Room (m) above and below the heights of a chunk before it counts as out of view: they are those of the last read-back */
 const CULL_MARGIN_M = 200
 
@@ -45,6 +49,8 @@ interface Chunk {
 /** Chunks with the same triangles: one draw call */
 interface Batch {
   mesh: Mesh<InstancedBufferGeometry, Material>
+  /** The same triangles with the depth material */
+  depth: Mesh<InstancedBufferGeometry, Material>
   /** Column and row of each chunk */
   places: InstancedBufferAttribute
   count: number
@@ -63,8 +69,11 @@ export class TerrainMesh {
   private viewProjection = new Matrix4()
   private box = new Box3()
 
-  /** wall: the strip along the area edges (createWallGeometry) with the same segments, which follows the levels of the edge */
-  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private wall: BufferGeometry) {
+  /**
+   * depthMaterial: draws the depth again after the colors while it is visible (materials.ts terrainDepth).
+   * wall: the strip along the area edges (createWallGeometry) with the same segments, which follows the levels of the edge
+   */
+  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, private wall: BufferGeometry) {
     this.across = segments.x / CHUNK
     this.down = segments.y / CHUNK
     this.group.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
@@ -76,6 +85,12 @@ export class TerrainMesh {
       }
     }
     this.vertices = new BufferAttribute(vertices, 3)
+    // Draws nothing: its turn comes between the colors and the depth, and only with the depth material visible
+    const clear = new Mesh(new BufferGeometry(), depthMaterial)
+    clear.frustumCulled = false
+    clear.renderOrder = ORDER_CLEAR
+    clear.onBeforeRender = renderer => renderer.clearDepth()
+    this.group.add(clear)
     for (let cy = 0; cy < this.down; cy++) {
       for (let cx = 0; cx < this.across; cx++) {
         this.chunks.push({
@@ -124,9 +139,12 @@ export class TerrainMesh {
       geometry.setAttribute('aChunk', places)
       geometry.setIndex(this.triangles(level, coarser))
       const mesh = new Mesh(geometry, this.material)
-      mesh.frustumCulled = false // done by chunk
-      this.group.add(mesh)
-      batch = { mesh, places, count: 0 }
+      const depth = new Mesh(geometry, this.depthMaterial)
+      mesh.renderOrder = ORDER_COLOR
+      depth.renderOrder = ORDER_DEPTH
+      for (const m of [mesh, depth]) m.frustumCulled = false // done by chunk
+      this.group.add(mesh, depth)
+      batch = { mesh, depth, places, count: 0 }
       this.batches.set(key, batch)
     }
     return batch
@@ -219,8 +237,9 @@ export class TerrainMesh {
       const batch = this.batch(chunk.level, sides)
       batch.places.setXY(batch.count++, x, y)
     }
-    for (const { mesh, places, count } of this.batches.values()) {
+    for (const { mesh, depth, places, count } of this.batches.values()) {
       mesh.visible = count > 0
+      depth.visible = count > 0
       mesh.geometry.instanceCount = count
       if (!count) continue
       places.clearUpdateRanges()
