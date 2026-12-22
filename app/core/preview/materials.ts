@@ -5,6 +5,7 @@
  */
 import { DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, Vector4, type DataTexture, type Texture } from 'three'
 import { WATER_DEFAULT } from './colors'
+import { FOREST_TUNING } from './forestTuning'
 import { hexToUnit } from './textures'
 import { GROUND_MATERIALS } from '~/types/preview'
 import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
@@ -46,6 +47,15 @@ const terrainUniforms = (t: UniformTextures) => ({
   uRealistic: { value: false },
   uGround: { value: t.ground },
   uGroundMean: { value: GROUND_MATERIALS.map(() => new Vector4()) },
+  /** Layer of uGround with the crowns of the canopy (canopyCrowns.ts); -1 until it is loaded */
+  uCanopyLayer: { value: -1 },
+  // Tuned by eye (forestTuning.ts)
+  uCardKnee: { value: FOREST_TUNING.knee },
+  uCardKneeSlope: { value: FOREST_TUNING.soft },
+  uCardWarmMost: { value: FOREST_TUNING.warm },
+  uCanopyFarLight: { value: FOREST_TUNING.far },
+  uCanopyCrownGrain: { value: FOREST_TUNING.crowns },
+  uCanopyTips: { value: FOREST_TUNING.tips },
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeEye: { value: new Vector4() },
   uTreeLine: { value: 2000 },

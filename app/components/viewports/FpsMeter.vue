@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Frame rate in the top left of the viewport, for checking only: shown with ?fps=true in the URL. "fps" counts the
+// Frame rate in the top left of the viewport, for checking only: shown with ?fps=true (or ?forest_dev=true) in the URL. "fps" counts the
 // frames of the browser; "3D" the frames the preview drew, which it does only while something changes
 import { getView } from '~/composables/preview/view'
 
@@ -12,7 +12,9 @@ const drawn = ref(0)
 let frame = 0
 
 onMounted(() => {
-  shown.value = new URLSearchParams(window.location.search).get('fps') === 'true'
+  const query = new URLSearchParams(window.location.search)
+  // Also over the forest panel (ForestDevPanel.vue)
+  shown.value = query.get('fps') === 'true' || query.get('forest_dev') === 'true'
   if (!shown.value) return
   let from = performance.now()
   let frames = 0

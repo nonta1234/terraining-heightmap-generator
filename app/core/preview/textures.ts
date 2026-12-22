@@ -6,6 +6,7 @@ import { ClampToEdgeWrapping, DataArrayTexture, DataTexture, FloatType, ImageLoa
 import { PROFILE_LUT_SIZE } from '~/core/water/profile'
 import type { RasterSize } from '~/types/grid'
 import { GROUND_MATERIALS, type ColorStops, type GroundImages } from '~/types/preview'
+import { canopyCrownPixels } from './canopyCrowns'
 import { extractPattern, GROUND_SIZE, groundPixels, meanColor } from './groundImage'
 
 /** Single-channel texture read with texelFetch (R32F for floats, R8 for the mask) */
@@ -126,10 +127,14 @@ export const createEmptyGroundTexture = () => {
   return texture
 }
 
+/** The crowns of the canopy, baked once (about 50 ms) */
+let crowns: Uint8Array | undefined
+
 /**
  * Ground texture, repeating, with mipmaps: a layer for each of GROUND_MATERIALS, only the rock's without images of the
- * user. The alpha of the rock is its pattern: that of its image, or the seamless grayscale pattern of the app.
- * means: the mean colors of the images (0..1), undefined for a material without one (or whose image cannot be read)
+ * user, then the crowns of the canopy. The alpha of the rock is its pattern: that of its image, or the seamless grayscale
+ * pattern of the app. means: the mean colors of the images (0..1), undefined for a material without one (or whose image
+ * cannot be read); canopyLayer: the layer of the crowns
  */
 export const loadGroundTexture = async (patternUrl: string, images: GroundImages) => {
   const pattern = groundPixels(await new ImageLoader().loadAsync(patternUrl))
@@ -145,11 +150,15 @@ export const loadGroundTexture = async (patternUrl: string, images: GroundImages
       return undefined
     }
   }))
-  const count = layers.some(Boolean) ? layers.length : 1
+  // The crowns of the canopy last (canopyCrowns.ts)
+  const canopyLayer = layers.some(Boolean) ? layers.length : 1
+  const count = canopyLayer + 1
   const data = new Uint8Array(pattern.length * count)
   layers.forEach((pixels, i) => {
     if (pixels) data.set(pixels, pattern.length * i)
   })
+  crowns ??= canopyCrownPixels()
+  data.set(crowns, pattern.length * canopyLayer)
   // Layer 0
   const rock = layers[GROUND_MATERIALS.indexOf('rock')]
   if (rock) extractPattern(rock, pattern).forEach((v, i) => { data[i * 4 + 3] = v })
@@ -163,7 +172,7 @@ export const loadGroundTexture = async (patternUrl: string, images: GroundImages
   texture.magFilter = LinearFilter
   texture.anisotropy = 8
   texture.needsUpdate = true
-  return { texture, means: layers.map(pixels => pixels && meanColor(pixels)) }
+  return { texture, means: layers.map(pixels => pixels && meanColor(pixels)), canopyLayer }
 }
 
 const hexToRgb = (hex: string): [number, number, number] => {
