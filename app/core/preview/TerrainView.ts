@@ -57,18 +57,12 @@ const LIGHT_SETTLE_MS = 150
 
 /**
  * The land cover in one texture (the terrain shader has no sampler to spare): the four values of each sample on top,
- * the wetland and mangroves below, at the same position one grid height further down
+ * the wetland, mangroves, tree cover and the known share below, at the same position one grid height further down
  */
 const stackLandCover = (data: Uint8Array, wet: Uint8Array | null, { width, height }: RasterSize) => {
   const out = new Uint8Array(width * height * 8)
   out.set(data)
-  if (wet) {
-    const below = width * height * 4
-    for (let i = 0; i < width * height; i++) {
-      out[below + i * 4] = wet[i * 2]!
-      out[below + i * 4 + 1] = wet[i * 2 + 1]!
-    }
-  }
+  if (wet) out.set(wet, width * height * 4)
   return out
 }
 
@@ -132,6 +126,8 @@ export class TerrainView {
   private grid?: SampleGrid
   /** Called after each render (camera or content changed); used by overlays */
   public onRender?: () => void
+  /** Frames drawn so far (the FPS meter, ?fps=true) */
+  public drawCount = 0
   /** Called when the shown heights may have changed (a new preview DEM, a stage parameter, the erosion, the water layers) */
   public onHeightsChange?: () => void
   /** A click, right-click or tap on the view (CSS pixels in the container) */
@@ -530,7 +526,7 @@ export class TerrainView {
 
   /**
    * Land cover on the sample grid (realistic colors: desert and scrub, fewer trees there) and the dryness of the area
-   * (0..1, raises the tree line), with the wetland and mangroves (`wet`); null removes it
+   * (0..1, raises the tree line), with the wetland, mangroves and tree cover (`wet`); null removes it
    */
   public setLandCover(size: RasterSize, data: Uint8Array | null, aridity = 0, wet: Uint8Array | null = null) {
     this.landCoverTexture?.dispose()
@@ -978,6 +974,7 @@ export class TerrainView {
       this.watchMotion()
       this.setPixelShare(this.motion.share(this.fullRatio))
       this.draw()
+      this.drawCount++
       this.onRender?.()
     })
   }
@@ -1047,7 +1044,7 @@ export class TerrainView {
     const on = realistic && !!this.treeDensity && terrain3d.uniforms.uDisplace.value === 1
     if (!this.grid || !(on || this.nearTrees)) return
     if (!this.nearTrees) {
-      this.nearTrees = new NearTrees(terrain3d)
+      this.nearTrees = new NearTrees(terrain3d, this.requestRender)
       this.scene3d.add(this.nearTrees.group)
     }
     this.nearTrees.update(this.rig.camera3d, this.grid, (x, y) => this.reliefAt(x, y), on)

@@ -6,8 +6,8 @@
 
 /** Shares of the full ratio, tried one after the other; never below one pixel per CSS pixel */
 const STEPS = [1, 0.75, 0.5]
-/** Mean time (ms) between frames from which a move counts as slow: about 40 frames per second */
-const SLOW_MS = 25
+/** Mean time (ms) between frames from which a move counts as slow: below about 55 frames per second (60 Hz is 16.7 ms) */
+const SLOW_MS = 18
 /** The same over the time between the frames at rest, for browsers that draw less often (on a low battery: 30 per second) */
 const SLOW_SHARE = 1.3
 /** From this time (ms) after the last move on, nothing is left to draw: the frames come as often as the browser lets them */

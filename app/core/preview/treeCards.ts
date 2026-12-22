@@ -1,0 +1,129 @@
+/**
+ * Trees close to the camera as cards: pictures of trees made with EZ-Tree (MIT, assets/trees/LICENSE-ez-tree.txt),
+ * taken from TREE_CARD_FRAMES x TREE_CARD_FRAMES directions over the half sphere, color and normals. One card for each
+ * tree where the canopy is open (the cells of NearTrees), one for a group of trees on each clump cell where it is closed
+ * (CanopyClumps). They stand in for the models and clumps once the pictures are loaded
+ */
+import { DoubleSide, Float32BufferAttribute, Group, InstancedBufferGeometry, Mesh, NoColorSpace, ShaderMaterial, TextureLoader, Vector4, type InstancedBufferAttribute, type Texture } from 'three'
+import groupsColorUrl from '~/assets/trees/groups-albedo.webp'
+import groupsNormalUrl from '~/assets/trees/groups-normal.webp'
+import singleColorUrl from '~/assets/trees/single-albedo.webp'
+import singleNormalUrl from '~/assets/trees/single-normal.webp'
+import type { SceneMaterials } from './materials'
+import { treeCardFragmentShader, treeCardVertexShader, treeGroupVertexShader } from './shaders'
+
+/**
+ * The pictures of the trees one by one (Pine Large, Pine Medium, Oak Medium, Ash Medium): half the size of the card
+ * and height of its center, in the crown radius
+ */
+const SINGLE_BAKE = [[1.734, 1.651], [1.785, 1.7], [1.28, 1.219], [1.251, 1.192]] as const
+/**
+ * The pictures of the groups (2 of conifers, mixed, broadleaf trees, about 24 m across): half the size of the card,
+ * height of its center and its center away from the foot (m)
+ */
+const GROUP_BAKE = [[13.603, 5.932, -0.052, 0.271], [14.409, 5.718, 0.823, -0.461], [13.939, 6.634, -0.674, -0.233], [14.081, 6.243, -0.04, -2.043]] as const
+
+const loadPicture = async (url: string, premultiplied: boolean) => {
+  const texture = await new TextureLoader().loadAsync(url)
+  texture.flipY = false
+  texture.colorSpace = NoColorSpace
+  texture.anisotropy = 4
+  // The color: the smaller sizes mix only the colors of what is there, the shader divides by the alpha
+  texture.premultiplyAlpha = premultiplied
+  texture.needsUpdate = true
+  return texture
+}
+
+const quad = () => {
+  const geometry = new InstancedBufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
+  geometry.setIndex([0, 1, 2, 0, 2, 3])
+  return geometry
+}
+
+export class TreeCards {
+  readonly group = new Group()
+  /** true once the pictures are loaded */
+  ready = false
+  private single?: Mesh<InstancedBufferGeometry, ShaderMaterial>
+  private groups: Mesh<InstancedBufferGeometry, ShaderMaterial>[] = []
+  private textures: Texture[] = []
+  private disposed = false
+
+  /**
+   * cells: the tree cells of NearTrees (all of them); clumpCells: the cells of each clump shape. onReady: called when
+   * the pictures are loaded, to draw again
+   */
+  constructor(private terrain: SceneMaterials['terrain3d'], cells: InstancedBufferAttribute, clumpCells: InstancedBufferAttribute[], onReady: () => void) {
+    void this.load(cells, clumpCells).then(onReady).catch(() => {
+      // Without the pictures the models stay
+    })
+  }
+
+  private async load(cells: InstancedBufferAttribute, clumpCells: InstancedBufferAttribute[]) {
+    const [singleColor, singleNormal, groupsColor, groupsNormal] = await Promise.all([
+      loadPicture(singleColorUrl, true),
+      loadPicture(singleNormalUrl, false),
+      loadPicture(groupsColorUrl, true),
+      loadPicture(groupsNormalUrl, false),
+    ])
+    this.textures = [singleColor, singleNormal, groupsColor, groupsNormal]
+    if (this.disposed) {
+      for (const texture of this.textures) texture.dispose()
+      return
+    }
+    const material = (vertexShader: string, color: Texture, normal: Texture, bake: readonly (readonly number[])[]) => new ShaderMaterial({
+      vertexShader,
+      fragmentShader: treeCardFragmentShader,
+      // The uniform objects of the terrain: the cards follow its heights, density and light
+      uniforms: { ...this.terrain.uniforms, uCardColor: { value: color }, uCardNormal: { value: normal }, uCardBake: { value: bake.map(([x = 0, y = 0, z = 0, w = 0]) => new Vector4(x, y, z, w)) } },
+      defines: 'STAGED_HEIGHTS' in this.terrain.defines ? { STAGED_HEIGHTS: '' } : {},
+      side: DoubleSide,
+      // Smooth edges of the leaves without sorting the cards
+      alphaToCoverage: true,
+    })
+    const mesh = (geometry: InstancedBufferGeometry, m: ShaderMaterial) => {
+      const it = new Mesh(geometry, m)
+      it.frustumCulled = false // done by block
+      // As the models: after the depth of the terrain is drawn again (terrainMesh.ts), before the water
+      it.renderOrder = -0.1
+      it.visible = false
+      this.group.add(it)
+      return it
+    }
+    const singleGeometry = quad()
+    singleGeometry.setAttribute('aCell', cells)
+    this.single = mesh(singleGeometry, material(treeCardVertexShader, singleColor, singleNormal, SINGLE_BAKE.map(([x, y]) => [x, y])))
+    const groupMaterial = material(treeGroupVertexShader, groupsColor, groupsNormal, GROUP_BAKE)
+    this.groups = clumpCells.map((clumps) => {
+      const geometry = quad()
+      geometry.setAttribute('aClump', clumps)
+      return mesh(geometry, groupMaterial)
+    })
+    this.ready = true
+  }
+
+  /** How many tree cells and cells of each clump shape are listed (as in their attributes) */
+  update(cells: number, clumpCells: number[]) {
+    if (!this.single) return
+    this.single.visible = cells > 0
+    this.single.geometry.instanceCount = cells
+    for (const [k, mesh] of this.groups.entries()) {
+      const count = clumpCells[k] ?? 0
+      mesh.visible = count > 0
+      mesh.geometry.instanceCount = count
+    }
+  }
+
+  dispose() {
+    this.disposed = true
+    const materials = new Set<ShaderMaterial>()
+    for (const mesh of [this.single, ...this.groups]) {
+      if (!mesh) continue
+      mesh.geometry.dispose()
+      materials.add(mesh.material)
+    }
+    for (const material of materials) material.dispose()
+    for (const texture of this.textures) texture.dispose()
+  }
+}

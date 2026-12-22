@@ -186,6 +186,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('ui-m3'))
         <!-- Both viewports stay mounted: the map and the 3D viewer keep their state across tabs -->
         <MapViewport v-show="viewport === 'map'" :visible="viewport === 'map'" />
         <PreviewViewport v-show="viewport === 'preview'" />
+        <FpsMeter />
       </section>
       <!-- Focus order follows the narrow portrait layout (viewport, boundary, status, panel); the grid areas place them, so
            on wide windows the status bar still comes right after the viewport it is under -->
