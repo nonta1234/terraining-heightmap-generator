@@ -173,7 +173,10 @@ export interface LandCoverResult {
    * snow and ice; all but the third blurred over the class edges
    */
   data: Uint8Array
-  /** Two bytes per sample, as `data`: the share of herbaceous wetland and of mangroves, blurred over the class edges */
+  /**
+   * Four bytes per sample, as `data`: the share of herbaceous wetland, of mangroves and of tree cover, blurred over the
+   * class edges, and the share of the samples around that the map covers (0 where a tile failed or there is no map)
+   */
   wet: Uint8Array
   /** Share of desert and scrub below the tree line over the inner area, 0..1 (raises the tree line, treeLine.ts) */
   aridity: number
