@@ -6,6 +6,7 @@
 
 import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 import { SEA_REACH, WATER_TYPES } from './seaReach'
+import { CANOPY_CROWNS } from './canopyCrowns'
 import { CHUNK } from './terrainMesh'
 import { GROUND_MATERIALS } from '~/types/preview'
 import { LINE_MARGIN_PX, THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
@@ -935,12 +936,21 @@ const float STAND_COLOR_M = 180.0;
  * Beyond the cards the closed canopy matches their forest: its light (factor), the strength of the patches of clumps,
  * and the most it shifts toward yellow (as cardTint)
  */
-const float CANOPY_FAR_LIGHT = 0.8;
+/** Tuned by eye (forestTuning.ts) */
+uniform float uCanopyFarLight;
+#define CANOPY_FAR_LIGHT uCanopyFarLight
 const float CANOPY_PATCHES = ${glsl(CANOPY_PATCH_STRENGTH)};
 const float CANOPY_WARM_MOST = 0.4;
-/** Color factor of the canopy beyond the cards, which measured bluer than the cards there; and the strength of its grain of tops (8 m) */
+/** Color factor of the canopy beyond the cards, which measured bluer than the cards there */
 const vec3 CANOPY_FAR_TINT = vec3(1.06, 1.0, 0.9);
-const float CANOPY_GRAIN = 0.5;
+/** Crowns of the canopy beyond the cards (canopyCrowns.ts): their size (m) and strength */
+const float CANOPY_CROWN_CELL_M = 11.0;
+uniform float uCanopyCrownGrain;
+#define CANOPY_CROWN_GRAIN uCanopyCrownGrain
+/** Lit tips of those crowns: their strength, and their color factor (a lighter green) */
+uniform float uCanopyTips;
+#define CANOPY_TIPS uCanopyTips
+const vec3 CANOPY_TIP_COLOR = vec3(1.2, 1.5, 1.0);
 
 /** How closed the canopy is 0..1 at this tree density */
 float canopyClosed(float density) {
@@ -1177,6 +1187,8 @@ uniform sampler2D uLight;
 uniform highp sampler2DArray uGround;
 /** Mean colors of the images of the user; a = 1 where the material has one, else 0 (its own colors, as by default) */
 uniform vec4 uGroundMean[${GROUND_MATERIALS.length}];
+/** Layer of uGround with the crowns of the canopy (canopyCrowns.ts); -1 until it is loaded */
+uniform int uCanopyLayer;
 /** 1 in 3D, 0 in 2D, in between while switching */
 uniform float uDisplace;
 /** World units per meter (the scene is in km) */
@@ -1677,7 +1689,20 @@ vec3 forestFloor(vec2 p, float fw) {
   return (1.0 + FLOOR_PATCHES.x * (f < 0.0 ? f : FLOOR_BRIGHT * f)) * (1.0 + FLOOR_PATCHES.y * flecks) * mix(vec3(1.0), vec3(1.06, 1.0, 0.85), clamp(-2.0 * f, 0.0, 1.0));
 }
 
-vec3 drawTrees(vec3 c, vec2 p, float fw, vec2 slope, vec3 eye, float away) {
+/**
+ * Light of the crowns of a closed canopy at position p (m), about -1..1 around 0 (one standard deviation about 0.3),
+ * evening out with the distance through the mipmaps; dx, dy: screen derivatives of p. Turned against the grid, so that the
+ * repeats of the layer do not line up with it
+ */
+float canopyCrowns(vec2 p, vec2 dx, vec2 dy) {
+  if (uCanopyLayer < 0) return 0.0;
+  const float tile = ${glsl(CANOPY_CROWNS)} * CANOPY_CROWN_CELL_M;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8) / tile;
+  return 2.0 * textureGrad(uGround, vec3(r * p, float(uCanopyLayer)), r * dx, r * dy).r - 1.0;
+}
+
+/** dx, dy: screen derivatives of p (the rest as in trees) */
+vec3 drawTrees(vec3 c, vec2 p, vec2 dx, vec2 dy, float fw, vec2 slope, vec3 eye, float away) {
   float closed = canopyClosed(texture(uTreeDensity, (p / uSpacing + uPadding + 0.5) / uSide).r);
   // A closed canopy is its own patches, and the cards on it: its crowns one by one read as balls from above. Where it is
   // fully closed the trees are not looked for at all (2.5 ms of 17.6 in a view from above)
@@ -1702,10 +1727,12 @@ vec3 drawTrees(vec3 c, vec2 p, float fw, vec2 slope, vec3 eye, float away) {
     vec3 under = mix(mix(REAL_TREE_DARK, REAL_CONIFER_DARK, 0.5), mix(REAL_TREE_LIGHT, REAL_CONIFER_LIGHT, 0.5), 0.5);
     // One octave of noise (fbm here costs about 2 ms), fading out before it is finer than the pixels
     float grain = mix(0.5, valueNoise(p / 30.0 + 4396.0), 1.0 - smoothstep(7.5, 15.0, fw));
-    // Tops a few pixels wide, as the cards beside them show them, fading out before they would flicker
-    float tops = smoothstep(1.0, 2.5, 8.0 / fw) * beyond;
-    if (tops > 0.0) tops *= CANOPY_GRAIN * (2.0 * valueNoise(p / 8.0 + 4733.0) - 1.0);
-    under *= (0.85 + 0.3 * grain) * max(1.0 + lumps, 0.3) * crownTinted(tint) * CANOPY_LIGHT * mix(vec3(1.0), CANOPY_FAR_LIGHT * CANOPY_FAR_TINT, beyond) * (1.0 + tops);
+    // Crowns with dark gaps, as the cards beside them show them, and their lit tips a lighter green. The mipmaps even both
+    // out with the distance
+    float crowns = beyond > 0.0 ? canopyCrowns(p, dx, dy) : 0.0;
+    float tops = beyond * CANOPY_CROWN_GRAIN * crowns;
+    float tips = beyond * CANOPY_TIPS * smoothstep(0.35, 0.9, crowns);
+    under *= (0.85 + 0.3 * grain) * max(1.0 + lumps, 0.3) * crownTinted(tint) * CANOPY_LIGHT * mix(vec3(1.0), CANOPY_FAR_LIGHT * CANOPY_FAR_TINT, beyond) * (1.0 + tops) * mix(vec3(1.0), CANOPY_TIP_COLOR, tips);
     // Among the cards the floor shows between them
     if (beyond < 1.0) under *= mix(vec3(1.0), forestFloor(p, fw), 1.0 - beyond);
     c = mix(c, under * (1.0 - 0.5 * SHADOW_DARK * t.z), closed);
@@ -1833,6 +1860,10 @@ void main() {
     vec2 pm = (g - uPadding) * uSpacing;
     // Of a full pixel, so that the trees and the grain keep their size while the pixels are larger during a move
     float fw = max(fwidth(pm.x), fwidth(pm.y)) * uPixelShare;
+    // Here, where all pixels of a block run the same code (the derivatives inside branches are not defined). Of a full pixel
+    // as fw: else the textures come from coarser mipmaps while the pixels are larger during a move, and change when it ends
+    vec2 pmdx = dFdx(pm) * uPixelShare;
+    vec2 pmdy = dFdy(pm) * uPixelShare;
     // True slope for the ground types; the shading keeps the exaggerated normal like the other modes
     float slope = length(vec2(dzdx, dzdy)) / max(uExaggeration, 1e-6);
     // Concavity over the wide radius only (valley floors and ridges): the narrow gullies would show as streaks
@@ -1927,7 +1958,7 @@ void main() {
       vec3 here = vec3((g - uPadding - 0.5 * (uInner - 1.0)) * uSpacing, h * uExaggeration);
       vec3 toEye = cameraPosition.xzy / uUnitsPerMeter - here;
       float away = length(toEye);
-      ground = drawTrees(ground, pm, fw, vec2(dzdx, dzdy), toEye / away, away);
+      ground = drawTrees(ground, pm, pmdx, pmdy, fw, vec2(dzdx, dzdy), toEye / away, away);
     }
     // Below the lowest land: sediment darkening with depth, like the rock of the color mode
     float below = uLandMin - h;
@@ -2164,8 +2195,9 @@ varying float vPatches;
 const float CARD_FRAMES = ${glsl(TREE_CARD_FRAMES)};
 /** Each card is moved toward the camera by this share of its half size, so that it does not sink into a slope */
 const float CARD_PULL = 0.6;
-/** Most a card may shift toward warm colors, in units of REAL_TREE_TINT: farther, the leaves looked like autumn */
-const float CARD_WARM_MOST = 0.4;
+/** Most a card may shift toward warm colors, in units of REAL_TREE_TINT: farther, the leaves looked like autumn; more stood out as bright green (user, 2026-12-22) */
+uniform float uCardWarmMost;
+#define CARD_WARM_MOST uCardWarmMost
 
 /** Color factor of a card for a shift in units of REAL_TREE_TINT: never redder than the leaves of the pictures */
 vec3 cardTint(float shift) {
@@ -2329,6 +2361,8 @@ uniform float uDisplace;
 /** The pictures, 2 x 2, each TREE_CARD_FRAMES x TREE_CARD_FRAMES frames: color (alpha premultiplied), normal and light (alpha) */
 uniform sampler2D uCardColor;
 uniform sampler2D uCardNormal;
+/** Pixel ratio drawn with over the full one (motionRatio.ts) */
+uniform float uPixelShare;
 varying vec2 vUv;
 varying vec2 vFrameA;
 varying vec2 vFrameB;
@@ -2343,6 +2377,12 @@ varying float vDepthM;
 varying vec2 vWorld;
 varying float vPatches;
 const float CARD_FRAMES = ${glsl(TREE_CARD_FRAMES)};
+/** Color luminance of a card above which it is held down, and the share of the rest that is left (user, 2026-12-22) */
+/** Tuned by eye (forestTuning.ts) */
+uniform float uCardKnee;
+uniform float uCardKneeSlope;
+#define CARD_KNEE uCardKnee
+#define CARD_KNEE_SLOPE uCardKneeSlope
 ${valueNoise}
 
 void main() {
@@ -2352,11 +2392,15 @@ void main() {
   vec2 atB = (at + vFrameB) / (2.0 * CARD_FRAMES);
   vec2 atC = (at + vFrameC) / (2.0 * CARD_FRAMES);
   vec3 w = vFrameWeights;
-  vec4 color = w.x * texture(uCardColor, atA) + w.y * texture(uCardColor, atB) + w.z * texture(uCardColor, atC);
+  // Of a full pixel: else the pictures come from coarser mipmaps while the pixels are larger during a move, the trees thin
+  // out and the view turns lighter until it ends
+  vec2 gx = dFdx(at) / (2.0 * CARD_FRAMES) * uPixelShare;
+  vec2 gy = dFdy(at) / (2.0 * CARD_FRAMES) * uPixelShare;
+  vec4 color = w.x * textureGrad(uCardColor, atA, gx, gy) + w.y * textureGrad(uCardColor, atB, gx, gy) + w.z * textureGrad(uCardColor, atC, gx, gy);
   // An edge one pixel wide at any distance
   float cover = clamp((color.a - 0.5) / max(fwidth(color.a), 1e-3) + 0.5, 0.0, 1.0);
   if (cover < 0.05) discard;
-  vec4 nt = w.x * texture(uCardNormal, atA) + w.y * texture(uCardNormal, atB) + w.z * texture(uCardNormal, atC);
+  vec4 nt = w.x * textureGrad(uCardNormal, atA, gx, gy) + w.y * textureGrad(uCardNormal, atB, gx, gy) + w.z * textureGrad(uCardNormal, atC, gx, gy);
   // The normal from the axes of the pictures (y up) to the grid, turned with the tree
   vec3 n = vec3(nt.x, nt.z, nt.y) * 2.0 - 1.0;
   float c = cos(vTurn);
@@ -2364,6 +2408,9 @@ void main() {
   n.xy = mat2(c, s, -s, c) * n.xy;
   n = normalize(n);
   vec3 albedo = pow(color.rgb / max(color.a, 0.01), vec3(2.2)) * vTint;
+  // Bright greens held down: above CARD_KNEE (luminance) only CARD_KNEE_SLOPE of the rest is left
+  float bright = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  if (bright > CARD_KNEE) albedo *= (CARD_KNEE + CARD_KNEE_SLOPE * (bright - CARD_KNEE)) / bright;
   // As the canopy beyond the cards (drawTrees)
   if (vPatches > 0.0) albedo *= max(1.0 + vPatches * ${glsl(CANOPY_PATCH_STRENGTH)} * canopyPatches(vWorld), 0.3);
   vec3 lit = albedo * (vSun * max(dot(n, REAL_SUN_DIR), 0.0) + vSky * nt.a);

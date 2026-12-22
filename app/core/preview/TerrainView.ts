@@ -19,6 +19,7 @@ import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
 import { NearTrees } from './nearTrees'
+import { FOREST_UNIFORMS, type ForestTuning, type ForestTuningKey } from './forestTuning'
 import { CameraRig } from './cameraRig'
 import type { PickButton, Point } from './mouseGestures'
 import { WaterLayer } from './waterLayer'
@@ -876,6 +877,14 @@ export class TerrainView {
     this.sky.visible = u.uRealistic.value && u.uSky.value
   }
 
+  /** Values of the forest tuned by eye (forestTuning.ts, the panel of ?forest_dev=true) */
+  public setForestTuning(values: Partial<ForestTuning>) {
+    for (const [key, value] of Object.entries(values) as [ForestTuningKey, number][]) {
+      for (const m of this.terrainMaterials) m.uniforms[FOREST_UNIFORMS[key]].value = value
+    }
+    this.requestRender()
+  }
+
   /**
    * Ground of the realistic colors (ADR 0025): the rock pattern of the app and the images of the user. Loaded once for the
    * same images object; until then, or if it fails, the ground stays as it is (the rock plain at first)
@@ -884,13 +893,14 @@ export class TerrainView {
     if (this.groundRequested === images) return
     this.groundRequested = images
     try {
-      const { texture, means } = await loadGroundTexture(patternUrl, images)
+      const { texture, means, canopyLayer } = await loadGroundTexture(patternUrl, images)
       // Replaced by other images meanwhile
       if (this.disposed || this.groundRequested !== images) return texture.dispose()
       this.groundTexture.dispose()
       this.groundTexture = texture
       for (const m of this.terrainMaterials) {
         m.uniforms.uGround.value = texture
+        m.uniforms.uCanopyLayer.value = canopyLayer
         means.forEach((c, i) => m.uniforms.uGroundMean.value[i]!.set(c?.[0] ?? 0, c?.[1] ?? 0, c?.[2] ?? 0, c ? 1 : 0))
       }
       this.requestRender()
