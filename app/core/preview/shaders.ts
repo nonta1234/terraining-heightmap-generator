@@ -859,6 +859,24 @@ float fbm(vec2 p, float fw, float base) {
 }
 `
 
+/**
+ * Shade of the trees on the ground (user, 2026-12-26), where the cards are drawn: the light around (sky) that a tree
+ * holds off at its foot, not a shadow cast away from the sun. How dark at the foot (0: none), and how much less of it
+ * there is inside a closed canopy (1: none). After treeCells
+ */
+const treeShadowCommon = /* glsl */ `
+uniform float uTreeShadow;
+uniform float uTreeShadowInside;
+/** How much the shade of the trees one by one is drawn at fw (m per pixel): where it is a few pixels wide */
+float shadowEach(float fw) {
+  return smoothstep(3.0, 6.0, 8.0 / fw);
+}
+/** How much of the shadows there is at position p (m): less inside a closed canopy */
+float shadowInside(vec2 p) {
+  return 1.0 - uTreeShadowInside * canopyClosed(texture(uTreeDensity, (p / uSpacing + uPadding + 0.5) / uSide).r);
+}
+`
+
 /** The trees of the cells, whether drawn on the ground or as models (nearTrees.ts). Sizes are in cells. After realisticCommon */
 const treeCells = /* glsl */ `
 /** Tree density, share of conifers and the two large noises of the ground at each sample (treeDensityFragmentShader) */
@@ -1276,6 +1294,21 @@ const float REAL_SAND_UNDER_M = 15.0;
 const float BAKED_NOISE_SPACING = 20.0;
 
 ${treeCells}
+${treeShadowCommon}
+/** Where the cards are drawn: the shade of the trees far off, as the mean of it (near, treeShadowFragmentShader) */
+uniform bool uTreeShadows;
+/** Far off, where the shade of a tree is a few pixels: its mean for each tree density (share of a cell under a tree) */
+const float SHADOW_MEAN_COVER = 0.35;
+
+/** Darkening by the trees at position p (m) far off, where their shade is too small to draw; fw: m per pixel */
+float treeShadowAt(vec2 p, float fw) {
+  if (!uTreeShadows || uTreeShadow <= 0.0) return 0.0;
+  float far = 1.0 - shadowEach(fw);
+  if (far <= 0.0) return 0.0;
+  float mean = 1.0 - exp(-SHADOW_MEAN_COVER * texture(uTreeDensity, (p / uSpacing + uPadding + 0.5) / uSide).r);
+  return uTreeShadow * shadowInside(p) * mean * far;
+}
+
 /** How much the ground darkens in the shade of the canopy, at the edges of its patches */
 const float SHADOW_DARK = 0.38;
 /**
@@ -1760,6 +1793,7 @@ void main() {
     vec2 light = texture(uLight, (g + 0.5) / uSide).rg;
     vec3 lit = REAL_SUN * (max(dot(normal, REAL_SUN_DIR), 0.0) * light.r)
       + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * normal.z));
+    lit *= 1.0 - treeShadowAt(pm, fw) * (1.0 - under);
     if (uHasWater) {
       vec3 sandColor = REAL_SAND;
       if (hasGroundImage(GROUND_SAND)) {
@@ -2225,6 +2259,93 @@ void main() {
   vFacing *= shows;
   // A plane that shows nothing (edge on, seen from above or below, or faded out): not drawn, instead of read and thrown away
   if (vFacing < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+`
+
+/**
+ * Shade of the trees one by one on the ground (user, 2026-12-26): for each card of a tree, a patch laid on the ground
+ * around its foot, darkening what is drawn under it (multiplied), so that only the pixels of the shade cost. Drawn after
+ * the terrain, which hides it behind the cards and the relief; far off, the terrain darkens by the mean of it instead
+ * (treeShadowAt)
+ */
+export const treeShadowVertexShader = /* glsl */ `
+${treeCardHead}
+${treeShadowCommon}
+/** Size of the trees on the cards, in their crown radius on the ground (treeCardVertexShader) */
+const float CARD_SIZE = 1.4;
+/** Radius of the shade, in the half size of the card: conifers (x) and broadleaf trees (y) */
+const vec2 SHADE_RADIUS = vec2(0.4, 0.6);
+/** How far over the ground the patch lies (m), so that the terrain between its corners does not cover it */
+const float SHADOW_LIFT = 0.3;
+attribute vec2 aCell;
+/** m from the foot, and the radius of the shade (m) */
+varying vec2 vShadowAt;
+varying float vRadius;
+varying float vSeed;
+/** How dark: as much as the card shows, less inside a closed canopy */
+varying float vShadow;
+
+void main() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  vShadow = 0.0;
+  if (uTreeShadow <= 0.0) return;
+  Tree tree = treeOf(ivec2(aCell));
+  vec2 foot = (tree.foot - TREE_CELLS) * REAL_TREE_M;
+  // Left out as the card (treeCardVertexShader), and where the shade would be only a few pixels
+  float away = length(vec3(foot - uTreeEye.xy, finalHeightAt(vec2(sampleOf(foot))) * uExaggeration * uDisplace - uTreeEye.z));
+  if (8.0 * uCardPxPerM / max(away, 1.0) < 3.0) return;
+  float grownWide;
+  float grownTall;
+  float shows = cardThinned(ivec2(aCell) - ivec2(TREE_CELLS), 8, away, SINGLE_CARD_M, grownWide, grownTall);
+  if (shows <= 0.0) return;
+  float conifers;
+  float stand;
+  float wide;
+  if (!treeStands(foot, tree.chance, conifers, stand, wide)) return;
+  bool conifer = fract(tree.seed * 331.7) < conifers;
+  int kind = (conifer ? 0 : 2) + (fract(tree.seed * 977.1) < 0.5 ? 0 : 1);
+  float R = uCardBake[kind].x * REAL_TREE_M * (conifer ? CONIFER_MIN + CONIFER_RANGE * tree.size : CROWN_MIN + CROWN_RANGE * tree.size) * widenedBy(wide, conifer) * CARD_SIZE;
+  float radius = R * min(grownWide, SINGLE_WIDE_MOST) * (conifer ? SHADE_RADIUS.x : SHADE_RADIUS.y);
+  // The patch: a square around the foot, with room for the lobes of the outline
+  vec2 at = (vec2(2.0 * position.x - 1.0, position.y)) * 1.3 * radius;
+  vec2 world = foot + at;
+  float ground = finalHeightAt(world / uSpacing + uPadding) * uExaggeration * uDisplace + SHADOW_LIFT;
+  vec3 w = vec3(world - 0.5 * (uInner - 1.0) * uSpacing, ground);
+  gl_Position = projectionMatrix * viewMatrix * vec4(w.xzy * uUnitsPerMeter, 1.0);
+  vShadowAt = at;
+  vRadius = radius;
+  vSeed = tree.seed;
+  vShadow = uTreeShadow * shows * shadowInside(foot);
+}
+`
+
+export const treeShadowFragmentShader = /* glsl */ `
+precision highp float;
+${valueNoise}
+uniform float uPixelShare;
+varying vec2 vShadowAt;
+varying float vRadius;
+varying float vSeed;
+varying float vShadow;
+
+void main() {
+  if (vShadow <= 0.0) discard;
+  // m per pixel (of a full pixel, as the terrain), and how much the shade one by one shows there (shadowEach)
+  float fw = max(fwidth(vShadowAt.x), fwidth(vShadowAt.y)) * uPixelShare;
+  float each = smoothstep(3.0, 6.0, 8.0 / fw);
+  vec2 sd = vec2(17.0 * vSeed + 4096.0);
+  vec2 e = vShadowAt / vRadius;
+  float r = length(e);
+  if (r > 1.3) discard;
+  // Darkest at the foot, fading out to an outline in lobes (noise around the circle, without a seam), a little uneven
+  vec2 around = e / max(r, 1e-4);
+  float edge = 0.75 + 0.5 * (0.6 * valueNoise(around * 1.8 + sd) + 0.4 * valueNoise(around * 4.0 + sd + 31.0));
+  float shade = 1.0 - smoothstep(0.0, edge, r);
+  shade *= shade * (0.8 + 0.2 * valueNoise(e * 3.0 + sd + 91.0));
+  shade *= vShadow * each;
+  if (shade <= 0.002) discard;
+  // Multiplied with what is drawn (treeCards.ts)
+  gl_FragColor = vec4(vec3(1.0 - shade), 1.0);
 }
 `
 

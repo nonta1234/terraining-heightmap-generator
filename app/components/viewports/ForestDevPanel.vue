@@ -5,11 +5,12 @@ import { FOREST_TUNING, FOREST_TUNING_LABELS, FOREST_TUNING_RANGES, type ForestT
 import { getView, hasView } from '~/composables/preview/view'
 
 const STORAGE_KEY = 'terraining-forest-dev'
-// Only what changes the cards; the canopy on the ground of 2D is fixed (CANOPY_2D), and values saved for it before are
-// not read
+// Only what changes the cards and their shade on the ground; the canopy on the ground of 2D is fixed (CANOPY_2D),
+// and values saved for it before are not read
 const GROUPS: { title: string, keys: ForestTuningKey[] }[] = [
   { title: 'Size on screen', keys: ['impostorPx', 'minPx'] },
   { title: 'Color', keys: ['knee', 'soft', 'sat'] },
+  { title: 'Shade', keys: ['shadow', 'shadowInside'] },
 ]
 
 const shown = ref(false)

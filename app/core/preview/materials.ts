@@ -62,6 +62,10 @@ const terrainUniforms = (t: UniformTextures) => ({
   uCardKnee: { value: FOREST_TUNING.knee },
   uCardKneeSlope: { value: FOREST_TUNING.soft },
   uCardSaturation: { value: FOREST_TUNING.sat },
+  uTreeShadow: { value: FOREST_TUNING.shadow },
+  uTreeShadowInside: { value: FOREST_TUNING.shadowInside },
+  /** The shadows of the trees on the ground, while the cards are drawn (TerrainView) */
+  uTreeShadows: { value: false },
   /** The canopy drawn on the ground (drawTrees): in 2D, which has no cards; 3D has the cards alone (createMaterials) */
   uGroundCanopy: { value: true },
   uCanopyFarLight: { value: CANOPY_2D.light },

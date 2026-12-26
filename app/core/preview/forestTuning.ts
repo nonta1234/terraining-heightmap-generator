@@ -6,13 +6,17 @@ export const FOREST_TUNING = {
   /** LOD: size (px) below which a card is one impostor turned toward the camera instead of planes fixed on the ground */
   impostorPx: 80,
   /** LOD: size (px) below which fewer and larger cards stand (cardThinning.ts) */
-  minPx: 48,
+  minPx: 36,
   /** Cards: luminance of their color from which bright greens are held down */
   knee: 0.18,
   /** Cards: share of the luminance above the knee that is left (1: not held down) */
   soft: 0.35,
   /** Cards: saturation of their color (1: as the pictures and tints make it) */
   sat: 1,
+  /** Shade of the trees on the ground, the light around held off at their foot: how dark there (0: none) */
+  shadow: 0.4,
+  /** Shade: how much less of it inside a closed canopy (1: none there) */
+  shadowInside: 0.1,
 }
 
 /**
@@ -37,6 +41,8 @@ export const FOREST_UNIFORMS = {
   knee: 'uCardKnee',
   soft: 'uCardKneeSlope',
   sat: 'uCardSaturation',
+  shadow: 'uTreeShadow',
+  shadowInside: 'uTreeShadowInside',
 } as const satisfies Record<ForestTuningKey, string>
 
 /** Share at which the height above the trees counts in the distance their range is measured in (reachAway in shaders.ts) */
@@ -58,6 +64,8 @@ export const FOREST_TUNING_LABELS: Record<ForestTuningKey, [string, string]> = {
   knee: ['Knee', 'Luminance of the color of the cards from which bright greens are held down'],
   soft: ['Above knee', 'Share of the luminance above the knee that is left (1: not held down)'],
   sat: ['Saturation', 'Saturation of the color of the cards (1: as the pictures make it)'],
+  shadow: ['Shade', 'How dark the ground is at the foot of a tree, from the light around it (0: no shade)'],
+  shadowInside: ['Shade inside', 'How much less shade there is inside a closed canopy (1: none there)'],
 }
 
 /** Ranges of the sliders of the panel: from, to, step */
@@ -67,4 +75,6 @@ export const FOREST_TUNING_RANGES: Record<ForestTuningKey, [number, number, numb
   knee: [0.05, 0.5, 0.01],
   soft: [0, 1, 0.05],
   sat: [0, 1.5, 0.05],
+  shadow: [0, 1, 0.05],
+  shadowInside: [0, 1, 0.05],
 }
