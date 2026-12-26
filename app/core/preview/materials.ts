@@ -3,7 +3,7 @@
  * sides along the area edges and the ground cross-section (strata). The water materials share the terrain material's
  * uniform objects for the grid, the heights and the water stages, so a change to the terrain reaches them at once
  */
-import { DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, Vector4, type DataTexture, type Texture } from 'three'
+import { AlwaysDepth, AlwaysStencilFunc, DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, Vector4, type DataTexture, type Texture } from 'three'
 import { WATER_DEFAULT } from './colors'
 import { CANOPY_2D, FOREST_TUNING, MODEL_REACH_MIN_SHARE } from './forestTuning'
 import { hexToUnit } from './textures'
@@ -11,6 +11,10 @@ import { GROUND_MATERIALS } from '~/types/preview'
 import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
 
 /** The scene is in km */
+/** Stencil bits: the water polygons, each pixel taken once; the cards of the trees where they are drawn */
+export const WATER_STENCIL = 1
+export const CARD_STENCIL = 2
+
 export const UNITS_PER_METER = 1 / 1000
 
 /** Textures the uniforms start with */
@@ -186,6 +190,8 @@ export interface SceneMaterials {
    * turns off the early depth test of the GPU: in the pass of the colors, that made Safari 5 to 20 times slower
    */
   terrainDepth: TerrainMaterial
+  /** Sets the depth back to the far end, but not where the cards are (terrainDepth) */
+  terrainDepthClear: ShaderMaterial
   water2d: WaterMaterial
   water3d: WaterMaterial
   /** The sea beyond its polygons */
@@ -211,7 +217,16 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
   const terrainParams = { vertexShader: terrainVertexShader, fragmentShader: terrainFragmentShader }
   const terrain2d = new ShaderMaterial({ ...terrainParams, uniforms: terrainUniforms(textures) }) as TerrainMaterial
   // In 3D the cards alone over the ground as it is, without a canopy or floor of the forest on it (user, 2026-12-26)
-  const terrain3d = new ShaderMaterial({ ...terrainParams, uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 }, uGroundCanopy: { value: false } } }) as TerrainMaterial
+  const terrain3d = new ShaderMaterial({
+    ...terrainParams,
+    uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 }, uGroundCanopy: { value: false } },
+    // Drawn after the cards of the trees: where it hides them, their stencil bit is taken back (terrainDepthClear)
+    stencilWrite: true,
+    stencilRef: 0,
+    stencilFunc: AlwaysStencilFunc,
+    stencilWriteMask: CARD_STENCIL,
+    stencilZPass: ReplaceStencilOp,
+  }) as TerrainMaterial
 
   const waterParams = {
     vertexShader: waterVertexShader,
@@ -227,7 +242,7 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
   const water2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
   const water3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
   // Each pixel takes the water once: the sea and the strip overlap the polygons, and a surface on a slope can lie behind another
-  const once = { stencilWrite: true, stencilRef: 1, stencilFunc: NotEqualStencilFunc, stencilZPass: ReplaceStencilOp }
+  const once = { stencilWrite: true, stencilRef: WATER_STENCIL, stencilFunc: NotEqualStencilFunc, stencilFuncMask: WATER_STENCIL, stencilWriteMask: WATER_STENCIL, stencilZPass: ReplaceStencilOp }
   for (const material of [water2d, water3d]) Object.assign(material, once)
   const sea2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
   const sea3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
@@ -255,19 +270,32 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
   }
   terrain3d.defines = { ...terrain3d.defines, CHUNKED: '' }
+  // The cards of the trees are drawn before the terrain (treeCards.ts), so that it is not shaded under them: the depth
+  // of the terrain drawn again for the water leaves their pixels as they are. First set back to the far end where they
+  // are not (instead of clearing all of it), then drawn there
+  const keepCards = { stencilWrite: true, stencilRef: CARD_STENCIL, stencilFunc: NotEqualStencilFunc, stencilFuncMask: CARD_STENCIL, stencilWriteMask: 0 }
   const terrainDepth = new ShaderMaterial({
     ...terrainParams,
     uniforms: terrain3d.uniforms,
     defines: { ...terrain3d.defines, WATER_OVER_MESH: '' },
     colorWrite: false,
     visible: false,
+    ...keepCards,
   }) as TerrainMaterial
+  const terrainDepthClear = new ShaderMaterial({
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+    colorWrite: false,
+    depthFunc: AlwaysDepth,
+    visible: false,
+    ...keepCards,
+  })
   for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
   for (const material of [line2d, line3d]) material.defines = { ...material.defines, LINE: '' }
   for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
-  return { terrain2d, terrain3d, terrainDepth, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata }
+  return { terrain2d, terrain3d, terrainDepth, terrainDepthClear, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata }
 }
 
 export const disposeMaterials = (m: SceneMaterials) => {
-  for (const material of [m.terrain2d, m.terrain3d, m.terrainDepth, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) material.dispose()
+  for (const material of [m.terrain2d, m.terrain3d, m.terrainDepth, m.terrainDepthClear, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) material.dispose()
 }
