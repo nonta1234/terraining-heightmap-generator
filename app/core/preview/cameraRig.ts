@@ -14,15 +14,21 @@ import type { ViewMode } from '~/types/preview'
 const CAMERA_EASE_MS = 600
 /**
  * Keyboard moves on the focused view (like the Map tab, mapbox-gl's keyboard handler): arrow keys pan by KEY_PAN_PX
- * screen pixels, + / - zoom in / out by KEY_ZOOM_FACTOR, Shift + Left / Right rotates by KEY_ROTATE_DEG (2D and 3D)
- * and in 3D Shift + Up / Down tilts by KEY_TILT_DEG (user decisions 2026-12-09). Each move eases over KEY_EASE_MS; repeated keys
- * add up
+ * screen pixels, + / - zoom in / out by KEY_ZOOM_FACTOR about the place at the center (with Shift by two levels),
+ * Shift + Left / Right rotates by KEY_ROTATE_DEG (2D and 3D) and in 3D Shift + Up / Down tilts by KEY_TILT_DEG (user
+ * decisions 2026-12-09). Each move eases over KEY_EASE_MS; repeated keys add up
  */
 const KEY_PAN_PX = 100
 const KEY_ROTATE_DEG = 15
 const KEY_TILT_DEG = 10
 /** One zoom level, as on the map */
 const KEY_ZOOM_FACTOR = 2
+/**
+ * Key codes of + and - as in mapbox-gl's keyboard handler: they name the key and not the character, so the same keys
+ * zoom as on the map on every layout (on a Japanese keyboard + is the semicolon key, and = is on the minus key)
+ */
+const ZOOM_IN_KEYS = [61, 107, 171, 187]
+const ZOOM_OUT_KEYS = [109, 173, 189]
 const KEY_EASE_MS = 300
 /** Mouse rotation and tilt (degrees per pixel), and the bearing (degrees) from which it snaps to north: as on the map */
 const DRAG_ROTATE_DEG = 0.8
@@ -572,8 +578,11 @@ export class CameraRig {
   /** 3D: the place on the relief (or on the ground plane around it) at a screen position; undefined in the sky */
   private pick3d(px: number, py: number): Vector3 | undefined {
     this.camera3d.updateMatrixWorld() // the camera may have moved since the last frame
-    const from = this.camera3d.position
-    const ray = this.ray3d(px, py)
+    return this.pickAlong(this.camera3d.position, this.ray3d(px, py))
+  }
+
+  /** The place on the relief (or on the ground plane around it) from a position along a direction; undefined in the sky */
+  private pickAlong(from: Vector3, ray: Vector3): Vector3 | undefined {
     const ground = ray.y < 0 ? -from.y / ray.y : Infinity
     const reach = from.length() + Math.max(this.plane.width, this.plane.height)
     const end = Math.min(ground, reach)
@@ -627,13 +636,13 @@ export class CameraRig {
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || !this.hooks.hasContent()) return
+    const direction = ZOOM_IN_KEYS.includes(e.keyCode) ? 1 : ZOOM_OUT_KEYS.includes(e.keyCode) ? -1 : 0
     // Not while switching between 2D and 3D (the keys would act on the mode being left)
     if (this.finishSwitch) {
-      if (e.key.startsWith('Arrow') || '+=-_'.includes(e.key)) e.preventDefault()
+      if (e.key.startsWith('Arrow') || direction) e.preventDefault()
       return
     }
-    // + (also = and the keypad +, with or without Shift) zooms in, - (also _) zooms out
-    const zoom = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : 0
+    const zoom = direction * (e.shiftKey ? 2 : 1)
     const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
     const dy = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
     if (zoom) {
@@ -703,8 +712,8 @@ export class CameraRig {
 
   /**
    * 3D: pan along the ground in the camera's heading (Up = forward), or with Shift rotate (Left / Right, the bearing
-   * goes down / up as on the map) and tilt (Up = towards the horizon); zoom towards the target within the distance
-   * limits
+   * goes down / up as on the map) and tilt (Up = towards the horizon); zoom about the place on the relief
+   * at the center of the view, within the distance limits
    */
   private keyMove3d(dx: number, dy: number, shift: boolean, zoom: number) {
     const c = this.camera3d
@@ -714,7 +723,16 @@ export class CameraRig {
     const base = this.keyGoal3d ?? { target: fromTarget, orbit: fromOrbit }
     const goal = { target: base.target.clone(), orbit: base.orbit.clone() }
     if (zoom) {
-      goal.orbit.radius = Math.min(Math.max(goal.orbit.radius / KEY_ZOOM_FACTOR ** zoom, controls.minDistance), controls.maxDistance)
+      // The target is at height 0, under the place seen: only the distance to that place is scaled. The place stays at
+      // the center, as it is on the line to the target
+      const { radius } = goal.orbit
+      const position = new Vector3().setFromSpherical(goal.orbit).add(goal.target)
+      const place = this.pickAlong(position, goal.target.clone().sub(position).normalize())
+      const beyond = place ? place.distanceTo(goal.target) : 0
+      const zoomed = beyond + (radius - beyond) / KEY_ZOOM_FACTOR ** zoom
+      // Where the wheel went closer than the limit, zooming in stays there
+      const closest = Math.min(beyond + controls.minDistance, radius)
+      goal.orbit.radius = Math.min(Math.max(zoomed, closest), controls.maxDistance)
     } else if (shift) {
       // theta = −bearing: the camera sits south of the target at bearing 0
       goal.orbit.theta -= dx * KEY_ROTATE_DEG * Math.PI / 180
