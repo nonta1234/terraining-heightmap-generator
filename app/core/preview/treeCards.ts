@@ -4,7 +4,7 @@
  * tree where the canopy is open (the cells of NearTrees), one for a group of trees on each clump cell where it is closed
  * (CanopyClumps). They stand in for the models and clumps once the pictures are loaded
  */
-import { DoubleSide, Float32BufferAttribute, Group, InstancedBufferGeometry, Mesh, NoColorSpace, ShaderMaterial, TextureLoader, Vector4, type InstancedBufferAttribute, type Texture } from 'three'
+import { AlwaysStencilFunc, DoubleSide, Float32BufferAttribute, Group, InstancedBufferGeometry, Mesh, NoColorSpace, ReplaceStencilOp, ShaderMaterial, TextureLoader, Vector4, type InstancedBufferAttribute, type Texture } from 'three'
 import groupsColorUrl from '~/assets/trees/groups-albedo.webp'
 import groupsNormalUrl from '~/assets/trees/groups-normal.webp'
 import groupsTopColorUrl from '~/assets/trees/groups-top-albedo.webp'
@@ -12,7 +12,7 @@ import groupsTopNormalUrl from '~/assets/trees/groups-top-normal.webp'
 import singleColorUrl from '~/assets/trees/single-albedo.webp'
 import singleNormalUrl from '~/assets/trees/single-normal.webp'
 import { coverThresholdsOfImage } from './coverThresholds'
-import type { SceneMaterials } from './materials'
+import { CARD_STENCIL, type SceneMaterials } from './materials'
 import { treeCardFragmentShader, treeCardVertexShader, treeGroupVertexShader } from './shaders'
 
 /**
@@ -98,13 +98,19 @@ export class TreeCards {
         side: DoubleSide,
         // Smooth edges of the leaves without sorting the cards
         alphaToCoverage: true,
+        // Where they are drawn, for the depth of the terrain drawn again (materials.ts terrainDepthClear)
+        stencilWrite: true,
+        stencilRef: CARD_STENCIL,
+        stencilFunc: AlwaysStencilFunc,
+        stencilWriteMask: CARD_STENCIL,
+        stencilZPass: ReplaceStencilOp,
       })
     }
     const mesh = (geometry: InstancedBufferGeometry, m: ShaderMaterial) => {
       const it = new Mesh(geometry, m)
       it.frustumCulled = false // done by block
-      // As the models: after the depth of the terrain is drawn again (terrainMesh.ts), before the water
-      it.renderOrder = -0.1
+      // Before the terrain, so that it is not shaded where they hide it (terrainMesh.ts draws its colors at -0.75)
+      it.renderOrder = -0.9
       it.visible = false
       this.group.add(it)
       return it

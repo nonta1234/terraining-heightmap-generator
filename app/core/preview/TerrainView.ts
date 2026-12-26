@@ -297,7 +297,7 @@ export class TerrainView {
     this.scene2d.add(this.mesh2d)
     this.wallGeometry?.dispose()
     this.wallGeometry = createWallGeometry(grid, segments)
-    this.mesh3d = new TerrainMesh(plane, segments, m.terrain3d, m.terrainDepth, this.wallGeometry)
+    this.mesh3d = new TerrainMesh(plane, segments, m.terrain3d, m.terrainDepth, m.terrainDepthClear, this.wallGeometry)
     this.mesh3d.setHeights(meshHeights(grid, data, segments))
     this.scene3d.add(this.sky)
     this.scene3d.add(this.mesh3d.group)
@@ -834,7 +834,7 @@ export class TerrainView {
     const m = this.materials
     for (const wm of [m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d]) wm.uniforms.uCorrectionShade.value = this.water.correctionShadeOn
     const visible = this.water.showWater
-    m.terrainDepth.visible = visible && !!this.water.geometry
+    m.terrainDepth.visible = m.terrainDepthClear.visible = visible && !!this.water.geometry
     if (this.water2d) this.water2d.visible = visible
     if (this.water3d) this.water3d.visible = visible
     if (this.sea2d) this.sea2d.visible = visible

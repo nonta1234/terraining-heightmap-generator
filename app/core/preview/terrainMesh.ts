@@ -5,7 +5,7 @@
  * All chunks share one grid of vertices, which the vertex shader (CHUNKED) puts in place; those with the same triangles are
  * drawn together
  */
-import { Box3, BufferAttribute, BufferGeometry, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, type Camera, type Material } from 'three'
+import { Box3, BufferAttribute, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, PlaneGeometry, type BufferGeometry, type Camera, type Material } from 'three'
 import type { RasterSize } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 
@@ -73,7 +73,7 @@ export class TerrainMesh {
    * depthMaterial: draws the depth again after the colors while it is visible (materials.ts terrainDepth).
    * wall: the strip along the area edges (createWallGeometry) with the same segments, which follows the levels of the edge
    */
-  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, private wall: BufferGeometry) {
+  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, clearMaterial: Material, private wall: BufferGeometry) {
     this.across = segments.x / CHUNK
     this.down = segments.y / CHUNK
     this.group.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
@@ -85,11 +85,11 @@ export class TerrainMesh {
       }
     }
     this.vertices = new BufferAttribute(vertices, 3)
-    // Draws nothing: its turn comes between the colors and the depth, and only with the depth material visible
-    const clear = new Mesh(new BufferGeometry(), depthMaterial)
+    // The depth set back over the whole view between the colors and the depth, while the depth material is visible (but
+    // not where the cards of the trees are: materials.ts terrainDepthClear)
+    const clear = new Mesh(new PlaneGeometry(2, 2), clearMaterial)
     clear.frustumCulled = false
     clear.renderOrder = ORDER_CLEAR
-    clear.onBeforeRender = renderer => renderer.clearDepth()
     this.group.add(clear)
     for (let cy = 0; cy < this.down; cy++) {
       for (let cx = 0; cx < this.across; cx++) {

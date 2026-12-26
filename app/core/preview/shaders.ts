@@ -1133,7 +1133,15 @@ uniform bool uHasWater;
 ${waterLines}
 ${realisticCommon}
 /**
- * Share of the ground that trees take at position p (m): forest up to the tree line with clearings, thinner on rock, none on steep ground, by the water
+ * Trees out of the forest (the plains, meadows): their density one by one, and the most that small groves add, of about
+ * this size (m)
+ */
+const float OPEN_TREES = 0.05;
+const float OPEN_GROVE = 0.25;
+const float OPEN_GROVE_M = 160.0;
+const float OPEN_GROVE_SHIFT = 3100.0;
+/**
+ * Share of the ground that trees take at position p (m): forest up to the tree line with clearings and a few trees out of it, thinner on rock, none on steep ground, by the water
  * and on the beach. From the heights before the water stages, which matter only where no tree stands anyway.
  * coarse, mid: the noises as in realisticLand, in full detail: the zoom does not matter here
  */
@@ -1168,6 +1176,10 @@ float treeDensity(vec2 p, float coarse, float mid) {
   float rs = slope + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.8;
   float rockW = smoothstep(REAL_ROCK_SLOPE, REAL_ROCK_SLOPE + 0.14, rs);
   float forest = REAL_FOREST_DENSITY * cover * (1.0 - 0.7 * rockW) * forestShare(g, guess, (mid - 0.5) * 0.6 + (fine - 0.5) * 0.4);
+  // Trees out of the forest, wherever the forest could grow: a few one by one, and small groves
+  float open = cover * (1.0 - 0.7 * rockW) * (dense / max(REAL_FOREST_DENSITY * cover, 1e-4)) * (1.0 - smoothstep(-250.0, 80.0, alt));
+  float grove = smoothstep(0.62, 0.8, fbm(p + OPEN_GROVE_SHIFT, 0.0, OPEN_GROVE_M));
+  forest = max(forest, open * (OPEN_TREES + OPEN_GROVE * grove));
   return mix(forest, dense, mangrove);
 }
 
@@ -2022,6 +2034,8 @@ vec3 frameDirection(vec2 f) {
  */
 /** Height of the upright planes over their width, in their half size R (cards grown only wider far off: cardThinning.ts) */
 float cardTall = 1.0;
+/** Size (px) of a card on the screen below which it reads one of its pictures, not three blended */
+const float CARD_ONE_FRAME_PX = 160.0;
 void placeCard(vec2 foot, float ground, float R, float up, vec2 offset, float a, int kind, vec3 tint) {
   mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
   vec3 center = vec3(foot + turn * offset, ground + up);
@@ -2036,7 +2050,11 @@ void placeCard(vec2 foot, float ground, float R, float up, vec2 offset, float a,
   vec2 dt = transpose(turn) * d.xy;
   // Small on the screen: one card turned toward the camera with the pictures from its direction (an octahedral impostor,
   // user 2026-12-26), its turning too small to show; not all at the same size, so that no edge shows
-  bool impostor = 2.0 * R * uCardPxPerM / far < uCardImpostorPx * (0.85 + 0.3 * fract(a * 7.31));
+  float px = 2.0 * R * uCardPxPerM / far;
+  float spread = 0.85 + 0.3 * fract(a * 7.31);
+  bool impostor = px < uCardImpostorPx * spread;
+  // Not large on the screen: one picture read instead of three, the nearest (a switch between them does not show)
+  bool oneFrame = impostor || px < CARD_ONE_FRAME_PX * spread;
   if (impostor && plane == 1) return;
   vec2 normal = impostor ? dt / max(length(dt), 1e-4) : plane == 1 ? vec2(1.0, 0.0) : vec2(0.0, -1.0);
   float side = dot(normal, dt);
@@ -2058,8 +2076,7 @@ void placeCard(vec2 foot, float ground, float R, float up, vec2 offset, float a,
   vFrameB = f0 + vec2(1.0, 0.0);
   vFrameC = f0 + vec2(0.0, 1.0);
   vFrameWeights = upper ? vec3(q.x + q.y - 1.0, 1.0 - q.y, 1.0 - q.x) : vec3(1.0 - q.x - q.y, q.x, q.y);
-  if (impostor) {
-    // Small: only the nearest of the three pictures, read once instead of three times (the blend does not show)
+  if (oneFrame) {
     vec3 fw = vFrameWeights;
     vFrameA = fw.x >= fw.y && fw.x >= fw.z ? vFrameA : fw.y >= fw.z ? vFrameB : vFrameC;
     vFrameWeights = vec3(1.0, 0.0, 0.0);
@@ -2156,12 +2173,16 @@ void main() {
   cardTall = grownTall / grownWide;
   placeCard(foot, ground, bake.x * r * grownWide, bake.y * r * grownTall, vec2(0.0), 6.2832 * fract(tree.seed * 3137.1), kind, tint);
   vFacing *= shows;
+  // A plane that shows nothing (edge on, seen from above or below, or faded out): not drawn, instead of read and thrown away
+  if (vFacing < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `
 
 /** Cards of groups of trees where the canopy is closed: one on each clump cell, growing as the clumps did */
 export const treeGroupVertexShader = /* glsl */ `
 ${treeCardHead}
+/** Size (px) of a group on the screen from which its patches of light are drawn for each pixel */
+const float GROUP_PATCHES_PX = 240.0;
 /** The clump radius (m) at which a group is as large as in its picture, and the size and light of the groups */
 const float GROUP_RADIUS_M = 15.0;
 const float GROUP_SIZE = 1.5;
@@ -2193,11 +2214,17 @@ void main() {
   float lift = CANOPY_LIGHT * mix(1.0, groveLight(grove), closed);
   vec3 tint = cardTint(TREE_TINT.x * (2.0 * fract(seed * 2741.3) - 1.0) + shift) * lift * GROUP_LIGHT;
   vec4 bake = uCardBake[kind];
-  // The patches of light are drawn for each pixel (treeCardFragmentShader): a group is too large to carry them
-  vPatches = closed;
+  // The patches of light for each pixel (treeCardFragmentShader) where the group is large on the screen; smaller, one
+  // light for the whole card, from its foot
+  float sizePx = 2.0 * bake.x * s * grownWide * uCardPxPerM / max(length(d), 1.0);
+  float perPixel = smoothstep(0.5 * GROUP_PATCHES_PX, GROUP_PATCHES_PX, sizePx);
+  tint *= mix(max(1.0 + closed * ${glsl(CANOPY_PATCH_STRENGTH)} * canopyPatches(foot), 0.3), 1.0, perPixel);
+  vPatches = closed * perPixel;
   cardTall = grownTall / grownWide;
   placeCard(foot, ground, bake.x * s * grownWide, bake.y * s * grownTall, bake.zw * s * grownWide, 6.2832 * fract(seed * 3137.1), kind, tint);
   vFacing *= shows;
+  // A plane that shows nothing (edge on, seen from above or below, or faded out): not drawn, instead of read and thrown away
+  if (vFacing < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `
 
