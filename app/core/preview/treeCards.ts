@@ -7,8 +7,11 @@
 import { DoubleSide, Float32BufferAttribute, Group, InstancedBufferGeometry, Mesh, NoColorSpace, ShaderMaterial, TextureLoader, Vector4, type InstancedBufferAttribute, type Texture } from 'three'
 import groupsColorUrl from '~/assets/trees/groups-albedo.webp'
 import groupsNormalUrl from '~/assets/trees/groups-normal.webp'
+import groupsTopColorUrl from '~/assets/trees/groups-top-albedo.webp'
+import groupsTopNormalUrl from '~/assets/trees/groups-top-normal.webp'
 import singleColorUrl from '~/assets/trees/single-albedo.webp'
 import singleNormalUrl from '~/assets/trees/single-normal.webp'
+import { coverThresholdsOfImage } from './coverThresholds'
 import type { SceneMaterials } from './materials'
 import { treeCardFragmentShader, treeCardVertexShader, treeGroupVertexShader } from './shaders'
 
@@ -36,8 +39,10 @@ const loadPicture = async (url: string, premultiplied: boolean) => {
 
 const quad = () => {
   const geometry = new InstancedBufferGeometry()
-  geometry.setAttribute('position', new Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
-  geometry.setIndex([0, 1, 2, 0, 2, 3])
+  // z: which plane of the card fixed on the ground, the two upright ones and the level one (placeCard)
+  const quad = (z: number) => [-1, -1, z, 1, -1, z, 1, 1, z, -1, 1, z]
+  geometry.setAttribute('position', new Float32BufferAttribute([...quad(0), ...quad(1), ...quad(2)], 3))
+  geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11])
   return geometry
 }
 
@@ -48,6 +53,11 @@ export class TreeCards {
   private single?: Mesh<InstancedBufferGeometry, ShaderMaterial>
   private groups: Mesh<InstancedBufferGeometry, ShaderMaterial>[] = []
   private textures: Texture[] = []
+  /**
+   * The pictures of the groups once loaded: the dense ones from above are baked from them (bake.mjs of
+   * .claude/design/experiments/20261221-forest-canopy/dense-top)
+   */
+  groupPictures?: { color: Texture, normal: Texture }
   private disposed = false
 
   /**
@@ -61,27 +71,35 @@ export class TreeCards {
   }
 
   private async load(cells: InstancedBufferAttribute, clumpCells: InstancedBufferAttribute[]) {
-    const [singleColor, singleNormal, groupsColor, groupsNormal] = await Promise.all([
+    const [singleColor, singleNormal, groupsColor, groupsNormal, topColor, topNormal] = await Promise.all([
       loadPicture(singleColorUrl, true),
       loadPicture(singleNormalUrl, false),
       loadPicture(groupsColorUrl, true),
       loadPicture(groupsNormalUrl, false),
+      loadPicture(groupsTopColorUrl, true),
+      loadPicture(groupsTopNormalUrl, false),
     ])
-    this.textures = [singleColor, singleNormal, groupsColor, groupsNormal]
+    this.textures = [singleColor, singleNormal, groupsColor, groupsNormal, topColor, topNormal]
+    this.groupPictures = { color: groupsColor, normal: groupsNormal }
     if (this.disposed) {
       for (const texture of this.textures) texture.dispose()
       return
     }
-    const material = (vertexShader: string, color: Texture, normal: Texture, bake: readonly (readonly number[])[]) => new ShaderMaterial({
-      vertexShader,
-      fragmentShader: treeCardFragmentShader,
-      // The uniform objects of the terrain: the cards follow its heights, density and light
-      uniforms: { ...this.terrain.uniforms, uCardColor: { value: color }, uCardNormal: { value: normal }, uCardBake: { value: bake.map(([x = 0, y = 0, z = 0, w = 0]) => new Vector4(x, y, z, w)) } },
-      defines: 'STAGED_HEIGHTS' in this.terrain.defines ? { STAGED_HEIGHTS: '' } : {},
-      side: DoubleSide,
-      // Smooth edges of the leaves without sorting the cards
-      alphaToCoverage: true,
-    })
+    // top: the pictures of the level plane, else those of the frame from above
+    const material = (vertexShader: string, color: Texture, normal: Texture, bake: readonly (readonly number[])[], top?: { color: Texture, normal: Texture }) => {
+      const cover = coverThresholdsOfImage(color.image as HTMLImageElement)
+      const topCover = top ? coverThresholdsOfImage(top.color.image as HTMLImageElement) : cover
+      return new ShaderMaterial({
+        vertexShader,
+        fragmentShader: treeCardFragmentShader,
+        // The uniform objects of the terrain: the cards follow its heights, density and light
+        uniforms: { ...this.terrain.uniforms, uCardColor: { value: color }, uCardNormal: { value: normal }, uCardBake: { value: bake.map(([x = 0, y = 0, z = 0, w = 0]) => new Vector4(x, y, z, w)) }, uTopColor: { value: top?.color ?? color }, uTopNormal: { value: top?.normal ?? normal }, uDenseTop: { value: top ? 1 : 0 }, uCoverAt: { value: cover }, uTopCoverAt: { value: topCover } },
+        defines: 'STAGED_HEIGHTS' in this.terrain.defines ? { STAGED_HEIGHTS: '' } : {},
+        side: DoubleSide,
+        // Smooth edges of the leaves without sorting the cards
+        alphaToCoverage: true,
+      })
+    }
     const mesh = (geometry: InstancedBufferGeometry, m: ShaderMaterial) => {
       const it = new Mesh(geometry, m)
       it.frustumCulled = false // done by block
@@ -94,7 +112,9 @@ export class TreeCards {
     const singleGeometry = quad()
     singleGeometry.setAttribute('aCell', cells)
     this.single = mesh(singleGeometry, material(treeCardVertexShader, singleColor, singleNormal, SINGLE_BAKE.map(([x, y]) => [x, y])))
-    const groupMaterial = material(treeGroupVertexShader, groupsColor, groupsNormal, GROUP_BAKE)
+    // The level planes of the groups dense as a closed canopy (user, 2026-12-26): the pictures from above of the groups
+    // leave most of their card bare
+    const groupMaterial = material(treeGroupVertexShader, groupsColor, groupsNormal, GROUP_BAKE, { color: topColor, normal: topNormal })
     this.groups = clumpCells.map((clumps) => {
       const geometry = quad()
       geometry.setAttribute('aClump', clumps)

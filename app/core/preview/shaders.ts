@@ -7,6 +7,9 @@
 import { DEPTH_CORRECTION_LIMIT } from '~/core/water/depthCorrection'
 import { SEA_REACH, WATER_TYPES } from './seaReach'
 import { CANOPY_CROWNS } from './canopyCrowns'
+import { cardThinningGlsl } from './cardThinning'
+import { COVER_LEVELS } from './coverThresholds'
+import { REACH_HEIGHT_SHARE } from './forestTuning'
 import { CHUNK } from './terrainMesh'
 import { GROUND_MATERIALS } from '~/types/preview'
 import { LINE_MARGIN_PX, THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
@@ -767,12 +770,10 @@ const float REAL_ROCK_TILE_VIEW = 0.35;
 /** Strength of the rock texture: weaker on the light side, so that the rock does not turn white in the sun */
 const float REAL_ROCK_TEX_LIGHT = 0.4;
 const float REAL_ROCK_TEX_DARK = 0.9;
-/** Smallest tree cell (m), and its size in screen pixels when zoomed out: near and over wide areas */
+/** Tree cell (m) */
 const float REAL_TREE_M = ${glsl(TREE_CELL_M)};
 /** Crown color at the yellow end of its range (factor - 1); the blue-green end is as far the other way */
 const vec3 REAL_TREE_TINT = vec3(0.30, 0.08, -0.16);
-const float REAL_TREE_PX = 3.8;
-const float REAL_TREE_PX_WIDE = 2.5;
 /** Wavelengths (m) of the two noises that decide where grass, rock and forest lie, and the shift of the second one */
 const float REAL_NOISE_COARSE_M = 1600.0;
 const float REAL_NOISE_MID_M = 320.0;
@@ -883,11 +884,6 @@ const float STAND_LIGHT = 0.22;
  */
 const float CANOPY_WIDEN = 0.45;
 const vec2 CANOPY_DENSITY = vec2(0.45, 0.85);
-/** Largest radius (most widened), and a height that no tree exceeds: how far around the trees are looked for */
-const float CROWN_MAX = (CROWN_MIN + CROWN_RANGE) * (1.0 + CANOPY_WIDEN);
-const float TREE_TOP = 1.17;
-/** The same before the widening: the shadows */
-const float CROWN_MAX_OWN = CROWN_MIN + CROWN_RANGE;
 /** The foot of a tree lies in its cell from this share of the side to 1 minus it */
 const float FOOT_MARGIN = 0.15;
 /** Cells are counted from here, so that those of the padding are positive too (hashCell) */
@@ -933,17 +929,16 @@ const float CANOPY_LIGHT = 1.4;
 const vec3 CANOPY_COLOR = vec3(0.6, 0.7, 0.45);
 const float STAND_COLOR_M = 180.0;
 /**
- * Beyond the cards the closed canopy matches their forest: its light (factor), the strength of the patches of clumps,
- * and the most it shifts toward yellow (as cardTint)
+ * The canopy on the ground in 2D (CANOPY_2D of forestTuning.ts): its light (factor); the strength of the patches of
+ * clumps, and the most it shifts toward yellow (as cardTint)
  */
-/** Tuned by eye (forestTuning.ts) */
 uniform float uCanopyFarLight;
 #define CANOPY_FAR_LIGHT uCanopyFarLight
 const float CANOPY_PATCHES = ${glsl(CANOPY_PATCH_STRENGTH)};
 const float CANOPY_WARM_MOST = 0.4;
-/** Color factor of the canopy beyond the cards, which measured bluer than the cards there */
+/** Color factor of the canopy on the ground, which measured bluer than the cards */
 const vec3 CANOPY_FAR_TINT = vec3(1.06, 1.0, 0.9);
-/** Crowns of the canopy beyond the cards (canopyCrowns.ts): their size (m) and strength */
+/** Crowns of the canopy on the ground in 2D (canopyCrowns.ts): their size (m) and strength */
 const float CANOPY_CROWN_CELL_M = 11.0;
 uniform float uCanopyCrownGrain;
 #define CANOPY_CROWN_GRAIN uCanopyCrownGrain
@@ -1051,6 +1046,21 @@ vec3 crownTinted(float tint) {
   return t;
 }
 
+/** Most a card may shift toward warm colors, in units of REAL_TREE_TINT: farther, the leaves looked like autumn; more stood out as bright green (user, 2026-12-22) */
+const float CARD_WARM_MOST = 0.1;
+
+/** Color factor of a card for a shift in units of REAL_TREE_TINT: never redder than the leaves of the pictures */
+vec3 cardTint(float shift) {
+  vec3 t = 1.0 + min(shift, CARD_WARM_MOST) * REAL_TREE_TINT;
+  t.r = min(t.r, t.g);
+  return t;
+}
+
+/** Light of the cards of the groups of trees */
+const float GROUP_LIGHT = 1.45;
+/** Light of the cards of the trees one by one */
+const float CARD_LIGHT = 1.1;
+
 /** The widening of a crown for treeStands' wide (round) or for a conifer */
 float widenedBy(float wide, bool conifer) {
   return conifer ? 0.5 + 0.5 * wide : wide;
@@ -1064,23 +1074,36 @@ struct Tree {
   vec2 foot;
 };
 
-/** The models end between this share of the range and all of it */
-const float MODEL_REACH_MIN = 0.75;
+/** The models end between this share of the range and all of it (tuned by eye, forestTuning.ts) */
+uniform float uModelReachMin;
+#define MODEL_REACH_MIN uModelReachMin
 
 Tree treeOf(ivec2 cell) {
   float r = hashCell(cell);
   return Tree(r, fract(r * 7919.1), fract(r * 97.3), vec2(cell) + FOOT_MARGIN + (1.0 - 2.0 * FOOT_MARGIN) * vec2(fract(r * 61.7), fract(r * 823.3)));
 }
 
+/**
+ * Distance (m) from the camera that the range of the models and cards is measured in: the height counts for less, else
+ * from high up the trees right below would already be in the fade and many show as the round trees of the ground
+ */
+const float REACH_HEIGHT_SHARE = ${glsl(REACH_HEIGHT_SHARE)};
+float reachAway(vec3 d) {
+  return length(vec3(d.xy, REACH_HEIGHT_SHARE * d.z));
+}
+
 /** Share of the model range (> 1: beyond it) at which the tree with its foot at this position (m) stands. Not all end at the same distance, so that no edge shows */
 float modelReach(vec2 foot, float seed, out float away) {
-  float most = uTreeEye.w * (MODEL_REACH_MIN + (1.0 - MODEL_REACH_MIN) * fract(seed * 431.3));
+  // Eased: the share of the trees left falls as 1 - smoothstep from MODEL_REACH_MIN to the range (the inverse of
+  // smoothstep of a random number), not in a straight line, so that they thin out softly at both ends
+  float u = fract(seed * 431.3);
+  float most = uTreeEye.w * (MODEL_REACH_MIN + (1.0 - MODEL_REACH_MIN) * (0.5 - sin(asin(1.0 - 2.0 * u) / 3.0)));
   vec2 d = foot - uTreeEye.xy;
   float flat2 = dot(d, d);
   away = 1e9;
   if (flat2 >= most * most) return 2.0;
   float z = finalHeightAt(vec2(sampleOf(foot))) * uExaggeration - uTreeEye.z;
-  away = sqrt(flat2 + z * z);
+  away = sqrt(flat2 + REACH_HEIGHT_SHARE * REACH_HEIGHT_SHARE * z * z);
   return away / most;
 }
 
@@ -1189,6 +1212,8 @@ uniform highp sampler2DArray uGround;
 uniform vec4 uGroundMean[${GROUND_MATERIALS.length}];
 /** Layer of uGround with the crowns of the canopy (canopyCrowns.ts); -1 until it is loaded */
 uniform int uCanopyLayer;
+/** The canopy drawn on the ground (drawTrees): in 2D, which has no cards; in 3D the cards alone (user, 2026-12-26) */
+uniform bool uGroundCanopy;
 /** 1 in 3D, 0 in 2D, in between while switching */
 uniform float uDisplace;
 /** World units per meter (the scene is in km) */
@@ -1238,206 +1263,15 @@ const float REAL_SAND_UNDER_M = 15.0;
 /** Widest spacing (m) of the samples that still holds the finest waves of the mid noise (an eighth of it) */
 const float BAKED_NOISE_SPACING = 20.0;
 
-/**
- * Trees that stand on the ground, without any geometry: each pixel looks along its line of sight for the crowns it meets
- * (an ellipsoid, or a cone for a conifer). The ground around counts as a plane, and heights are measured up from it.
- * A crown cannot reach past the edge of the ground, e.g. into the sky over a ridge. Close trees are models instead (nearTrees.ts)
- */
 ${treeCells}
-/**
- * Height (cells) that throws the shadow, and how much it darkens the ground. Below the middle of the crowns and light:
- * longer and darker shadows join the trees to slanting streaks, much shorter ones show the rows of the cells
- */
-const float SHADOW_HEIGHT = 0.35;
+/** How much the ground darkens in the shade of the canopy, at the edges of its patches */
 const float SHADOW_DARK = 0.38;
 /**
- * Shadow of a conifer: round on the side of the sun as wide as the tree, and pointed away from it, longer by this share
- * of the height of the cone times the lean of the sun (at most CROWN_MAX_OWN, which the cells around reach)
+ * Open woods on the ground in 2D: the canopy in patches that cover as much of the ground as the trees there would (a share
+ * of the tree density, up to CANOPY_CLOSED.y), of clusters (noise of this size, m) and of crowns (canopyCrowns)
  */
-const float CONIFER_SHADOW_TAIL = 0.5;
-/** How much narrower the shadow gets toward its point (0: half an ellipse) */
-const float CONIFER_SHADOW_POINT = 0.6;
-/** Height (cells) of the middle of most crowns */
-const float CROWN_MIDDLE = 0.42;
-/**
- * Most that the line of sight may lean (m per m of height), near and far: the more it leans, the more cells a pixel has to
- * look through. From a lower angle the trees look as if seen from this one. The same for the light of their shadows
- */
-const vec2 TREE_LEAN = vec2(1.4, 1.0);
-const vec2 TREE_SHADOW_LEAN = vec2(0.9, 0.5);
-/** Ground size of a pixel (m) at which a view counts as near, and from which on as far */
-const vec2 TREE_FAR_M = vec2(4.0, 12.0);
-
-/** Horizontal way per height over a ground of this slope, along the direction dir (z up), leaning most at the most */
-vec2 leanOver(vec2 slope, vec3 dir, float most) {
-  float run = max(length(dir.xy), 1e-4);
-  return dir.xy / max(dir.z - dot(slope, dir.xy), run / most);
-}
-
-/**
- * The line of sight (d + lean z, z) against a round crown of radius r; d: from the foot of the tree; tall: share of the full height.
- * x = how far inside, 0 at the edge to 1; y = height of the point that is seen; zw = its normal (horizontal part). x = 0: missed
- */
-vec4 hitRound(vec2 d, vec2 lean, float r, float tall) {
-  float rz = 0.8 * r * tall;
-  vec3 o = vec3(d / r, -(ROUND_HEIGHT * r * tall - rz) / rz);
-  vec3 v = vec3(lean / r, 1.0 / rz);
-  float vv = dot(v, v);
-  float t = -dot(o, v) / vv;
-  vec3 m = o + v * t;
-  float mm = dot(m, m);
-  if (mm >= 1.0) return vec4(0.0);
-  t += sqrt((1.0 - mm) / vv);
-  return vec4(1.0 - sqrt(mm), t, (o + v * t).xy);
-}
-
-/** The same for a conifer: a cone of radius r on the ground */
-vec4 hitCone(vec2 d, vec2 lean, float r, float tall) {
-  float top = CONIFER_HEIGHT * r * tall;
-  float k = 1.0 / (CONIFER_HEIGHT * tall);
-  float ww = dot(lean, lean);
-  // The height at which the line runs deepest inside
-  float z = 0.0;
-  if (ww > k * k * 1.0001) {
-    float closest = -dot(d, lean) / ww;
-    z = clamp(closest - k * length(d + lean * closest) / sqrt(ww * (ww - k * k)), 0.0, top);
-  }
-  float inside = r - k * z - length(d + lean * z);
-  if (inside <= 0.0) return vec4(0.0);
-  // The highest point of the line on the cone
-  float b = dot(d, lean) + r * k;
-  float c = dot(d, d) - r * r;
-  float den = b + sqrt(max(b * b - (ww - k * k) * c, 0.0));
-  float hit = clamp(abs(den) > 1e-5 ? -c / den : z, 0.0, top);
-  vec2 n = d + lean * hit;
-  return vec4(min(inside / (0.6 * r), 1.0), hit, 0.93 * n / max(length(n), 1e-4));
-}
-
-/**
- * Trees in square cells of a side (m), one at most in each, at position p (m): x = cover, y = light on the crown 0..1,
- * z = shadow on the ground, w = 1 for a conifer. fw: m per pixel; lean and sunLean: leanOver of the line of sight and the sun;
- * tint: of the crown, in units of REAL_TREE_TINT; crowns: false where all of them are models, which leaves the shadows
- */
-vec4 treeLayer(vec2 p, float cell, float fw, vec2 lean, vec2 sunLean, bool crowns, out float tint) {
-  tint = 0.0;
-  // Highest density around, with a margin for what lies between: most trees that are not there drop out early
-  vec2 mid = p + 0.5 * lean * cell;
-  float most = texelFetch(uTreeDensity, sampleOf(mid), 0).r;
-  most = max(most, max(texelFetch(uTreeDensity, sampleOf(mid + vec2(cell, 0.0)), 0).r, texelFetch(uTreeDensity, sampleOf(mid - vec2(cell, 0.0)), 0).r));
-  most = max(most, max(texelFetch(uTreeDensity, sampleOf(mid + vec2(0.0, cell)), 0).r, texelFetch(uTreeDensity, sampleOf(mid - vec2(0.0, cell)), 0).r));
-  if (most <= 0.0) return vec4(0.0, 0.5, 0.0, 0.0);
-  most = min(most + 0.25, REAL_FOREST_DENSITY);
-
-  vec2 q = p / cell + TREE_CELLS;
-  vec4 result = vec4(0.0, 0.5, 0.0, 0.0);
-  float front = 0.0;
-  float conifers;
-  float stand;
-  // The cells whose trees the line of sight can meet
-  vec2 reach = lean * TREE_TOP;
-  float ww = max(dot(lean, lean), 1e-6);
-  ivec2 from = ivec2(ceil(q + min(reach, vec2(0.0)) - CROWN_MAX - 1.0 + FOOT_MARGIN));
-  ivec2 to = ivec2(floor(q + max(reach, vec2(0.0)) + CROWN_MAX - FOOT_MARGIN));
-  if (fw > TREE_FAR_M.x) {
-    // Small trees: the four cells around the line of sight at the height of the crowns hold all but a few edges
-    from = ivec2(floor(q + CROWN_MIDDLE * lean - 0.5));
-    to = from + 1;
-  }
-  if (!crowns) to = from - 1;
-  for (int y = from.y; y <= to.y; y++) {
-    for (int x = from.x; x <= to.x; x++) {
-      Tree tree = treeOf(ivec2(x, y));
-      if (tree.chance > most) continue;
-      vec2 d = q - tree.foot;
-      float r = CROWN_MIN + CROWN_RANGE * tree.size;
-      // Off the line of sight at every height: most trees of the cells around end here
-      vec2 off = d + lean * clamp(-dot(d, lean) / ww, 0.0, TREE_TOP);
-      if (dot(off, off) >= r * r * (1.0 + CANOPY_WIDEN) * (1.0 + CANOPY_WIDEN)) continue;
-      // Only a tree that shows here needs the density at its foot. Placed from the cell, the same for every pixel of the
-      // tree: from p the rounding would pick either sample when it stands between two
-      float wide;
-      if (!treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers, stand, wide)) continue;
-      if (uTreeEye.w > 0.0 && isModel((tree.foot - TREE_CELLS) * cell, tree.seed)) continue;
-      bool conifer = fract(tree.seed * 331.7) < conifers;
-      if (conifer) r = CONIFER_MIN + CONIFER_RANGE * tree.size;
-      wide = widenedBy(wide, conifer);
-      r *= wide;
-      float tall = (1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand)) / sqrt(wide);
-      vec4 hit = conifer ? hitCone(d, lean, r, tall) : hitRound(d, lean, r, tall);
-      if (hit.x <= 0.0) continue;
-      float cover = smoothstep(0.0, 0.25, hit.x);
-      // The highest point is the nearest to the eye; the soft edge of a crown comes after the body of another
-      float order = 2.0 * min(2.0 * cover, 1.0) + hit.y;
-      if (order <= front) continue;
-      front = order;
-      vec3 n = vec3(hit.zw, sqrt(max(1.0 - dot(hit.zw, hit.zw), 0.0)));
-      float light = 0.5 + 0.5 * dot(n, REAL_SUN_DIR);
-      // Darker toward the foot, where the crowns shade each other, and not all trees the same
-      light *= 0.45 + 0.55 * smoothstep(0.0, 0.85, hit.y / ((conifer ? CONIFER_HEIGHT : ROUND_HEIGHT) * r * tall));
-      light += 0.22 * (fract(tree.seed * 61.7) - 0.5) + STAND_LIGHT * stand;
-      tint = TREE_TINT.x * (2.0 * fract(tree.seed * 2741.3) - 1.0) + TREE_TINT.y * stand;
-      // Clumps of leaves where a tree is large enough to show them
-      if (cell > 10.0 * fw) light += 0.35 * smoothstep(10.0, 16.0, cell / fw) * (valueNoise(hit.zw * 2.4 + tree.seed * 500.0 + 64.0) - 0.5);
-      result = vec4(max(result.x, cover), clamp(light, 0.0, 1.0), 0.0, conifer ? 1.0 : 0.0);
-    }
-  }
-  if (result.x > 0.98) return result;
-
-  // Where the ground shows: the shadows, round spots and conifers pointed away from the sun
-  q += sunLean * SHADOW_HEIGHT;
-  float sunRun = length(sunLean);
-  vec2 away = -sunLean / max(sunRun, 1e-4);
-  from = ivec2(ceil(q - CROWN_MAX_OWN - 1.0 + FOOT_MARGIN));
-  to = ivec2(floor(q + CROWN_MAX_OWN - FOOT_MARGIN));
-  for (int y = from.y; y <= to.y; y++) {
-    for (int x = from.x; x <= to.x; x++) {
-      Tree tree = treeOf(ivec2(x, y));
-      if (tree.chance > most) continue;
-      vec2 d = q - tree.foot;
-      float crown = CROWN_MIN + CROWN_RANGE * tree.size;
-      float cone = CONIFER_MIN + CONIFER_RANGE * tree.size;
-      float tail = min(cone + CONIFER_SHADOW_TAIL * CONIFER_HEIGHT * cone * sunRun, CROWN_MAX_OWN);
-      // The darkest either shape can be here, before the density at the foot is needed
-      float wide;
-      if (1.0 - length(d) / max(crown, tail) <= result.z || !treeStands((tree.foot - TREE_CELLS) * cell, tree.chance, conifers, stand, wide)) continue;
-      float dark = 1.0 - length(d) / crown;
-      if (fract(tree.seed * 331.7) < conifers) {
-        // Along the shadow (> 0 toward the point) and across it
-        float along = dot(d, away);
-        float across = abs(dot(d, vec2(-away.y, away.x)));
-        float tall = 1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand);
-        tail = min(cone + CONIFER_SHADOW_TAIL * CONIFER_HEIGHT * cone * tall * sunRun, CROWN_MAX_OWN);
-        // Toward the point an ellipse that narrows: rounded sides that meet in a point, as a drop
-        float t = max(along, 0.0) / tail;
-        dark = along <= 0.0 ? 1.0 - length(d) / cone : 1.0 - length(vec2(across / (cone * (1.0 - CONIFER_SHADOW_POINT * t)), t));
-      }
-      result.z = max(result.z, dark);
-    }
-  }
-  result.z = smoothstep(0.0, 0.4, result.z);
-  return result;
-}
-
-/**
- * Trees at position p (m), as treeLayer: the cells double with the distance so that a tree keeps a size of a few screen
- * pixels (fw: m per pixel). In between each pixel takes either size by a pattern that the eye evens out (interleaved
- * gradient noise), so that they do not jump while zooming. Working out both and blending them takes a third longer in
- * far views. slope: of the ground as shown; eye: direction to the camera (z up), away: its distance (m)
- */
-vec4 trees(vec2 p, float fw, vec2 slope, vec3 eye, float away, out float tint) {
-  float far = smoothstep(TREE_FAR_M.x, TREE_FAR_M.y, fw);
-  // 2D looks straight down
-  vec2 lean = leanOver(slope, eye, mix(TREE_LEAN.x, TREE_LEAN.y, far)) * uDisplace;
-  vec2 sunLean = leanOver(slope, REAL_SUN_DIR, mix(TREE_SHADOW_LEAN.x, TREE_SHADOW_LEAN.y, far));
-  float l = max(log2(fw * mix(REAL_TREE_PX, REAL_TREE_PX_WIDE, smoothstep(12.0, 50.0, fw)) / REAL_TREE_M), 0.0);
-  float pattern = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-  float level = floor(l) + (smoothstep(0.42, 0.58, fract(l)) > pattern ? 1.0 : 0.0);
-  float cell = REAL_TREE_M * exp2(level);
-  // All that the line of sight can meet are models: their feet are this far away from here at most
-  float rise = length(slope);
-  bool crowns = uTreeEye.w <= 0.0 || away + (TREE_TOP * TREE_LEAN.x + 1.5) * cell * (1.0 + rise) + uSpacing * rise > 0.75 * uTreeEye.w;
-  return treeLayer(p, cell, fw, lean, sunLean, crowns, tint);
-}
+const float OPEN_CLUSTER_M = 40.0;
+const float OPEN_COVER = 1.0;
 
 /** Grain that keeps a size of a few screen pixels at any zoom */
 float grain(vec2 p, float fw) {
@@ -1638,6 +1472,8 @@ vec3 realisticLand(float h, float s, float k, vec2 p, float fw, vec3 n, float tr
   float guess = smoothstep(REAL_CLEARING, REAL_CLEARING + 0.16, mid * 0.5 + coarse * 0.5 + 0.25 * min(s, 0.6) - 0.04) * (1.0 - smoothstep(-250.0, 80.0, alt));
   guess *= (1.0 - desertW) * (1.0 - 0.75 * scrubW) * (1.0 - 0.65 * lc.z) * (1.0 - glacier) * (1.0 - 0.85 * marshW);
   float forest = REAL_FOREST_DENSITY * forestShare(p / uSpacing + uPadding, guess, edge) * (1.0 - 0.7 * rockW) * (1.0 - smoothstep(0.9, 1.4, s)) * treeCover;
+  // With the cards alone (3D) the ground stays as it is under them (user, 2026-12-26)
+  if (!uGroundCanopy) forest = 0.0;
   // The floor under the trees, on grass only: rock, desert, scrub, marsh and snow keep their own ground. The trees
   // themselves are drawn over it later (drawTrees)
   float grassW = (1.0 - rockW) * (1.0 - desertW) * (1.0 - scrubW) * (1.0 - marshW) * (1.0 - mangroveW) * (1.0 - glacier);
@@ -1658,89 +1494,63 @@ float domeShows(float size, float fw) {
 }
 
 /**
- * Trees with their shadows over the ground color c (the rest as in trees). In a dense forest the ground no longer shows:
- * the gaps are lower crowns, and the whole canopy is lumpy (canopyDome). The ground of a sparse forest stays (its floor
- * is in realisticLand)
+ * Crowns of a closed canopy at position p (m): x = their light, about -1..1 around 0 (one standard deviation about 0.3),
+ * y = their lit tips 0..1. Both even out with the distance through the mipmaps, to their mean: the tips are baked
+ * (canopyCrowns.ts), as worked out here from the light they faded out with the distance, and the far canopy darkened
+ * against the cards. dx, dy: screen derivatives of p. Turned against the grid, so that the repeats of the layer do not
+ * line up with it
  */
-/**
- * Undergrowth and litter of the floor of a closed forest: strength of its patches, and of the flecks of sunlight; share of
- * the strength toward light (the floor under a canopy is mostly shade)
- */
-const vec2 FLOOR_PATCHES = vec2(1.7, 0.15);
-const float FLOOR_BRIGHT = 0.35;
-
-/**
- * Factor of the floor of a closed forest at position p (m), where the cards stand on it and it shows between them:
- * undergrowth and litter in light and shade (0.7 to 6 m, each fading out before it is finer than the pixels), browner
- * where it is dark, and flecks of sunlight
- */
-vec3 forestFloor(vec2 p, float fw) {
-  float f = 0.0;
-  float w = 1.0 - smoothstep(0.25, 0.5, fw / 6.0);
-  if (w <= 0.0) return vec3(1.0);
-  f = 0.5 * (valueNoise(p / 6.0 + 2096.0) - 0.5) * w;
-  float flecks = w * smoothstep(0.62, 0.8, valueNoise(p / 3.5 + 2496.0));
-  w = 1.0 - smoothstep(0.25, 0.5, fw / 2.0);
-  if (w > 0.0) {
-    f += 0.4 * (valueNoise(p / 2.0 + 2296.0) - 0.5) * w;
-    w = 1.0 - smoothstep(0.25, 0.5, fw / 0.7);
-    if (w > 0.0) f += 0.35 * (valueNoise(p / 0.7 + 2696.0) - 0.5) * w;
-  }
-  return (1.0 + FLOOR_PATCHES.x * (f < 0.0 ? f : FLOOR_BRIGHT * f)) * (1.0 + FLOOR_PATCHES.y * flecks) * mix(vec3(1.0), vec3(1.06, 1.0, 0.85), clamp(-2.0 * f, 0.0, 1.0));
-}
-
-/**
- * Light of the crowns of a closed canopy at position p (m), about -1..1 around 0 (one standard deviation about 0.3),
- * evening out with the distance through the mipmaps; dx, dy: screen derivatives of p. Turned against the grid, so that the
- * repeats of the layer do not line up with it
- */
-float canopyCrowns(vec2 p, vec2 dx, vec2 dy) {
-  if (uCanopyLayer < 0) return 0.0;
+vec2 canopyCrowns(vec2 p, vec2 dx, vec2 dy) {
+  if (uCanopyLayer < 0) return vec2(0.0);
   const float tile = ${glsl(CANOPY_CROWNS)} * CANOPY_CROWN_CELL_M;
   mat2 r = mat2(0.8, 0.6, -0.6, 0.8) / tile;
-  return 2.0 * textureGrad(uGround, vec3(r * p, float(uCanopyLayer)), r * dx, r * dy).r - 1.0;
+  vec4 t = textureGrad(uGround, vec3(r * p, float(uCanopyLayer)), r * dx, r * dy);
+  return vec2(2.0 * t.r - 1.0, t.b);
 }
 
-/** dx, dy: screen derivatives of p (the rest as in trees) */
-vec3 drawTrees(vec3 c, vec2 p, vec2 dx, vec2 dy, float fw, vec2 slope, vec3 eye, float away) {
-  float closed = canopyClosed(texture(uTreeDensity, (p / uSpacing + uPadding + 0.5) / uSide).r);
-  // A closed canopy is its own patches, and the cards on it: its crowns one by one read as balls from above. Where it is
-  // fully closed the trees are not looked for at all (2.5 ms of 17.6 in a view from above)
-  float tint = 0.0;
-  vec4 t = vec4(0.0, 0.5, 0.0, 0.0);
-  if (closed < 1.0) t = trees(p, fw, slope, eye, away, tint);
-  t.xz *= 1.0 - closed;
-  c *= 1.0 - SHADOW_DARK * t.z;
-  vec3 crown = mix(mix(REAL_TREE_DARK, REAL_TREE_LIGHT, t.y), mix(REAL_CONIFER_DARK, REAL_CONIFER_LIGHT, t.y), t.w);
-  if (closed > 0.0) {
-    // Patches of light of the clumps, also among the cards (as on the groups, treeCardFragmentShader) where the ground
-    // shows between them. Single domes of crowns are left out: from above they read as balls beside the soft cards
-    float lumps = smoothstep(3.0, 8.0, CANOPY_CLUMP_M / fw) * CANOPY_PATCHES * canopyPatches(p);
-    float hue = canopyHue(p);
-    float beyond = uTreeEye.w > 0.0 ? smoothstep(0.8, 1.1, away / uTreeEye.w) : 1.0;
-    // The crowns of the ground among the models get the light of their clump themselves
-    float clumps = lumps * beyond;
-    tint += closed * canopyTint(p, hue * domeShows(CANOPY_CLUMP_M, fw));
-    float grove = groveOf(p);
-    tint += closed * groveColor(grove);
-    float light = groveLight(grove);
-    vec3 under = mix(mix(REAL_TREE_DARK, REAL_CONIFER_DARK, 0.5), mix(REAL_TREE_LIGHT, REAL_CONIFER_LIGHT, 0.5), 0.5);
-    // One octave of noise (fbm here costs about 2 ms), fading out before it is finer than the pixels
-    float grain = mix(0.5, valueNoise(p / 30.0 + 4396.0), 1.0 - smoothstep(7.5, 15.0, fw));
-    // Crowns with dark gaps, as the cards beside them show them, and their lit tips a lighter green. The mipmaps even both
-    // out with the distance
-    float crowns = beyond > 0.0 ? canopyCrowns(p, dx, dy) : 0.0;
-    float tops = beyond * CANOPY_CROWN_GRAIN * crowns;
-    float tips = beyond * CANOPY_TIPS * smoothstep(0.35, 0.9, crowns);
-    under *= (0.85 + 0.3 * grain) * max(1.0 + lumps, 0.3) * crownTinted(tint) * CANOPY_LIGHT * mix(vec3(1.0), CANOPY_FAR_LIGHT * CANOPY_FAR_TINT, beyond) * (1.0 + tops) * mix(vec3(1.0), CANOPY_TIP_COLOR, tips);
-    // Among the cards the floor shows between them
-    if (beyond < 1.0) under *= mix(vec3(1.0), forestFloor(p, fw), 1.0 - beyond);
-    c = mix(c, under * (1.0 - 0.5 * SHADOW_DARK * t.z), closed);
-    under *= light;
-    crown *= max(1.0 + clumps * closed, 0.3) * mix(1.0, light, closed) * mix(vec3(1.0), CANOPY_FAR_LIGHT * CANOPY_FAR_TINT, closed * beyond);
+/**
+ * The canopy over the ground color c at position p (m), drawn on the ground in 2D, which has no cards (uGroundCanopy):
+ * patches of it for the open woods, grain of crowns and their lit tips. dx, dy: screen derivatives of p; fw: m per pixel.
+ * The round crowns once drawn here did not fit with the cards (user, 2026-12-23)
+ */
+vec3 drawTrees(vec3 c, vec2 p, vec2 dx, vec2 dy, float fw) {
+  if (!uGroundCanopy) return c;
+  vec4 site = texture(uTreeDensity, (p / uSpacing + uPadding + 0.5) / uSide);
+  float density = site.r;
+  if (density <= 0.0) return c;
+  float closed = canopyClosed(density);
+  // Crowns with dark gaps. The mipmaps even them out with the distance
+  vec2 crowned = canopyCrowns(p, dx, dy);
+  float crowns = crowned.x;
+  float canopy = closed;
+  if (closed < 1.0) {
+    // The patches: a threshold on the noise (about normal, spread 0.3) that leaves the share cover above it. Their edge
+    // one pixel wide; when the clusters get finer than the pixels, just the share
+    float cover = clamp(OPEN_COVER * density / CANOPY_CLOSED.y, 0.02, 0.98);
+    float n = 1.4 * (valueNoise(p / OPEN_CLUSTER_M + 4517.0) - 0.5) + 0.6 * crowns;
+    float edge = 0.18 * log((1.0 - cover) / cover);
+    float w = max(fwidth(n), 0.02);
+    float far = smoothstep(0.25, 0.75, fw / OPEN_CLUSTER_M);
+    float patches = mix(smoothstep(edge - w, edge + w, n), cover, far);
+    // Shade on the ground along their edges
+    float shade = mix(smoothstep(edge - w - 0.12, edge - w, n), cover, far);
+    c *= 1.0 - 0.5 * SHADOW_DARK * (1.0 - closed) * shade;
+    canopy = max(closed, patches);
   }
-  crown *= crownTinted(tint) * CANOPY_LIGHT;
-  return mix(c, crown, t.x);
+  if (canopy <= 0.0) return c;
+  // Patches of light of the clumps. Single domes of crowns are left out: from above they read as balls
+  float lumps = smoothstep(3.0, 8.0, CANOPY_CLUMP_M / fw) * CANOPY_PATCHES * canopyPatches(p);
+  float hue = canopyHue(p);
+  float tint = canopy * canopyTint(p, hue * domeShows(CANOPY_CLUMP_M, fw));
+  tint += canopy * groveColor(groveOf(p));
+  vec3 under = mix(mix(REAL_TREE_DARK, REAL_CONIFER_DARK, 0.5), mix(REAL_TREE_LIGHT, REAL_CONIFER_LIGHT, 0.5), 0.5);
+  // One octave of noise (fbm here costs about 2 ms), fading out before it is finer than the pixels
+  float grain = mix(0.5, valueNoise(p / 30.0 + 4396.0), 1.0 - smoothstep(7.5, 15.0, fw));
+  // Their lit tips a lighter green
+  float tops = CANOPY_CROWN_GRAIN * crowns;
+  float tips = CANOPY_TIPS * crowned.y;
+  under *= (0.85 + 0.3 * grain) * max(1.0 + lumps, 0.3) * crownTinted(tint) * CANOPY_LIGHT * CANOPY_FAR_LIGHT * CANOPY_FAR_TINT * (1.0 + tops) * mix(vec3(1.0), CANOPY_TIP_COLOR, tips);
+  return mix(c, under, canopy);
 }
 
 ${shoreHeight}
@@ -1953,13 +1763,7 @@ void main() {
       }
     }
     // After the sand, which would cover the crowns at its edge. None far out on the water or far above the tree line
-    if (shore > -40.0 - 8.0 * fw && h < uTreeLine + 800.0) {
-      // Direction to the camera in the axes of the grid: x right, y down, z up (in the scene y is up)
-      vec3 here = vec3((g - uPadding - 0.5 * (uInner - 1.0)) * uSpacing, h * uExaggeration);
-      vec3 toEye = cameraPosition.xzy / uUnitsPerMeter - here;
-      float away = length(toEye);
-      ground = drawTrees(ground, pm, pmdx, pmdy, fw, vec2(dzdx, dzdy), toEye / away, away);
-    }
+    if (shore > -40.0 - 8.0 * fw && h < uTreeLine + 800.0) ground = drawTrees(ground, pm, pmdx, pmdy, fw);
     // Below the lowest land: sediment darkening with depth, like the rock of the color mode
     float below = uLandMin - h;
     float depthT = clamp(below / max(uLandMin - uMinHeight, 1.0), 0.0, 1.0);
@@ -2072,7 +1876,7 @@ void main() {
   vFade = fade;
   if ((fract(tree.seed * 331.7) < conifers) != uConifer) return;
 
-  // Size, light and color as in treeLayer
+  // Size, light and color as the trees of the ground once had
   wide = widenedBy(wide, uConifer);
   float r = REAL_TREE_M * (uConifer ? CONIFER_MIN + CONIFER_RANGE * tree.size : CROWN_MIN + CROWN_RANGE * tree.size) * wide;
   float tall = (1.0 - TREE_LOWER.x * fract(tree.seed * 1543.7) - TREE_LOWER.y * (0.5 + 0.5 * stand)) / sqrt(wide);
@@ -2154,7 +1958,7 @@ void main() {
     cover = clamp((shape - 0.45) / edge + 0.5, 0.0, 1.0);
     if (cover < 0.05) discard;
     float light = sun * mix(0.3, 1.1, vPart.w) * (0.2 + 1.25 * card.r / max(card.a, 0.1));
-    // Toward the trees of the ground: darker, and darker toward the foot as they are (treeLayer)
+    // Toward the distance: darker, and darker toward the foot
     light *= mix(1.0, MODEL_FADE_LIGHT * (0.45 + 0.55 * smoothstep(0.0, 0.85, vUp)), vFade);
     c = mix(vDark, vLight, clamp(light + 0.5 * vOwn, 0.0, 1.25));
   }
@@ -2189,23 +1993,22 @@ varying vec3 vSun;
 varying vec3 vSky;
 varying vec3 vTint;
 varying float vDepthM;
+/** How much a plane of a card shows: less as it turns edge on, and the upright ones give way to the level one from above */
+varying float vFacing;
 /** Position (m on the grid) of the point of the card, and how much the patches of light of the canopy show on it (groups) */
 varying vec2 vWorld;
 varying float vPatches;
+/** 1 on the level plane */
+varying float vLevel;
 const float CARD_FRAMES = ${glsl(TREE_CARD_FRAMES)};
-/** Each card is moved toward the camera by this share of its half size, so that it does not sink into a slope */
-const float CARD_PULL = 0.6;
-/** Most a card may shift toward warm colors, in units of REAL_TREE_TINT: farther, the leaves looked like autumn; more stood out as bright green (user, 2026-12-22) */
-uniform float uCardWarmMost;
-#define CARD_WARM_MOST uCardWarmMost
-
-/** Color factor of a card for a shift in units of REAL_TREE_TINT: never redder than the leaves of the pictures */
-vec3 cardTint(float shift) {
-  vec3 t = 1.0 + min(shift, CARD_WARM_MOST) * REAL_TREE_TINT;
-  t.r = min(t.r, t.g);
-  return t;
-}
-
+/** Up share of the direction to the camera (sine of its height angle) over which the level plane of a card takes over */
+const vec2 CARD_ABOVE = vec2(0.6, 0.8);
+/** Up share of the direction to the camera over which the level plane comes in: whole before the upright planes fade */
+const vec2 CARD_LEVEL = vec2(0.15, 0.45);
+/** Size (px) below which a card is an impostor (forestTuning.ts) */
+uniform float uCardImpostorPx;
+/** The picture on the level plane: the one taken nearest to straight above */
+const vec2 CARD_TOP_FRAME = vec2(floor(0.5 * CARD_FRAMES));
 /** The direction (in the frame of the tree, z up) from which the picture of this frame was taken */
 vec3 frameDirection(vec2 f) {
   vec2 u = f / (CARD_FRAMES - 1.0) * 2.0 - 1.0;
@@ -2217,19 +2020,35 @@ vec3 frameDirection(vec2 f) {
  * The card of a tree or group at foot (m on the grid) on the ground (height, m), R its half size and up the height of
  * its center (m), offset the center away from the foot (m, before the turn a)
  */
+/** Height of the upright planes over their width, in their half size R (cards grown only wider far off: cardThinning.ts) */
+float cardTall = 1.0;
 void placeCard(vec2 foot, float ground, float R, float up, vec2 offset, float a, int kind, vec3 tint) {
   mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
   vec3 center = vec3(foot + turn * offset, ground + up);
   vec3 toEye = uTreeEye.xyz - center;
   float far = length(toEye);
   vec3 d = toEye / far;
-  // The same size on the screen
-  float pull = min(CARD_PULL * R, 0.5 * far);
-  center += d * pull;
-  R *= (far - pull) / far;
+  // Fixed on the ground, the trees never turn with the camera (user, 2026-12-23): from the side two upright planes square
+  // to each other, each with the pictures taken square to it from the side of the camera (at the camera's height above
+  // the ground) and fading out as it turns edge on; from above one level plane with the picture from above
+  int plane = int(position.z + 0.5);
+  float above = smoothstep(CARD_ABOVE.x, CARD_ABOVE.y, d.z);
+  vec2 dt = transpose(turn) * d.xy;
+  // Small on the screen: one card turned toward the camera with the pictures from its direction (an octahedral impostor,
+  // user 2026-12-26), its turning too small to show; not all at the same size, so that no edge shows
+  bool impostor = 2.0 * R * uCardPxPerM / far < uCardImpostorPx * (0.85 + 0.3 * fract(a * 7.31));
+  if (impostor && plane == 1) return;
+  vec2 normal = impostor ? dt / max(length(dt), 1e-4) : plane == 1 ? vec2(1.0, 0.0) : vec2(0.0, -1.0);
+  float side = dot(normal, dt);
+  if (side < 0.0) normal = -normal;
+  // The level plane whole from a little above on, so that a card does not thin out while its upright planes fade (user,
+  // 2026-12-25)
+  vFacing = plane == 2 ? smoothstep(CARD_LEVEL.x, CARD_LEVEL.y, d.z) : (1.0 - above) * (impostor ? 1.0 : smoothstep(0.15, 0.45, abs(side) / max(length(dt), 1e-4)));
+  if (vFacing <= 0.0) return;
+  vLevel = plane == 2 ? 1.0 : 0.0;
   // The direction in the frame of the tree on the grid of pictures (hemi-octahedral), and the three pictures around it,
   // blended so that a tree does not change at once as the camera moves
-  vec3 l = normalize(vec3(transpose(turn) * d.xy, max(d.z, 0.0)));
+  vec3 l = normalize(vec3(normal * length(dt), max(d.z, 0.0)));
   vec2 p = l.xy / (abs(l.x) + abs(l.y) + l.z);
   vec2 at = clamp((vec2(p.x + p.y, p.x - p.y) * 0.5 + 0.5) * (CARD_FRAMES - 1.0), 0.0, CARD_FRAMES - 1.0);
   vec2 f0 = min(floor(at), CARD_FRAMES - 2.0);
@@ -2239,15 +2058,28 @@ void placeCard(vec2 foot, float ground, float R, float up, vec2 offset, float a,
   vFrameB = f0 + vec2(1.0, 0.0);
   vFrameC = f0 + vec2(0.0, 1.0);
   vFrameWeights = upper ? vec3(q.x + q.y - 1.0, 1.0 - q.y, 1.0 - q.x) : vec3(1.0 - q.x - q.y, q.x, q.y);
-  vec3 fd = vFrameWeights.x * frameDirection(vFrameA) + vFrameWeights.y * frameDirection(vFrameB) + vFrameWeights.z * frameDirection(vFrameC);
-  // The card faces between where those pictures were taken from: its axes as in the camera of the pictures (y up), on the grid
-  fd = normalize(fd);
-  vec3 zb = vec3(fd.x, fd.z, fd.y);
-  vec3 xb = normalize(cross(vec3(0.0, 1.0, 0.0), zb));
-  vec3 yb = cross(zb, xb);
-  vec3 x = vec3(turn * xb.xz, xb.y);
-  vec3 y = vec3(turn * yb.xz, yb.y);
-  vec3 world = center + (position.x * x + position.y * y) * R;
+  if (impostor) {
+    // Small: only the nearest of the three pictures, read once instead of three times (the blend does not show)
+    vec3 fw = vFrameWeights;
+    vFrameA = fw.x >= fw.y && fw.x >= fw.z ? vFrameA : fw.y >= fw.z ? vFrameB : vFrameC;
+    vFrameWeights = vec3(1.0, 0.0, 0.0);
+  }
+  vec3 x = vec3(turn * vec2(normal.y, -normal.x), 0.0);
+  // The impostor square to the direction of the camera, as its pictures were taken
+  vec3 y = impostor ? normalize(cross(x, d)) : vec3(0.0, 0.0, 1.0);
+  if (plane == 2) {
+    // One picture near the top of the grid, so that from above the tree does not change either; its axes as in the camera
+    // of the picture (y up), laid level
+    vFrameA = vFrameB = vFrameC = CARD_TOP_FRAME;
+    vFrameWeights = vec3(1.0, 0.0, 0.0);
+    vec3 fd = frameDirection(CARD_TOP_FRAME);
+    vec3 zb = vec3(fd.x, fd.z, fd.y);
+    vec3 xb = normalize(cross(vec3(0.0, 1.0, 0.0), zb));
+    vec3 yb = cross(zb, xb);
+    x = vec3(normalize(turn * xb.xz), 0.0);
+    y = vec3(normalize(turn * yb.xz), 0.0);
+  }
+  vec3 world = center + (position.x * x + position.y * y * (plane == 2 ? 1.0 : cardTall)) * R;
   vUv = position.xy * 0.5 + 0.5;
   vKind = float(kind);
   vTurn = a;
@@ -2268,27 +2100,37 @@ const treeCardHead = /* glsl */ `
 ${common}
 uniform float uExaggeration;
 uniform float uUnitsPerMeter;
+/** 1 in 3D, toward 0 while turning into 2D or out of it: the ground under the cards sinks with the terrain */
+uniform float uDisplace;
 ${waterStage}
 ${realisticSun}
 ${realisticCommon}
 ${treeCells}
+${cardThinningGlsl}
 ${treeCardPlace}
 `
 
 /** Cards of the trees one by one, where the canopy is open: as the models were, from the same cells */
 export const treeCardVertexShader = /* glsl */ `
 ${treeCardHead}
-/** Size of the trees on the cards, in their crown radius on the ground; their light */
+/** Size of the trees on the cards, in their crown radius on the ground */
 const float CARD_SIZE = 1.4;
-const float CARD_LIGHT = 1.1;
 attribute vec2 aCell;
 
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   Tree tree = treeOf(ivec2(aCell));
   vec2 foot = (tree.foot - TREE_CELLS) * REAL_TREE_M;
-  float away;
-  if (modelReach(foot, tree.seed, away) >= 1.0 || inClump(foot)) return;
+  if (inClump(foot)) return;
+  // No range: over the whole area, fewer and larger where they are small on the screen (cardThinning.ts), by their true
+  // distance
+  float away = length(vec3(foot - uTreeEye.xy, finalHeightAt(vec2(sampleOf(foot))) * uExaggeration * uDisplace - uTreeEye.z));
+  float grownWide;
+  float grownTall;
+  float shows = cardThinned(ivec2(aCell) - ivec2(TREE_CELLS), 8, away, SINGLE_CARD_M, grownWide, grownTall);
+  grownWide = min(grownWide, SINGLE_WIDE_MOST);
+  grownTall = min(grownTall, SINGLE_TALL_MOST);
+  if (shows <= 0.0) return;
   float conifers;
   float stand;
   float wide;
@@ -2309,9 +2151,11 @@ void main() {
   }
   vec3 tint = cardTint(TREE_TINT.x * (2.0 * fract(tree.seed * 2741.3) - 1.0) + TREE_TINT.y * stand + shift) * lift * CARD_LIGHT;
   vec4 bake = uCardBake[kind];
-  float ground = finalHeightAt(foot / uSpacing + uPadding) * uExaggeration;
+  float ground = finalHeightAt(foot / uSpacing + uPadding) * uExaggeration * uDisplace;
   vPatches = 0.0;
-  placeCard(foot, ground, bake.x * r, bake.y * r, vec2(0.0), 6.2832 * fract(tree.seed * 3137.1), kind, tint);
+  cardTall = grownTall / grownWide;
+  placeCard(foot, ground, bake.x * r * grownWide, bake.y * r * grownTall, vec2(0.0), 6.2832 * fract(tree.seed * 3137.1), kind, tint);
+  vFacing *= shows;
 }
 `
 
@@ -2321,7 +2165,6 @@ ${treeCardHead}
 /** The clump radius (m) at which a group is as large as in its picture, and the size and light of the groups */
 const float GROUP_RADIUS_M = 15.0;
 const float GROUP_SIZE = 1.5;
-const float GROUP_LIGHT = 1.45;
 /** Clump cell: x, y (m on the grid), random number, radius (m) */
 attribute vec4 aClump;
 
@@ -2332,11 +2175,14 @@ void main() {
   vec4 t = texelFetch(uTreeDensity, sampleOf(foot), 0);
   float closed = canopyClosed(t.r);
   if (closed < CLUMP_CLOSED.x || uTreeEye.w <= 0.0) return;
-  float ground = finalHeightAt(foot / uSpacing + uPadding) * uExaggeration;
+  float ground = finalHeightAt(foot / uSpacing + uPadding) * uExaggeration * uDisplace;
   vec3 d = vec3(foot, ground) - uTreeEye.xyz;
-  // Toward the end of the range the groups sink into the trees of the ground (isModel)
-  float grow = smoothstep(CLUMP_CLOSED.x, CLUMP_CLOSED.y, closed) * (1.0 - smoothstep(MODEL_REACH_MIN, 1.0, length(d) / uTreeEye.w));
+  float grow = smoothstep(CLUMP_CLOSED.x, CLUMP_CLOSED.y, closed);
   if (grow <= 0.0) return;
+  float grownWide;
+  float grownTall;
+  float shows = cardThinned(ivec2(floor(foot / CLUMP_CELL_M)), 4, length(d), GROUP_CARD_M, grownWide, grownTall);
+  if (shows <= 0.0) return;
   // Pictures 0, 1 conifers, 2 mixed, 3 broadleaf trees, by the share of conifers
   float c = t.g + 0.35 * (fract(seed * 977.1) - 0.5);
   int kind = c > 0.62 ? (fract(seed * 571.3) < 0.5 ? 0 : 1) : c > 0.3 ? 2 : 3;
@@ -2349,7 +2195,9 @@ void main() {
   vec4 bake = uCardBake[kind];
   // The patches of light are drawn for each pixel (treeCardFragmentShader): a group is too large to carry them
   vPatches = closed;
-  placeCard(foot, ground, bake.x * s, bake.y * s, bake.zw * s, 6.2832 * fract(seed * 3137.1), kind, tint);
+  cardTall = grownTall / grownWide;
+  placeCard(foot, ground, bake.x * s * grownWide, bake.y * s * grownTall, bake.zw * s * grownWide, 6.2832 * fract(seed * 3137.1), kind, tint);
+  vFacing *= shows;
 }
 `
 
@@ -2374,18 +2222,40 @@ varying vec3 vSun;
 varying vec3 vSky;
 varying vec3 vTint;
 varying float vDepthM;
+varying float vFacing;
 varying vec2 vWorld;
 varying float vPatches;
+varying float vLevel;
+/** On the level planes of the groups, the dense pictures from above (assets groups-top-*.webp), 2 x 2 kinds */
+uniform sampler2D uTopColor;
+uniform sampler2D uTopNormal;
+uniform float uDenseTop;
+/** Samples inside the padding and their spacing (m): the cards end at the edges of the area */
+uniform vec2 uInner;
+uniform float uSpacing;
+/** Alpha of the edge in each mipmap level, for each of the 2 x 2 kinds: of the pictures, of the dense ones (coverThresholds.ts) */
+const float COVER_LEVELS = ${glsl(COVER_LEVELS)};
+uniform float uCoverAt[${4 * COVER_LEVELS}];
+uniform float uTopCoverAt[${4 * COVER_LEVELS}];
 const float CARD_FRAMES = ${glsl(TREE_CARD_FRAMES)};
+/**
+ * Share of the rest toward 1 by which the edge of the leaves is raised far away (from mipmap level 1 to 4), and the width
+ * of the edge in the change of the alpha over a pixel: picked by eye (user, 2026-12-26)
+ */
+const float CARD_FAR_THIN = 0.15;
+const float CARD_EDGE_SOFT = 2.5;
 /** Color luminance of a card above which it is held down, and the share of the rest that is left (user, 2026-12-22) */
 /** Tuned by eye (forestTuning.ts) */
 uniform float uCardKnee;
 uniform float uCardKneeSlope;
+uniform float uCardSaturation;
 #define CARD_KNEE uCardKnee
 #define CARD_KNEE_SLOPE uCardKneeSlope
 ${valueNoise}
 
 void main() {
+  // Not past the edges of the area, where the cards there would stick out over them (2D) or over the sides (3D)
+  if (any(lessThan(vWorld, vec2(0.0))) || any(greaterThan(vWorld, (uInner - 1.0) * uSpacing))) discard;
   float k = floor(vKind + 0.5);
   vec2 at = vec2(mod(k, 2.0), floor(k / 2.0)) * CARD_FRAMES + vec2(vUv.x, 1.0 - vUv.y);
   vec2 atA = (at + vFrameA) / (2.0 * CARD_FRAMES);
@@ -2396,11 +2266,34 @@ void main() {
   // out and the view turns lighter until it ends
   vec2 gx = dFdx(at) / (2.0 * CARD_FRAMES) * uPixelShare;
   vec2 gy = dFdy(at) / (2.0 * CARD_FRAMES) * uPixelShare;
-  vec4 color = w.x * textureGrad(uCardColor, atA, gx, gy) + w.y * textureGrad(uCardColor, atB, gx, gy) + w.z * textureGrad(uCardColor, atC, gx, gy);
-  // An edge one pixel wide at any distance
-  float cover = clamp((color.a - 0.5) / max(fwidth(color.a), 1e-3) + 0.5, 0.0, 1.0);
+  bool dense = vLevel > 0.5 && uDenseTop > 0.5;
+  vec2 atTop = (vec2(mod(k, 2.0), floor(k / 2.0)) + vec2(vUv.x, 1.0 - vUv.y)) * 0.5;
+  vec2 tx = dFdx(atTop) * uPixelShare;
+  vec2 ty = dFdy(atTop) * uPixelShare;
+  // One picture where only one is weighed (the impostors, the level planes)
+  bool one = dense || w.x >= 1.0;
+  vec4 color = dense ? textureGrad(uTopColor, atTop, tx, ty) : textureGrad(uCardColor, atA, gx, gy);
+  if (!one) color = w.x * color + w.y * textureGrad(uCardColor, atB, gx, gy) + w.z * textureGrad(uCardColor, atC, gx, gy);
+  // A sharp edge at every distance, smooth over a pixel (alpha to coverage). The mipmaps mix the leaves with the gaps:
+  // the edge is at the alpha that keeps the cover of the full picture in the mipmap read (coverThresholds.ts; as the
+  // GPU picks it, the finer one along the longer axis of the pixel with an anisotropy of 4). A tree fading out is worn
+  // away from its edges, the edge raised toward 1. Not the alpha itself to the coverage: its fixed dither repeats on
+  // every card over another and showed as a moire
+  vec2 texels = dense ? vec2(textureSize(uTopColor, 0)) : vec2(textureSize(uCardColor, 0));
+  vec2 lx = (dense ? tx : gx) * texels;
+  vec2 ly = (dense ? ty : gy) * texels;
+  float most = max(dot(lx, lx), dot(ly, ly));
+  float least = max(min(dot(lx, lx), dot(ly, ly)), 1e-8);
+  float level = clamp(0.5 * log2(most + 1e-8) - min(0.5 * log2(most / least), 2.0), 0.0, COVER_LEVELS - 1.001);
+  int at0 = int(k) * int(COVER_LEVELS) + int(level);
+  float edge = dense ? mix(uTopCoverAt[at0], uTopCoverAt[at0 + 1], fract(level)) : mix(uCoverAt[at0], uCoverAt[at0 + 1], fract(level));
+  // Far away the edge a little higher, so that the ground shows a little between the trees as it did (user, 2026-12-26)
+  edge += CARD_FAR_THIN * smoothstep(1.0, 4.0, level) * (1.0 - edge);
+  edge = mix(1.02, edge, vFacing);
+  float cover = clamp((color.a - edge) / max(CARD_EDGE_SOFT * fwidth(color.a), 1e-3) + 0.5, 0.0, 1.0);
   if (cover < 0.05) discard;
-  vec4 nt = w.x * textureGrad(uCardNormal, atA, gx, gy) + w.y * textureGrad(uCardNormal, atB, gx, gy) + w.z * textureGrad(uCardNormal, atC, gx, gy);
+  vec4 nt = dense ? textureGrad(uTopNormal, atTop, tx, ty) : textureGrad(uCardNormal, atA, gx, gy);
+  if (!one) nt = w.x * nt + w.y * textureGrad(uCardNormal, atB, gx, gy) + w.z * textureGrad(uCardNormal, atC, gx, gy);
   // The normal from the axes of the pictures (y up) to the grid, turned with the tree
   vec3 n = vec3(nt.x, nt.z, nt.y) * 2.0 - 1.0;
   float c = cos(vTurn);
@@ -2411,7 +2304,9 @@ void main() {
   // Bright greens held down: above CARD_KNEE (luminance) only CARD_KNEE_SLOPE of the rest is left
   float bright = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
   if (bright > CARD_KNEE) albedo *= (CARD_KNEE + CARD_KNEE_SLOPE * (bright - CARD_KNEE)) / bright;
-  // As the canopy beyond the cards (drawTrees)
+  // Saturation, around the luminance
+  albedo = max(mix(vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), albedo, uCardSaturation), 0.0);
+  // As the canopy on the ground in 2D (drawTrees)
   if (vPatches > 0.0) albedo *= max(1.0 + vPatches * ${glsl(CANOPY_PATCH_STRENGTH)} * canopyPatches(vWorld), 0.3);
   vec3 lit = albedo * (vSun * max(dot(n, REAL_SUN_DIR), 0.0) + vSky * nt.a);
   gl_FragColor = vec4(applyHaze(lit, vDepthM, uDisplace), cover);
@@ -2483,7 +2378,7 @@ void main() {
   if (closed < CLUMP_CLOSED.x || uTreeEye.w <= 0.0) return;
   vec2 d = foot - uTreeEye.xy;
   float z = finalHeightAt(vec2(sampleOf(foot))) * uExaggeration - uTreeEye.z;
-  float away = sqrt(dot(d, d) + z * z);
+  float away = reachAway(vec3(d, z));
   // Toward the end of the range the clumps sink into the trees of the ground (isModel)
   float grow = smoothstep(CLUMP_CLOSED.x, CLUMP_CLOSED.y, closed) * (1.0 - smoothstep(MODEL_REACH_MIN, 1.0, away / uTreeEye.w));
   if (grow <= 0.0) return;

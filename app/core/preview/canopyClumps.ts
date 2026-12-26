@@ -4,12 +4,16 @@
  * (nearTrees.ts) where the canopy is closed, which would stand apart there. Which clumps stand is worked out in the
  * vertex shader from the tree density: here only the clump cells in view are listed
  */
-import { Box3, DynamicDrawUsage, Float32BufferAttribute, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, ShaderMaterial, Vector2, type Camera } from 'three'
-import { UNITS_PER_METER, type SceneMaterials } from './materials'
+import { DynamicDrawUsage, Float32BufferAttribute, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, ShaderMaterial, Vector2, type Camera } from 'three'
+import { BlockGrid } from './blockGrid'
+import type { SceneMaterials } from './materials'
+import { CLUMP_CELLS_MOST } from './forestTuning'
+import { blocksKept, cardKept, cellsKept, CLUMP_CELL_M, GROUP_CARD_M, GROUP_RANKS, thinVariant } from './cardThinning'
 import { canopyClumpFragmentShader, canopyClumpVertexShader, CLUMP_GROUND_RING } from './shaders'
 
-/** Side (m) of the cells of the clumps, one in each; the clumps are wider, so that they overlap */
-const CELL_M = 22
+// Side (m) of the cells of the clumps, one in each; the clumps are wider, so that they overlap
+export { CLUMP_CELL_M }
+const CELL_M = CLUMP_CELL_M
 /** Radius (m) of a clump, from the first value to the sum */
 const RADIUS_M = [15, 5]
 /** Cells along the side of a block */
@@ -43,6 +47,15 @@ const hashOf = (x: number, y: number, k: number) => {
   const h = Math.imul(Math.imul(x, 0x27D4EB2D) ^ Math.imul(y, 0x165667B1) ^ Math.imul(k, 0x2C1B3C6D), 0x9E3779B1)
   return ((h ^ (h >>> 15)) >>> 0) / 0x100000000
 }
+
+/** The clump of cell cx, cy: its foot (m on the grid), random number, radius (m) and shape */
+export const clumpOf = (cx: number, cy: number) => ({
+  footX: (cx + 0.15 + 0.7 * hashOf(cx, cy, 1)) * CELL_M,
+  footY: (cy + 0.15 + 0.7 * hashOf(cx, cy, 2)) * CELL_M,
+  seed: hashOf(cx, cy, 4),
+  radius: RADIUS_M[0]! + RADIUS_M[1]! * hashOf(cx, cy, 5),
+  shape: Math.floor(hashOf(cx, cy, 3) * SHAPES),
+})
 
 type Crown = { x: number, y: number, r: number, top: number, blob: number }
 
@@ -116,7 +129,8 @@ export class CanopyClumps {
   private meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[]
   private frustum = new Frustum()
   private viewProjection = new Matrix4()
-  private box = new Box3()
+  /** The blocks in view and their heights; the clumps reach out from their cell up to their largest radius */
+  private blocks = new BlockGrid(BLOCK_M, RELIEF_MARGIN_M, RADIUS_M[0]! + RADIUS_M[1]!, CLUMP_MAX_M)
 
   /** false: the cells are listed but no clumps drawn (others draw there: treeCards.ts) */
   drawn = true
@@ -127,9 +141,9 @@ export class CanopyClumps {
   /** Distance (m) up to which clumps are listed, set by update */
   private rangeM = 0
 
-  /** mostRangeM: the largest range update is given */
-  constructor(terrain: SceneMaterials['terrain3d'], mostRangeM: number) {
-    const most = (2 * Math.ceil(mostRangeM / BLOCK_M) + 2) ** 2 * BLOCK * BLOCK
+  constructor(private terrain: SceneMaterials['terrain3d']) {
+    // For the cards over the whole area: as many as stand by their size on the screen (cardThinning.ts), at most this
+    const most = CLUMP_CELLS_MOST
     const shapes = Array.from({ length: SHAPES }, (_, k) => crownsOf(k))
     const kinds = DOMES.flatMap(dome => shapes.map(crowns => clumpGeometry(crowns, dome)))
     this.counts = kinds.map(() => 0)
@@ -155,14 +169,14 @@ export class CanopyClumps {
 
   /**
    * List the clump cells in view around the camera (ex, ey, ez: m on the grid, x right, y down, z up). halfX, halfY:
-   * half the size of the grid (m); reliefAt as in NearTrees.update; rangeM: distance (m) up to which they stand; lightFrom:
+   * half the size of the grid (m); reliefAt, reliefKey as in NearTrees.update; rangeM: distance (m) up to which they stand; lightFrom:
    * distance (m) from which the clumps are lighter models (0: none). Returns how many are listed
    */
-  update(camera: Camera, ex: number, ey: number, ez: number, halfX: number, halfY: number, reliefAt: (x: number, y: number) => number, rangeM: number, lightFrom: number, on: boolean) {
+  update(camera: Camera, ex: number, ey: number, ez: number, halfX: number, halfY: number, reliefAt: (x: number, y: number) => number, reliefKey: readonly unknown[], rangeM: number, lightFrom: number, on: boolean) {
     this.rangeM = rangeM
     this.lightFromM = lightFrom
     this.counts.fill(0)
-    if (on) this.list(camera, ex, ey, ez, halfX, halfY, reliefAt)
+    if (on) this.list(camera, ex, ey, ez, halfX, halfY, reliefAt, reliefKey)
     for (const [k, mesh] of this.meshes.entries()) {
       ;(mesh.material.uniforms.uModelLod!.value as Vector2).x = lightFrom
       const count = this.counts[k]!
@@ -177,54 +191,33 @@ export class CanopyClumps {
     return this.counts.reduce((a, b) => a + b, 0)
   }
 
-  private list(camera: Camera, ex: number, ey: number, ez: number, halfX: number, halfY: number, reliefAt: (x: number, y: number) => number) {
-    const range = this.rangeM
+  private list(camera: Camera, ex: number, ey: number, ez: number, halfX: number, halfY: number, reliefAt: (x: number, y: number) => number, reliefKey: readonly unknown[]) {
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    const first = (e: number) => Math.max(Math.floor((e - range) / BLOCK_M), 0)
-    const last = (e: number, half: number) => Math.floor(Math.min(e + range, 2 * half) / BLOCK_M)
-    const reach = RADIUS_M[0]! + RADIUS_M[1]!
-    for (let by = first(ey); by <= last(ey, halfY); by++) {
-      for (let bx = first(ex); bx <= last(ex, halfX); bx++) {
-        const [x0, y0] = [bx * BLOCK_M, by * BLOCK_M]
-        const dx = Math.max(x0 - ex, ex - x0 - BLOCK_M, 0)
-        const dy = Math.max(y0 - ey, ey - y0 - BLOCK_M, 0)
-        if (dx * dx + dy * dy > range * range) continue
-        let low = Infinity
-        let high = -Infinity
-        for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]] as const) {
-          const x = Math.min(x0 + u * BLOCK_M, 2 * halfX) - halfX
-          const y = Math.min(y0 + v * BLOCK_M, 2 * halfY) - halfY
-          const z = reliefAt(x * UNITS_PER_METER, -y * UNITS_PER_METER) / UNITS_PER_METER
-          low = Math.min(low, z)
-          high = Math.max(high, z)
-        }
-        // More room where the ground is rough
-        const margin = RELIEF_MARGIN_M + (high - low) / 2
-        const dz = Math.max(low - margin - ez, ez - high - margin, 0)
-        if (dx * dx + dy * dy + dz * dz > range * range) continue
-        this.box.min.set(x0 - halfX - reach, low - margin, y0 - halfY - reach).multiplyScalar(UNITS_PER_METER)
-        this.box.max.set(x0 + BLOCK_M - halfX + reach, high + margin + CLUMP_MAX_M, y0 + BLOCK_M - halfY + reach).multiplyScalar(UNITS_PER_METER)
-        if (!this.frustum.intersectsBox(this.box)) continue
-        // Which models the clumps of the block may be, as they turn lighter between 0.8 and 1.2 times lightFrom
-        const nearest = Math.sqrt(dx * dx + dy * dy + dz * dz)
-        const farthest = nearest + Math.SQRT2 * BLOCK_M + 2 * margin
-        const light = this.lightFromM
-        const sets = (!light || nearest < 1.2 * light ? [0] : []).concat(light && farthest >= 0.8 * light ? [SHAPES] : [])
-        for (let y = 0; y < BLOCK; y++) {
-          for (let x = 0; x < BLOCK; x++) {
-            const cx = bx * BLOCK + x
-            const cy = by * BLOCK + y
-            const shape = Math.floor(hashOf(cx, cy, 3) * SHAPES)
-            const footX = (cx + 0.15 + 0.7 * hashOf(cx, cy, 1)) * CELL_M
-            const footY = (cy + 0.15 + 0.7 * hashOf(cx, cy, 2)) * CELL_M
-            if (footX > 2 * halfX || footY > 2 * halfY) continue
-            const seed = hashOf(cx, cy, 4)
-            const radius = RADIUS_M[0]! + RADIUS_M[1]! * hashOf(cx, cy, 5)
-            for (const set of sets) this.clumps[set + shape]!.setXYZW(this.counts[set + shape]!++, footX, footY, seed, radius)
-          }
+    // For the cards, fewer where they are small on the screen (cardThinning.ts)
+    const u = this.terrain.uniforms
+    const kept = (away: number) => cardKept(GROUP_CARD_M, away, u.uCardPxPerM.value, u.uCardMinPx.value, BLOCK * BLOCK)
+    const thinning = this.drawn ? undefined : { kept, blocks: (away: number) => blocksKept(kept(away), BLOCK * BLOCK) }
+    this.blocks.heightShare = this.terrain.uniforms.uDisplace.value
+    this.blocks.forEach(this.frustum, ex, ey, ez, halfX, halfY, this.rangeM, reliefAt, reliefKey, thinning, (bx, by, nearest, margin) => {
+      // Which models the clumps of the block may be, as they turn lighter between 0.8 and 1.2 times lightFrom
+      const farthest = nearest + Math.SQRT2 * BLOCK_M + 2 * margin
+      const light = this.lightFromM
+      const sets = (!light || nearest < 1.2 * light ? [0] : []).concat(light && farthest >= 0.8 * light ? [SHAPES] : [])
+      // For the cards, only the cells that may stand
+      const n = this.drawn ? BLOCK * BLOCK : cellsKept(kept(nearest), BLOCK * BLOCK)
+      const variant = thinVariant(bx, by) * BLOCK * BLOCK
+      for (let r = 0; r < n; r++) {
+        const k = this.drawn ? r : GROUP_RANKS.cell[variant + r]!
+        const cx = bx * BLOCK + k % BLOCK
+        const cy = by * BLOCK + Math.floor(k / BLOCK)
+        const { footX, footY, seed, radius, shape } = clumpOf(cx, cy)
+        if (footX > 2 * halfX || footY > 2 * halfY) continue
+        for (const set of sets) {
+          const attribute = this.clumps[set + shape]!
+          if (this.counts[set + shape]! < attribute.count) attribute.setXYZW(this.counts[set + shape]!++, footX, footY, seed, radius)
         }
       }
-    }
+    })
   }
 
   /** The cells listed for one shape (of the full clumps, all of them when lightFrom is 0): x, y (m on the grid), random number, radius (m) */
