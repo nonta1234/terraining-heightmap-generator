@@ -1,24 +1,21 @@
 /**
  * Trees close to the camera as models: a trunk with limbs that carry clumps of leaves (cards), in a few shapes, or with
- * skirts of twigs for a conifer. Farther away the terrain shader draws the trees onto the ground (treeLayer in shaders.ts). Both take them from
- * the same cells, so that a tree keeps its place, kind, width and color when it turns into a model.
+ * skirts of twigs for a conifer, until the cards (treeCards.ts) are loaded; farther away the terrain shader draws the
+ * canopy onto the ground (drawTrees in shaders.ts). Models and cards take the trees from the same cells.
  * Which cells have a tree is worked out in the vertex shader: here only the blocks of cells in view are listed
  */
-import { Box3, CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Matrix4, Mesh, RepeatWrapping, ShaderMaterial, Vector2, type Camera, type Texture } from 'three'
+import { CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Matrix4, Mesh, RepeatWrapping, ShaderMaterial, Vector2, type Camera, type Texture } from 'three'
 import type { SampleGrid } from '~/types/grid'
+import { BlockGrid } from './blockGrid'
 import { CanopyClumps } from './canopyClumps'
+import { blocksKept, cardKept, cellsKept, SINGLE_CARD_M, SINGLE_RANKS, thinVariant } from './cardThinning'
+import { CARD_CELLS_MOST } from './forestTuning'
 import { UNITS_PER_METER, type SceneMaterials } from './materials'
 import { nearTreeFragmentShader, nearTreeVertexShader, NEAR_TREE_PART, TREE_CELL_M, TREE_CELL_ORIGIN } from './shaders'
 import { TreeCards } from './treeCards'
 
 /** Distance (m) up to which trees are models; from 3/4 of it on, more and more of them are not */
 const RANGE_M = 1000
-/**
- * Distance (m) up to which the trees are cards once their pictures are loaded (treeCards.ts): they are cheap, and the
- * crowns of the ground beside them read as balls, so they end where the trees are a few pixels. The models and clumps
- * that stand in before keep RANGE_M
- */
-const CARD_RANGE_M = 2500
 /** Cells along the side of a block */
 const BLOCK = 8
 const BLOCK_M = BLOCK * TREE_CELL_M
@@ -310,21 +307,22 @@ export class NearTrees {
   private textures: Texture[]
   private frustum = new Frustum()
   private viewProjection = new Matrix4()
-  private box = new Box3()
+  /** The blocks in view and their heights */
+  private blocks = new BlockGrid(BLOCK_M, RELIEF_MARGIN_M, TREE_CELL_M, TREE_MAX_M)
   /** Where the canopy is closed, clumps of crowns stand in place of the trees one by one */
   private clumps: CanopyClumps
   /** Once their pictures are loaded, cards of trees and of groups of trees stand in place of the models and clumps */
-  private cards: TreeCards
+  readonly cards: TreeCards
 
   /** onCards: called when the cards are ready, to draw again */
   constructor(private terrain: SceneMaterials['terrain3d'], onCards: () => void) {
-    this.clumps = new CanopyClumps(terrain, CARD_RANGE_M)
+    this.clumps = new CanopyClumps(terrain)
     this.group.add(this.clumps.group)
     this.textures = [leafTexture(), twigTexture()]
     const models = [false, true].flatMap(light => [conifer(light), ...SHAPES.map((shape, k) => broadleaf(shape, k + 3, light))])
     this.counts = models.map(() => 0)
     // The first set lists all cells, also for the cards (farther)
-    this.cells = models.map((_, k) => new InstancedBufferAttribute(new Float32Array(blocksWithin(k ? RANGE_M : CARD_RANGE_M) * BLOCK * BLOCK * 2), 2).setUsage(DynamicDrawUsage))
+    this.cells = models.map((_, k) => new InstancedBufferAttribute(new Float32Array((k ? blocksWithin(RANGE_M) * BLOCK * BLOCK : Math.max(blocksWithin(RANGE_M) * BLOCK * BLOCK, CARD_CELLS_MOST)) * 2), 2).setUsage(DynamicDrawUsage))
     this.meshes = models.map((model, k) => {
       const material = new ShaderMaterial({
         vertexShader: nearTreeVertexShader,
@@ -350,9 +348,10 @@ export class NearTrees {
 
   /**
    * List the cells in view and tell the shaders where the models end. reliefAt: height of the relief (scene units) at a
-   * position on the plane (scene units, y north); on: false while there are no models (2D, other colors)
+   * position on the plane (scene units, y north), reliefKey what it is made of (BlockGrid.forEach); on: false while there
+   * are no models (2D, other colors)
    */
-  update(camera: Camera, grid: SampleGrid, reliefAt: (x: number, y: number) => number, on: boolean) {
+  update(camera: Camera, grid: SampleGrid, reliefAt: (x: number, y: number) => number, reliefKey: readonly unknown[], on: boolean) {
     const halfX = (grid.nx - 1) * grid.spacing / 2
     const halfY = (grid.ny - 1) * grid.spacing / 2
     // The camera in meters on the grid: x right, y down, z up
@@ -363,10 +362,11 @@ export class NearTrees {
     // The cards have no lighter kind: all cells in the first set, which lists them all
     const cards = this.cards.ready
     const lightFrom = cards ? 0 : this.lightFrom
-    const range = cards ? CARD_RANGE_M : RANGE_M
-    if (on) this.list(camera, ex, ey, ez, halfX, halfY, reliefAt, range, lightFrom, cards)
+    // The cards have no range: over the whole area, out to its farthest corner (fewer by their size on the screen)
+    const range = cards ? Math.hypot(Math.max(ex, 2 * halfX - ex), Math.max(ey, 2 * halfY - ey), ez) + BLOCK_M : RANGE_M
+    if (on) this.list(camera, ex, ey, ez, halfX, halfY, reliefAt, reliefKey, range, lightFrom, cards)
     this.clumps.drawn = !cards
-    const clumps = this.clumps.update(camera, ex, ey, ez, halfX, halfY, reliefAt, range, lightFrom, on)
+    const clumps = this.clumps.update(camera, ex, ey, ez, halfX, halfY, reliefAt, reliefKey, range, lightFrom, on)
     this.terrain.uniforms.uTreeEye.value.set(ex, ey, ez, this.counts[0] || this.counts[KINDS] || clumps ? range : 0)
     if (cards) this.cards.update(this.counts[0]!, Array.from({ length: CanopyClumps.SHAPES }, (_, k) => this.clumps.cellsOf(k).count))
     for (const [k, mesh] of this.meshes.entries()) {
@@ -383,51 +383,38 @@ export class NearTrees {
   }
 
   /** cards: only the first set, which the cards draw */
-  private list(camera: Camera, ex: number, ey: number, ez: number, halfX: number, halfY: number, reliefAt: (x: number, y: number) => number, range: number, lightFrom: number, cards: boolean) {
+  private list(camera: Camera, ex: number, ey: number, ez: number, halfX: number, halfY: number, reliefAt: (x: number, y: number) => number, reliefKey: readonly unknown[], range: number, lightFrom: number, cards: boolean) {
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    const first = (e: number) => Math.max(Math.floor((e - range) / BLOCK_M), 0)
-    const last = (e: number, half: number) => Math.floor(Math.min(e + range, 2 * half) / BLOCK_M)
-    for (let by = first(ey); by <= last(ey, halfY); by++) {
-      for (let bx = first(ex); bx <= last(ex, halfX); bx++) {
-        const [x0, y0] = [bx * BLOCK_M, by * BLOCK_M]
-        const dx = Math.max(x0 - ex, ex - x0 - BLOCK_M, 0)
-        const dy = Math.max(y0 - ey, ey - y0 - BLOCK_M, 0)
-        if (dx * dx + dy * dy > range * range) continue
-        let low = Infinity
-        let high = -Infinity
-        for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]] as const) {
-          const x = Math.min(x0 + u * BLOCK_M, 2 * halfX) - halfX
-          const y = Math.min(y0 + v * BLOCK_M, 2 * halfY) - halfY
-          const z = reliefAt(x * UNITS_PER_METER, -y * UNITS_PER_METER) / UNITS_PER_METER
-          low = Math.min(low, z)
-          high = Math.max(high, z)
+    // For the cards, fewer where they are small on the screen (cardThinning.ts)
+    const u = this.terrain.uniforms
+    const kept = (away: number) => cardKept(SINGLE_CARD_M, away, u.uCardPxPerM.value, u.uCardMinPx.value, BLOCK * BLOCK)
+    const thinning = cards ? { kept, blocks: (away: number) => blocksKept(kept(away), BLOCK * BLOCK) } : undefined
+    this.blocks.heightShare = u.uDisplace.value
+    this.blocks.forEach(this.frustum, ex, ey, ez, halfX, halfY, range, reliefAt, reliefKey, thinning, (bx, by, nearest, margin) => {
+      // Which models the trees of the block may be, as they turn lighter between 0.8 and 1.2 times lightFrom
+      const farthest = nearest + Math.SQRT2 * BLOCK_M + 2 * margin + TREE_CELL_M
+      const sets = (!lightFrom || nearest < 1.2 * lightFrom ? [0] : []).concat(lightFrom && farthest >= 0.8 * lightFrom ? [KINDS] : [])
+      if (cards) {
+        // Only the cells that may stand
+        const n = cellsKept(kept(nearest), BLOCK * BLOCK)
+        const variant = thinVariant(bx, by) * BLOCK * BLOCK
+        const cells = this.cells[0]!
+        for (let r = 0; r < n && this.counts[0]! < cells.count; r++) {
+          const k = SINGLE_RANKS.cell[variant + r]!
+          cells.setXY(this.counts[0]!++, bx * BLOCK + k % BLOCK + TREE_CELL_ORIGIN, by * BLOCK + Math.floor(k / BLOCK) + TREE_CELL_ORIGIN)
         }
-        // More room where the ground is rough
-        const margin = RELIEF_MARGIN_M + (high - low) / 2
-        const dz = Math.max(low - margin - ez, ez - high - margin, 0)
-        if (dx * dx + dy * dy + dz * dz > range * range) continue
-        this.box.min.set(x0 - halfX - TREE_CELL_M, low - margin, y0 - halfY - TREE_CELL_M).multiplyScalar(UNITS_PER_METER)
-        this.box.max.set(x0 + BLOCK_M - halfX + TREE_CELL_M, high + margin + TREE_MAX_M, y0 + BLOCK_M - halfY + TREE_CELL_M).multiplyScalar(UNITS_PER_METER)
-        if (!this.frustum.intersectsBox(this.box)) continue
-        // Which models the trees of the block may be, as they turn lighter between 0.8 and 1.2 times lightFrom
-        const nearest = Math.sqrt(dx * dx + dy * dy + dz * dz)
-        const farthest = nearest + Math.SQRT2 * BLOCK_M + 2 * margin + TREE_CELL_M
-        const sets = (!lightFrom || nearest < 1.2 * lightFrom ? [0] : []).concat(lightFrom && farthest >= 0.8 * lightFrom ? [KINDS] : [])
-        for (let y = 0; y < BLOCK; y++) {
-          for (let x = 0; x < BLOCK; x++) {
-            const cellX = bx * BLOCK + x + TREE_CELL_ORIGIN
-            const cellY = by * BLOCK + y + TREE_CELL_ORIGIN
-            if (cards) {
-              this.cells[0]!.setXY(this.counts[0]!++, cellX, cellY)
-              continue
-            }
-            for (const set of sets) {
-              for (const k of [set, set + 1 + shapeOf(cellX, cellY)]) this.cells[k]!.setXY(this.counts[k]!++, cellX, cellY)
-            }
+        return
+      }
+      for (let y = 0; y < BLOCK; y++) {
+        for (let x = 0; x < BLOCK; x++) {
+          const cellX = bx * BLOCK + x + TREE_CELL_ORIGIN
+          const cellY = by * BLOCK + y + TREE_CELL_ORIGIN
+          for (const set of sets) {
+            for (const k of [set, set + 1 + shapeOf(cellX, cellY)]) this.cells[k]!.setXY(this.counts[k]!++, cellX, cellY)
           }
         }
       }
-    }
+    })
   }
 
   dispose() {

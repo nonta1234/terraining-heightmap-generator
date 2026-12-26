@@ -5,7 +5,7 @@
  */
 import { DoubleSide, NotEqualStencilFunc, ReplaceStencilOp, ShaderMaterial, Vector2, Vector3, Vector4, type DataTexture, type Texture } from 'three'
 import { WATER_DEFAULT } from './colors'
-import { FOREST_TUNING } from './forestTuning'
+import { CANOPY_2D, FOREST_TUNING, MODEL_REACH_MIN_SHARE } from './forestTuning'
 import { hexToUnit } from './textures'
 import { GROUND_MATERIALS } from '~/types/preview'
 import { strataFragmentShader, strataVertexShader, terrainFragmentShader, terrainVertexShader, waterFragmentShader, waterVertexShader, waterWallFragmentShader, waterWallVertexShader } from './shaders'
@@ -50,12 +50,19 @@ const terrainUniforms = (t: UniformTextures) => ({
   /** Layer of uGround with the crowns of the canopy (canopyCrowns.ts); -1 until it is loaded */
   uCanopyLayer: { value: -1 },
   // Tuned by eye (forestTuning.ts)
+  uModelReachMin: { value: MODEL_REACH_MIN_SHARE },
+  uCardImpostorPx: { value: FOREST_TUNING.impostorPx },
+  uCardMinPx: { value: FOREST_TUNING.minPx },
+  /** Pixels of one m at 1 m away at the full pixel ratio (cardThinning.ts), set before each frame */
+  uCardPxPerM: { value: 1000 },
   uCardKnee: { value: FOREST_TUNING.knee },
   uCardKneeSlope: { value: FOREST_TUNING.soft },
-  uCardWarmMost: { value: FOREST_TUNING.warm },
-  uCanopyFarLight: { value: FOREST_TUNING.far },
-  uCanopyCrownGrain: { value: FOREST_TUNING.crowns },
-  uCanopyTips: { value: FOREST_TUNING.tips },
+  uCardSaturation: { value: FOREST_TUNING.sat },
+  /** The canopy drawn on the ground (drawTrees): in 2D, which has no cards; 3D has the cards alone (createMaterials) */
+  uGroundCanopy: { value: true },
+  uCanopyFarLight: { value: CANOPY_2D.light },
+  uCanopyCrownGrain: { value: CANOPY_2D.crowns },
+  uCanopyTips: { value: CANOPY_2D.tips },
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeEye: { value: new Vector4() },
   uTreeLine: { value: 2000 },
@@ -203,7 +210,8 @@ export interface SceneMaterials {
 export const createMaterials = (textures: UniformTextures, stagedHeights: boolean): SceneMaterials => {
   const terrainParams = { vertexShader: terrainVertexShader, fragmentShader: terrainFragmentShader }
   const terrain2d = new ShaderMaterial({ ...terrainParams, uniforms: terrainUniforms(textures) }) as TerrainMaterial
-  const terrain3d = new ShaderMaterial({ ...terrainParams, uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 } } }) as TerrainMaterial
+  // In 3D the cards alone over the ground as it is, without a canopy or floor of the forest on it (user, 2026-12-26)
+  const terrain3d = new ShaderMaterial({ ...terrainParams, uniforms: { ...terrainUniforms(textures), uDisplace: { value: 1 }, uGroundCanopy: { value: false } } }) as TerrainMaterial
 
   const waterParams = {
     vertexShader: waterVertexShader,

@@ -7,7 +7,7 @@
  * Load lazily (dynamic import) so that Three.js stays out of the initial bundle.
  * The CPU-side preview DEM stays the source of truth; the GPU textures are rebuilt after a context loss.
  */
-import { FloatType, Matrix4, Mesh, PlaneGeometry, Scene, ShaderMaterial, Vector2, WebGLRenderer, type BufferGeometry, type Vector3, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
+import { FloatType, Matrix4, Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderer, type BufferGeometry, type DataTexture, type Texture, type WebGLRenderTarget } from 'three'
 import { normalizedToSample, sampleToNormalized } from '~/core/water/depthCorrection'
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
@@ -67,6 +67,9 @@ const stackLandCover = (data: Uint8Array, wet: Uint8Array | null, { width, heigh
   return out
 }
 
+/** Height (m) over the plane of the camera that draws the cards in 2D, so that it looks straight down at all of them */
+const TOP_CAMERA_M = 1e6
+
 export class TerrainView {
   private renderer: WebGLRenderer
   private container: HTMLElement
@@ -74,6 +77,9 @@ export class TerrainView {
   private water = new WaterLayer()
   private materials: SceneMaterials
   private scene2d = new Scene()
+  /** Camera of the cards in 2D (draw2d) */
+  private topCamera = new OrthographicCamera()
+  private screenUp = new Vector3()
   private scene3d = new Scene()
   private mesh2d?: Mesh
   private mesh3d?: TerrainMesh
@@ -90,6 +96,9 @@ export class TerrainView {
   /** Images of the ground of the realistic colors: no rock pattern until it is loaded */
   private groundTexture: Texture = createEmptyGroundTexture()
   private groundRequested?: GroundImages
+  /** The ground of the realistic colors loaded once (or failed); until then they are not shown (realisticPending) */
+  private groundLoaded = false
+  private realisticPending = false
   /** Tree density, conifers and the large noises of the ground at each sample (realistic colors); drawn again when the heights or the water change */
   private treeDensity?: WebGLRenderTarget
   private treeMaterial?: ShaderMaterial
@@ -860,7 +869,11 @@ export class TerrainView {
 
   /** Realistic colors (a procedural ground from the heights) over the ramp, or back to the ramp */
   public setRealistic(on: boolean) {
-    for (const m of this.terrainMaterials) m.uniforms.uRealistic.value = on
+    // The first time not before the ground is loaded (setGroundImages): else a frame or two of colors without the images
+    // of the user, the forest in them nearly black
+    this.realisticPending = on && !this.groundLoaded
+    const shown = on && !this.realisticPending
+    for (const m of this.terrainMaterials) m.uniforms.uRealistic.value = shown
     this.updateSkyVisible()
     this.requestRender()
   }
@@ -903,10 +916,14 @@ export class TerrainView {
         m.uniforms.uCanopyLayer.value = canopyLayer
         means.forEach((c, i) => m.uniforms.uGroundMean.value[i]!.set(c?.[0] ?? 0, c?.[1] ?? 0, c?.[2] ?? 0, c ? 1 : 0))
       }
+      this.groundLoaded = true
+      if (this.realisticPending) this.setRealistic(true)
       this.requestRender()
     } catch {
-      // Tried again the next time the realistic colors are chosen
+      // Tried again the next time the realistic colors are chosen; shown meanwhile without the images
       if (this.groundRequested === images) this.groundRequested = undefined
+      this.groundLoaded = true
+      if (this.realisticPending) this.setRealistic(true)
     }
   }
 
@@ -1030,7 +1047,7 @@ export class TerrainView {
     if (this.treesDirty && realistic) this.updateTrees()
     if (this.lightDirty && realistic) this.maybeUpdateLight()
     this.labels.update(this.rig.mode, this.rig.camera, this.materials.terrain3d.uniforms.uDisplace.value, this.materials.terrain3d.uniforms.uExaggeration.value)
-    if (this.rig.mode === '2d') this.renderer.render(this.scene2d, this.rig.camera2d)
+    if (this.rig.mode === '2d') this.draw2d(realistic)
     else {
       const camera = this.rig.camera3d
       camera.updateMatrixWorld()
@@ -1048,16 +1065,81 @@ export class TerrainView {
     }
   }
 
-  /** Trees around the camera as models, made when they are first needed. Not while the relief rises */
+  /** The trees, made when they are first needed */
+  private ensureNearTrees() {
+    if (this.nearTrees) return this.nearTrees
+    this.nearTrees = new NearTrees(this.materials.terrain3d, this.requestRender)
+    this.scene3d.add(this.nearTrees.group)
+    return this.nearTrees
+  }
+
+  /**
+   * 2D: the map, and over it the same cards as in 3D seen straight from above (user, 2026-12-26), from a camera so high
+   * over the plane that it looks down on all of them alike. Until they are loaded the canopy is drawn on the ground
+   */
+  private draw2d(realistic: boolean) {
+    const { terrain2d, terrain3d } = this.materials
+    const on = realistic && !!this.treeDensity && !!this.grid
+    const trees = on ? this.ensureNearTrees() : undefined
+    const cards = !!trees?.cards.ready
+    terrain2d.uniforms.uGroundCanopy.value = !cards
+    this.renderer.render(this.scene2d, this.rig.camera2d)
+    if (!trees || !cards || !this.grid) return
+    const c2 = this.rig.camera2d
+    const top = this.topCamera
+    const height = TOP_CAMERA_M * UNITS_PER_METER
+    top.left = c2.left
+    top.right = c2.right
+    top.top = c2.top
+    top.bottom = c2.bottom
+    top.zoom = c2.zoom
+    // The heights of the cards, exaggerated, lie well within
+    top.near = height - 200
+    top.far = height + 50
+    top.updateProjectionMatrix()
+    // Plane coordinates (km, y north) to the 3D world (x east, y up, -z north), turned as 2D is (its bearing, which
+    // follows the heading of 3D when switching)
+    c2.updateMatrixWorld()
+    const up = this.screenUp.set(0, 1, 0).applyQuaternion(c2.quaternion)
+    top.position.set(c2.position.x, height, -c2.position.y)
+    top.up.set(up.x, 0, -up.y)
+    top.lookAt(c2.position.x, 0, -c2.position.y)
+    top.updateMatrixWorld()
+    // Pixels of 1 m at 1 m away, so that a card at the height of the camera is as large on the screen as on the map
+    const mPerPx = (c2.top - c2.bottom) / c2.zoom / UNITS_PER_METER / (this.renderer.domElement.clientHeight * this.fullRatio)
+    const u = terrain3d.uniforms
+    u.uCardPxPerM.value = TOP_CAMERA_M / mPerPx
+    // No haze: the camera is far, the map is not
+    const hazeStart = u.uHazeStart.value
+    u.uHazeStart.value = 1e12
+    trees.update(top, this.grid, (x, y) => this.reliefAt(x, y), [this.demData, this.finalData, this.water.maskData, u.uExaggeration.value], true)
+    const autoClear = this.renderer.autoClear
+    this.renderer.autoClear = false
+    try {
+      this.renderer.clearDepth()
+      this.renderer.render(trees.group, top)
+      // The labels over the trees
+      if (this.labels.mesh2d.visible) this.renderer.render(this.labels.mesh2d, c2)
+    } finally {
+      this.renderer.autoClear = autoClear
+      u.uHazeStart.value = hazeStart
+    }
+  }
+
+  /**
+   * Trees around the camera, made when they are first needed. The cards also while turning into 2D or out of it, sinking
+   * with the terrain (uDisplace), so that the forest stays; the models only in full 3D
+   */
   private updateNearTrees(realistic: boolean) {
     const { terrain3d } = this.materials
-    const on = realistic && !!this.treeDensity && terrain3d.uniforms.uDisplace.value === 1
+    const on = realistic && !!this.treeDensity && (terrain3d.uniforms.uDisplace.value === 1 || !!this.nearTrees?.cards.ready)
     if (!this.grid || !(on || this.nearTrees)) return
-    if (!this.nearTrees) {
-      this.nearTrees = new NearTrees(terrain3d, this.requestRender)
-      this.scene3d.add(this.nearTrees.group)
-    }
-    this.nearTrees.update(this.rig.camera3d, this.grid, (x, y) => this.reliefAt(x, y), on)
+    this.ensureNearTrees()
+    if (!this.nearTrees) return
+    // The size of the cards on the screen at the full pixel ratio, so that the cards left do not change while moving
+    const camera = this.rig.camera3d
+    terrain3d.uniforms.uCardPxPerM.value = this.renderer.domElement.clientHeight * this.fullRatio / (2 * Math.tan(camera.fov * Math.PI / 360))
+    this.nearTrees.update(camera, this.grid, (x, y) => this.reliefAt(x, y), [this.demData, this.finalData, this.water.maskData, terrain3d.uniforms.uExaggeration.value], on)
   }
 
   /** What is seen now, on a canvas of its own to draw on; scale: its pixels per CSS pixel. undefined before a preview DEM is shown */

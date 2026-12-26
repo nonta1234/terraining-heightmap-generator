@@ -13,6 +13,13 @@ const SUN: [number, number, number] = [-0.5792, -0.5792, 0.5736]
 const EMPTY = 0.3
 /** Spread of the red channel around 128 (one standard deviation) */
 const SPREAD = 40
+/** Light of the crowns (-1..1, as canopyCrowns of the shaders reads it) over which their tips are lit */
+const TIPS = [0.35, 0.9] as const
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1)
+  return t * t * (3 - 2 * t)
+}
 
 /** Integer hash of a cell to 0..1, a different one for each k */
 const hash = (x: number, y: number, k: number) => {
@@ -24,7 +31,8 @@ const hash = (x: number, y: number, k: number) => {
 
 /**
  * Pixels (RGBA) of the layer: red the light of the crowns around 128 (mean 128, so that it fades out into the mipmaps),
- * green a random number of the crown on top (128 in the gaps); blue and alpha unused
+ * green a random number of the crown on top (128 in the gaps), blue its lit tips (smoothstep of the red channel, baked so
+ * that the mipmaps keep their mean); alpha unused
  */
 export const canopyCrownPixels = () => {
   const n = CANOPY_CROWNS
@@ -75,9 +83,10 @@ export const canopyCrownPixels = () => {
   const sd = Math.sqrt(variance / light.length) || 1
   const pixels = new Uint8Array(size * size * 4)
   for (let k = 0; k < light.length; k++) {
-    pixels[k * 4] = Math.round(Math.min(Math.max(128 + (light[k]! - mean) / sd * SPREAD, 0), 255))
+    const red = Math.round(Math.min(Math.max(128 + (light[k]! - mean) / sd * SPREAD, 0), 255))
+    pixels[k * 4] = red
     pixels[k * 4 + 1] = Math.round(ids[k]! * 255)
-    pixels[k * 4 + 2] = 128
+    pixels[k * 4 + 2] = Math.round(smoothstep(TIPS[0], TIPS[1], 2 * red / 255 - 1) * 255)
     pixels[k * 4 + 3] = 128
   }
   return pixels
