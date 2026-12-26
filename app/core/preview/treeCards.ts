@@ -4,7 +4,7 @@
  * tree where the canopy is open (the cells of NearTrees), one for a group of trees on each clump cell where it is closed
  * (CanopyClumps). They stand in for the models and clumps once the pictures are loaded
  */
-import { AlwaysStencilFunc, DoubleSide, Float32BufferAttribute, Group, InstancedBufferGeometry, Mesh, NoColorSpace, ReplaceStencilOp, ShaderMaterial, TextureLoader, Vector4, type InstancedBufferAttribute, type Texture } from 'three'
+import { AddEquation, AlwaysStencilFunc, CustomBlending, DoubleSide, Float32BufferAttribute, Group, InstancedBufferGeometry, Mesh, NoColorSpace, ReplaceStencilOp, ShaderMaterial, SrcColorFactor, TextureLoader, Vector4, ZeroFactor, type InstancedBufferAttribute, type Texture } from 'three'
 import groupsColorUrl from '~/assets/trees/groups-albedo.webp'
 import groupsNormalUrl from '~/assets/trees/groups-normal.webp'
 import groupsTopColorUrl from '~/assets/trees/groups-top-albedo.webp'
@@ -13,7 +13,7 @@ import singleColorUrl from '~/assets/trees/single-albedo.webp'
 import singleNormalUrl from '~/assets/trees/single-normal.webp'
 import { coverThresholdsOfImage } from './coverThresholds'
 import { CARD_STENCIL, type SceneMaterials } from './materials'
-import { treeCardFragmentShader, treeCardVertexShader, treeGroupVertexShader } from './shaders'
+import { treeCardFragmentShader, treeCardVertexShader, treeGroupVertexShader, treeShadowFragmentShader, treeShadowVertexShader } from './shaders'
 
 /**
  * The pictures of the trees one by one (Pine Large, Pine Medium, Oak Medium, Ash Medium): half the size of the card
@@ -46,11 +46,36 @@ const quad = () => {
   return geometry
 }
 
+/**
+ * The patch of the shade of a tree on the ground (treeShadowVertexShader): x 0..1, y -1..1 around its foot, in steps so
+ * that it follows the relief
+ */
+const shadowPatch = () => {
+  const geometry = new InstancedBufferGeometry()
+  const along = 3
+  const across = 3
+  const positions: number[] = []
+  const index: number[] = []
+  for (let j = 0; j <= across; j++) {
+    for (let i = 0; i <= along; i++) positions.push(i / along, 2 * j / across - 1, 0)
+  }
+  for (let j = 0; j < across; j++) {
+    for (let i = 0; i < along; i++) {
+      const k = j * (along + 1) + i
+      index.push(k, k + 1, k + along + 2, k, k + along + 2, k + along + 1)
+    }
+  }
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setIndex(index)
+  return geometry
+}
+
 export class TreeCards {
   readonly group = new Group()
   /** true once the pictures are loaded */
   ready = false
   private single?: Mesh<InstancedBufferGeometry, ShaderMaterial>
+  private shadows?: Mesh<InstancedBufferGeometry, ShaderMaterial>
   private groups: Mesh<InstancedBufferGeometry, ShaderMaterial>[] = []
   private textures: Texture[] = []
   /**
@@ -118,6 +143,31 @@ export class TreeCards {
     const singleGeometry = quad()
     singleGeometry.setAttribute('aCell', cells)
     this.single = mesh(singleGeometry, material(treeCardVertexShader, singleColor, singleNormal, SINGLE_BAKE.map(([x, y]) => [x, y])))
+    // Their shade on the ground, multiplied with the ground drawn before it; after the terrain, which hides it behind the
+    // cards and the relief, before the water
+    const shadowGeometry = shadowPatch()
+    shadowGeometry.setAttribute('aCell', cells)
+    this.shadows = new Mesh(shadowGeometry, new ShaderMaterial({
+      vertexShader: treeShadowVertexShader,
+      fragmentShader: treeShadowFragmentShader,
+      uniforms: { ...this.terrain.uniforms, uCardBake: this.single.material.uniforms.uCardBake! },
+      defines: 'STAGED_HEIGHTS' in this.terrain.defines ? { STAGED_HEIGHTS: '' } : {},
+      // Laid on the ground in the grid's axes (y down), which turns it over in the scene
+      side: DoubleSide,
+      transparent: true,
+      depthWrite: false,
+      blending: CustomBlending,
+      blendEquation: AddEquation,
+      blendSrc: ZeroFactor,
+      blendDst: SrcColorFactor,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -4,
+    }))
+    this.shadows.frustumCulled = false
+    this.shadows.renderOrder = -0.6
+    this.shadows.visible = false
+    this.group.add(this.shadows)
     // The level planes of the groups dense as a closed canopy (user, 2026-12-26): the pictures from above of the groups
     // leave most of their card bare
     const groupMaterial = material(treeGroupVertexShader, groupsColor, groupsNormal, GROUP_BAKE, { color: topColor, normal: topNormal })
@@ -134,6 +184,10 @@ export class TreeCards {
     if (!this.single) return
     this.single.visible = cells > 0
     this.single.geometry.instanceCount = cells
+    if (this.shadows) {
+      this.shadows.visible = cells > 0 && this.terrain.uniforms.uTreeShadow.value > 0
+      this.shadows.geometry.instanceCount = cells
+    }
     for (const [k, mesh] of this.groups.entries()) {
       const count = clumpCells[k] ?? 0
       mesh.visible = count > 0
@@ -144,7 +198,7 @@ export class TreeCards {
   dispose() {
     this.disposed = true
     const materials = new Set<ShaderMaterial>()
-    for (const mesh of [this.single, ...this.groups]) {
+    for (const mesh of [this.single, this.shadows, ...this.groups]) {
       if (!mesh) continue
       mesh.geometry.dispose()
       materials.add(mesh.material)

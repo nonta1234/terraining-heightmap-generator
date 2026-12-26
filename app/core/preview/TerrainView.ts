@@ -1083,6 +1083,7 @@ export class TerrainView {
     const trees = on ? this.ensureNearTrees() : undefined
     const cards = !!trees?.cards.ready
     terrain2d.uniforms.uGroundCanopy.value = !cards
+    terrain2d.uniforms.uTreeShadows.value = cards
     this.renderer.render(this.scene2d, this.rig.camera2d)
     if (!trees || !cards || !this.grid) return
     const c2 = this.rig.camera2d
@@ -1140,6 +1141,7 @@ export class TerrainView {
     const camera = this.rig.camera3d
     terrain3d.uniforms.uCardPxPerM.value = this.renderer.domElement.clientHeight * this.fullRatio / (2 * Math.tan(camera.fov * Math.PI / 360))
     this.nearTrees.update(camera, this.grid, (x, y) => this.reliefAt(x, y), [this.demData, this.finalData, this.water.maskData, terrain3d.uniforms.uExaggeration.value], on)
+    terrain3d.uniforms.uTreeShadows.value = on && this.nearTrees.cards.ready
   }
 
   /** What is seen now, on a canvas of its own to draw on; scale: its pixels per CSS pixel. undefined before a preview DEM is shown */
