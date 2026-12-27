@@ -13,6 +13,7 @@
  *    k = 1 − smoothstep(core, core + 1 px, r), core = max(0.5 px, w / 2) (the same weight as the shader)
  */
 import { smoothstep } from '~/utils/math'
+import { WATER_FRESH, WATER_OCEAN } from './rasterize'
 import type { RasterSize } from '~/types/grid'
 
 /** Widths below this (px) are thin; the carving fades out from FADE_START_PX to here (shader) */
@@ -32,6 +33,8 @@ interface ThinWaterFields {
   thinHalf: Float32Array
   /** Number of centerline points (stats) */
   points: number
+  /** The banks that have another one opposite within MAX_WIDTH_PX (x0, y0, x1, y1 per edge, px) */
+  banks: Float32Array
 }
 
 const thinWeight = (rPx: number, halfPx: number) => {
@@ -46,10 +49,11 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
   const thinDist = new Float32Array(samples).fill(NONE)
   const thinHalf = new Float32Array(samples)
   const weight = new Float32Array(samples)
-  if (count === 0) return { thinDist, thinHalf, points: 0 }
+  if (count === 0) return { thinDist, thinHalf, points: 0, banks: segs }
 
   const index = new BucketIndex(segs, size, 2)
   let points = 0
+  const banks: number[] = []
   for (let s = 0; s < count; s++) {
     const x0 = segs[s * 4]!
     const y0 = segs[s * 4 + 1]!
@@ -61,6 +65,7 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
     const nx = -(y1 - y0) / len
     const ny = (x1 - x0) / len
     const steps = Math.max(1, Math.ceil(len / SAMPLE_STEP))
+    const before = points
     for (let k = 0; k < steps; k++) {
       const t = (k + 0.5) / steps
       const px = x0 + (x1 - x0) * t
@@ -71,8 +76,25 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
       points++
       splat(px + nx * w / 2, py + ny * w / 2, w / 2, size, spacing, thinDist, thinHalf, weight)
     }
+    if (points > before) banks.push(x0, y0, x1, y1)
   }
-  return { thinDist, thinHalf, points }
+  return { thinDist, thinHalf, points, banks: new Float32Array(banks) }
+}
+
+/**
+ * The distance to the shore (sdf, m, negative in the water; changed in place) of the samples in thin water. The water fields
+ * find out by the mask on both sides of an edge whether it is a shore, which fails where the water is narrower than the
+ * samples: a sample that happens to lie in such a river took the distance to some other shore, and was carved into a pit
+ * far deeper than the river. The banks here are shores for sure, so no sample in the water is farther from the shore than from them
+ */
+export const tightenThinShore = (sdf: Float32Array, mask: Uint8Array, banks: Float32Array, { width, height }: RasterSize, spacing: number) => {
+  // From a sample in the thin water to the nearer bank
+  const reach = THIN_MAX_WIDTH_PX / 2
+  forSamplesNear(banks, { width, height }, reach, (i, r) => {
+    if ((mask[i]! & (WATER_OCEAN | WATER_FRESH)) !== WATER_FRESH) return
+    const d = -r * spacing
+    if (d > sdf[i]!) sdf[i] = d
+  })
 }
 
 const splat = (
@@ -209,12 +231,21 @@ export const LINE_MARGIN_PX = 1.5
 export const buildLineDistance = (lines: Float32Array, size: RasterSize, spacing: number): Float32Array => {
   const out = new Float32Array(size.width * size.height).fill(NONE)
   const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX + LINE_MARGIN_PX
-  const count = lines.length / 4
+  forSamplesNear(lines, size, reach, (i, r) => {
+    const m = r * spacing
+    if (m < out[i]!) out[i] = m
+  })
+  return out
+}
+
+/** Each sample within reach (px) of a segment (x0, y0, x1, y1 each, px) with its distance to it (px); a sample may come more than once */
+const forSamplesNear = (segments: Float32Array, size: RasterSize, reach: number, visit: (i: number, r: number) => void) => {
+  const count = segments.length / 4
   for (let s = 0; s < count; s++) {
-    const x0 = lines[s * 4]!
-    const y0 = lines[s * 4 + 1]!
-    const dx = lines[s * 4 + 2]! - x0
-    const dy = lines[s * 4 + 3]! - y0
+    const x0 = segments[s * 4]!
+    const y0 = segments[s * 4 + 1]!
+    const dx = segments[s * 4 + 2]! - x0
+    const dy = segments[s * 4 + 3]! - y0
     const len2 = dx * dx + dy * dy
     // Pieces of at most 4 px so that the scanned boxes stay small for long diagonal segments
     const pieces = Math.max(1, Math.ceil(Math.sqrt(len2) / 4))
@@ -232,13 +263,9 @@ export const buildLineDistance = (lines: Float32Array, size: RasterSize, spacing
           // Distance to the whole segment (the pieces only limit the scan)
           const t = len2 > 0 ? Math.min(Math.max(((i - x0) * dx + (j - y0) * dy) / len2, 0), 1) : 0
           const r = Math.hypot(i - x0 - dx * t, j - y0 - dy * t)
-          if (r > reach) continue
-          const m = r * spacing
-          const idx = j * size.width + i
-          if (m < out[idx]!) out[idx] = m
+          if (r <= reach) visit(j * size.width + i, r)
         }
       }
     }
   }
-  return out
 }
