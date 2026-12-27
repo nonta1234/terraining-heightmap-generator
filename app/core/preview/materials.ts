@@ -208,7 +208,7 @@ export interface SceneMaterials {
   /** The strip that carries the fresh water surface on into the banks */
   shore2d: WaterMaterial
   shore3d: WaterMaterial
-  /** The water in the channels of the water lines */
+  /** The water in the channels of the water lines and the thin water */
   line2d: WaterMaterial
   line3d: WaterMaterial
   /** 3D only: the sides of the water along the area edges */

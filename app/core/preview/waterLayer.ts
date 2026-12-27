@@ -8,9 +8,10 @@ import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } fr
 import { MAX_LINE_WIDTH_M, THIN_CORE_PX, THIN_FALLOFF_PX } from '~/core/water/thin'
 import { findSeaLevel } from '~/core/water/seaLevel'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
-import { createDataTexture, createProfileTexture } from './textures'
+import { createDataTexture, createPairTexture, createProfileTexture } from './textures'
 import { createLineGeometry, createShoreGeometry, createWaterGeometry } from './geometry'
 import { markSeaReach } from './seaReach'
+import { thinWaterEdge } from './thinEdge'
 import { prepareWaterSurface } from './waterSurface'
 import type { TerrainUniforms } from './materials'
 import { sameSize } from '~/utils/areaShape'
@@ -37,8 +38,12 @@ export class WaterLayer {
   geometry?: BufferGeometry
   /** Strip that carries the surface on into the banks */
   shoreGeometry?: BufferGeometry
-  /** The water in the channels of the water lines, made when they are first shown */
-  private lines?: { geometry?: BufferGeometry }
+  /** The water in the channels of the water lines and the thin water, made when they are first shown; for: which of them */
+  private channels?: { for: string, geometry?: BufferGeometry }
+  /** Distances to the water lines (m) and, once the thin water is on, its edge (thinEdge.ts), both in lineDist */
+  private lineData?: Float32Array
+  private thinEdge?: Float32Array
+  private spacing = 1
   stage: WaterStageParams | null = null
   showWater = true
   private showDistance = false
@@ -78,7 +83,10 @@ export class WaterLayer {
     this.estuary = createDataTexture(estuary.map((v, i) => Math.min(v, channelEstuary[i]!)), size, FloatType)
     this.thinDist = createDataTexture(thinDist, size, FloatType)
     this.thinHalf = createDataTexture(thinHalf, size, FloatType)
+    this.lineData = lineDist
+    this.spacing = spacing
     this.lineDist = createDataTexture(lineDist, size, FloatType)
+    this.addThinEdge()
     // Made by the fetch worker with the same preview DEM; here only when the fields come without it
     const surface = water.surface ?? prepareWaterSurface(size, { mask, sdf, mesh }, heights, spacing)
     this.levelDrop = surface.levelDrop && createDataTexture(surface.levelDrop, size, FloatType)
@@ -93,13 +101,35 @@ export class WaterLayer {
     return this.waterLines.on && !!this.stage && !!this.lineDist
   }
 
-  /** Surface in the channels of the water lines, as wide as the widest line; spacing: of the samples (m) */
-  lineGeometry(spacing: number) {
-    const t = this.lineDist
-    if (!t) return undefined
-    const reach = Math.max(THIN_CORE_PX * spacing, MAX_LINE_WIDTH_M / 2) + THIN_FALLOFF_PX * spacing
-    this.lines ??= { geometry: createLineGeometry(t.image.data as Float32Array, t.image, reach) }
-    return this.lines.geometry
+  /** The channels of the thin water are cut */
+  get thinWaterOn() {
+    return this.thinWater && !!this.stage && !!this.thinDist
+  }
+
+  /** The edge of the thin water into the texture of the water lines (the shaders are at the limit of 16), only when it is first needed: it doubles the texture */
+  private addThinEdge() {
+    const { thinDist, thinHalf, lineDist, lineData } = this
+    if (!this.thinWater || this.thinEdge || !thinDist || !thinHalf || !lineDist || !lineData) return
+    const size = { width: thinDist.image.width, height: thinDist.image.height }
+    this.thinEdge = thinWaterEdge(size, thinDist.image.data as Float32Array, thinHalf.image.data as Float32Array, this.spacing)
+    lineDist.dispose()
+    this.lineDist = createPairTexture(lineData, this.thinEdge, size)
+  }
+
+  /** Surface in the channels that are cut now, as wide as the widest line; undefined without any. The same object until they change */
+  channelGeometry() {
+    const { lineData, thinEdge, spacing } = this
+    const lines = this.waterLinesOn
+    const thin = this.thinWaterOn
+    const key = `${lines} ${thin}`
+    if (!lineData || !this.lineDist || (!lines && !thin)) return undefined
+    if (this.channels?.for !== key) {
+      this.channels?.geometry?.dispose()
+      const reach = Math.max(THIN_CORE_PX * spacing, MAX_LINE_WIDTH_M / 2) + THIN_FALLOFF_PX * spacing
+      const near = (i: number) => (lines && lineData[i]! <= reach) || (thin && !!thinEdge && thinEdge[i]! <= THIN_FALLOFF_PX * spacing)
+      this.channels = { for: key, geometry: createLineGeometry(this.lineDist.image, near) }
+    }
+    return this.channels.geometry
   }
 
   /**
@@ -121,7 +151,7 @@ export class WaterLayer {
 
   /** The water lines while their channels are cut (landShares.ts) */
   get shownLines() {
-    return this.waterLinesOn ? { dist: this.lineDist!.image.data as Float32Array, width: this.waterLines.width } : undefined
+    return this.waterLinesOn ? { dist: this.lineData!, width: this.waterLines.width } : undefined
   }
 
   clearFields() {
@@ -137,8 +167,9 @@ export class WaterLayer {
 
   private disposeFields() {
     for (const t of [this.mask, this.sdf, this.toOcean, this.toFresh, this.estuary, this.thinDist, this.thinHalf, this.lineDist, this.levelDrop]) t?.dispose()
-    this.lines?.geometry?.dispose()
-    this.lines = undefined
+    this.channels?.geometry?.dispose()
+    this.channels = undefined
+    this.lineData = this.thinEdge = undefined
     this.mask = this.sdf = this.toOcean = this.toFresh = this.estuary = this.thinDist = this.thinHalf = this.lineDist = this.levelDrop = undefined
   }
 
@@ -181,6 +212,7 @@ export class WaterLayer {
 
   setThinWater(on: boolean) {
     this.thinWater = on
+    this.addThinEdge()
   }
 
   setWaterLines(on: boolean, width: number) {
@@ -230,7 +262,7 @@ export class WaterLayer {
     u.uLevelDrop.value = this.levelDrop ?? this.emptyZero
     u.uThinDist.value = this.thinDist ?? this.emptySdf
     u.uThinHalf.value = this.thinHalf ?? this.emptySdf
-    u.uThinWater.value = this.thinWater && !!this.thinDist
+    u.uThinWater.value = this.thinWaterOn
     u.uLineDist.value = this.lineDist ?? this.emptySdf
     u.uWaterLines.value = this.waterLinesOn
     u.uLineWidth.value = this.waterLines.width

@@ -43,11 +43,10 @@ export const createShoreGeometry = ({ positions, banks, types, indices }: ShoreS
 }
 
 /**
- * The surface in the channels of the water lines: the cells of the samples within reach (m) of a line, with a vertex per
- * sample; the shader cuts it to the line width. undefined without lines
+ * The surface in the channels of the water lines and the thin water: the cells of the samples near one, with a vertex per
+ * sample; the shader cuts it to the channel. undefined without channels
  */
-export const createLineGeometry = (lineDist: Float32Array, { width, height }: RasterSize, reach: number) => {
-  const near = (i: number) => lineDist[i]! <= reach
+export const createLineGeometry = ({ width, height }: RasterSize, near: (i: number) => boolean) => {
   const positions: number[] = []
   const indices: number[] = []
   // Vertices of the sample rows above and below the cells, + 1 (0: none yet)
