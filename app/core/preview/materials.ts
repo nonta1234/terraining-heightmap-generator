@@ -33,6 +33,9 @@ interface UniformTextures {
 /** Directions in which the realistic colors look for the land around at the sea (uCoastTaps) */
 const COAST_TAPS = 12
 
+/** Beyond any height (m): the end of uFitRange on a side where every height fits */
+export const FITS_ALL_M = 1e6
+
 /** Uniforms of the terrain shaders (shaders.ts) */
 const terrainUniforms = (t: UniformTextures) => ({
   uHeight: { value: null as Texture | null },
@@ -117,6 +120,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uDistanceStep: { value: 100 },
   uShowCorrection: { value: false },
   uContourStep: { value: 0 },
+  uFitRange: { value: new Vector2(-FITS_ALL_M, FITS_ALL_M) },
 })
 
 export type TerrainUniforms = ReturnType<typeof terrainUniforms>
@@ -165,6 +169,7 @@ const SHARED_WITH_WATER = [
   'uHazeStart',
   'uSky',
   'uLight',
+  'uFitRange',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 
 /** Steps from the water to its bank for the foam (bankDistance in shaders.ts) */

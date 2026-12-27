@@ -15,7 +15,7 @@ import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
 import { createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, createTreeTarget, hexToUnit, loadGroundTexture } from './textures'
 import { MotionRatio } from './motionRatio'
-import { createMaterials, disposeMaterials, UNITS_PER_METER, type SceneMaterials } from './materials'
+import { createMaterials, disposeMaterials, FITS_ALL_M, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
 import { meshSegments, TerrainMesh } from './terrainMesh'
 import { NearTrees } from './nearTrees'
@@ -680,6 +680,12 @@ export class TerrainView {
     // change while the contours are off (the correction editing screen), so old labels would be wrong when back on
     this.labels.setEnabled(step > 0)
     if (step === 0) this.labels.clear()
+    this.requestRender()
+  }
+
+  /** Tint the heights (m) below and above these, which the output cannot hold; undefined: none on that side (display only) */
+  public setFitRange(lowest: number | undefined, highest: number | undefined) {
+    for (const m of this.terrainMaterials) m.uniforms.uFitRange.value.set(lowest ?? -FITS_ALL_M, highest ?? FITS_ALL_M)
     this.requestRender()
   }
 

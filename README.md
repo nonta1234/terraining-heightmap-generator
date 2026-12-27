@@ -207,7 +207,8 @@ How heights become the 16-bit values of the file.
 - **Base level**&#8202;: The height written as 0. **Adjust to min** uses the lowest point.
 - **Scale mode**&#8202;:
   * Trim&#8202;: Multiplies the heights by the **Height scale** and cuts off what goes over the top.
-  * Normalize&#8202;: Fits the heights from the base level to the highest point into the elevation scale.
+  * Normalize&#8202;: Fits the heights from the base level to the highest point into the elevation scale. **Height scale** then shows the resulting factor, estimated from the preview (read-only).
+- **Heights that do not fit**&#8202;: While this tab is open, the preview shows in red the heights that are cut off at the top, and in purple those below the base level, which are written as 0. Display only.
 
 ### Heightmap
 

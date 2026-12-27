@@ -10,7 +10,7 @@ import { attachView, detachView, hasView } from './preview/view'
 import { savePicture } from './preview/picture'
 import { changesBetween, listChanges } from './preview/changes'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
-import { bindDisplaySettings, clearPickedPoint, colorMode, contourStep, contourSuppressed, cycleColorMode, cycleContourStep, setContourSuppressed, exaggeration, heightRange, landShares, pickedOnScreen, pickedPoint, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setShowSky, setShowWater, setViewMode, showSky, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
+import { bindDisplaySettings, clearPickedPoint, colorMode, contourStep, contourSuppressed, cycleColorMode, cycleContourStep, setContourSuppressed, exaggeration, heightRange, landShares, pickedOnScreen, pickedPoint, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setFitRange, setShowSky, setShowWater, setViewMode, showSky, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION_STEPS } from './preview/display'
 
@@ -78,5 +78,6 @@ export const usePreviewSession = () => {
     setShowSky,
     cycleContourStep,
     setContourSuppressed,
+    setFitRange,
   }
 }
