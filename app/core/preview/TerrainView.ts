@@ -169,7 +169,7 @@ export class TerrainView {
   /** The fresh water surface carried on into the banks */
   private shore2d?: Mesh
   private shore3d?: Mesh
-  /** The water in the channels of the water lines; made when they are first on */
+  /** The water in the channels of the water lines and the thin water; made when they are first on */
   private line2d?: Mesh
   private line3d?: Mesh
   /** 3D only: the sides of the water along the area edges, from the surface down to the bottom */
@@ -802,32 +802,37 @@ export class TerrainView {
     this.updateLineMeshes()
   }
 
-  /** Show the water in the channels of the water lines while they are cut */
+  /** Show the water in the channels of the water lines and the thin water while they are cut */
   private updateLineMeshes() {
-    const on = this.water.waterLinesOn
-    const geometry = on && !this.line2d && this.water.geometry && this.grid ? this.water.lineGeometry(this.grid.spacing) : undefined
-    if (geometry) {
-      this.line2d = new Mesh(geometry, this.materials.line2d)
-      this.line3d = new Mesh(geometry, this.materials.line3d)
-      this.line3d.rotation.x = -Math.PI / 2
-      for (const mesh of [this.line2d, this.line3d]) {
-        mesh.frustumCulled = false
-        mesh.renderOrder = 1.5 // after the polygons they run through, before the strip and the sea, which fade out where they meet
+    const geometry = this.water.geometry && this.grid ? this.water.channelGeometry() : undefined
+    if (this.line2d?.geometry !== geometry) {
+      if (this.line2d) this.scene2d.remove(this.line2d)
+      if (this.line3d) this.scene3d.remove(this.line3d)
+      this.line2d = this.line3d = undefined
+      if (geometry) {
+        this.line2d = new Mesh(geometry, this.materials.line2d)
+        this.line3d = new Mesh(geometry, this.materials.line3d)
+        this.line3d.rotation.x = -Math.PI / 2
+        for (const mesh of [this.line2d, this.line3d]) {
+          mesh.frustumCulled = false
+          mesh.renderOrder = 1.5 // after the polygons they run through, before the strip and the sea, which fade out where they meet
+        }
+        this.scene2d.add(this.line2d)
+        this.scene3d.add(this.line3d)
       }
-      this.scene2d.add(this.line2d)
-      this.scene3d.add(this.line3d)
     }
-    for (const mesh of [this.line2d, this.line3d]) if (mesh) mesh.visible = on && this.water.showWater
+    for (const mesh of [this.line2d, this.line3d]) if (mesh) mesh.visible = this.water.showWater
   }
 
   private applyWaterUniforms() {
     this.stagedDirty = true
     this.onHeightsChange?.()
-    const { uWaterLines, uLineWidth } = this.materials.terrain2d.uniforms
-    const lines = uWaterLines.value ? uLineWidth.value : 0
+    const { uWaterLines, uLineWidth, uThinWater } = this.materials.terrain2d.uniforms
+    const channels = () => `${uWaterLines.value ? uLineWidth.value : 0} ${uThinWater.value}`
+    const before = channels()
     for (const m of this.terrainMaterials) this.water.applyTo(m.uniforms, this.heightRange, this.landMin)
-    // No trees in the channels of the water lines
-    if (lines !== (uWaterLines.value ? uLineWidth.value : 0)) this.treesDirty = true
+    // No trees in the channels
+    if (channels() !== before) this.treesDirty = true
     this.updateLineMeshes()
     // Keep the last read-back range while the stages change, so the colors do not jump to the estimate and back
     this.applyColorRange()
