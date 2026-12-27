@@ -18,9 +18,10 @@ interface ChunkWater {
   table: Float32Array
 }
 
-const blurSharpen = (h: Float32Array, size: RasterSize, spacing: number, e: ChunkEffects) =>
+const blurSharpen = (h: Float32Array, mask: Uint8Array, size: RasterSize, spacing: number, e: ChunkEffects) =>
   apply_blur_sharpen(
     h,
+    mask,
     size.width,
     size.height,
     spacing,
@@ -29,11 +30,13 @@ const blurSharpen = (h: Float32Array, size: RasterSize, spacing: number, e: Chun
     e.blur.radius,
     e.blur.threshold,
     e.blur.fade,
+    e.blur.slopeLimit,
     e.sharpen.enabled,
     e.sharpen.amount,
     e.sharpen.radius,
     e.sharpen.threshold,
     e.sharpen.fade,
+    e.sharpen.slopeLimit,
   )
 
 const noise = (h: Float32Array, g: SampleGrid, p: NoiseParams, mask: Uint8Array, sdf: Float32Array) =>
@@ -70,7 +73,7 @@ export const runChunkStages = (
 ): Float32Array => {
   const { mask, sdf } = water.fields
   onStep?.('effects')
-  let h = blurSharpen(dem, g, g.spacing, effects)
+  let h = blurSharpen(dem, mask, g, g.spacing, effects)
   if (effects.noise.enabled && effects.noise.amplitude > 0) h = noise(h, g, effects.noise, mask, sdf)
   if (erosion?.hydraulic) {
     onStep?.('hydraulic')

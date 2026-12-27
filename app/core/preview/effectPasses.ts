@@ -4,6 +4,8 @@
  * Separable Gaussian passes into R32F render targets; the result replaces the height texture for the later stages.
  * - Blur:    B = mix(H, G_blur(H), amount)
  * - Sharpen: S = B + amount × (B − G_sharp(B))   (unsharp mask)
+ * Slope limits (ADR 0027, method: app/core/effects/slopeLimit.ts): Blur becomes a diffusion inside the gentle land,
+ * Sharpen works on the steep land only.
  * Radius R (m) is the reach of the kernel, truncated at 3σ: σ = R / 3 (user decision 2026-12-05, max 200 m).
  * Samples outside the grid are clamped to the edge (the padding keeps the inner range exact).
  */
@@ -24,6 +26,7 @@ import { createFloatTarget } from './textures'
 import { WATER_TYPES } from './seaReach'
 import { NOISE_LIMITS, SIMPLEX_SCALE } from '~/core/effects/noise'
 import { MAX_TAPS, sigmaPx, tapsFor } from '~/core/effects/blurSharpen'
+import { blurLimited, FINE_BLUR_M, FINE_REACH_M, sharpenLimited, SLOPE_FADE, spreadStages, WIDE_REACH_M } from '~/core/effects/slopeLimit'
 import { sameSize } from '~/utils/areaShape'
 import type { BlurSharpenParams, EffectParams, NoiseParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
@@ -70,8 +73,101 @@ void main() {
 }
 `
 
+/** Elevation limit that lets every height through */
+const NO_THRESHOLD = 1e9
+
+/** α of Blur as Ver2 get_ul_alpha, from the uniforms uThreshold and uFade */
+const ALPHA_BELOW = /* glsl */ `
+float alphaBelow(float v) {
+  if (v >= uThreshold) return 0.0;
+  if (v <= uThreshold - uFade) return 1.0;
+  return (uThreshold - v) / uFade;
+}
+`
+
 /**
- * uMode 0 (blur): mix(a, b, amount × α_below(a)); 1 (sharpen): a + amount × α_above(a) × (a − b).
+ * Flat share 0..1 of each sample (flat_shares in slope_limit.rs). For Blur also × α_below of the elevation limit and
+ * 0 in the water, as in spread_flat; for Sharpen uThreshold is NO_THRESHOLD and there is no mask
+ */
+const flatShareShader = /* glsl */ `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uInput;
+/** The heights blurred by FINE_BLUR_M */
+uniform sampler2D uFine;
+uniform sampler2D uMask;
+uniform bool uHasMask;
+uniform vec2 uSide;
+uniform float uSpacing;
+/** Slope limit (m per m) */
+uniform float uLimit;
+uniform float uThreshold;
+uniform float uFade;
+${ALPHA_BELOW}
+float at(sampler2D s, ivec2 p) {
+  return texelFetch(s, clamp(p, ivec2(0), ivec2(uSide) - 1), 0).r;
+}
+
+float slopeOver(sampler2D s, ivec2 p, float reachM) {
+  float reach = max(reachM / uSpacing, 1.0);
+  int n = int(floor(reach));
+  float f = reach - float(n);
+  ivec2 x = ivec2(1, 0);
+  ivec2 y = ivec2(0, 1);
+  vec2 d = vec2(
+    mix(at(s, p + n * x), at(s, p + (n + 1) * x), f) - mix(at(s, p - n * x), at(s, p - (n + 1) * x), f),
+    mix(at(s, p + n * y), at(s, p + (n + 1) * y), f) - mix(at(s, p - n * y), at(s, p - (n + 1) * y), f)
+  );
+  return length(d) / (2.0 * reach * uSpacing);
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float w = 0.0;
+  if (!uHasMask || (int(texelFetch(uMask, p, 0).r * 255.0 + 0.5) & ${WATER_TYPES}) == 0) {
+    float slope = max(slopeOver(uInput, p, float(${WIDE_REACH_M})), slopeOver(uFine, p, float(${FINE_REACH_M})));
+    w = (1.0 - smoothstep(uLimit, uLimit + float(${SLOPE_FADE}), slope)) * alphaBelow(texelFetch(uInput, p, 0).r);
+  }
+  gl_FragColor = vec4(w, 0.0, 0.0, 1.0);
+}
+`
+
+/** One stage of Blur with a slope limit: stage in slope_limit.rs */
+const flatStageShader = /* glsl */ `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uLast;
+uniform sampler2D uBefore;
+uniform sampler2D uShare;
+uniform vec2 uSide;
+uniform int uStride;
+uniform float uMomentum;
+uniform float uStep;
+
+float flow(ivec2 p, float h, float w) {
+  if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, ivec2(uSide)))) return 0.0;
+  return min(w, texelFetch(uShare, p, 0).r) * (texelFetch(uLast, p, 0).r - h);
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float h = texelFetch(uLast, p, 0).r;
+  float w = texelFetch(uShare, p, 0).r;
+  float v = h;
+  if (w > 0.0) {
+    float sum = flow(p - ivec2(uStride, 0), h, w) + flow(p + ivec2(uStride, 0), h, w)
+      + flow(p - ivec2(0, uStride), h, w) + flow(p + ivec2(0, uStride), h, w);
+    v = h + (uMomentum * (h - texelFetch(uBefore, p, 0).r) + uStep * sum);
+  }
+  gl_FragColor = vec4(v, 0.0, 0.0, 1.0);
+}
+`
+
+/**
+ * uMode 0 (blur): mix(a, b, amount × α_below(a)); 1 (sharpen):
+ * a + amount × α_above(a) × (1 − flat share) × (a − b).
  * α as Ver2 get_ul_alpha / get_ll_alpha (the comparisons come first, so fade = 0 is a step)
  */
 const combineShader = /* glsl */ `
@@ -79,17 +175,15 @@ precision highp float;
 precision highp sampler2D;
 uniform sampler2D uA;
 uniform sampler2D uB;
+/** Flat share, with a slope limit of Sharpen */
+uniform sampler2D uShare;
+uniform bool uHasShare;
 uniform float uAmount;
 uniform int uMode;
 uniform float uThreshold;
 uniform float uFade;
 
-float alphaBelow(float v) {
-  if (v >= uThreshold) return 0.0;
-  if (v <= uThreshold - uFade) return 1.0;
-  return (uThreshold - v) / uFade;
-}
-
+${ALPHA_BELOW}
 float alphaAbove(float v) {
   if (v >= uThreshold + uFade) return 1.0;
   if (v <= uThreshold) return 0.0;
@@ -100,7 +194,8 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float a = texelFetch(uA, p, 0).r;
   float b = texelFetch(uB, p, 0).r;
-  float v = uMode == 0 ? mix(a, b, uAmount * alphaBelow(a)) : a + uAmount * alphaAbove(a) * (a - b);
+  float steep = uHasShare ? 1.0 - texelFetch(uShare, p, 0).r : 1.0;
+  float v = uMode == 0 ? mix(a, b, uAmount * alphaBelow(a)) : a + uAmount * alphaAbove(a) * steep * (a - b);
   gl_FragColor = vec4(v, 0.0, 0.0, 1.0);
 }
 `
@@ -244,6 +339,8 @@ export class EffectPipeline {
   private camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private quad: Mesh
   private gaussian: ShaderMaterial
+  private flatShare: ShaderMaterial
+  private flatStage: ShaderMaterial
   private combine: ShaderMaterial
   private noise: ShaderMaterial
   private add: ShaderMaterial
@@ -259,10 +356,24 @@ export class EffectPipeline {
       depthTest: false,
       depthWrite: false,
     })
+    this.flatShare = new ShaderMaterial({
+      vertexShader,
+      fragmentShader: flatShareShader,
+      uniforms: { uInput: { value: null }, uFine: { value: null }, uMask: { value: null }, uHasMask: { value: false }, uSide: { value: new Vector2(1, 1) }, uSpacing: { value: 1 }, uLimit: { value: 0 }, uThreshold: { value: 0 }, uFade: { value: 0 } },
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.flatStage = new ShaderMaterial({
+      vertexShader,
+      fragmentShader: flatStageShader,
+      uniforms: { uLast: { value: null }, uBefore: { value: null }, uShare: { value: null }, uSide: { value: new Vector2(1, 1) }, uStride: { value: 1 }, uMomentum: { value: 0 }, uStep: { value: 0 } },
+      depthTest: false,
+      depthWrite: false,
+    })
     this.combine = new ShaderMaterial({
       vertexShader,
       fragmentShader: combineShader,
-      uniforms: { uA: { value: null }, uB: { value: null }, uAmount: { value: 0 }, uMode: { value: 0 }, uThreshold: { value: 0 }, uFade: { value: 0 } },
+      uniforms: { uA: { value: null }, uB: { value: null }, uShare: { value: null }, uHasShare: { value: false }, uAmount: { value: 0 }, uMode: { value: 0 }, uThreshold: { value: 0 }, uFade: { value: 0 } },
       depthTest: false,
       depthWrite: false,
     })
@@ -314,22 +425,28 @@ export class EffectPipeline {
     const sharpen = params.sharpen.enabled && params.sharpen.amount > 0 ? sigmaPx(params.sharpen.radius, spacing) : 0
     const noise = params.noise.enabled && params.noise.amplitude > 0
     if (blur <= 0 && sharpen <= 0 && !noise && !erosionDelta) return source
-    if (!this.supported) throw new Error('This device cannot render float textures, so Blur / Sharpen cannot be previewed.')
+    if (!this.supported) throw new Error('This device cannot render float textures, so this stage cannot be previewed.')
     this.ensureTargets(grid)
     const [t0, t1, t2, t3] = this.targets as [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget]
     const previous = this.renderer.getRenderTarget()
     let current: Texture = source
-    if (blur > 0) {
+    if (blur > 0 && blurLimited(params.blur.slopeLimit)) {
+      const spread = this.spreadFlat(source, water?.mask, grid, params.blur)
+      this.mix(source, spread, { ...params.blur, threshold: NO_THRESHOLD, fade: 0 }, 0, t2)
+      current = t2.texture
+    } else if (blur > 0) {
       this.gauss(current, t0, [1, 0], blur, grid)
       this.gauss(t0.texture, t1, [0, 1], blur, grid)
       this.mix(current, t1.texture, params.blur, 0, t2)
       current = t2.texture
     }
     if (sharpen > 0) {
+      const share = sharpenLimited(params.sharpen.slopeLimit) ? this.shareTarget(grid) : undefined
+      if (share) this.flatShares(current, undefined, grid, { ...params.sharpen, threshold: NO_THRESHOLD, fade: 0, slopeLimit: params.sharpen.slopeLimit - SLOPE_FADE * 100 }, share)
       this.gauss(current, t0, [1, 0], sharpen, grid)
       this.gauss(t0.texture, t1, [0, 1], sharpen, grid)
       const out = current === t2.texture ? t3 : t2
-      this.mix(current, t1.texture, params.sharpen, 1, out)
+      this.mix(current, t1.texture, params.sharpen, 1, out, share?.texture)
       current = out.texture
     }
     if (noise) {
@@ -351,6 +468,57 @@ export class EffectPipeline {
     return current
   }
 
+  /** Uses the first two targets; `out` may be the first one */
+  private flatShares(source: Texture, mask: Texture | undefined, grid: PassGrid, p: BlurSharpenParams, out: WebGLRenderTarget) {
+    const [t0, t1] = this.targets as [WebGLRenderTarget, WebGLRenderTarget]
+    const sigma = sigmaPx(FINE_BLUR_M, grid.spacing)
+    this.gauss(source, t0, [1, 0], sigma, grid)
+    this.gauss(t0.texture, t1, [0, 1], sigma, grid)
+    const s = this.flatShare.uniforms
+    s.uInput!.value = source
+    s.uFine!.value = t1.texture
+    s.uMask!.value = mask ?? source
+    s.uHasMask!.value = !!mask
+    s.uSide!.value.set(grid.width, grid.height)
+    s.uSpacing!.value = grid.spacing
+    s.uLimit!.value = p.slopeLimit / 100
+    s.uThreshold!.value = p.threshold
+    s.uFade!.value = Math.max(p.fade, 0)
+    this.pass(this.flatShare, out)
+  }
+
+  /** Blur with a slope limit, at full amount. Uses all four targets and ends in the last one */
+  private spreadFlat(source: Texture, mask: Texture | undefined, grid: PassGrid, p: BlurSharpenParams): Texture {
+    const [t0, t1, t2, t3] = this.targets as [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget]
+    this.flatShares(source, mask, grid, p, t0)
+    const stages = spreadStages(p.radius, grid.spacing)
+    const ring = [t1, t2, t3]
+    const first = (3 - stages.length % 3) % 3
+    const u = this.flatStage.uniforms
+    u.uShare!.value = t0.texture
+    u.uSide!.value.set(grid.width, grid.height)
+    let last = source
+    let before = source
+    stages.forEach(({ stride, momentum, step }, i) => {
+      const out = ring[(first + i) % 3]!
+      u.uLast!.value = last
+      u.uBefore!.value = before
+      u.uStride!.value = stride
+      u.uMomentum!.value = momentum
+      u.uStep!.value = step
+      this.pass(this.flatStage, out)
+      before = last
+      last = out.texture
+    })
+    return last
+  }
+
+  private pass(material: ShaderMaterial, target: WebGLRenderTarget) {
+    this.quad.material = material
+    this.renderer.setRenderTarget(target)
+    this.renderer.render(this.scene, this.camera)
+  }
+
   private gauss(input: Texture, target: WebGLRenderTarget, dir: [number, number], sigma: number, size: RasterSize) {
     const u = this.gaussian.uniforms
     u.uInput!.value = input
@@ -365,10 +533,12 @@ export class EffectPipeline {
     this.renderer.render(this.scene, this.camera)
   }
 
-  private mix(a: Texture, b: Texture, p: BlurSharpenParams, mode: number, target: WebGLRenderTarget) {
+  private mix(a: Texture, b: Texture, p: BlurSharpenParams, mode: number, target: WebGLRenderTarget, share?: Texture) {
     const u = this.combine.uniforms
     u.uA!.value = a
     u.uB!.value = b
+    u.uShare!.value = share ?? a
+    u.uHasShare!.value = !!share
     u.uAmount!.value = p.amount / 100
     u.uMode!.value = mode
     u.uThreshold!.value = p.threshold
@@ -443,8 +613,13 @@ export class EffectPipeline {
     }
   }
 
+  /** Fifth target, made on first use only */
+  private shareTarget({ width, height }: RasterSize): WebGLRenderTarget {
+    return this.targets[4] ??= createFloatTarget({ width, height })
+  }
+
   private ensureTargets({ width, height }: RasterSize) {
-    if (sameSize(this.size, { width, height }) && this.targets.length === 4) return
+    if (sameSize(this.size, { width, height }) && this.targets.length >= 4) return
     for (const t of this.targets) t.dispose()
     this.targets = Array.from({ length: 4 }, () => createFloatTarget({ width, height }))
     this.size = { width, height }
@@ -454,6 +629,8 @@ export class EffectPipeline {
     for (const t of this.targets) t.dispose()
     this.targets = []
     this.gaussian.dispose()
+    this.flatShare.dispose()
+    this.flatStage.dispose()
     this.combine.dispose()
     this.noise.dispose()
     this.add.dispose()

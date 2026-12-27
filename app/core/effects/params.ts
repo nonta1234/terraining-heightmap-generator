@@ -4,12 +4,13 @@
  * can use them without loading Three.js.
  */
 import { NOISE_DEFAULTS } from '~/core/effects/noise'
+import { SLOPE_LIMIT_ALL } from '~/core/effects/slopeLimit'
 import type { EffectParams } from '~/types/effects'
 
 export const EFFECT_DEFAULTS: EffectParams = {
   // Thresholds and fades: user decision 2026-12-07 (blur under 500 m, sharpen above 1000 m, 100 m fades)
-  blur: { enabled: false, amount: 100, radius: 30, threshold: 500, fade: 100 },
-  sharpen: { enabled: false, amount: 100, radius: 30, threshold: 1000, fade: 100 },
+  blur: { enabled: false, amount: 100, radius: 30, threshold: 500, fade: 100, slopeLimit: SLOPE_LIMIT_ALL.blur },
+  sharpen: { enabled: false, amount: 100, radius: 30, threshold: 1000, fade: 100, slopeLimit: SLOPE_LIMIT_ALL.sharpen },
   noise: NOISE_DEFAULTS,
 }
 /** Input ranges (m), as Ver2 */

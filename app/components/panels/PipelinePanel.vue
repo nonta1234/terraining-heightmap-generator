@@ -6,6 +6,7 @@
 // The values live in usePipelineStages
 import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
+import { SLOPE_LIMIT_MAX } from '~/core/effects/slopeLimit'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'
 import { PROFILE_LIMITS, profilePreset } from '~/core/water/profile'
@@ -56,14 +57,16 @@ const f = (target: object, key: string, label: string, min: number, max: number,
 const blurFields = [
   f(effects.blur, 'amount', 'Amount', 0, EFFECT_AMOUNT_LIMIT.blur, '%'),
   f(effects.blur, 'radius', 'Radius', 1, EFFECT_MAX_RADIUS_M, 'm'),
-  f(effects.blur, 'threshold', 'Threshold', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
-  f(effects.blur, 'fade', 'Fade', 0, EFFECT_FADE_LIMIT, 'm'),
+  f(effects.blur, 'threshold', 'Height limit', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
+  f(effects.blur, 'fade', 'Height fade', 0, EFFECT_FADE_LIMIT, 'm'),
+  f(effects.blur, 'slopeLimit', 'Slope limit', 0, SLOPE_LIMIT_MAX, '%'),
 ]
 const sharpenFields = [
   f(effects.sharpen, 'amount', 'Amount', 0, EFFECT_AMOUNT_LIMIT.sharpen, '%'),
   f(effects.sharpen, 'radius', 'Radius', 1, EFFECT_MAX_RADIUS_M, 'm'),
-  f(effects.sharpen, 'threshold', 'Threshold', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
-  f(effects.sharpen, 'fade', 'Fade', 0, EFFECT_FADE_LIMIT, 'm'),
+  f(effects.sharpen, 'threshold', 'Height limit', -EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT, 'm'),
+  f(effects.sharpen, 'fade', 'Height fade', 0, EFFECT_FADE_LIMIT, 'm'),
+  f(effects.sharpen, 'slopeLimit', 'Slope limit', 0, SLOPE_LIMIT_MAX, '%'),
 ]
 const n = effects.noise
 const noiseFields = [
@@ -71,9 +74,9 @@ const noiseFields = [
   f(n, 'scale', 'Scale', NOISE_LIMITS.scaleMin, NOISE_LIMITS.scaleMax, 'm'),
   f(n, 'octaves', 'Octaves', 1, NOISE_LIMITS.octaves),
   f(n, 'seed', 'Seed', 0, NOISE_LIMITS.seed),
-  f(n, 'threshold', 'Threshold', -NOISE_LIMITS.threshold, NOISE_LIMITS.threshold, 'm'),
-  f(n, 'fade', 'Fade', 0, NOISE_LIMITS.fade, 'm'),
-  f(n, 'slope', 'Slope', 0, NOISE_LIMITS.slope, '°'),
+  f(n, 'threshold', 'Height limit', -NOISE_LIMITS.threshold, NOISE_LIMITS.threshold, 'm'),
+  f(n, 'fade', 'Height fade', 0, NOISE_LIMITS.fade, 'm'),
+  f(n, 'slope', 'Slope limit', 0, NOISE_LIMITS.slope, '°'),
   f(n, 'slopeFade', 'Slope fade', 0, NOISE_LIMITS.slopeFade, '°'),
   f(n, 'shoreFade', 'Shore fade', 0, NOISE_LIMITS.shoreFade, 'm'),
 ]
@@ -201,7 +204,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="blur"><SectionIcon name="lensBlur" />Blur</label>
-            <HelpTip label="Blur">Smooths the terrain below the threshold height: full strength from threshold − fade and lower, none at the threshold and higher. Amount in %, radius in m (how far the smoothing reaches). Use it to soften noisy lowlands.</HelpTip>
+            <HelpTip label="Blur">Smooths low and gentle land. Amount: how strong. Radius: how far the smoothing reaches. Height limit: works below this height, fading out over the height fade just under it. Slope limit: works on slopes up to this (100% = all slopes); below 100%, steeper land and the water keep their shape. For clean ground to build on, try a slope limit of 10% with a radius of 200 m.</HelpTip>
             <ToggleSwitch v-model="effects.blur.enabled" name="blur" label="Blur" />
             <button type="button" class="icon-button" title="Reset the blur parameters" aria-label="Reset blur" @click="st.resetBlur()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -217,7 +220,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="sharpen"><SectionIcon name="deblur" />Sharpen</label>
-            <HelpTip label="Sharpen">Brings out detail above the threshold height: none at the threshold and lower, full strength from threshold + fade and higher. Amount up to 200%, radius in m. Use it to give mountains crisper ridges.</HelpTip>
+            <HelpTip label="Sharpen">Brings out detail on high and steep land, for crisper ridges. Amount: how strong, up to 200%. Radius: the size of the detail. Height limit: works above this height, fading in over the height fade just above it. Slope limit: works on slopes from this up (0% = all slopes), so a higher value leaves flat land alone.</HelpTip>
             <ToggleSwitch v-model="effects.sharpen.enabled" name="sharpen" label="Sharpen" />
             <button type="button" class="icon-button" title="Reset the sharpen parameters" aria-label="Reset sharpen" @click="st.resetSharpen()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -236,7 +239,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <div v-else-if="current === 'noise'" class="section">
         <div class="section-head">
           <label class="section-title" for="noise"><SectionIcon name="grain" />Noise</label>
-            <HelpTip label="Noise">Adds fractal noise. Amplitude: the largest height added. Scale: the size of the largest bumps; each octave adds finer ones. Threshold / fade and slope / slope fade limit it to high or steep ground, shore fade keeps it away from the water. Another seed gives another pattern.</HelpTip>
+            <HelpTip label="Noise">Adds fractal noise. Amplitude: the largest height added. Scale: the size of the largest bumps; each octave adds finer ones. Height limit: works above this height, fading in over the height fade. Slope limit: works on slopes steeper than this, fading in over the slope fade (0° = all slopes). Shore fade: keeps the noise away from the water. Another seed gives another pattern.</HelpTip>
           <ToggleSwitch v-model="effects.noise.enabled" name="noise" label="Noise" />
           <button type="button" class="icon-button" title="Reset the noise parameters" aria-label="Reset noise" @click="st.resetNoise()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>

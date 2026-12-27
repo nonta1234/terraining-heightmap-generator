@@ -108,9 +108,9 @@ Each stage is applied in a fixed order. All distances, widths and radii are in m
 
 ### Blur / Sharpen
 
-- **Blur**&#8202;: Smooths the terrain below the threshold height. Full strength from threshold − fade and lower, none at the threshold and higher. Use it to soften noisy lowlands.
-- **Sharpen**&#8202;: Brings out detail above the threshold height. None at the threshold and lower, full strength from threshold + fade and higher. Use it to give mountains crisper ridges.
-- Parameters&#8202;: Amount (%), Radius, Threshold, Fade.
+- **Blur**&#8202;: Smooths the terrain below the height limit. Full strength from height limit − height fade and lower, none at the limit and higher. Use it to soften noisy lowlands. **Slope limit** makes it work only on slopes up to the limit (100% = all land). A low limit smooths plains, valley floors and plateaus, while hills, cliffs and the water keep their shape. For clean ground to build on, try 10% with a radius of 200 m, and a height limit above the land you want to smooth.
+- **Sharpen**&#8202;: Brings out detail above the height limit. None at the limit and lower, full strength from height limit + height fade and higher. Use it to give mountains crisper ridges. **Slope limit** makes it work only on slopes from the limit on (0% = all land).
+- Parameters&#8202;: Amount (%), Radius, Height limit (m), Height fade, Slope limit (%).
 
 ### Noise
 
@@ -119,7 +119,7 @@ Adds fractal noise.
 - **Amplitude**&#8202;: The largest height added.
 - **Scale & Octaves**&#8202;: The size of the largest bumps; each octave adds finer ones.
 - **Seed**&#8202;: Another seed gives another pattern.
-- **Threshold, Fade, Slope & Slope fade**&#8202;: Limit the noise to high or steep ground.
+- **Height limit, Height fade, Slope limit & Slope fade**&#8202;: Limit the noise to high or steep ground.
 - **Shore fade**&#8202;: Keep the noise away from the water.
 
 ### Erosion

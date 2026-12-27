@@ -11,6 +11,8 @@ export interface BlurSharpenParams {
   /** Elevation limit (m): Blur applies below it, Sharpen above it (Ver2 get_ul_alpha / get_ll_alpha) */
   threshold: number
   fade: number
+  /** Slope limit (%): Blur applies up to it (100 = all land), Sharpen from it on (0 = all land) (ADR 0027) */
+  slopeLimit: number
 }
 
 /** Parameters of the Erosion stage (ADR 0021; the model: core/effects/erosion.ts and erosion.rs) */
@@ -60,6 +62,7 @@ export interface NoiseParams {
  * threshold / fade (m) limit the stage by elevation, as Ver2 (smthThres / smthFade, shrpThres / shrpFade):
  * Blur applies below the threshold (full at threshold − fade or lower, none at the threshold or higher),
  * Sharpen above it (none at the threshold or lower, full at threshold + fade or higher).
+ * slopeLimit (%) limits it by slope: Blur works on slopes up to it, Sharpen on slopes from it on (ADR 0027).
  */
 export interface EffectParams {
   blur: BlurSharpenParams
