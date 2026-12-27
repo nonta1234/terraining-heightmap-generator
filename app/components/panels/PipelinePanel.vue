@@ -305,9 +305,9 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
       <template v-else-if="current === 'seabedDepth'">
         <div class="section">
           <div class="section-head">
-            <h3 class="section-title"><SectionIcon name="verticalAlignBottom" />Depth</h3>
-            <HelpTip label="Depth">How deep the water is below its surface, for the ocean and for lakes and rivers. With a Bathymetry source (Map tab), the ocean takes the measured seafloor instead.</HelpTip>
-            <button type="button" class="icon-button" title="Reset the depths" aria-label="Reset depths" @click="st.resetDepth()">
+            <h3 class="section-title"><SectionIcon name="verticalAlignBottom" />Depth & height</h3>
+            <HelpTip label="Depth & height">How deep the water is below its surface, for the ocean and for lakes and rivers. With a Bathymetry source (Map tab), the ocean takes the measured seafloor instead. Raise land lifts all the land, from nothing at the shoreline to the full height at the land width (Water Area Slope).</HelpTip>
+            <button type="button" class="icon-button" title="Reset the depths and Raise land" aria-label="Reset depths and Raise land" @click="st.resetDepth()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
@@ -319,6 +319,10 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
             <div class="row">
               <label class="label" for="depth-fresh">Fresh water</label>
               <NumberInput v-model="waterStage.depthFresh" input-id="depth-fresh" class="control field" :min="0" :max="9999" unit="m" />
+            </div>
+            <div class="row">
+              <label class="label" for="land-offset">Raise land</label>
+              <NumberInput v-model="waterStage.landOffset" input-id="land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" :step="0.1" unit="m" />
             </div>
           </div>
           <p v-if="oceanDepthUnused" class="hint notice-card">The ocean depth comes from the bathymetry.</p>
@@ -393,8 +397,8 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <h3 class="section-title"><SectionIcon name="waves" />Shore profile</h3>
-            <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. Drag the curve's points or pick a preset. Land offset raises the land along the water.</HelpTip>
-            <button type="button" class="icon-button" title="Reset the shore profiles and the land offset" aria-label="Reset shore profiles" @click="st.resetProfile()">
+            <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. Drag the curve's points or pick a preset.</HelpTip>
+            <button type="button" class="icon-button" title="Reset the shore profiles" aria-label="Reset shore profiles" @click="st.resetProfile()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
@@ -420,10 +424,6 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <span class="label">Land preset</span>
               <SelectMenu id="land-preset" v-model="landPreset" class="control" :options="presetOptions" placeholder="Custom" />
             </label>
-            <div class="row">
-              <label class="label" for="land-offset">Land offset</label>
-              <NumberInput v-model="waterStage.landOffset" input-id="land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" unit="m" />
-            </div>
           </div>
         </div>
         <div class="section">
