@@ -8,7 +8,8 @@
  * 1. Fresh water edges oriented with the water on the left (WaterRasterizer). Edges shared by two fresh polygons
  *    (one in each direction) are not banks and are dropped
  * 2. From points every SAMPLE_STEP px along each bank, cast a ray into the water up to MAX_WIDTH_PX; the first
- *    opposite bank hit gives the width w, and the midpoint is a centerline point with half width w / 2
+ *    opposite bank hit gives the width w, and the midpoint is a centerline point with half width w / 2. Not in the
+ *    corners of wider water (a pond), where the banks are close too but open up right away
  * 3. Each centerline point is splatted onto the grid: every sample keeps the point with the largest weight
  *    k = 1 − smoothstep(core, core + 1 px, r), core = max(0.5 px, w / 2) (the same weight as the shader)
  */
@@ -22,6 +23,14 @@ export const THIN_FADE_START_PX = 1.5
 /** Flat core radius (px) at least, and the falloff (px) outside the core */
 export const THIN_CORE_PX = 0.5
 export const THIN_FALLOFF_PX = 1
+
+/**
+ * A corner of wider water: its banks open at more than this angle (degrees), and within CORNER_REACH_PX from there the water is
+ * wider than MAX_WIDTH_PX. Both are needed: the banks of a thin river stand at an angle too in its bends and at its ends
+ */
+const CORNER_ANGLE = 30
+const CORNER_REACH_PX = 2.5
+const CORNER_COS = Math.cos(CORNER_ANGLE * Math.PI / 180)
 
 const SAMPLE_STEP = 0.25
 const NONE = 1e6
@@ -65,20 +74,37 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
     const nx = -(y1 - y0) / len
     const ny = (x1 - x0) / len
     const steps = Math.max(1, Math.ceil(len / SAMPLE_STEP))
-    const before = points
+    let isBank = false
     for (let k = 0; k < steps; k++) {
       const t = (k + 0.5) / steps
       const px = x0 + (x1 - x0) * t
       const py = y0 + (y1 - y0) * t
       if (px < -3 || py < -3 || px > size.width + 2 || py > size.height + 2) continue
-      const w = index.castOpposite(px, py, nx, ny, THIN_MAX_WIDTH_PX, s)
-      if (w === Infinity) continue
+      const hit = index.castOpposite(px, py, nx, ny, THIN_MAX_WIDTH_PX, s)
+      if (!hit) continue
+      isBank = true
+      const cx = px + nx * hit.t / 2
+      const cy = py + ny * hit.t / 2
+      if (inCorner(index, cx, cy, nx, ny, hit.segment)) continue
       points++
-      splat(px + nx * w / 2, py + ny * w / 2, w / 2, size, spacing, thinDist, thinHalf, weight)
+      splat(cx, cy, hit.t / 2, size, spacing, thinDist, thinHalf, weight)
     }
-    if (points > before) banks.push(x0, y0, x1, y1)
+    if (isBank) banks.push(x0, y0, x1, y1)
   }
   return { thinDist, thinHalf, points, banks: new Float32Array(banks) }
+}
+
+/** Whether the point between a bank (its inward normal nx, ny) and the opposite one (segment) is in a corner of wider water */
+const inCorner = (index: BucketIndex, cx: number, cy: number, nx: number, ny: number, segment: number) => {
+  const o = index.normal(segment)
+  if (nx * o.x + ny * o.y <= -CORNER_COS) return false
+  // The banks open the way both normals point to
+  const len = Math.hypot(nx + o.x, ny + o.y)
+  const dx = (nx + o.x) / len
+  const dy = (ny + o.y) / len
+  const open = index.castOpposite(cx, cy, dx, dy, CORNER_REACH_PX, -1)?.t ?? CORNER_REACH_PX
+  for (let t = SAMPLE_STEP; t <= open; t += SAMPLE_STEP) if (index.isClear(cx + dx * t, cy + dy * t, THIN_MAX_WIDTH_PX / 2)) return true
+  return false
 }
 
 /**
@@ -184,15 +210,16 @@ class BucketIndex {
 
   /**
    * Distance along the ray (px, nx, ny unit) to the first bank facing back (its water side towards the ray
-   * origin, i.e. the opposite bank), up to maxT; Infinity when none
+   * origin, i.e. the opposite bank), up to maxT, and which one it is; undefined when none
    */
-  castOpposite(px: number, py: number, nx: number, ny: number, maxT: number, self: number): number {
+  castOpposite(px: number, py: number, nx: number, ny: number, maxT: number, self: number): { t: number, segment: number } | undefined {
     const ex = px + nx * maxT
     const ey = py + ny * maxT
     const [a0, a1] = this.range(Math.min(px, ex), Math.max(px, ex), this.cols)
     const [b0, b1] = this.range(Math.min(py, ey), Math.max(py, ey), this.rows)
     const segs = this.segs
     let best = Infinity
+    let segment = -1
     for (let b = b0; b <= b1; b++) {
       for (let a = a0; a <= a1; a++) {
         const c = b * this.cols + a
@@ -211,11 +238,44 @@ class BucketIndex {
           const qy = y0 - py
           const t = (qx * dy - qy * dx) / den
           const u = (qx * ny - qy * nx) / den
-          if (t > 1e-6 && t < best && t <= maxT && u >= 0 && u <= 1) best = t
+          if (t > 1e-6 && t < best && t <= maxT && u >= 0 && u <= 1) {
+            best = t
+            segment = s
+          }
         }
       }
     }
-    return best
+    return segment >= 0 ? { t: best, segment } : undefined
+  }
+
+  /** Inward (water side) unit normal of a segment */
+  normal(s: number) {
+    const dx = this.segs[s * 4 + 2]! - this.segs[s * 4]!
+    const dy = this.segs[s * 4 + 3]! - this.segs[s * 4 + 1]!
+    const len = Math.hypot(dx, dy)
+    return { x: -dy / len, y: dx / len }
+  }
+
+  /** No bank within r of the point */
+  isClear(x: number, y: number, r: number) {
+    const [a0, a1] = this.range(x - r, x + r, this.cols)
+    const [b0, b1] = this.range(y - r, y + r, this.rows)
+    for (let b = b0; b <= b1; b++) {
+      for (let a = a0; a <= a1; a++) {
+        const c = b * this.cols + a
+        for (let k = this.starts[c]!; k < this.starts[c + 1]!; k++) {
+          const s = this.items[k]!
+          const x0 = this.segs[s * 4]!
+          const y0 = this.segs[s * 4 + 1]!
+          const dx = this.segs[s * 4 + 2]! - x0
+          const dy = this.segs[s * 4 + 3]! - y0
+          const len2 = dx * dx + dy * dy
+          const t = len2 > 0 ? Math.min(Math.max(((x - x0) * dx + (y - y0) * dy) / len2, 0), 1) : 0
+          if (Math.hypot(x - x0 - dx * t, y - y0 - dy * t) < r) return false
+        }
+      }
+    }
+    return true
   }
 }
 
