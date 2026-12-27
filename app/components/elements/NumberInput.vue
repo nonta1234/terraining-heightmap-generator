@@ -191,6 +191,7 @@ const revert = () => {
       type="text"
       :inputmode="inputMode"
       enterkeyhint="done"
+      autocomplete="off"
       class="input"
       :class="props.inputClass"
       :disabled="props.disabled"
