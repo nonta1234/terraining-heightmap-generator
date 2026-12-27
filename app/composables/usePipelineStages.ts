@@ -93,17 +93,18 @@ const resetHydraulic = () => {
 const resetThermal = () => {
   erosion.talusAngle = EROSION_DEFAULTS.talusAngle
 }
+/** Depths of both water kinds and the land offset */
 const resetDepth = () => {
   const d = defaultWaterStage()
   waterStage.depthOcean = d.depthOcean
   waterStage.depthFresh = d.depthFresh
+  waterStage.landOffset = d.landOffset
 }
-/** Shore profiles of both water kinds and the land offset */
+/** Shore profiles of both water kinds */
 const resetProfile = () => {
   const d = defaultWaterStage()
   waterStage.ocean = d.ocean
   waterStage.fresh = d.fresh
-  waterStage.landOffset = d.landOffset
 }
 const resetWaterLines = () => {
   water.lineWidth = DEFAULT_LINE_WIDTH

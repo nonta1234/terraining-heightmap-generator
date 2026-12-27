@@ -117,11 +117,11 @@ const range = computed(() => {
         <span class="label">Rotation</span>
         <span class="value angle" aria-label="Rotation">{{ fetched.angle }}<span v-if="snap" class="unit">°</span></span>
       </div>
-      <div class="field readonly" title="Highest final height in the area (water depths, correction and land offset included)">
+      <div class="field readonly" title="Highest final height in the area (water depths, correction and Raise land included)">
         <span class="label">Max</span>
         <span class="value height" aria-label="Highest height">{{ range.max }}<span v-if="session.heightRange.value" class="unit">m</span></span>
       </div>
-      <div class="field readonly" title="Lowest final height in the area (water depths, correction and land offset included)">
+      <div class="field readonly" title="Lowest final height in the area (water depths, correction and Raise land included)">
         <span class="label">Min</span>
         <span class="value height" aria-label="Lowest height">{{ range.min }}<span v-if="session.heightRange.value" class="unit">m</span></span>
       </div>
