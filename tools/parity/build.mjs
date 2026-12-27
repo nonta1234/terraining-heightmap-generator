@@ -10,6 +10,8 @@ const common = {
   bundle: true,
   format: 'esm',
   alias: { '~': `${root}app`, '~~': root.replace(/\/$/, '') },
+  // The images of the 3D view are not needed here
+  loader: { '.webp': 'empty' },
   logLevel: 'warning',
   define: { 'import.meta.client': 'true', 'import.meta.server': 'false' },
 }

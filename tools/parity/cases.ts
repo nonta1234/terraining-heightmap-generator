@@ -18,13 +18,16 @@ export interface Case {
   erosion?: Partial<ErosionParams>
   /** Height of the sea (m), 0 when absent; everything else comes down with it */
   seaLevel?: number
+  /** Factor of the land heights: the world is steep, so the smoothing of the flat land needs a gentler one */
+  relief?: number
 }
 
 /** World heights of a case: its sea flat at the sea level, as the DEMs hold it, with the land and the seabed moved along */
 export const caseHeights = (c: Case, dem: Float32Array, bathymetry: Float32Array, mask: Uint8Array) => {
   const level = c.seaLevel ?? 0
-  if (level === 0) return { dem, bathymetry }
-  return { dem: dem.map((v, i) => ((mask[i]! & 1) !== 0 ? level : v + level)), bathymetry: bathymetry.map(v => v + level) }
+  const relief = c.relief ?? 1
+  if (level === 0 && relief === 1) return { dem, bathymetry }
+  return { dem: dem.map((v, i) => ((mask[i]! & 1) !== 0 ? level : v * relief + level)), bathymetry: bathymetry.map(v => v + level) }
 }
 
 const clone = <T>(v: T): T => structuredClone(v)
@@ -33,11 +36,17 @@ const blurSharpen = (e: EffectParams) => {
   Object.assign(e.blur, { enabled: true, amount: 70, radius: 100, threshold: 600, fade: 300 })
   Object.assign(e.sharpen, { enabled: true, amount: 150, radius: 30, threshold: 600, fade: 300 })
 }
+const slopeLimits = (e: EffectParams) => {
+  Object.assign(e.blur, { enabled: true, amount: 100, radius: 120, threshold: 10000, slopeLimit: 15 })
+  Object.assign(e.sharpen, { enabled: true, amount: 150, radius: 30, threshold: -10000, slopeLimit: 15 })
+}
 const noise = (e: EffectParams) =>
   Object.assign(e.noise, { enabled: true, amplitude: 40, scale: 300, octaves: 5, seed: 7, threshold: 200, fade: 100, slope: 5, slopeFade: 5, shoreFade: 300 })
 const all: Partial<Case> = {
   effects: (e) => {
     blurSharpen(e)
+    e.blur.slopeLimit = 60
+    e.sharpen.slopeLimit = 30
     noise(e)
   },
   water: (w) => {
@@ -51,6 +60,10 @@ const all: Partial<Case> = {
 
 export const CASES: Case[] = [
   { name: 'water stages (defaults)' },
+  { name: 'blur, slope limit', relief: 0.05, effects: e => Object.assign(e.blur, { enabled: true, radius: 200, threshold: 10000, slopeLimit: 10 }) },
+  { name: 'blur, slope + elevation limit', relief: 0.1, effects: e => Object.assign(e.blur, { enabled: true, amount: 70, radius: 200, threshold: 60, fade: 30, slopeLimit: 30 }) },
+  { name: 'sharpen, slope limit', relief: 0.1, effects: e => Object.assign(e.sharpen, { enabled: true, amount: 200, radius: 40, threshold: 20, fade: 20, slopeLimit: 10 }) },
+  { name: 'blur + sharpen, slope limits', relief: 0.1, effects: slopeLimits },
   { name: 'blur', effects: e => Object.assign(e.blur, { enabled: true, amount: 100, radius: 60, threshold: 800, fade: 200 }) },
   { name: 'sharpen', effects: e => Object.assign(e.sharpen, { enabled: true, amount: 200, radius: 40, threshold: 300, fade: 100 }) },
   { name: 'blur + sharpen', effects: blurSharpen },

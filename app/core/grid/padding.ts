@@ -10,7 +10,8 @@ const STAGE_MAX_RADIUS_M: Record<'erosion' | 'waterAreaSlope' | 'blur', number> 
   // Water Area Slope: band width up to 500 m (ADR 0005 / 0009)
   waterAreaSlope: 500,
   // Blur / Sharpen: max radius 200 m each (reach of the kernel, 3σ; user decision 2026-12-05).
-  // Sharpen runs on the blurred result, so the reaches add up
+  // Sharpen runs on the blurred result, so the reaches add up. Blur with a slope limit reaches further
+  // (380 m at most, ADR 0027); that is not added, as it would fetch more for every Preview: the rest has room for it unless nearly all is at its limit
   blur: 400,
 }
 

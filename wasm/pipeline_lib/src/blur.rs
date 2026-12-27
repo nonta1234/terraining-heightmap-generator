@@ -1,9 +1,10 @@
 //! Pipeline stage 2: Blur / Sharpen (ADR 0019). Same formulas as the preview shaders in
 //! `app/core/preview/effectPasses.ts` (header of `app/core/effects/blurSharpen.ts`): every pass stored as f32.
 
+use crate::slope_limit::{flat_shares, spread_flat, SLOPE_FADE, SLOPE_LIMIT_MAX};
 use wasm_bindgen::prelude::*;
 
-const EFFECT_MAX_RADIUS_M: f64 = 200.0;
+pub const EFFECT_MAX_RADIUS_M: f64 = 200.0;
 const MAX_TAPS: usize = 256;
 
 /// σ in samples for a radius (m)
@@ -66,7 +67,7 @@ pub fn gaussian_pass(
 }
 
 #[inline]
-fn alpha_below(v: f64, threshold: f64, fade: f64) -> f64 {
+pub fn alpha_below(v: f64, threshold: f64, fade: f64) -> f64 {
     if v >= threshold {
         return 0.0;
     }
@@ -96,22 +97,38 @@ pub struct BlurSharpenParams {
     pub radius: f64,
     pub threshold: f64,
     pub fade: f64,
+    /// %: Blur works up to it (100: all land), Sharpen from it on (0: all land) (ADR 0027)
+    pub slope_limit: f64,
 }
 
-/// sharpen = false: mix(a, b, amount × α_below(a)); true: a + amount × α_above(a) × (a − b)
-pub fn combine(a: &[f32], b: &[f32], sharpen: bool, p: &BlurSharpenParams) -> Vec<f32> {
-    let amount = p.amount / 100.0;
-    let fade = if p.fade > 0.0 { p.fade } else { 0.0 };
+/// mix(a, b, amount × α_below(a))
+fn mix_blur(a: &[f32], b: &[f32], amount: f64, threshold: f64, fade: f64) -> Vec<f32> {
     a.iter()
         .zip(b)
         .map(|(&av, &bv)| {
             let (av, bv) = (av as f64, bv as f64);
-            if sharpen {
-                (av + amount * alpha_above(av, p.threshold, fade) * (av - bv)) as f32
-            } else {
-                let t = amount * alpha_below(av, p.threshold, fade);
-                (av * (1.0 - t) + bv * t) as f32
-            }
+            let t = amount * alpha_below(av, threshold, fade);
+            (av * (1.0 - t) + bv * t) as f32
+        })
+        .collect()
+}
+
+/// a + amount × α_above(a) × (1 − flat share) × (a − b); flat: empty without a slope limit
+fn mix_sharpen(
+    a: &[f32],
+    b: &[f32],
+    flat: &[f32],
+    amount: f64,
+    threshold: f64,
+    fade: f64,
+) -> Vec<f32> {
+    a.iter()
+        .zip(b)
+        .enumerate()
+        .map(|(i, (&av, &bv))| {
+            let (av, bv) = (av as f64, bv as f64);
+            let steep = 1.0 - flat.get(i).map_or(0.0, |&w| w as f64);
+            (av + amount * alpha_above(av, threshold, fade) * steep * (av - bv)) as f32
         })
         .collect()
 }
@@ -119,6 +136,7 @@ pub fn combine(a: &[f32], b: &[f32], sharpen: bool, p: &BlurSharpenParams) -> Ve
 /// The whole stage: Blur, then Sharpen on the blurred result
 pub fn apply(
     input: &[f32],
+    mask: &[u8],
     width: usize,
     height: usize,
     spacing: f64,
@@ -126,31 +144,65 @@ pub fn apply(
     sharpen: &BlurSharpenParams,
 ) -> Vec<f32> {
     let mut current = input.to_vec();
-    for (p, is_sharpen) in [(blur, false), (sharpen, true)] {
-        if !p.enabled || p.amount <= 0.0 {
-            continue;
-        }
-        let sigma = sigma_px(p.radius, spacing);
-        if sigma <= 0.0 {
-            continue;
-        }
-        let g = gaussian_pass(
-            &gaussian_pass(&current, width, height, true, sigma),
+    let blurred = |h: &[f32], sigma: f64| {
+        gaussian_pass(
+            &gaussian_pass(h, width, height, true, sigma),
             width,
             height,
             false,
             sigma,
+        )
+    };
+    let on = |p: &BlurSharpenParams| p.enabled && p.amount > 0.0 && p.radius > 0.0;
+    if on(blur) {
+        let (amount, fade) = (blur.amount / 100.0, blur.fade.max(0.0));
+        current = if blur.slope_limit < SLOPE_LIMIT_MAX {
+            // The elevation limit is part of the shares
+            let b = spread_flat(
+                &current,
+                mask,
+                width,
+                height,
+                spacing,
+                blur.slope_limit,
+                blur.radius,
+                blur.threshold,
+                fade,
+            );
+            mix_blur(&current, &b, amount, f64::INFINITY, 0.0)
+        } else {
+            let b = blurred(&current, sigma_px(blur.radius, spacing));
+            mix_blur(&current, &b, amount, blur.threshold, fade)
+        };
+    }
+    if on(sharpen) {
+        let flat = if sharpen.slope_limit > 0.0 {
+            // Full from the limit on
+            let limit = sharpen.slope_limit - SLOPE_FADE * 100.0;
+            flat_shares(&current, width, height, spacing, limit)
+        } else {
+            Vec::new()
+        };
+        let b = blurred(&current, sigma_px(sharpen.radius, spacing));
+        current = mix_sharpen(
+            &current,
+            &b,
+            &flat,
+            sharpen.amount / 100.0,
+            sharpen.threshold,
+            sharpen.fade.max(0.0),
         );
-        current = combine(&current, &g, is_sharpen, p);
     }
     current
 }
 
-/// Wasm entry: Blur / Sharpen on a width × height grid (parameters as BlurSharpenParams in blurSharpen.ts)
+/// Wasm entry: Blur / Sharpen on a width × height grid (parameters as BlurSharpenParams in types/effects.ts); mask: the
+/// water types of the samples (empty: no water)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn apply_blur_sharpen(
     input: &[f32],
+    mask: &[u8],
     width: usize,
     height: usize,
     spacing: f64,
@@ -159,11 +211,13 @@ pub fn apply_blur_sharpen(
     blur_radius: f64,
     blur_threshold: f64,
     blur_fade: f64,
+    blur_slope_limit: f64,
     sharpen_enabled: bool,
     sharpen_amount: f64,
     sharpen_radius: f64,
     sharpen_threshold: f64,
     sharpen_fade: f64,
+    sharpen_slope_limit: f64,
 ) -> Vec<f32> {
     let blur = BlurSharpenParams {
         enabled: blur_enabled,
@@ -171,6 +225,7 @@ pub fn apply_blur_sharpen(
         radius: blur_radius,
         threshold: blur_threshold,
         fade: blur_fade,
+        slope_limit: blur_slope_limit,
     };
     let sharpen = BlurSharpenParams {
         enabled: sharpen_enabled,
@@ -178,6 +233,7 @@ pub fn apply_blur_sharpen(
         radius: sharpen_radius,
         threshold: sharpen_threshold,
         fade: sharpen_fade,
+        slope_limit: sharpen_slope_limit,
     };
-    apply(input, width, height, spacing, &blur, &sharpen)
+    apply(input, mask, width, height, spacing, &blur, &sharpen)
 }

@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { areaSchema, heightConversionSchema, type Area, type HeightConversion } from '~/types/area'
 import { EFFECT_AMOUNT_LIMIT, EFFECT_FADE_LIMIT, EFFECT_THRESHOLD_LIMIT } from '~/core/effects/params'
 import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
+import { SLOPE_LIMIT_ALL, SLOPE_LIMIT_MAX } from '~/core/effects/slopeLimit'
 import { NOISE_LIMITS } from '~/core/effects/noise'
 import { EROSION_LIMITS } from '~/core/effects/erosion'
 import { PROFILE_LIMITS } from '~/core/water/profile'
@@ -49,6 +50,7 @@ const blurSharpen = (maxAmount: number) => z.object({
   radius: clamped(1, EFFECT_MAX_RADIUS_M),
   threshold: clamped(-EFFECT_THRESHOLD_LIMIT, EFFECT_THRESHOLD_LIMIT),
   fade: clamped(0, EFFECT_FADE_LIMIT),
+  slopeLimit: clamped(0, SLOPE_LIMIT_MAX),
 }).partial()
 const N = NOISE_LIMITS
 const noise = z.object({
@@ -193,8 +195,9 @@ const mergeProfile = (base: WaterProfile, p?: Partial<WaterProfile>): WaterProfi
 const mergePipeline = (base: ProjectPipeline, p: PipelineInput): ProjectPipeline => {
   const out = clone(base)
   if (p.effects) {
-    Object.assign(out.effects.blur, defined(p.effects.blur ?? {}))
-    Object.assign(out.effects.sharpen, defined(p.effects.sharpen ?? {}))
+    // Files before the slope limit (ADR 0027) worked on all land, whatever the current project has
+    if (p.effects.blur) Object.assign(out.effects.blur, { slopeLimit: SLOPE_LIMIT_ALL.blur }, defined(p.effects.blur))
+    if (p.effects.sharpen) Object.assign(out.effects.sharpen, { slopeLimit: SLOPE_LIMIT_ALL.sharpen }, defined(p.effects.sharpen))
     Object.assign(out.effects.noise, defined(p.effects.noise ?? {}))
   }
   if (p.erosion) Object.assign(out.erosion, defined(p.erosion))
