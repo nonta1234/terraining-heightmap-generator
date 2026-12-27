@@ -63,6 +63,14 @@ float heightAt(vec2 g) {
   return bilinear(uHeight, g);
 }
 
+/**
+ * Sample index of vertex k (column, row) of the 3D mesh: on a sample (meshSample in meshLimits.ts). Between two of them it
+ * would cut off the edge of a steep bank and lie below the water beside it
+ */
+vec2 meshSample(vec2 k) {
+  return uPadding + floor(k * uMeshCell + 0.499);
+}
+
 /** Plane uv (v = 1 at the top edge) to sample index of the inner region */
 vec2 uvToSample(vec2 uv) {
   return uPadding + vec2(uv.x, 1.0 - uv.y) * (uInner - 1.0);
@@ -102,6 +110,9 @@ vec2 channelEdges(vec2 g) {
 float channelCoverOf(float edge, float grow) {
   return 1.0 - smoothstep((0.25 + grow) * uSpacing, (0.75 + grow) * uSpacing, edge);
 }
+
+/** How far (samples) the water of a channel may go beyond channelCoverOf, up its sides to where they reach the surface */
+const float CHANNEL_RISE = 1.25;
 
 /** channelCoverOf the nearest channel at continuous sample index g */
 float channelCover(vec2 g, float grow) {
@@ -338,15 +349,17 @@ float meshVertexAt(vec2 g, bool sea) {
   return sea && h < uSeaLevel && !seaReaches(g) ? uSeaLevel : h;
 }
 float meshHeightAt(vec2 g, bool sea) {
-  vec2 p = (g - uPadding) / uMeshCell;
-  vec2 i = floor(p);
-  vec2 f = p - i;
+  vec2 i = floor((g - uPadding) / uMeshCell);
+  // The vertices are up to half a sample off the even spacing
+  i += step(meshSample(i + 1.0), g) - (1.0 - step(meshSample(i), g));
+  vec2 from = meshSample(i);
+  vec2 f = clamp((g - from) / max(meshSample(i + 1.0) - from, 1.0), 0.0, 1.0);
   // The two triangles of a cell meet on the diagonal from its lower left to its upper right corner
   vec2 near = f.x + f.y < 1.0 ? vec2(0.0) : vec2(1.0);
   vec2 t = abs(f - near);
-  float h = meshVertexAt((i + near) * uMeshCell + uPadding, sea);
-  float hx = meshVertexAt((i + vec2(1.0 - near.x, near.y)) * uMeshCell + uPadding, sea);
-  float hy = meshVertexAt((i + vec2(near.x, 1.0 - near.y)) * uMeshCell + uPadding, sea);
+  float h = meshVertexAt(meshSample(i + near), sea);
+  float hx = meshVertexAt(meshSample(i + vec2(1.0 - near.x, near.y)), sea);
+  float hy = meshVertexAt(meshSample(i + vec2(near.x, 1.0 - near.y)), sea);
   return h + (hx - h) * t.x + (hy - h) * t.y;
 }
 `
@@ -408,7 +421,8 @@ float surfaceAt(vec2 g, bool fresh) {
 
 /**
  * Surface in a channel (water line, thin water) at a sample: the ground before the channel was cut, so that it follows the valley and fills
- * the channel; towards the sea, through channels that reach it, pulled to the sea level like the channel centre (ADR 0005 §28)
+ * the channel. Without a positive land offset, which raises only the land: the surface stays level and ends below its edge.
+ * Towards the sea, through channels that reach it, pulled to the sea level like the channel centre (ADR 0005 §28)
  */
 float lineSurfaceAt(ivec2 i) {
   int m = maskAtSample(i);
@@ -416,9 +430,10 @@ float lineSurfaceAt(ivec2 i) {
   float ground = finalHeightAt(vec2(i));
   if ((m & 4) != 0 || !uWaterStage) return ground;
   float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
-  float land = landHeight(i, texelFetch(uHeight, i, 0).r);
+  float h = texelFetch(uHeight, i, 0).r;
+  float land = landHeight(i, h);
   vec2 ch = channelsOnLand(i, land, max(uDepthFresh + c, 0.0), c);
-  return max(ground, mix(land, uSeaLevel, ch.y));
+  return mix(min(h, land), uSeaLevel, ch.y);
 }
 `
 
@@ -437,9 +452,9 @@ void main() {
   bool fresh = (m & 3) == 2;
   float level = ${glsl(NO_WATER)};
   if (fresh || (m & 1) != 0 || (finalHeightAt(uPoint) < uSeaLevel && seaReaches(uPoint))) level = surfaceAt(uPoint, fresh);
-  else if (channelCover(uPoint, 0.0) > 0.0) {
+  else if (channelCover(uPoint, CHANNEL_RISE) > 0.0) {
     float surface = lineSurfaceAt(ivec2(uPoint + 0.5));
-    if (surface > finalHeightAt(uPoint)) level = surface;
+    if (surface > finalHeightAt(uPoint) + (channelCover(uPoint, 0.0) > 0.0 ? 0.0 : 0.05)) level = surface;
   }
   gl_FragColor = vec4(level, 0.0, 0.0, 1.0);
 }
@@ -669,7 +684,7 @@ attribute vec2 aChunk;
 void main() {
 #ifdef CHUNKED
   // From whole numbers, so that chunks meet in exactly the same points
-  vUv = (aChunk * ${glsl(CHUNK)} + position.xy) / floor((uInner - 1.0) / uMeshCell + 0.5);
+  vUv = (meshSample(aChunk * ${glsl(CHUNK)} + position.xy) - uPadding) / (uInner - 1.0);
   vUv.y = 1.0 - vUv.y;
   vec3 p = vec3((vUv - 0.5) * (uInner - 1.0) * uSpacing * uUnitsPerMeter, 0.0);
 #else
@@ -2954,21 +2969,30 @@ float shoreFoam(vec2 g, bool sea) {
   return foam * mix(1.0 - (sea ? REAL_FOAM_BREAKUP : REAL_FRESH_FOAM_BREAKUP), 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
 }
 #else
+/** How much (m) the ground at continuous sample index g was lowered */
+float carvedAt(vec2 g) {
+  return heightAt(g) - finalHeightAt(g);
+}
+
 /**
- * Foam 0..1 along the sides of a channel. Its water ends by the distance from its middle, not by the heights
- * (channelCoverOf): the foam is strongest a little beyond the middle of that faint edge and goes with it from there on.
+ * Foam 0..1 along the sides of a channel, at this depth (m) of its water: strongest where the sides reach the surface.
  * None where the channel is only a few pixels wide, which would turn white, and where a water line runs into other water
  */
-float lineFoam(vec2 g) {
+float lineFoam(vec2 g, float depth) {
   vec2 p = (g - uPadding) * uSpacing;
   float fw = max(fwidth(p.x), fwidth(p.y));
   vec2 edges = channelEdges(g);
   bool thin = edges.y < edges.x;
   float edge = min(edges.x, edges.y);
-  float end = 0.55 * uSpacing;
-  float wide = (thin ? ${glsl(THIN_CORE_PX)} * uSpacing : lineCore()) + end;
-  float share = (1.0 - smoothstep(0.12, 0.35, fw / wide)) * (thin ? 1.0 : smoothstep(1.5, 2.5, bilinear(uSdf, g) / uSpacing)) * smoothstep(0.0, 0.35, channelCoverOf(edge, 0.0));
-  float foam = 1.0 - clamp(abs(end - edge) / max(REAL_FRESH_FOAM_M, REAL_FRESH_FOAM_PX * fw), 0.0, 1.0);
+  float wide = (thin ? ${glsl(THIN_CORE_PX)} * uSpacing : lineCore()) + 0.55 * uSpacing;
+  float share = (1.0 - smoothstep(0.12, 0.35, fw / wide)) * (thin ? 1.0 : smoothstep(1.5, 2.5, bilinear(uSdf, g) / uSpacing)) * channelCoverOf(edge, CHANNEL_RISE);
+  if (share <= 0.0) return 0.0;
+  // Up the side from here: by what the channel took away, not by the ground, which also falls along the river
+  vec2 rise = vec2(carvedAt(g + vec2(0.5, 0.0)) - carvedAt(g - vec2(0.5, 0.0)), carvedAt(g + vec2(0.0, 0.5)) - carvedAt(g - vec2(0.0, 0.5)));
+  float slope = length(rise) / uSpacing;
+  // Not all over a shallow, level place
+  share *= smoothstep(0.03, 0.15, slope);
+  float foam = 1.0 - clamp(max(depth, 0.0) / max(slope, 0.01) / max(REAL_FRESH_FOAM_M, REAL_FRESH_FOAM_PX * fw), 0.0, 1.0);
   foam *= foam * share * REAL_FRESH_FOAM_STRENGTH;
   if (foam <= 0.0) return 0.0;
   return foam * mix(1.0 - REAL_FRESH_FOAM_BREAKUP, 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
@@ -2982,8 +3006,6 @@ void main() {
   // Inside the ground. By the heights, not the depth buffer: level land has the height of the water
   float depth = vSurface - bankHeightAt(vGrid);
   if (depth <= 0.01) discard;
-  // The banks of thin water belong to the surface in its channel: the strip would lie beside it in pieces
-  if (channelCoverOf(channelEdges(vGrid).y, 1.0) > 0.0) discard;
 #endif
   vec3 color = uWaterColor;
   float alpha = uOpacity;
@@ -3004,7 +3026,7 @@ void main() {
     color = r.rgb;
     alpha = r.a;
 #ifdef LINE
-    foam = lineFoam(vGrid);
+    foam = lineFoam(vGrid, waterDepth);
 #else
     foam = shoreFoam(vGrid, vType < 1.5);
 #endif
@@ -3015,11 +3037,17 @@ void main() {
 #endif
 #ifdef LINE
   vec2 edges = channelEdges(vGrid);
-  // Thin water no farther than where its sides reach the surface. From a little depth on, as level ground has the height of the water
-  float thin = channelCoverOf(edges.y, 0.0) * smoothstep(0.05, FULL_DEPTH_M, vSurface - finalHeightAt(vGrid));
-  float cover = max(channelCoverOf(edges.x, 0.0), thin);
+  // As far as the ground is below the surface: up the sides of the channel, and over what the wider water beside it was
+  // carved. From a little depth on, as level ground has the height of the water
+  float reach = max(channelCoverOf(min(edges.x, edges.y), CHANNEL_RISE), 1.0 - smoothstep(1.0, 1.5, bilinear(uSdf, vGrid) / uSpacing));
+  float ground = finalHeightAt(vGrid);
+  // In 3D also where the triangles of the mesh lie lower than the heights, in the corners of a steep bank
+  if (uDisplace > 0.5 && reach > 0.0) ground = min(ground, meshHeightAt(vGrid, false));
+  float filled = reach * smoothstep(0.05, FULL_DEPTH_M, vSurface - ground);
+  // A water line all over its channel, but not on land raised out of it (2D has no depth test to hide that)
+  float cover = max(channelCoverOf(edges.x, 0.0) * (1.0 - smoothstep(0.0, FULL_DEPTH_M, ground - vSurface)), filled);
   // The faint edge of a water line leaves its place to the strip along the other fresh water
-  if (cover < 0.5 && thin < cover && bilinear(uSdf, vGrid) < 2.0 * uSpacing) discard;
+  if (cover < 0.5 && filled < cover && bilinear(uSdf, vGrid) < 2.0 * uSpacing) discard;
   if (seaReaches(vGrid)) {
     // Where the sea comes up the channel: as much as it covers, so that no edge shows between the two
     float sea = smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - shoreHeightAt(vGrid));
@@ -3075,9 +3103,9 @@ void main() {
   // The sea stands over the ground below its level that is connected to it
   bool water = fresh || (m & 1) != 0 || (bottom < uSeaLevel && seaReaches(g));
   float top = water ? max(surfaceAt(g, fresh), bottom) : bottom;
-  if (!water && channelCover(g, 0.0) > 0.0) {
-    water = true;
+  if (!water && channelCover(g, CHANNEL_RISE) > 0.0) {
     top = max(lineSurfaceAt(ivec2(g + 0.5)), bottom);
+    water = channelCover(g, 0.0) > 0.0 || top > bottom + 0.05;
   }
   float h = mix(bottom, top, position.z);
   vWater = water ? 1.0 : 0.0;
