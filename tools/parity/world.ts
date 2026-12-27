@@ -5,7 +5,7 @@
  * with the same values. Polygon edges are handed over like WaterRasterizer.finish() does.
  */
 import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
-import { buildLineDistance, buildThinWater } from '~/core/water/thin'
+import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { coarseCorrection, correctionFromCoarse, defaultDepthPoints } from '~/core/water/depthCorrection'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterStageFields } from '~/core/water/stage'
@@ -89,6 +89,7 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
     }
     const distance = buildWaterFieldsWasm(mask, g, g.spacing, local(segments))
     const thin = buildThinWater(local(freshShore), g, g.spacing)
+    tightenThinShore(distance.sdf, mask, thin.banks, g, g.spacing)
     const lineDist = buildLineDistance(local(lines), g, g.spacing)
     const fields: Omit<WaterStageFields, 'correction' | 'bathymetry'> = {
       mask,

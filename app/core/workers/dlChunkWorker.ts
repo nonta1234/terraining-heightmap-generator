@@ -9,7 +9,7 @@ import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/gr
 import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
 import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
-import { buildLineDistance, buildThinWater } from '~/core/water/thin'
+import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
 import { runChunkStages } from '~/core/dl/stages'
@@ -36,6 +36,7 @@ class DlChunkWorker implements DlChunkWorkerApi {
     const { mask, segments, freshShore, lines } = task.water
     const fields = buildWaterFieldsWasm(mask, g, g.spacing, segments)
     const thin = buildThinWater(freshShore, g, g.spacing)
+    tightenThinShore(fields.sdf, mask, thin.banks, g, g.spacing)
     const lineDist = buildLineDistance(lines, g, g.spacing)
     const h = runChunkStages(dem, g, task.effects, task.erosion, {
       fields: {

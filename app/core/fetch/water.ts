@@ -10,7 +10,7 @@ import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { acceptWaterway, classifyWater, WaterRasterizer } from '~/core/water/rasterize'
 import { WaterMeshBuilder } from '~/core/water/polygons'
 import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
-import { buildLineDistance, buildThinWater } from '~/core/water/thin'
+import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { waterSurfaceBuffers } from '~/core/preview/waterSurface'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
@@ -178,6 +178,7 @@ export const assembleWater = async (
   check()
   const tDistance = performance.now()
   const thin = buildThinWater(freshShore, grid, grid.spacing)
+  tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
   const lineDist = buildLineDistance(lines, grid, grid.spacing)
   const channelEstuary = buildChannelEstuaryWasm(mask, grid, grid.spacing, { ...thin, lineDist })
   check()
