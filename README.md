@@ -136,6 +136,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 ### Seabed & Depth
 
 - **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor instead. The sea level is 0&#8202;m, or the level in the terrain data where the sea lies lower (the Caspian Sea).
+- **Raise land**&#8202;: Lifts all the land while the water stays where it is, from nothing at the shoreline to the full height at the **Land** width (Water Area Slope).
 - **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs a Bathymetry source.
 - **Area depth correction**&#8202;: Makes parts of the water deeper with points on the 2D preview. Each point adds 0 to 100&#8202;m, spread smoothly between the points. **Contours** show the correction every 10&#8202;m.
   * Double-click to add a point, drag to move, right-click or Delete to delete.
@@ -148,9 +149,19 @@ Computed in the background. After changing an earlier stage, press **Update**.
 - **Shore profile**&#8202;: The shape of the slope at the shoreline, for the ocean and fresh water separately.
   * Slope width&#8202;: Down into the water over the **Water** width, and up onto the land over the **Land** width.
   * Drag the curve's points, or pick a preset (Linear, Sine, Cubic, Quint, Concave, Convex).
-  * **Land offset**&#8202;: Raises the land along the water.
 - **Thin water channels**&#8202;: Rivers narrower than about two samples break up or vanish at the resolution. This carves a channel along them.
 - **Water lines**&#8202;: Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the **Line width**.
+
+> [!TIP]
+> #### Narrow rivers (advanced)
+>
+> A heightmap has one height per pixel, so a river only a few pixels wide gets banks in steps, most of all where they are steep. **Thin water channels** is enough to keep such a river from breaking up. Smoother banks take some tuning of settings that work together&#8202;:
+>
+> - **Fresh water** (depth)&#8202;: Shallower water has lower banks, and the steps show less. It applies to all lakes and rivers.
+> - **Raise land**&#8202;: Moves the water's edge off the corners of the steps and onto the slope. The shallower the water, the less it takes. It lifts all the land, not only the banks.
+> - **Land** width&#8202;: Keep it small. Over a wide one, the land next to the river is hardly raised.
+>
+> Wide rivers, lakes and the sea need none of this.
 
 ## Preview controls
 
