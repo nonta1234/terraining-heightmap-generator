@@ -2721,6 +2721,7 @@ void main() {
 export const waterFragmentShader = /* glsl */ `
 ${common}
 ${waterStage}
+${waterSurface}
 uniform float uOpacity;
 /** Correction editing: shade the water by the area depth correction */
 uniform bool uCorrectionShade;
@@ -2769,7 +2770,7 @@ uniform sampler2D uLight;
  * Realistic water (display only, user decisions 2026-12-19): the deep water in the set color at the set opacity, as in
  * the other color modes; turquoise and more see-through only in a narrow band of shallows, by the depth or, where the
  * bottom is not carved, by the distance from the shore. Darker in the terrain's shadow; in 3D a little of the sky
- * reflects toward the horizon (Fresnel) and the sun glints on fine ripples. Thin foam along the sea shore
+ * reflects toward the horizon (Fresnel) and the sun glints on fine ripples. Thin foam along the shores
  */
 const vec3 REAL_WATER_TURQUOISE = vec3(0.20, 0.45, 0.45);
 /** Share of the turquoise in the shallows, and their opacity as a share of the set opacity */
@@ -2790,19 +2791,28 @@ const float REAL_RIPPLE_SLOPE = 0.12;
 const float REAL_GLINT_POWER = 600.0;
 const float REAL_GLINT_STRENGTH = 0.8;
 /**
- * Foam along the sea's shoreline (user decisions 2026-12-19): faint, strongest at the shoreline and fading out toward
+ * Foam along the shore of the sea (user decisions 2026-12-19): faint, strongest where the water ends and fading out toward
  * the open sea over at least REAL_FOAM_PX screen pixels or REAL_FOAM_M, a little uneven along its length (grain in m,
- * and how much it thins out between the grains). None on fresh water and at river mouths
+ * and how much it thins out between the grains). None at river mouths
  */
 const float REAL_FOAM_M = 12.0;
 const float REAL_FOAM_PX = 3.0;
 const float REAL_FOAM_STRENGTH = 0.3;
 const float REAL_FOAM_GRAIN_M = 4.0;
 const float REAL_FOAM_BREAKUP = 0.3;
+/**
+ * Foam along the banks of fresh water (user decision 2026-12-27): a narrower band than at the sea and more uneven
+ */
+const float REAL_FRESH_FOAM_M = 4.0;
+const float REAL_FRESH_FOAM_PX = 2.0;
+const float REAL_FRESH_FOAM_STRENGTH = 0.3;
+const float REAL_FRESH_FOAM_BREAKUP = 0.6;
+/** Steps of the way to the bank (bankDistance). A uniform, so that the compiler does not unroll the height reads */
+uniform int uFoamSteps;
 ${riverMouths}
 
 /** Color and opacity of realistic water at continuous sample index g, depth (m) under the surface */
-vec4 realisticWater(vec2 g, float depth, bool sea) {
+vec4 realisticWater(vec2 g, float depth) {
   float off = max(-bilinear(uSdf, g), 0.0);
   float deep = max(1.0 - exp(-max(depth, 0.0) / REAL_WATER_DEPTH_M), 0.85 * smoothstep(0.0, REAL_WATER_SHORE_M, off));
   vec3 c = mix(mix(uWaterColor, REAL_WATER_TURQUOISE, REAL_WATER_SHALLOW_TINT), uWaterColor, deep);
@@ -2829,35 +2839,142 @@ vec4 realisticWater(vec2 g, float depth, bool sea) {
     c += REAL_WATER_GLINT * glint * REAL_GLINT_STRENGTH;
     a = max(a, min(glint * REAL_GLINT_STRENGTH, 1.0));
   }
-#ifndef SEA
-  // Foam along the shoreline of the sea polygons (the sea beyond them has no line of its own to follow)
-  if (sea) {
-    float foam = 1.0 - clamp(off / max(REAL_FOAM_M, REAL_FOAM_PX * fw), 0.0, 1.0);
-    foam *= foam;
-    if (foam > 0.0) {
-      foam *= REAL_FOAM_STRENGTH * awayFromMouths(g);
-      foam *= mix(1.0 - REAL_FOAM_BREAKUP, 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
-      c = mix(c, REAL_FOAM, foam);
-      a = max(a, foam);
-    }
-  }
-#endif
   return vec4(c, a);
 }
+
+#ifndef LINE
+/** Height (m) of the ground that ends the strip along the banks. mesh: the dips of the 3D mesh count too */
+float bankHeightAt(vec2 g, bool mesh) {
+  float ground = bilinear(uSdf, g) < 1.5 * uSpacing ? shoreHeightAt(g) : finalHeightAt(g);
+  return mesh ? min(ground, meshHeightAt(g, false)) : ground;
+}
+
+/** Depth (m) of the strip along the banks where it stands at this level by the water: it comes down to land lower than that (waterVertexShader) */
+float bankDepthAt(vec2 g, float level) {
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
+  ivec2 i = ivec2(floor(c));
+  vec2 t = c - vec2(i);
+  vec4 h;
+  for (int k = 0; k < 4; k++) {
+    ivec2 at = min(i + ivec2(k & 1, k >> 1), ivec2(uSide) - 1);
+#ifdef STAGED_HEIGHTS
+    float land = texelFetch(uStaged, at, 0).r;
+#else
+    float land = stagedSample(at);
+#endif
+    h[k] = maskAtSample(at) != 0 ? level : min(level, land);
+  }
+  float surface = mix(mix(h.x, h.y, t.x), mix(h.z, h.w, t.x), t.y);
+  return surface - bankHeightAt(g, uDisplace > 0.5 && level - surface < 0.01);
+}
+
+/** Depth (m) of the sea beyond its polygons, 0 or less where it does not go: as seaCover */
+float seaDepthAt(vec2 g) {
+  float d = seaReaches(g) ? uSeaLevel - shoreHeightAt(g) : 0.0;
+  if (d <= 0.0 && uDisplace > 0.5) d = uSeaLevel - meshHeightAt(g, true);
+  return d;
+}
+
+/**
+ * Distance (m) from the end of the water, wide or more where it is no matter. The water ends where it meets the ground,
+ * not at the mapped shoreline: it goes on beyond that on the strip (SHORE) and as the sea beyond its polygons (SEA)
+ */
+float bankDistance(vec2 g, bool sea, float wide) {
+  float sdf = bilinear(uSdf, g);
+#ifdef SEA
+  // No shoreline to go by out here: up the slope of the ground, if that comes out of the sea within the band
+  if (-sdf >= wide) return wide;
+  vec2 rise = vec2(finalHeightAt(g + vec2(1.0, 0.0)) - finalHeightAt(g - vec2(1.0, 0.0)), finalHeightAt(g + vec2(0.0, 1.0)) - finalHeightAt(g - vec2(0.0, 1.0)));
+  float slope = length(rise) / (2.0 * uSpacing);
+  float depth = max(uSeaLevel - shoreHeightAt(g), 0.0);
+  if (slope < 0.01 || depth > 2.0 * wide * slope) return wide;
+  vec2 way = rise / length(rise);
+  float away = 0.0;
+  float last = depth;
+  for (int k = 1; k <= uFoamSteps; k++) {
+    float x = wide * float(k) / float(uFoamSteps);
+    float d = uSeaLevel - shoreHeightAt(g + way * x / uSpacing);
+    if (d <= 0.0) return mix(away, x, last / (last - d));
+    away = x;
+    last = d;
+  }
+  return wide;
+#else
+  // Outward from here, or from the mapped shoreline on, until the water beyond it runs into the ground
+  float away = max(-sdf, 0.0);
+  if (away >= wide) return wide;
+  vec2 way = vec2(bilinear(uSdf, g + vec2(1.0, 0.0)) - bilinear(uSdf, g - vec2(1.0, 0.0)), bilinear(uSdf, g + vec2(0.0, 1.0)) - bilinear(uSdf, g - vec2(0.0, 1.0)));
+  // Water or land about as narrow as the samples: the distances between them say nothing there (they stay near 0 all
+  // the way across, and do not change by a meter per meter)
+  float change = length(way) / (2.0 * uSpacing);
+  if (change < 0.35) return wide;
+  way = normalize(way);
+#ifdef SHORE
+  float level = vLevel;
+#else
+  // As the strip: the level of the water sample by the shoreline
+  float level = sea ? uSeaLevel : surfaceAt(floor(g - way * max(sdf / uSpacing + 0.75, 0.0) + 0.5), true);
+#endif
+  float from = away;
+  float last = 0.0;
+  for (int k = 0; k <= uFoamSteps; k++) {
+    float x = mix(from, wide, float(k) / float(uFoamSteps));
+    vec2 at = g + way * x / uSpacing;
+    float d = (sea ? seaDepthAt(at) : bankDepthAt(at, level)) - 0.01;
+    // The channel of a water line is water too, and ends by its cover
+    if (!sea && uWaterLines) d = max(d, lineCover(at, 0.0) - 0.35);
+    if (d <= 0.0) return mix(wide, k > 0 ? mix(away, x, last / (last - d)) : away, smoothstep(0.35, 0.75, change));
+    away = x;
+    last = d;
+  }
+  return wide;
+#endif
+}
+
+/** Foam 0..1 along the shore of the sea or the banks of fresh water */
+float shoreFoam(vec2 g, bool sea) {
+  vec2 p = (g - uPadding) * uSpacing;
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  // Fresh water: none on what lies farther out on low land, thin patches of the strip
+  float share = sea ? 1.0 : 1.0 - smoothstep(1.0, 2.0, bilinear(uSdf, g) / uSpacing);
+  if (share <= 0.0) return 0.0;
+  float wide = sea ? max(REAL_FOAM_M, REAL_FOAM_PX * fw) : max(REAL_FRESH_FOAM_M, REAL_FRESH_FOAM_PX * fw);
+  float foam = 1.0 - bankDistance(g, sea, wide) / wide;
+  if (foam <= 0.0) return 0.0;
+  foam *= foam * share * (sea ? REAL_FOAM_STRENGTH * awayFromMouths(g) : REAL_FRESH_FOAM_STRENGTH);
+  return foam * mix(1.0 - (sea ? REAL_FOAM_BREAKUP : REAL_FRESH_FOAM_BREAKUP), 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
+}
+#else
+/**
+ * Foam 0..1 along the sides of a water line. Its water ends by the distance from the line, not by the heights
+ * (lineCoverOf): the foam is strongest a little beyond the middle of that faint edge and goes with it from there on.
+ * None where the channel is only a few pixels wide, which would turn white, and where it runs into other water
+ */
+float lineFoam(vec2 g) {
+  vec2 p = (g - uPadding) * uSpacing;
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  float dist = lineDistanceAt(g);
+  float end = lineCore() + 0.55 * uSpacing;
+  float share = (1.0 - smoothstep(0.12, 0.35, fw / end)) * smoothstep(1.5, 2.5, bilinear(uSdf, g) / uSpacing) * smoothstep(0.0, 0.35, lineCoverOf(dist, 0.0));
+  float foam = 1.0 - clamp(abs(end - dist) / max(REAL_FRESH_FOAM_M, REAL_FRESH_FOAM_PX * fw), 0.0, 1.0);
+  foam *= foam * share * REAL_FRESH_FOAM_STRENGTH;
+  if (foam <= 0.0) return 0.0;
+  return foam * mix(1.0 - REAL_FRESH_FOAM_BREAKUP, 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
+}
+#endif
 
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
 #ifdef SHORE
   // Inside the ground. By the heights, not the depth buffer: level land has the height of the water
-  float ground = bilinear(uSdf, vGrid) < 1.5 * uSpacing ? shoreHeightAt(vGrid) : finalHeightAt(vGrid);
   // The dips of the mesh too, but not on land lower than the water, where the surface lies on the ground
-  if (uDisplace > 0.5 && vLevel - vSurface < 0.01) ground = min(ground, meshHeightAt(vGrid, false));
-  float depth = vSurface - ground;
+  float depth = vSurface - bankHeightAt(vGrid, uDisplace > 0.5 && vLevel - vSurface < 0.01);
   if (depth <= 0.01) discard;
 #endif
   vec3 color = uWaterColor;
   float alpha = uOpacity;
+  float foam = 0.0;
   // Correction editing: the blue gets darker with the correction (user decision 2026-12-07). More opaque too in 2D
   // only: in 3D the water stays see-through so that the carved bottom shows (user decision 2026-12-07)
   if (uCorrectionShade) {
@@ -2870,9 +2987,14 @@ void main() {
 #else
     float waterDepth = vSurface - finalHeightAt(vGrid);
 #endif
-    vec4 r = realisticWater(vGrid, waterDepth, vType < 1.5);
+    vec4 r = realisticWater(vGrid, waterDepth);
     color = r.rgb;
     alpha = r.a;
+#ifdef LINE
+    foam = lineFoam(vGrid);
+#else
+    foam = shoreFoam(vGrid, vType < 1.5);
+#endif
   }
 #ifdef SHORE
   // Full at the mapped shoreline and over a steep bank, gone where the surface meets the ground
@@ -2887,6 +3009,7 @@ void main() {
     float sea = smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - shoreHeightAt(vGrid));
     if (vSurface < uSeaLevel && sea >= 1.0) discard;
     cover = max(cover, sea);
+    foam *= 1.0 - sea;
   }
   if (cover <= 0.0) discard;
   alpha *= cover;
@@ -2896,6 +3019,12 @@ void main() {
   if (cover <= 0.0) discard;
   alpha *= cover;
 #endif
+  // Over the water, after its fade at the bank: the foam is strongest where the water ends
+  if (foam > 0.0) {
+    float covered = foam + alpha * (1.0 - foam);
+    color = mix(color, REAL_FOAM * mix(0.6, 1.0, texture(uLight, (vGrid + 0.5) / uSide).r), foam / covered);
+    alpha = covered;
+  }
   gl_FragColor = vec4(applyHaze(color, vDepthM, uDisplace), alpha);
 }
 `

@@ -167,6 +167,9 @@ const SHARED_WITH_WATER = [
   'uLight',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 
+/** Steps from the water to its bank for the foam (bankDistance in shaders.ts) */
+const FOAM_STEPS = 3
+
 /**
  * Uniforms of the water surface shaders (shaders.ts). The shared ones are the terrain material's own objects, so
  * every change to the terrain reaches the water without being set twice
@@ -179,6 +182,7 @@ const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
   uOpacity: { value: WATER_DEFAULT.opacity as number },
   uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
   uCorrectionShade: { value: false },
+  uFoamSteps: { value: FOAM_STEPS },
 })
 
 /** Materials with their uniforms typed by name (ShaderMaterial types them as a string index) */
