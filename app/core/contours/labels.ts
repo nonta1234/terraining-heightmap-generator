@@ -10,6 +10,7 @@
  * a few milliseconds even at 4096, so it runs on the main thread right after the read-back.
  */
 
+import { meshSample } from '~/core/preview/meshLimits'
 import type { LabelCandidates, LabelGrid, MeshSegments } from '~/types/preview'
 
 /** Interval of the labeled contours (m): the index contours of the shader */
@@ -86,8 +87,8 @@ export const labelCandidates = (grid: LabelGrid, data: Float32Array): LabelCandi
 }
 
 /**
- * Heights (m) at the vertices of the 3D mesh, (segments.x + 1) × (segments.y + 1), as the vertex shader samples them (bilinear at
- * uvToSample): the surface the labels can be hidden behind
+ * Heights (m) at the vertices of the 3D mesh, (segments.x + 1) × (segments.y + 1), as the vertex shader samples them (on the
+ * samples: meshSample): the surface the labels can be hidden behind
  */
 export const meshHeights = (grid: LabelGrid, data: Float32Array, segments: MeshSegments): Float32Array => {
   const { width, height, padding: p, nx, ny } = grid
@@ -104,8 +105,8 @@ export const meshHeights = (grid: LabelGrid, data: Float32Array, segments: MeshS
     return top * (1 - ty) + bottom * ty
   }
   for (let j = 0; j <= segments.y; j++) {
-    const y = p + j / segments.y * (ny - 1)
-    for (let i = 0; i <= segments.x; i++) out[j * (segments.x + 1) + i] = bilinear(p + i / segments.x * (nx - 1), y)
+    const y = p + meshSample(j, segments.y, ny)
+    for (let i = 0; i <= segments.x; i++) out[j * (segments.x + 1) + i] = bilinear(p + meshSample(i, segments.x, nx), y)
   }
   return out
 }

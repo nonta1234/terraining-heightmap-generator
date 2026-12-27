@@ -3,6 +3,7 @@
  * area edges (water sides and ground cross-section)
  */
 import { BufferAttribute, BufferGeometry } from 'three'
+import { meshSample } from './meshLimits'
 import type { RasterSize, SampleGrid } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 import type { ShoreStrip, WaterMesh } from '~/types/water'
@@ -90,7 +91,11 @@ export const createWallGeometry = (grid: SampleGrid, segments: MeshSegments) => 
     const base = positions.length / 3
     const count = y0 === y1 ? segments.x : segments.y
     for (let k = 0; k <= count; k++) {
-      const t = k / count
+      // On the samples, as the mesh; counted from the start of its side, not of the edge
+      const back = x1 < x0 || y1 < y0
+      const n = y0 === y1 ? grid.nx : grid.ny
+      const at = meshSample(back ? count - k : k, count, n) / (n - 1)
+      const t = back ? 1 - at : at
       const x = x0 + (x1 - x0) * t
       const y = y0 + (y1 - y0) * t
       positions.push(x, y, 0, x, y, 1)
