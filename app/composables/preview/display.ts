@@ -39,6 +39,8 @@ export const contourSuppressed = ref(false)
 const shownContourStep = () => (contourSuppressed.value ? 0 : contourStep.value)
 /** The correction editing screen is open: the water is shaded by the correction */
 let correctionShade = false
+/** Heights (m) from which on the output cuts off (encodeFit), tinted; the viewport sets them while the Download tab is open */
+let fitRange: { lowest?: number, highest?: number } = {}
 
 const HEIGHT_RANGE_DELAY_MS = 300
 /** Lowest / highest final height inside the area of the last Preview (header of the preview tabs) */
@@ -158,6 +160,7 @@ export const setupDisplay = (v: TerrainView) => {
   v.setExaggeration(exaggeration.value)
   v.setContourStep(shownContourStep())
   v.setSky(showSky.value)
+  v.setFitRange(fitRange.lowest, fitRange.highest)
 }
 
 export const setViewMode = (m: ViewMode) => {
@@ -206,6 +209,12 @@ export const setContourSuppressed = (on: boolean) => {
 export const setCorrectionShade = (on: boolean) => {
   correctionShade = on
   getView()?.setCorrectionShade(on)
+}
+/** Tint the heights below lowest and above highest (m), which do not fit the output; undefined: none on that side */
+export const setFitRange = (lowest?: number, highest?: number) => {
+  if (fitRange.lowest === lowest && fitRange.highest === highest) return
+  fitRange = { lowest, highest }
+  getView()?.setFitRange(lowest, highest)
 }
 /** 2D view: normalized area coordinates (x right, y down, 0..1) <-> CSS pixels in the stage */
 export const toScreen = (x: number, y: number) => getView()?.normalizedToScreen(x, y)

@@ -491,6 +491,26 @@ vec3 applyHaze(vec3 c, float d, float displace) {
 `
 
 /**
+ * Heights that do not fit the 16-bit values of the output (user decision 2026-12-28), tinted while the Download tab is
+ * open: red where they are cut off at the top, purple where they are written as 0. Half see-through, so that the relief
+ * still reads
+ */
+const heightFit = /* glsl */ `
+/** Lowest and highest height (m) that fit (encodeFit); far beyond any height where nothing is to be shown */
+uniform vec2 uFitRange;
+const vec3 FIT_UNDER = vec3(0.58, 0.24, 0.90);
+const vec3 FIT_OVER = vec3(0.92, 0.24, 0.20);
+const float FIT_TINT = 0.55;
+
+/** Color c of what stands on the ground of height h (m), which changes by w from pixel to pixel */
+vec3 tintUnfit(vec3 c, float h, float w) {
+  w = max(w, 1e-3);
+  c = mix(c, FIT_UNDER, FIT_TINT * clamp((uFitRange.x - h) / w, 0.0, 1.0));
+  return mix(c, FIT_OVER, FIT_TINT * clamp((h - uFitRange.y) / w, 0.0, 1.0));
+}
+`
+
+/**
  * Sky behind the 3D terrain (realistic colors, display only): one quad over the whole view, drawn first, its color from
  * the elevation of the view ray. The horizon has the color of the haze, so that the far terrain fades into it
  */
@@ -1251,6 +1271,7 @@ uniform bool uLandRamp;
 uniform float uLandMin;
 ${realisticSun}
 ${realisticHaze}
+${heightFit}
 /** Sun and sky of the realistic colors (lightFragmentShader), over the whole grid */
 uniform sampler2D uLight;
 /**
@@ -1856,6 +1877,8 @@ void main() {
     rgb = texture(uRamp, vec2(t, 0.5)).rgb * 0.6 + vec3(shade) * 0.4;
   }
 
+  rgb = tintUnfit(rgb, h, fwidth(h));
+
   // Elevation contours of the final heights, under the check overlays
   if (uContourStep > 0.0) {
     float line = lineAt(h, uContourStep, CONTOUR_WIDTH);
@@ -1922,6 +1945,8 @@ varying vec3 vLight;
 /** Light that this tree gains or loses */
 varying float vOwn;
 varying float vDepthM;
+/** Height (m) of the ground at the foot */
+varying float vGroundM;
 /** 0 near, 1 where the trees of the ground take over */
 varying float vFade;
 /** Height in the tree 0..1 */
@@ -1982,7 +2007,8 @@ void main() {
     + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * ground.z));
 
   // x right, y down, z up on the grid; in the scene y is up
-  vec3 world = vec3(foot - 0.5 * (uInner - 1.0) * uSpacing + p.xy, finalHeightAt(g) * uExaggeration + p.z);
+  vGroundM = finalHeightAt(g);
+  vec3 world = vec3(foot - 0.5 * (uInner - 1.0) * uSpacing + p.xy, vGroundM * uExaggeration + p.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(world.xzy * uUnitsPerMeter, 1.0);
   vDepthM = gl_Position.w / uUnitsPerMeter;
 }
@@ -1992,6 +2018,7 @@ export const nearTreeFragmentShader = /* glsl */ `
 precision highp float;
 ${realisticSun}
 ${realisticHaze}
+${heightFit}
 uniform float uDisplace;
 /** Leaves or twigs: brightness, times the alpha, and shape */
 uniform sampler2D uCards;
@@ -2003,6 +2030,7 @@ varying vec3 vDark;
 varying vec3 vLight;
 varying float vOwn;
 varying float vDepthM;
+varying float vGroundM;
 varying float vFade;
 varying float vUp;
 
@@ -2030,7 +2058,7 @@ void main() {
     light *= mix(1.0, MODEL_FADE_LIGHT * (0.45 + 0.55 * smoothstep(0.0, 0.85, vUp)), vFade);
     c = mix(vDark, vLight, clamp(light + 0.5 * vOwn, 0.0, 1.25));
   }
-  gl_FragColor = vec4(applyHaze(c * vLit, vDepthM, uDisplace), cover);
+  gl_FragColor = vec4(applyHaze(tintUnfit(c * vLit, vGroundM, 0.0), vDepthM, uDisplace), cover);
 }
 `
 
@@ -2186,6 +2214,8 @@ ${treeCardPlace}
 /** Cards of the trees one by one, where the canopy is open: as the models were, from the same cells */
 export const treeCardVertexShader = /* glsl */ `
 ${treeCardHead}
+/** Height (m) of the ground at the foot */
+varying float vGroundM;
 /** Size of the trees on the cards, in their crown radius on the ground */
 const float CARD_SIZE = 1.4;
 attribute vec2 aCell;
@@ -2224,7 +2254,8 @@ void main() {
   }
   vec3 tint = cardTint(TREE_TINT.x * (2.0 * fract(tree.seed * 2741.3) - 1.0) + TREE_TINT.y * stand + shift) * lift * CARD_LIGHT;
   vec4 bake = uCardBake[kind];
-  float ground = finalHeightAt(foot / uSpacing + uPadding) * uExaggeration * uDisplace;
+  vGroundM = finalHeightAt(foot / uSpacing + uPadding);
+  float ground = vGroundM * uExaggeration * uDisplace;
   vPatches = 0.0;
   cardTall = grownTall / grownWide;
   placeCard(foot, ground, bake.x * r * grownWide, bake.y * r * grownTall, vec2(0.0), 6.2832 * fract(tree.seed * 3137.1), kind, tint);
@@ -2237,6 +2268,8 @@ void main() {
 /** Cards of groups of trees where the canopy is closed: one on each clump cell, growing as the clumps did */
 export const treeGroupVertexShader = /* glsl */ `
 ${treeCardHead}
+/** Height (m) of the ground at the foot */
+varying float vGroundM;
 /** Size (px) of a group on the screen from which its patches of light are drawn for each pixel */
 const float GROUP_PATCHES_PX = 240.0;
 /** The clump radius (m) at which a group is as large as in its picture, and the size and light of the groups */
@@ -2252,7 +2285,8 @@ void main() {
   vec4 t = texelFetch(uTreeDensity, sampleOf(foot), 0);
   float closed = canopyClosed(t.r);
   if (closed < CLUMP_CLOSED.x || uTreeEye.w <= 0.0) return;
-  float ground = finalHeightAt(foot / uSpacing + uPadding) * uExaggeration * uDisplace;
+  vGroundM = finalHeightAt(foot / uSpacing + uPadding);
+  float ground = vGroundM * uExaggeration * uDisplace;
   vec3 d = vec3(foot, ground) - uTreeEye.xyz;
   float grow = smoothstep(CLUMP_CLOSED.x, CLUMP_CLOSED.y, closed);
   if (grow <= 0.0) return;
@@ -2375,12 +2409,15 @@ export const treeCardFragmentShader = /* glsl */ `
 precision highp float;
 ${realisticSun}
 ${realisticHaze}
+${heightFit}
 uniform float uDisplace;
 /** The pictures, 2 x 2, each TREE_CARD_FRAMES x TREE_CARD_FRAMES frames: color (alpha premultiplied), normal and light (alpha) */
 uniform sampler2D uCardColor;
 uniform sampler2D uCardNormal;
 /** Pixel ratio drawn with over the full one (motionRatio.ts) */
 uniform float uPixelShare;
+/** Height (m) of the ground at the foot */
+varying float vGroundM;
 varying vec2 vUv;
 varying vec2 vFrameA;
 varying vec2 vFrameB;
@@ -2479,7 +2516,7 @@ void main() {
   // As the canopy on the ground in 2D (drawTrees)
   if (vPatches > 0.0) albedo *= max(1.0 + vPatches * ${glsl(CANOPY_PATCH_STRENGTH)} * canopyPatches(vWorld), 0.3);
   vec3 lit = albedo * (vSun * max(dot(n, REAL_SUN_DIR), 0.0) + vSky * nt.a);
-  gl_FragColor = vec4(applyHaze(lit, vDepthM, uDisplace), cover);
+  gl_FragColor = vec4(applyHaze(tintUnfit(lit, vGroundM, 0.0), vDepthM, uDisplace), cover);
 }
 `
 
@@ -2537,6 +2574,8 @@ varying vec3 vLit;
  */
 varying vec2 vUp;
 varying float vDepthM;
+/** Height (m) of the ground at the foot */
+varying float vGroundM;
 /** Position (m): on the grid, height over the ground */
 varying vec3 vSpot;
 
@@ -2612,6 +2651,7 @@ void main() {
   vLit = REAL_SUN * (max(dot(groundNormal, REAL_SUN_DIR), 0.0) * light.r)
     + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * groundNormal.z));
 
+  vGroundM = finalHeightAt(g);
   // Each point of a crown on the ground under it; x right, y down, z up on the grid; in the scene y is up
   vec3 world = vec3(p - 0.5 * (uInner - 1.0) * uSpacing, finalHeightAt(p / uSpacing + uPadding) * uExaggeration + local.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(world.xzy * uUnitsPerMeter, 1.0);
@@ -2623,6 +2663,7 @@ export const canopyClumpFragmentShader = /* glsl */ `
 precision highp float;
 ${realisticSun}
 ${realisticHaze}
+${heightFit}
 uniform float uDisplace;
 
 varying vec3 vNormal;
@@ -2631,6 +2672,7 @@ varying vec3 vLight;
 varying vec3 vLit;
 varying vec2 vUp;
 varying float vDepthM;
+varying float vGroundM;
 varying vec3 vSpot;
 
 /** Sizes (m) of the tufts of leaves, coarse and fine */
@@ -2665,7 +2707,7 @@ void main() {
   float shade = mix(0.45, 1.05, smoothstep(0.0, 0.93, vUp.x)) * mix(0.7, 1.0, vUp.y);
   float sun = clamp(0.45 + 0.65 * dot(normalize(vNormal), REAL_SUN_DIR), 0.0, 1.2);
   vec3 c = mix(vDark, vLight, sun * shade * tufts);
-  gl_FragColor = vec4(applyHaze(c * vLit, vDepthM, uDisplace), 1.0);
+  gl_FragColor = vec4(applyHaze(tintUnfit(c * vLit, vGroundM, 0.0), vDepthM, uDisplace), 1.0);
 }
 `
 
@@ -2752,6 +2794,7 @@ uniform float uDisplace;
 /** Water color (0..1, as written: no color space conversion, like the ramp) */
 uniform vec3 uWaterColor;
 ${realisticHaze}
+${heightFit}
 varying vec2 vArea;
 varying vec2 vGrid;
 varying float vDepthM;
@@ -3002,6 +3045,8 @@ float lineFoam(vec2 g, float depth) {
 void main() {
   // Only the area: the water polygons reach into the fetch padding around it, where the terrain is not drawn
   if (any(lessThan(vArea, vec2(0.0))) || any(greaterThan(vArea, vec2(1.0)))) discard;
+  float bottom = finalHeightAt(vGrid);
+  float bottomChange = fwidth(bottom);
 #ifdef SHORE
   // Inside the ground. By the heights, not the depth buffer: level land has the height of the water
   float depth = vSurface - bankHeightAt(vGrid);
@@ -3069,6 +3114,8 @@ void main() {
     color = mix(color, REAL_FOAM * mix(0.6, 1.0, texture(uLight, (vGrid + 0.5) / uSide).r), foam / covered);
     alpha = covered;
   }
+  // By the ground under it, which the water would hide
+  color = tintUnfit(color, bottom, bottomChange);
   gl_FragColor = vec4(applyHaze(color, vDepthM, uDisplace), alpha);
 }
 `

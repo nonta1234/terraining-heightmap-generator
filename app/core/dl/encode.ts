@@ -6,9 +6,14 @@
  */
 import type { EncodeSettings } from '~/types/dl'
 
-export const encodeTransform = (s: EncodeSettings, min: number, max: number) => {
+/** Base level (m) and height scale (×) in effect for a height range */
+export const encodeScale = (s: EncodeSettings, min: number, max: number) => {
   const base = s.adjustToMin ? min : s.baseLevel
-  const scale = s.scaleMode === 'normalize' ? s.elevationScale / (max - base) : s.heightScale
+  return { base, scale: s.scaleMode === 'normalize' ? s.elevationScale / (max - base) : s.heightScale }
+}
+
+export const encodeTransform = (s: EncodeSettings, min: number, max: number) => {
+  const { base, scale } = encodeScale(s, min, max)
   const unit = s.elevationScale / 65535
   return { base, factor: scale / unit }
 }

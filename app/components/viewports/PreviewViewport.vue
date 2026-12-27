@@ -1,7 +1,11 @@
 <script setup lang="ts">
 // Modify / Download viewport: one Three.js viewer shared by both tabs (created on the first Preview result). Progress
 // and errors are in the status bar
+import { encodeFit } from '~/core/dl/encode'
+
 const session = usePreviewSession()
+const { tab } = useTab()
+const hc = useHeightConversion()
 const viewRef = ref<HTMLDivElement>()
 
 /** Before the viewer exists: no Preview yet (or the first one cancelled), the first one running, or it failed */
@@ -11,6 +15,14 @@ const viewportNotice = computed(() => {
   if (session.demStatus.value === 'error') return 'Preview failed. See the status bar.'
   return 'Press Preview on the Map tab.'
 })
+// On the Download tab, the heights that do not fit the 16-bit values are tinted (user decision 2026-12-28): those the
+// warnings under Height conversion tell of
+watchEffect(() => {
+  const range = session.heightRange.value
+  const fit = tab.value === 'download' && range ? encodeFit(hc, range.min, range.max) : {}
+  session.setFitRange(fit.under?.base, fit.over?.top)
+})
+
 onMounted(() => {
   if (viewRef.value) session.attach(viewRef.value)
 })
