@@ -93,11 +93,11 @@ html.ui-m3 {
     }
   }
 
-  // ---------- Menu (M3: surface-container, elevation 2, rounded items with on-surface 8% hover, selected secondary-container) ----------
+  // ---------- Menu (surface-container-high as the help tips, user decision 2026-12-29; elevation 2, rounded items with on-surface 8% hover, selected secondary-container) ----------
   .dropdown-menu {
     padding: 4px;
     border-radius: 16px;
-    background-color: var(--md-sys-color-surface-container);
+    background-color: var(--md-sys-color-surface-container-high);
     color: var(--md-sys-color-on-surface);
     font-size: 14px;
     line-height: 20px;
