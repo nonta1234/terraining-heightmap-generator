@@ -63,13 +63,17 @@ const noise = (h: Float32Array, g: SampleGrid, p: NoiseParams, mask: Uint8Array,
     sdf,
   )
 
+/** Reports of the hydraulic step: the droplets run in this many parts (each droplet has its own number: same result) */
+const HYDRAULIC_PARTS = 50
+
 export const runChunkStages = (
   dem: Float32Array,
   g: SampleGrid,
   effects: ChunkEffects,
   erosion: ErosionParams | null,
   water: ChunkWater,
-  onStep?: (step: string) => void,
+  /** `done`: share of the step (0–1), from the erosion steps */
+  onStep?: (step: string, done?: number) => void,
 ): Float32Array => {
   const { mask, sdf } = water.fields
   onStep?.('effects')
@@ -82,7 +86,11 @@ export const runChunkStages = (
       // Hydraulic erosion runs per chunk (ADR 0009) on the droplets of the whole grid that start in the chunk, so the
       // chunks differ from the undivided grid only where droplets outside them changed the terrain (ADR 0021)
       if (g.origin) e.set_frame(g.origin.nx + 2 * g.padding, g.origin.ny + 2 * g.padding, g.origin.i, g.origin.j)
-      e.run(0, e.total)
+      const total = e.total
+      for (let i = 0; i < HYDRAULIC_PARTS; i++) {
+        e.run(Math.floor(total * i / HYDRAULIC_PARTS), Math.floor(total * (i + 1) / HYDRAULIC_PARTS))
+        onStep?.('hydraulic', (i + 1) / HYDRAULIC_PARTS)
+      }
       h = e.heights()
     } finally {
       e.free()
@@ -92,7 +100,11 @@ export const runChunkStages = (
     onStep?.('thermal')
     const t = new ThermalRelaxer(h, dem, g.width, g.height, g.spacing, erosion.talusAngle, mask)
     try {
-      for (let i = t.iterations; i > 0; i--) t.step()
+      const { iterations } = t
+      for (let i = 1; i <= iterations; i++) {
+        t.step()
+        onStep?.('thermal', i / iterations)
+      }
       h = t.heights()
     } finally {
       t.free()

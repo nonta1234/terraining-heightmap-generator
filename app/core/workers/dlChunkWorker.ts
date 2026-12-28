@@ -19,7 +19,7 @@ import type { DlChunkWorkerApi } from '~/types/workers'
 class DlChunkWorker implements DlChunkWorkerApi {
   private ready?: Promise<unknown>
 
-  public async process(task: ChunkTask, onStep?: (step: string) => void): Promise<{ ms: number }> {
+  public async process(task: ChunkTask, onStep?: (step: string, done?: number) => void): Promise<{ ms: number }> {
     this.ready ??= init()
     await this.ready
     const t0 = performance.now()

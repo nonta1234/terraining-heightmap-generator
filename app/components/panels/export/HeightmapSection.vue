@@ -12,7 +12,7 @@ const dl = useDownloadSession()
 const st = usePipelineStages()
 const hc = useHeightConversion()
 
-const PHASE_LABEL: Record<string, string> = { chunks: 'Processing chunks', assembling: 'Assembling', encoding: 'Encoding', done: 'Finishing' }
+const PHASE_LABEL: Record<string, string> = { preparing: 'Preparing', chunks: 'Processing chunks', assembling: 'Assembling', encoding: 'Encoding', done: 'Finishing' }
 const doneCount = computed(() => countDone(dl.progress.value?.chunks ?? []))
 /** Heights of the result that do not fit the 16-bit range, from the DL's exact range */
 const resultWarnings = computed(() => heightFitWarnings(hc, dl.result.value))

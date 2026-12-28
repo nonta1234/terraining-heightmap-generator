@@ -82,7 +82,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     // the zoom the preview fetches; the DL gets the ceilings through the snapshot
     const caps = await zoomCaps(this.ctx, source, request.grid, !!request.cs2, check)
     const wanted = previewFetchZoom(request, grid, caps.world) ?? requiredZoom(grid, caps.world, source.minZoom)
-    const settled = await settleZoom(this.ctx, source, grid, wanted, check)
+    const settled = await settleZoom(this.ctx, source, grid, wanted, check, null, share => onProgress?.({ phase: 'preparing', share }))
     if (settled < wanted) caps.world -= wanted - settled
     const fetchZoom = previewFetchZoom(request, grid, caps.world)
     const downloadZoom = previewDownloadZoom(request, caps.world)

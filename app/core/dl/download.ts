@@ -11,6 +11,8 @@ import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixe
 import { dlPaddingMeters } from './padding'
 import { BAND_SAMPLES, prefetchTerrain, prepareTerrain, renderOutput } from './renderOutput'
 import type { OutputTerrain } from './renderOutput'
+import { within } from '~/core/progress'
+import { DL_BAR } from './progress'
 import { getSource } from '~/core/sources/definitions'
 import type { ArchiveCache } from './archiveCache'
 import type { ChunkWorkerPool } from './chunkPool'
@@ -93,10 +95,15 @@ export const runDownload = async (
       // A failure is reported by the world map's own run, which waits for the same promise
       worldTerrain.then(t => prefetchTerrain(ctx, t.tiles, job, archive)).catch(() => undefined)
     }
+    // The line of the whole DL: the outputs have equal parts of it (CS2: two of the same size)
+    const outputCount = playable ? 2 : 1
     const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
       const isPlayable = grid === playable
       const ahead = isPlayable ? { onFetched: fetchWorldAhead } : { terrain: () => worldTerrain }
-      const o = await renderOutput(ctx, pool, output, grid, outer, isPlayable ? playableCap : worldCap, job, waterTiles, archive, check, aborted, sink, onProgress, ahead)
+      const part = (DL_BAR.encoding - DL_BAR.outputs) / outputCount
+      const from = DL_BAR.outputs + part * outputs.length
+      const onOutput = onProgress && ((p: DownloadProgress) => onProgress({ ...p, bar: within(p.bar, from, from + part) }))
+      const o = await renderOutput(ctx, pool, output, grid, outer, isPlayable ? playableCap : worldCap, job, waterTiles, archive, check, aborted, sink, onOutput, ahead)
       outputs.push(o.stats)
       retries += o.retries
     }
@@ -136,7 +143,7 @@ export const runDownload = async (
     const te = performance.now()
     const t = encodeTransform(job.encode, min, max)
     const files: DownloadResult['files'] = []
-    for (const im of images) {
+    for (const [i, im] of images.entries()) {
       const size = im.nx === im.ny ? `${im.nx}` : `${im.nx}x${im.ny}`
       const fileName = `${im.name}-${size}.${job.format}`
       const rows = Math.max(1, Math.floor(BAND_SAMPLES / im.nx))
@@ -145,7 +152,9 @@ export const runDownload = async (
       try {
         for (let y0 = 0; y0 < im.ny; y0 += rows) {
           check()
-          onProgress?.({ phase: 'encoding', output: im.name, cols: 1, chunks: [], step: `${Math.round(100 * y0 / im.ny)}%` })
+          const encoded = (y: number) => (i + y / im.ny) / images.length
+          const bar = within({ at: encoded(y0), upTo: encoded(Math.min(y0 + rows, im.ny)) }, DL_BAR.encoding, DL_BAR.cleanup)
+          onProgress?.({ phase: 'encoding', output: im.name, cols: 1, chunks: [], step: `${Math.round(100 * y0 / im.ny)}%`, bar })
           const h = Math.min(rows, im.ny - y0)
           const heights = await readFloats(dir, im.file, y0 * im.nx, h * im.nx)
           const be = new Uint8Array(h * im.nx * 2)
@@ -160,7 +169,7 @@ export const runDownload = async (
       files.push({ name: fileName, file: await out.file() })
     }
     const now = performance.now()
-    onProgress?.({ phase: 'done', output: '', cols: 1, chunks: [], step: '' })
+    onProgress?.({ phase: 'done', output: '', cols: 1, chunks: [], step: '', bar: { at: DL_BAR.cleanup, upTo: DL_BAR.end } })
     const w = job.water
     const z = outputs[0]!.zoom
     return {

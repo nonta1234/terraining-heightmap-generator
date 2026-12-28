@@ -114,12 +114,17 @@ export const settleZoom = async (
   zoom: number,
   check: () => void,
   archive?: ArchiveTiles | null,
+  /** Share of the check done, 0–1: a lower zoom after a missing tile takes what is left */
+  onProgress?: (share: number) => void,
 ): Promise<number> => {
   const ts = source.tileSize
+  let share = 0
   for (let z = zoom; z > source.maxZoom; z--) {
     // Nearest to the center first (planTiles), a batch at a time, so a missing land tile stops the zoom early
     const tiles = planTiles(grid, z, ts).tiles
     let landMissing = false
+    const start = share
+    let checked = 0
     const ancestorOf = async (tz: number, x: number, y: number) => {
       const k = `${source.id}/${tz}/${x}/${y}`
       const cached = ctx.cache.get(k)
@@ -143,7 +148,11 @@ export const settleZoom = async (
       }
     }
     for (let i = 0; i < tiles.length && !landMissing; i += SETTLE_BATCH) {
-      await Promise.all(tiles.slice(i, i + SETTLE_BATCH).map(settleOne))
+      await Promise.all(tiles.slice(i, i + SETTLE_BATCH).map(async (t) => {
+        await settleOne(t)
+        share = start + (1 - start) * ++checked / tiles.length
+        onProgress?.(share)
+      }))
     }
     if (!landMissing) return z
   }
