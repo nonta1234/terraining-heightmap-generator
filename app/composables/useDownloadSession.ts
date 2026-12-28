@@ -198,7 +198,7 @@ export const useDownloadSession = () => {
         ...info,
         files: files.map((f) => {
           const output = f.name.split('-')[0]!
-          return { output, name: `${base}${suffixOf(output, cs2)}.${format.value}`, stored: f.name, file: f.file }
+          return { output, name: `${base}${suffixOf(output, cs2)}.${job.format}`, stored: f.name, file: f.file }
         }),
       }
     } catch (e) {

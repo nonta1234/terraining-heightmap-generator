@@ -112,7 +112,6 @@ export const historyEntryOf = () => {
 /** The history for the History tab */
 export const usePreviewHistory = () => {
   const area = useArea()
-  const hc = useHeightConversion()
   const areaEdit = useAreaEdit()
   // Another browser tab may have added some
   onBeforeMount(() => {
@@ -132,7 +131,7 @@ export const usePreviewHistory = () => {
     /** Put the area back on the map; nothing is fetched until Preview */
     open: (e: HistoryEntry) => {
       // As a change of the preset on the Map tab
-      if (e.area.preset !== area.preset) hc.elevationScale = mapSpec[e.area.preset].defaultEs
+      if (e.area.preset !== area.preset) areaEdit.applyPresetOutput(e.area.preset)
       Object.assign(area, clone(e.area))
       areaEdit.applyArea()
     },

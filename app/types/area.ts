@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { BATHYMETRY_CHOICES, DEM_SOURCES, WATER_SOURCES } from './sources'
 import { SAMPLING_MODES, type SamplingMode } from './grid'
 
-export const MAP_TYPES = ['cs1', 'cs2', 'unity', 'ue', 'custom'] as const
+export const MAP_TYPES = ['cs1', 'cs2', 'tf3', 'csm', 'unity', 'ue', 'custom'] as const
 export type MapType = typeof MAP_TYPES[number]
 
 /** Ver2's 'cs2play' (CS2 with the playable area shown) is read as 'cs2': Ver3 always shows the playable area */
@@ -19,14 +19,22 @@ export type GridSpec = {
 }
 
 export type MapSpec = {
+  /** Short name (status bar, history, Output); the Preset menu has the full names of the games */
   name: string
   defaultSize: number | undefined
   defaultRes: number
+  /** Elevation scale (m): the height of the full 16-bit range */
   defaultEs: number
+  /** Base level (m): the height written as 0. Below 0 it leaves room for the sea and its floor */
+  defaultBase: number
+  /** The game fixes the elevation scale */
+  fixedEs?: boolean
+  /** The game reads PNG only */
+  pngOnly?: boolean
   resolutions: number[]
   /**
    * Where the heightmap pixels sit: 'vertex' puts the first and last pixels on the area edges (resolution - 1
-   * intervals: CS1, Unity, UE); 'cell-center' samples the centers of resolution cells (CS2)
+   * intervals: CS1, TF3, Citystate Metropolis, Unity, UE); 'cell-center' samples the centers of resolution cells (CS2)
    */
   sampling: SamplingMode
   grid: GridSpec
@@ -41,7 +49,7 @@ export const areaSchema = z.object({
   angle: z.number(),
   preset: mapTypeSchema,
   resolution: z.number(),
-  /** Custom preset: height of the output (px); the other presets are square (areaResolutionH) */
+  /** Custom and TF3 presets: height of the output (px); the other presets are square (areaResolutionH) */
   resolutionH: z.number(),
   /** Custom preset: where the pixels sit (mapSpec sampling of the others) */
   customSampling: samplingSchema,
