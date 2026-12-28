@@ -4,7 +4,7 @@
 import { heightFitWarnings } from '~/composables/useDownloadSession'
 import { encodeScale } from '~/core/dl/encode'
 import type { ScaleMode } from '~/types/area'
-import { HEIGHT_SCALE_MAX } from '~/utils/const'
+import { HEIGHT_SCALE_MAX, mapSpec } from '~/utils/const'
 
 const session = usePreviewSession()
 const area = useArea()
@@ -16,8 +16,8 @@ const modeOptions: { value: ScaleMode, label: string }[] = [
   { value: 'trim', label: 'Trim' },
   { value: 'normalize', label: 'Normalize' },
 ]
-/** CS1: the game fixes the elevation scale */
-const elevationFixed = computed(() => area.preset === 'cs1')
+/** CS1 and Citystate Metropolis: the game fixes the elevation scale */
+const elevationFixed = computed(() => !!mapSpec[area.preset].fixedEs)
 
 // Normalize works the height scale out from the preview's final heights: shown read-only (user decision 2026-12-28), while
 // the set one is kept for Trim. None before a Preview, or with the base level at or above the highest point
@@ -34,6 +34,17 @@ const shownScale = computed({
   },
 })
 
+// TF3 asks for the heights of black and white at the import. Counted from the sea level, which stays at 0 whatever the
+// height scale. None while the scale or the base level waits for a Preview (Normalize, Adjust to min)
+const tf3Heights = computed(() => {
+  const range = session.heightRange.value
+  if (area.preset !== 'tf3' || ((hc.adjustToMin || hc.scaleMode === 'normalize') && !range)) return undefined
+  const { base, scale } = encodeScale(hc, range?.min ?? 0, range?.max ?? 0)
+  if (!Number.isFinite(scale) || scale <= 0) return undefined
+  const min = base * scale
+  return { min, max: min + hc.elevationScale }
+})
+
 // Heights that do not fit the 16-bit range (user decision 2026-12-07), from the preview's final heights (padding
 // excluded, the header's Max / Min); HeightmapSection checks the DL's exact range after it
 const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value))
@@ -42,7 +53,7 @@ const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value)
 <template>
   <div class="section">
     <div class="section-head">
-      <h2 class="section-title"><SectionIcon name="height" />Height conversion<HelpTip label="Height conversion">How heights become the 16-bit values of the file. Elevation scale: the height of the full 0–65535 range in the game (fixed for CS1). Base level: the height written as 0, or Adjust to min to use the lowest point. Scale mode: Trim multiplies the heights by the height scale and cuts off what goes over the top; Normalize fits the heights from the base level to the highest point into the elevation scale, shrinking or stretching them; the height scale then shows the resulting factor, estimated from the preview.</HelpTip></h2>
+      <h2 class="section-title"><SectionIcon name="height" />Height conversion<HelpTip label="Height conversion">How heights become the 16-bit values of the file. Elevation scale: the height of the full 0–65535 range in the game (fixed for CS1 and CSM). Base level: the height written as 0, or Adjust to min to use the lowest point. Scale mode: Trim multiplies the heights by the height scale and cuts off what goes over the top; Normalize fits the heights from the base level to the highest point into the elevation scale, shrinking or stretching them; the height scale then shows the resulting factor, estimated from the preview. For TF3, type the Min and Max height shown here as Minimum and Maximum Height when you import the heightmap in the game, with the Water level at 0.</HelpTip></h2>
     </div>
     <div class="rows">
       <div class="row">
@@ -65,6 +76,16 @@ const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value)
         <label class="label" for="vert-scale">Height scale</label>
         <NumberInput v-model="shownScale" input-id="vert-scale" class="control field" :min="0" :max="Math.max(HEIGHT_SCALE_MAX, normalizedScale ?? 0)" :step="0.001" unit="×" :disabled="hc.scaleMode === 'normalize'" :text-hidden="shownScale === undefined" />
       </div>
+      <template v-if="area.preset === 'tf3'">
+        <div class="row">
+          <span class="label">Min height</span>
+          <span class="control readout num">{{ tf3Heights ? tf3Heights.min.toFixed(1) : '–' }}<span class="unit">m</span></span>
+        </div>
+        <div class="row">
+          <span class="label">Max height</span>
+          <span class="control readout num">{{ tf3Heights ? tf3Heights.max.toFixed(1) : '–' }}<span class="unit">m</span></span>
+        </div>
+      </template>
     </div>
     <div v-if="warnings.length" class="warnings notice-card" role="status">
       <p v-for="w in warnings" :key="w" class="warning">{{ w }}</p>

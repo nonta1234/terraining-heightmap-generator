@@ -1,10 +1,16 @@
 // Map tab: edits of the area (preset, world size, resolution, UE World Partition)
-import { areaHeightKm, areaSizeOf, areaWidthRange, mapSpec, otherResolution, worldPartitionResolution } from '~/utils/const'
+import { areaHeightKm, areaWidthRange, mapSpec, otherResolution, presetWidthKm, worldPartitionResolution } from '~/utils/const'
+import { nearestTf3Shape, tf3ShapeOf, type Tf3Ratio, type Tf3Shape, type Tf3Size } from '~/utils/tf3'
+import type { MapType } from '~/types/area'
+
+/** TF3: the map picked last. Two maps have the same resolutions (Tiny 1:3 and 1:4), so these alone cannot tell which */
+const tf3Picked = shallowRef<Tf3Shape>()
 
 export const useAreaEdit = () => {
   const mapbox = useMapbox()
   const area = useArea()
   const hc = useHeightConversion()
+  const { heightmap } = useExportSettings()
 
   /** Range of the width (km), with both sides within the sizes of the preset */
   const sizeRange = computed(() => areaWidthRange(area))
@@ -46,13 +52,35 @@ export const useAreaEdit = () => {
   }
 
   const resetSize = () => {
-    changeSize(areaSizeOf(area.preset).default)
+    changeSize(presetWidthKm(area))
   }
 
-  /** After the preset changed: its defaults for resolution, elevation scale and size */
+  /** What a change to this preset does to the output: its elevation scale and base level, and PNG where the game reads only that */
+  const applyPresetOutput = (preset: MapType) => {
+    const spec = mapSpec[preset]
+    hc.elevationScale = spec.defaultEs
+    hc.baseLevel = spec.defaultBase
+    if (spec.pngOnly) heightmap.format = 'png'
+  }
+
+  /** TF3: the map size and ratio, read from the resolutions */
+  const tf3Shape = computed(() => {
+    const p = tf3Picked.value
+    return p?.w === area.resolution && p.h === area.resolutionH ? p : nearestTf3Shape(area.resolution, area.resolutionH)
+  })
+  /** TF3: another map size or ratio, at its size in the game */
+  const changeTf3 = (size: Tf3Size, ratio: Tf3Ratio) => {
+    const shape = tf3ShapeOf(size, ratio)
+    tf3Picked.value = shape
+    area.resolution = shape.w
+    area.resolutionH = shape.h
+    resetSize()
+  }
+
+  /** After the preset changed: its defaults for resolution, height conversion and size */
   const changePreset = () => {
     if (area.preset !== 'ue') area.worldPartition = false
-    hc.elevationScale = mapSpec[area.preset].defaultEs
+    applyPresetOutput(area.preset)
     area.resolution = area.resolutionH = mapSpec[area.preset].defaultRes
     resetSize()
     redraw(false)
@@ -72,5 +100,5 @@ export const useAreaEdit = () => {
     if (mapbox.value.map) redraw(false)
   }
 
-  return { sizeRange, heightKm, heightRange, resolutions, changeSize, changeHeight, reshape, changeResolutionW, changeResolutionH, resetSize, changePreset, changeWorldPartition, changeCells, applyArea }
+  return { sizeRange, heightKm, heightRange, resolutions, changeSize, changeHeight, reshape, changeResolutionW, changeResolutionH, resetSize, changePreset, applyPresetOutput, tf3Shape, changeTf3, changeWorldPartition, changeCells, applyArea }
 }

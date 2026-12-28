@@ -2,6 +2,7 @@ import type { Area, HeightConversion, GridSpec, MapSpec, MapType } from '~/types
 import type { StyleList } from '~/types/map'
 import type { SamplingMode } from '~/types/grid'
 import { heightKmOf } from '~/utils/areaShape'
+import { TF3_DEFAULT, nearestTf3Shape, tf3WidthKm } from '~/utils/tf3'
 
 /** First map style; the style control changes it on the map only (not saved) */
 export const INITIAL_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12?optimize=true'
@@ -43,6 +44,8 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultSize: 17.280,
     defaultRes: 1081,
     defaultEs: 1023.984375,
+    defaultBase: 0,
+    fixedEs: true,
     resolutions: [1081],
     sampling: 'vertex',
     grid: gridCs1,
@@ -52,15 +55,44 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultSize: 57.344,
     defaultRes: 4096,
     defaultEs: 4096,
+    defaultBase: 0,
     resolutions: [4096],
     sampling: 'cell-center',
     grid: gridCs2,
+  },
+  // Transport Fever 3: the size and ratio of the map set the resolutions (utils/tf3.ts). The player types the heights of
+  // black and white in the game, so these two are only a start (user decision 2026-12-29); its water is best at 0 m
+  tf3: {
+    name: 'TF3',
+    defaultSize: tf3WidthKm(TF3_DEFAULT.w),
+    defaultRes: TF3_DEFAULT.w,
+    defaultEs: 4096,
+    defaultBase: -100,
+    pngOnly: true,
+    resolutions: [],
+    sampling: 'vertex',
+    grid: gridEngine,
+  },
+  // Citystate Metropolis: black is 0 m and white 1500 m, 1 m/px. Its sea is at 40 m unless the player moves it, so the
+  // base level puts the real sea level there
+  csm: {
+    name: 'CSM',
+    defaultSize: 8.192,
+    defaultRes: 8193,
+    defaultEs: 1500,
+    defaultBase: -40,
+    fixedEs: true,
+    pngOnly: true,
+    resolutions: [8193],
+    sampling: 'vertex',
+    grid: gridEngine,
   },
   unity: {
     name: 'Unity',
     defaultSize: undefined,
     defaultRes: 513,
     defaultEs: 512,
+    defaultBase: 0,
     resolutions: [33, 65, 129, 257, 513, 1025, 2049, 4097],
     sampling: 'vertex',
     grid: gridEngine,
@@ -70,6 +102,7 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultSize: undefined,
     defaultRes: 505,
     defaultEs: 512,
+    defaultBase: 0,
     resolutions: [127, 253, 505, 1009, 2017, 4033, 8129],
     sampling: 'vertex',
     grid: gridEngine,
@@ -80,6 +113,7 @@ export const mapSpec: Record<MapType, MapSpec> = {
     defaultSize: undefined,
     defaultRes: 1025,
     defaultEs: 512,
+    defaultBase: 0,
     resolutions: [],
     sampling: 'vertex',
     grid: gridEngine,
@@ -104,9 +138,9 @@ export const CUSTOM_MAX_RATIO = 8
 export const samplingOf = (a: Pick<Area, 'preset' | 'customSampling'>): SamplingMode =>
   a.preset === 'custom' ? a.customSampling : mapSpec[a.preset].sampling
 
-/** Output height (px): only the Custom preset can differ from the width */
+/** Output height (px): only the Custom and TF3 presets can differ from the width */
 export const areaResolutionH = (a: Pick<Area, 'preset' | 'resolution' | 'resolutionH'>) =>
-  a.preset === 'custom' ? a.resolutionH : a.resolution
+  a.preset === 'custom' || a.preset === 'tf3' ? a.resolutionH : a.resolution
 
 /** Height of the area (km) */
 export const areaHeightKm = (a: Pick<Area, 'preset' | 'sizeKm' | 'resolution' | 'resolutionH' | 'customSampling'>) =>
@@ -114,10 +148,16 @@ export const areaHeightKm = (a: Pick<Area, 'preset' | 'sizeKm' | 'resolution' | 
 
 /** Range of the width (km) that keeps both sides within the sizes of the preset (areaSizeOf) */
 export const areaWidthRange = (a: Pick<Area, 'preset' | 'resolution' | 'resolutionH' | 'customSampling'>) => {
+  // TF3: half to 4 times the map of the chosen size and ratio, like the other games
+  if (a.preset === 'tf3') return { min: tf3WidthKm(a.resolution) / 2, max: tf3WidthKm(a.resolution) * 4 }
   const size = areaSizeOf(a.preset)
   const ratio = areaHeightKm({ ...a, sizeKm: 1 })
   return { min: size.min / Math.min(ratio, 1), max: size.max / Math.max(ratio, 1) }
 }
+
+/** Width (km) the preset gives the area: the game's own size, for TF3 that of the chosen map */
+export const presetWidthKm = (a: Pick<Area, 'preset' | 'resolution'>) =>
+  a.preset === 'tf3' ? tf3WidthKm(a.resolution) : areaSizeOf(a.preset).default
 
 /** The other resolution of the Custom preset after one was set: moved only as far as CUSTOM_MAX_RATIO asks for */
 export const otherResolution = (set: number, other: number) => clampTo(
@@ -168,7 +208,7 @@ const clampTo = (v: number, min: number, max: number) => Math.min(Math.max(v, mi
 /**
  * An area from outside (a project file, the last project, Ver2 settings) into what the Map tab can make: lng wrapped,
  * lat and size within their ranges (both sides), World Partition on UE only, and a resolution the preset allows (the nearest of its
- * list; Custom within its range and ratio; World Partition from the cells). The CS2 outputs need its fixed resolution
+ * list; TF3 the nearest of its maps; Custom within its range and ratio; World Partition from the cells). The CS2 outputs need its fixed resolution
  */
 export const areaInRange = (a: Area): Area => {
   const out: Area = {
@@ -189,6 +229,11 @@ export const areaInRange = (a: Area): Area => {
   }
   // Square presets keep it equal, so a switch to Custom starts from a square
   out.resolutionH = a.preset === 'custom' ? otherResolution(out.resolution, Math.round(a.resolutionH)) : out.resolution
+  if (a.preset === 'tf3') {
+    const shape = nearestTf3Shape(a.resolution, a.resolutionH)
+    out.resolution = shape.w
+    out.resolutionH = shape.h
+  }
   const width = areaWidthRange(out)
   out.sizeKm = clampTo(a.sizeKm, width.min, width.max)
   return out

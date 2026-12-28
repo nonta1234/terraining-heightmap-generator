@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { areaHeightKm, CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
-import { aspectText } from '~/utils/areaShape'
+import { areaHeightKm, areaResolutionH, CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
+import { aspectText, resolutionText } from '~/utils/areaShape'
+import { TF3_RATIOS, TF3_SIZES, type Tf3Ratio, type Tf3Size } from '~/utils/tf3'
 import type { Bathymetry, DemSource, WaterSource } from '~/types/sources'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 // Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
@@ -34,18 +35,33 @@ const playableMetersPerPixel = computed(() => {
   return play ? metersPerPixel.value * play : undefined
 })
 
-/** CS1 / CS2 have one resolution; UE World Partition takes it from the cells */
-const resolutionFixed = computed(() => area.preset === 'cs1' || area.preset === 'cs2' || area.worldPartition)
+/** CS1 / CS2 / Citystate Metropolis have one resolution; TF3 takes it from the map size and ratio, UE World Partition from the cells */
+const resolutionFixed = computed(() => area.preset === 'tf3' || edit.resolutions.value.length === 1 || area.worldPartition)
 
+// TF3: the map size and ratio as chosen in the game
+const tf3Size = computed({
+  get: () => edit.tf3Shape.value.size,
+  set: (v: Tf3Size) => edit.changeTf3(v, edit.tf3Shape.value.ratio),
+})
+const tf3Ratio = computed({
+  get: () => edit.tf3Shape.value.ratio,
+  set: (v: Tf3Ratio) => edit.changeTf3(edit.tf3Shape.value.size, v),
+})
+
+/** Full names of the games; mapSpec has the short ones */
 const presetOptions = [
-  { value: 'cs1', label: 'CS1' },
-  { value: 'cs2', label: 'CS2' },
+  { value: 'cs1', label: 'Cities: Skylines' },
+  { value: 'cs2', label: 'Cities: Skylines II' },
+  { value: 'tf3', label: 'Transport Fever 3' },
+  { value: 'csm', label: 'Citystate Metropolis' },
   { value: 'unity', label: 'Unity' },
-  { value: 'ue', label: 'UE' },
+  { value: 'ue', label: 'Unreal Engine' },
   { value: 'custom', label: 'Custom' },
 ]
 
 const isCustom = computed(() => area.preset === 'custom')
+/** The height can differ from the width: both are shown */
+const hasHeight = computed(() => isCustom.value || area.preset === 'tf3')
 /** Custom: the shape of the area, from the resolutions */
 const aspect = computed(() => aspectText(area.resolution, area.resolutionH, samplingOf(area)))
 const samplingOptions = [
@@ -132,14 +148,24 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. With Custom, the two resolutions set the shape (up to 8:1) and the pixels stay square: changing one world size changes the other. Terrain source: where the heights come from. Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
+    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Elsewhere the games go by their short names: CS1, CS2, TF3, CSM and UE. With Transport Fever 3, pick the map size and ratio of the game (Tiny, Huge, Megalomaniac and Gigantomaniac are experimental there and must be enabled in its settings.lua). With Custom, the two resolutions set the shape (up to 8:1) and the pixels stay square: changing one world size changes the other. Terrain source: where the heights come from. Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
     <div class="rows">
       <label class="row" for="preset">
         <span class="label">Preset</span>
         <SelectMenu id="preset" v-model="area.preset" class="control" :options="presetOptions" @change="edit.changePreset()" />
       </label>
+      <template v-if="area.preset === 'tf3'">
+        <label class="row" for="tf3-size">
+          <span class="label">Map size</span>
+          <SelectMenu id="tf3-size" v-model="tf3Size" class="control" :options="[...TF3_SIZES]" />
+        </label>
+        <label class="row" for="tf3-ratio">
+          <span class="label">Ratio</span>
+          <SelectMenu id="tf3-ratio" v-model="tf3Ratio" class="control" :options="[...TF3_RATIOS]" />
+        </label>
+      </template>
       <div class="row">
-        <label class="label" for="size">{{ isCustom ? 'World size (w)' : 'World size' }}</label>
+        <label class="label" for="size">{{ hasHeight ? 'World size (w)' : 'World size' }}</label>
         <div class="control with-action">
           <NumberInput
             v-model="area.sizeKm"
@@ -156,7 +182,7 @@ const onPreview = () => {
           </button>
         </div>
       </div>
-      <div v-if="isCustom" class="row">
+      <div v-if="hasHeight" class="row">
         <label class="label" for="size-h">World size (h)</label>
         <NumberInput
           :model-value="edit.heightKm.value"
@@ -219,8 +245,8 @@ const onPreview = () => {
       <div v-else class="row">
         <label v-if="!resolutionFixed" class="label" for="resolution">Resolution</label>
         <span v-else class="label">Resolution</span>
-        <!-- Fixed by the game for CS1 / CS2, and by the cells with UE World Partition: shown, not editable -->
-        <span v-if="resolutionFixed" class="control readout num">{{ area.resolution }}<span class="unit">px</span></span>
+        <!-- Fixed by the game for CS1 / CS2 / Citystate Metropolis, by the map size and ratio for TF3, and by the cells with UE World Partition: shown, not editable -->
+        <span v-if="resolutionFixed" class="control readout num">{{ resolutionText(area.resolution, areaResolutionH(area)) }}<span class="unit">px</span></span>
         <SelectMenu v-else id="resolution" v-model="area.resolution" class="control num" :options="resolutionOptions" unit="px" />
       </div>
       <div class="row">
