@@ -4,7 +4,7 @@
 import { buildBathymetry, buildLandCover, buildPreviewDem, buildWater, cancelFetch } from '~/core/clients/fetchClient'
 import { previewPaddingMeters } from '~/core/grid/padding'
 import { isCancelled } from '~/core/fetch/scheduler'
-import { stagesOnPreviewStart, stagesOnView, stagesRestoreRange, stagesSaveRange } from '../usePipelineStages'
+import { stagesOnPreviewStart, stagesOnSettled, stagesOnView, stagesRestoreRange, stagesSaveRange } from '../usePipelineStages'
 import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './state'
 import { dropNextLayers, receiveLandCover, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers } from './layers'
 import { disposeView, ensureView } from './view'
@@ -33,6 +33,15 @@ let statusBefore: {
   waterError: string
   seabedError: string
 } | undefined
+
+// The erosion is computed once per Preview, when both its terrain and its water are final (the water may come last, or
+// fail). A failed run counts too: the last Preview was put back. Detached: lives with the module
+effectScope(true).run(() => watch(
+  () => (demStatus.value === 'ready' || demStatus.value === 'error') && waterStatus.value !== 'fetching',
+  (settled) => {
+    if (settled) stagesOnSettled()
+  },
+))
 
 /** The area being edited as a snapshot */
 const takeSnapshot = (): PreviewSnapshot => {
