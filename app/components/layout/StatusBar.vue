@@ -6,10 +6,13 @@
 // saved, or that one failed until its error is seen on the Download tab (user decision 2026-12-10: the Download tab
 // may be out of sight meanwhile); with none of
 // these, the conditions of the last Preview. An error nothing else caught shows after the Preview's until the next
-// Preview or download starts (user decision 2026-12-14). A thin line on the top edge shows the tile or download progress
+// Preview or download starts (user decision 2026-12-14). A thin line on the top edge shows how far the Preview or a download is
 import { resolutionText } from '~/utils/areaShape'
 import { FLAT_SLOPE, STEEP_SLOPE, wholePercents } from '~/core/preview/landShares'
+import { mapImageBar, previewBar } from '~/core/progress'
+import { DL_BAR } from '~/core/dl/progress'
 import type { LoadStatus } from '~/types/preview'
+import type { BarPosition } from '~/types/progress'
 
 const session = usePreviewSession()
 const dl = useDownloadSession()
@@ -40,7 +43,8 @@ const terrainText = computed(() => {
   const p = session.progress.value
   if (s === 'fetching') {
     if (p?.phase === 'refetching') return 'Retrying tiles that failed'
-    if (p?.phase === 'assembling') return 'Assembling terrain'
+    if (p?.phase === 'preparing') return 'Preparing terrain'
+    if (p?.phase === 'assembling' || p?.phase === 'done') return 'Assembling terrain'
     return p && p.total > 0 ? `Fetching terrain ${p.done} / ${p.total} tiles` : 'Fetching terrain'
   }
   if (s === 'interim') return 'Retrying tiles that failed'
@@ -61,20 +65,18 @@ const heightmapDone = computed(() => doneOf(dl.progress.value?.chunks ?? []))
 const mapImageTotal = computed(() => mi.progress.value?.tiles.filter(c => c !== 'skipped').length ?? 0)
 const mapImageDone = computed(() => doneOf(mi.progress.value?.tiles ?? []))
 
-/** The line on the top edge: the terrain tiles while the Preview fetches, else a running download (0–1) */
-const bar = computed<{ label: string, fraction: number } | undefined>(() => {
-  const p = session.progress.value
-  if (session.demStatus.value === 'fetching' && p && p.total > 0) {
-    return { label: 'Terrain tiles', fraction: p.phase === 'assembling' ? 1 : p.done / p.total }
-  }
-  const h = dl.progress.value
-  if (dl.running.value && h && h.chunks.length > 0) {
-    return { label: 'Heightmap download', fraction: h.phase === 'chunks' ? heightmapDone.value / h.chunks.length : 1 }
-  }
-  if (mi.running.value && mi.progress.value && mapImageTotal.value > 0) {
-    return { label: 'Map image download', fraction: mi.progress.value.phase === 'fetching' ? mapImageDone.value / mapImageTotal.value : 1 }
-  }
+/** The line on the top edge, over the whole of a run: the Preview until its terrain is shown, else a running download */
+const bar = computed<{ label: string, position: BarPosition } | undefined>(() => {
+  const s = session.demStatus.value
+  if (s === 'fetching' || s === 'interim') return { label: 'Preview', position: previewBar(session.progress.value) }
+  if (dl.running.value) return { label: 'Heightmap download', position: dl.progress.value?.bar ?? { at: 0, upTo: DL_BAR.outputs } }
+  if (mi.running.value) return { label: 'Map image download', position: mapImageBar(mi.progress.value?.phase, mapImageDone.value, mapImageTotal.value) }
   return undefined
+})
+/** A new Preview may start while one runs: its line starts over */
+const previewRun = ref(0)
+watch(session.runSnapshot, (p) => {
+  if (p) previewRun.value++
 })
 
 /** Water and seabed while they load or when they failed (the seabed only when Bathymetry was on for the run) */
@@ -117,7 +119,7 @@ const zoomText = computed(() => {
   const p = session.progress.value
   const running = s === 'fetching' || s === 'interim'
   const z = running
-    ? p && { effective: p.effectiveZoom, fetched: p.zoom, target: p.targetZoom, download: p.downloadZoom }
+    ? p && p.phase !== 'preparing' && { effective: p.effectiveZoom, fetched: p.zoom, target: p.targetZoom, download: p.downloadZoom }
     : s === 'ready' ? session.snapshot.value?.zoom : undefined
   if (!z) return ''
   const steps = (running ? session.runSnapshot.value : session.snapshot.value)?.oversampling.steps ?? 0
@@ -145,7 +147,7 @@ const downloadMessages = computed<Message[]>(() => {
   const out: Message[] = []
   const h = dl.progress.value
   if (dl.running.value) {
-    out.push({ text: h?.phase === 'chunks' ? `Downloading heightmap ${heightmapDone.value} / ${h.chunks.length}` : h ? 'Finishing heightmap' : 'Downloading heightmap' })
+    out.push({ text: h?.phase === 'chunks' ? `Downloading heightmap ${heightmapDone.value} / ${h.chunks.length}` : h?.phase === 'preparing' ? 'Preparing heightmap' : h ? 'Finishing heightmap' : 'Downloading heightmap' })
   }
   const m = mi.progress.value
   if (mi.running.value) {
@@ -309,17 +311,7 @@ onBeforeUnmount(() => {
 
 <template>
   <footer class="status-bar" :class="{ wrap: reduceMotion && messages.length }">
-    <div
-      v-if="bar"
-      class="progress"
-      role="progressbar"
-      :aria-label="bar.label"
-      :aria-valuenow="Math.round(bar.fraction * 100)"
-      aria-valuemin="0"
-      aria-valuemax="100"
-    >
-      <i :style="{ width: `${bar.fraction * 100}%` }"></i>
-    </div>
+    <ProgressLine v-if="bar" :key="`${bar.label} ${previewRun}`" :label="bar.label" :position="bar.position" />
     <span class="visually-hidden" role="status">{{ terrainAnnouncement }}</span>
     <template v-for="(item, i) in items" :key="item.key">
       <span v-if="i" class="sep" aria-hidden="true">·</span>
@@ -361,21 +353,6 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
-}
-
-// M3 linear progress on the top edge: track surface-container-highest, indicator primary
-.progress {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: var(--md-sys-color-surface-container-highest);
-
-  i {
-    display: block;
-    height: 100%;
-    background: var(--md-sys-color-primary);
-    transition: width .2s linear;
-  }
 }
 
 .main {

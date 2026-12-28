@@ -46,7 +46,7 @@ export interface FetchCoordinatorWorkerApi {
 
 /** One chunk of a DL (ADR 0009) */
 export interface DlChunkWorkerApi {
-  process(task: ChunkTask, onStep?: (step: string) => void): Promise<{ ms: number }>
+  process(task: ChunkTask, onStep?: (step: string, done?: number) => void): Promise<{ ms: number }>
 }
 
 /** The Erosion stage of the preview (ADR 0021) */

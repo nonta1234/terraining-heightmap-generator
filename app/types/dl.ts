@@ -1,5 +1,6 @@
 // Heightmap download (ADR 0009, ADR 0013): the job, its chunks, progress and results
 
+import type { BarPosition } from './progress'
 import type { GbsParams, Mosaic, SampleGrid, SampleGridInput } from './grid'
 import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
@@ -109,7 +110,8 @@ export interface DownloadJob {
 }
 
 export interface DownloadProgress {
-  phase: 'chunks' | 'assembling' | 'encoding' | 'done'
+  /** preparing: the zoom of the output is being settled */
+  phase: 'preparing' | 'chunks' | 'assembling' | 'encoding' | 'done'
   /** Output being made ('heightmap', 'playable map', 'world map') */
   output: string
   /** Chunks per row */
@@ -118,6 +120,8 @@ export interface DownloadProgress {
   chunks: ('waiting' | 'fetching' | 'processing' | 'retrying' | 'done' | 'retried')[]
   /** Step of the running chunk */
   step: string
+  /** The progress line: of this output from renderOutput, of the whole DL from runDownload */
+  bar: BarPosition
   /** Chunks and assembling: the output's DEM zoom, settled (DownloadOutputStats.zoom) */
   zoom?: { target: number, fetched: number }
 }

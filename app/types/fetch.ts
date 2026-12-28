@@ -64,7 +64,8 @@ export interface PreviewDemRequest {
   cs2?: boolean
 }
 
-export interface PreviewDemProgress {
+/** Progress of assembling a DEM (a Preview's, or a DL chunk's) */
+export interface DemProgress {
   phase: 'fetching' | 'refetching' | 'assembling' | 'done'
   done: number
   total: number
@@ -77,6 +78,9 @@ export interface PreviewDemProgress {
   /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
   downloadZoom?: number
 }
+
+/** preparing: the zoom is being checked (settleZoom), `share` of it done */
+export type PreviewDemProgress = DemProgress | { phase: 'preparing', share: number }
 
 export interface PreviewDemStats {
   /** Fetched zoom */

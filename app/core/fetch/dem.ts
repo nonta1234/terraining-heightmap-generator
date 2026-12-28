@@ -14,7 +14,7 @@ import { planTiles } from './plan'
 import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
 import type { ArchiveTiles } from './archiveTiles'
-import type { FetchOutcome, PreviewDemProgress, PreviewDemRequest, PreviewDemResult } from '~/types/fetch'
+import type { DemProgress, FetchOutcome, PreviewDemRequest, PreviewDemResult } from '~/types/fetch'
 import type { GbsParams, Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
@@ -58,7 +58,7 @@ export const assembleDem = async (
   keys: SourceKeys,
   check: () => void,
   opts: {
-    onProgress?: (p: PreviewDemProgress) => void
+    onProgress?: (p: DemProgress) => void
     onInterim?: (r: PreviewDemResult) => void
     keepMosaic?: boolean
     fetchZoom?: number
@@ -89,7 +89,7 @@ export const assembleDem = async (
   let fromCache = 0
   let fromParent = 0
   const exactZoom = effectiveZoom(grid)
-  const report = (phase: PreviewDemProgress['phase']) =>
+  const report = (phase: DemProgress['phase']) =>
     onProgress?.({ phase, done, total, zoom, targetZoom, effectiveZoom: exactZoom })
   report('fetching')
 
@@ -181,12 +181,11 @@ export const assembleDem = async (
     // Refetch transient failures after a delay; show an interim DEM meanwhile
     for (const delay of REFETCH_DELAYS_MS) {
       if (transient.length === 0) break
-      report('assembling')
+      report('refetching')
       if (onInterim) {
         const interim = finish(true)
         onInterim(Comlink.transfer(interim, [interim.data.buffer]))
       }
-      report('refetching')
       // Ends at once on a cancel (the scheduler's signal), not after the delay
       await sleep(delay, ctx.scheduler.signal)
       check()

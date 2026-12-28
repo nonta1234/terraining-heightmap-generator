@@ -3,6 +3,8 @@
  * then blended into rows. See renderOutput
  */
 import * as Comlink from 'comlink'
+import { within } from '~/core/progress'
+import { chunkFetchBar, chunksBar, chunkStepBar, OUTPUT_BAR } from './progress'
 import { getSource, getSourceKey } from '~/core/sources/definitions'
 import { chunkGrid } from '~/core/grid/sampleGrid'
 import { AuthError, CancelledError } from '~/core/fetch/scheduler'
@@ -23,6 +25,7 @@ import { chunkTaskBuffers } from './chunkTask'
 import { chunkBytes, memoryBudget, parallelChunks } from './budget'
 import { outputZoom } from './zoom'
 import type { ChunkWorkerPool } from './chunkPool'
+import type { BarPosition } from '~/types/progress'
 import type { Chunk, ChunkTask, DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater } from '~/types/dl'
 import type { TileCoord, WaterTiles } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
@@ -67,12 +70,13 @@ export const prepareTerrain = async (
   job: DownloadJob,
   archive: ArchiveTiles | null,
   check: () => void,
+  onSettle?: (share: number) => void,
 ): Promise<OutputTerrain> => {
   const source = getSource(job.sourceId)
   const wanted = outputZoom(whole, maxZoom, source, job.oversampling.steps)
   // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts); the ceiling
   // comes down with it, so Oversampling keeps its steps. The tiles fetched here are the chunks' (cached)
-  const fetched = await settleZoom(ctx, source, whole, wanted.fetched, check, archive)
+  const fetched = await settleZoom(ctx, source, whole, wanted.fetched, check, archive, onSettle)
   const target = wanted.target - (wanted.fetched - fetched)
   const { tiles } = planTiles(whole, fetched, source.tileSize, fetched < target ? GBS_PLAN_MARGIN_PX : 0)
   // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
@@ -132,6 +136,24 @@ export const renderOutput = async (
   const parallel = parallelChunks(chunkSize, plan.chunks.length, job.parallel, job.mobile)
   const states: DownloadProgress['chunks'] = plan.chunks.map(() => 'waiting')
   const steps = new Map<number, string>()
+  /** Progress line: the chunks started and not done, with how far each is */
+  const bars = new Map<number, BarPosition>()
+  let zoom: OutputTerrain['zoom'] | undefined = undefined
+  let tileReport = 0
+  const report = (phase: DownloadProgress['phase'], bar: BarPosition, step?: string) => onProgress?.({
+    phase,
+    output,
+    cols: plan.cols,
+    chunks: [...states],
+    step: step ?? [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
+    bar,
+    zoom,
+  })
+  const reportChunks = () => {
+    const done = states.filter(s => s === 'done' || s === 'retried').length
+    report('chunks', within(chunksBar(done, bars.values(), plan.chunks.length), OUTPUT_BAR.chunks, OUTPUT_BAR.assembling))
+  }
+  report('preparing', { at: 0, upTo: OUTPUT_BAR.check })
   const w = job.water
   const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints, whole) : null
   const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
@@ -143,16 +165,10 @@ export const renderOutput = async (
   const { nx, ny } = whole
   const eroding = !!job.erosion && (job.erosion.hydraulic || job.erosion.thermal)
   const blend = eroding ? blendSamples(plan, whole.spacing, whole.padding) : 0
-  const { zoom } = await (ahead.terrain?.() ?? prepareTerrain(ctx, whole, maxZoom, job, archive, check))
+  const settled = (share: number) => report('preparing', within({ at: share, upTo: share }, OUTPUT_BAR.check, OUTPUT_BAR.chunks))
+  const terrain = await (ahead.terrain?.() ?? prepareTerrain(ctx, whole, maxZoom, job, archive, check, settled))
+  zoom = terrain.zoom
   const { target: targetZoom, fetched: fetchedZoom } = zoom
-  const report = (phase: DownloadProgress['phase'], step?: string) => onProgress?.({
-    phase,
-    output,
-    cols: plan.cols,
-    chunks: [...states],
-    step: step ?? [...steps].map(([i, st]) => `#${i} ${st}`).join(', '),
-    zoom,
-  })
   check()
   let fetchMs = 0
   const fetched = new Set<number>()
@@ -173,11 +189,18 @@ export const renderOutput = async (
   // A chunk run again stays 'retrying' until it is done (its refetch is quick from the cache), then 'retried'
   const processChunk = async (slot: number, c: Chunk, attempt: number) => {
     if (attempt === 0) states[c.index] = 'fetching'
-    report('chunks')
+    reportChunks()
     const g = chunkGrid(whole, c.x.start, c.y.start, plan.coreX, plan.coreY)
     const tf = performance.now()
     const [dem, water, bathymetry] = await Promise.all([
-      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom, archive }),
+      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom, archive, onProgress: (p) => {
+        // Tiles may come many at a time (from the cache): a report every 100 ms is enough
+        bars.set(c.index, chunkFetchBar(p))
+        const now = performance.now()
+        if (now - tileReport < 100) return
+        tileReport = now
+        reportChunks()
+      } }),
       rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false),
       bathymetrySource ? assembleBathymetry(ctx, g, bathymetrySource, job.keys, check, true) : null,
     ])
@@ -190,7 +213,8 @@ export const renderOutput = async (
       if (fetched.size === plan.chunks.length) ahead.onFetched?.()
     }
     if (attempt === 0) states[c.index] = 'processing'
-    report('chunks')
+    bars.set(c.index, chunkStepBar('oversampling', eroding))
+    reportChunks()
     const task: ChunkTask = {
       chunk: c,
       grid: g,
@@ -213,9 +237,12 @@ export const renderOutput = async (
     }
     const worker = pool.get(slot)
     const out = await Promise.race([
-      worker.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string) => {
+      worker.remote.process(Comlink.transfer(task, chunkTaskBuffers(task)), Comlink.proxy((step: string, done?: number) => {
+        // A message of the worker may come after its result
+        if (!bars.has(c.index)) return
         steps.set(c.index, step)
-        report('chunks')
+        bars.set(c.index, chunkStepBar(step, eroding, done))
+        reportChunks()
       })),
       worker.crashed,
       aborted,
@@ -224,8 +251,9 @@ export const renderOutput = async (
     timeline.push({ chunk: c.index, slot, fetch: [sec(tf), sec(tProcess)], process: [sec(tProcess), sec(performance.now())] })
     stagesMs += out.ms
     steps.delete(c.index)
+    bars.delete(c.index)
     states[c.index] = attempt === 0 ? 'done' : 'retried'
-    report('chunks')
+    reportChunks()
   }
 
   const runChunk = async (slot: number, c: Chunk) => {
@@ -239,7 +267,7 @@ export const renderOutput = async (
         retries++
         states[c.index] = 'retrying'
         steps.set(c.index, `retry ${attempt + 1} (${error instanceof Error ? error.message : String(error)})`)
-        report('chunks')
+        reportChunks()
         // The worker may be broken (crash, out of memory): run the chunk again on a new one
         pool.replace(slot)
       }
@@ -276,7 +304,7 @@ export const renderOutput = async (
   })
   for (let b0 = -outer; b0 < ny + outer; b0 += rows) {
     check()
-    report('assembling', `${Math.round(100 * (b0 + outer) / height)}%`)
+    report('assembling', within({ at: (b0 + outer) / height, upTo: Math.min(1, (b0 + outer + rows) / height) }, OUTPUT_BAR.assembling, 1), `${Math.round(100 * (b0 + outer) / height)}%`)
     const b1 = Math.min(b0 + rows, ny + outer)
     band.fill(0)
     for (const { c, rx, ry, sw, wx } of ranges) {
