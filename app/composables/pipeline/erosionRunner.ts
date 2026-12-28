@@ -1,6 +1,6 @@
 // Stage 4, erosion (ADR 0015 §3, ADR 0021): computed in a worker from the heights the preview shows after stages 2–3,
-// kept as a change of height with the key of its input and settings. The toggles start it, Update recomputes a stale
-// result, and a toggle back on reuses a matching result.
+// kept as a change of height with the key of its input and settings. The toggles and a new Preview start it, Update
+// recomputes a stale result, and a toggle back on reuses a matching result.
 
 import { cancelErosion, erode } from '~/core/clients/erosionClient'
 import { effects, erosion, grid, view, waterMask } from './state'
@@ -23,6 +23,8 @@ export const erosionRunning = ref(false)
 export const erosionProgress = ref('')
 export const erosionError = ref('')
 let erosionRun = 0
+/** inputVersion the last computation started from (-1: none) */
+let startedInput = -1
 /** The shown result is older than the input or the settings: Update is enabled and the tab gets the orange dot */
 export const erosionStale = computed(() => erosionActive.value && !erosionRunning.value && erosionCacheKey.value !== erosionKey.value)
 
@@ -43,6 +45,7 @@ const runErosion = async () => {
   if (!v || !g) return
   const run = ++erosionRun
   const key = erosionKey.value
+  startedInput = inputVersion.value
   erosionRunning.value = true
   erosionError.value = ''
   erosionProgress.value = '0%'
@@ -97,4 +100,12 @@ export const erosionOnDem = () => {
 /** A new water mask: a result computed before it is stale */
 export const erosionOnWater = () => {
   inputVersion.value++
+}
+/**
+ * The terrain and the water of a Preview are final: compute the erosion for them if it is on. Not when a computation
+ * already started from this input (a Preview cancelled before its terrain was shown), so a stale result or one the user
+ * cancelled still waits for Update
+ */
+export const erosionOnSettled = () => {
+  if (erosionActive.value && startedInput !== inputVersion.value) void runErosion()
 }

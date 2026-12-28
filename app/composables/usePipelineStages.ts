@@ -13,7 +13,7 @@ import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { correctionOnGrid } from '~/core/water/depthCorrection'
 import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M } from '~/core/water/seabedDetail'
 import { correction, correctionBlocked, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, view, water, waterStage } from './pipeline/state'
-import { erosionActive, erosionError, erosionOnDem, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
+import { erosionActive, erosionError, erosionOnDem, erosionOnSettled, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
 import { addPoint, movePoints, pointsNotice, removePoints, resetCorrection, selectedDepth, selectPoints } from './pipeline/depthPoints'
 import { applyPipeline, pipelineState, resetPipeline } from './pipeline/snapshot'
 import { clone } from '~/utils/clone'
@@ -81,6 +81,8 @@ export const stagesOnWater = () => {
   erosionOnWater()
   pushWater()
 }
+/** No more terrain or water is coming for the viewer (a Preview ended, or the last one was put back) */
+export const stagesOnSettled = () => erosionOnSettled()
 
 // ---------- Resets: the parameters go back to the defaults, the on / off switches stay (ADR 0015 §2) ----------
 const resetBlur = () => Object.assign(effects.blur, { ...EFFECT_DEFAULTS.blur, enabled: effects.blur.enabled })
