@@ -6,7 +6,7 @@
  * in one request (archiveTiles.ts), but are counted one by one here
  */
 import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
-import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
+import { demPlanMargin } from '~/core/grid/heightStep'
 import { outputZoom } from '~/core/grid/zoom'
 import { planTiles } from '~/core/fetch/plan'
 import { waterZoom } from '~/core/fetch/water'
@@ -35,7 +35,7 @@ export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   }
   for (const { grid, cap } of outputs) {
     const { fetched, reached } = outputZoom(grid, cap ?? dem.maxZoom, dem, job.upsampling)
-    add(sets.dem, grid, fetched, dem.tileSize, fetched < reached ? GBS_PLAN_MARGIN_PX : 0)
+    add(sets.dem, grid, fetched, dem.tileSize, demPlanMargin(dem, { fetched, reached }))
     // rasterizeWater
     add(sets.water, grid, waterZoom(grid, water), WORLD_TILE_SIZE)
     // assembleBathymetry (the seabed detail field reads a coarser grid of the same area)

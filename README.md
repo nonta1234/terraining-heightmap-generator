@@ -97,7 +97,7 @@ Without a rotation it is 0. Whatever is not in the URL stays as you last had it,
 
 ### Land
 
-- **Terrain source**&#8202;: Where the heights come from&#8202;: **Mapterhorn** (no key; finer in some regions), **MapTiler** or **Mapbox** (with their keys).
+- **Terrain source**&#8202;: Where the heights come from&#8202;: **Mapterhorn** (no key; finer in some regions), **MapTiler** or **Mapbox** (with their keys). Mapterhorn rounds its heights (to 0.5&#8202;m at zoom 12), which leaves terraces on level ground; they are smoothed within that rounding, and relief is not touched.
 - **Fetch zoom**&#8202;: The zoom of the terrain tiles. **Auto** takes the zoom the output needs (Target), or the source's highest zoom where that is lower. **−1** to **−3** fetch that many zooms lower on purpose&#8202;: use them when a grid pattern or steps show, as such tiles are coarse data, only stretched.
 - **Upsampling**&#8202;: **Off**, **x2**, **x4** or **x8**. Generates detail from the fetched zoom up, x2 per zoom, also beyond the source's highest zoom. The detail is plausible, not measured. The line below shows the zooms of the download, and the target as a fraction (it depends on the size, the resolution and the latitude)&#8202;: short of the target, the rest is interpolated; past it, the terrain is oversampled and shrunk back (one zoom at most). Mapterhorn has higher zooms in some regions; a Preview may find that a place has less than its region. The preview itself may stop at a lower zoom, as its resolution needs (see the status bar).
 
