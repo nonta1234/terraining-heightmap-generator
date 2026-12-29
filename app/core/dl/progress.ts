@@ -1,6 +1,6 @@
 /** Shares of a heightmap download's progress line (parts sized by their usual time: no measure, only a guide) */
 import { stepsDone, within } from '~/core/progress'
-import type { DemProgress } from '~/types/fetch'
+import type { TileCount } from '~/types/fetch'
 import type { BarPosition } from '~/types/progress'
 
 /** Whole DL: water version and storage, the outputs (equal parts), the files, cleaning up */
@@ -9,8 +9,8 @@ export const DL_BAR = { outputs: 0.1, encoding: 0.88, cleanup: 0.98, end: 0.99 }
 /** One output: seabed detail, zoom check, its chunks, pass 2 */
 export const OUTPUT_BAR = { check: 0.04, chunks: 0.08, assembling: 0.9 }
 
-/** One chunk: its terrain tiles, the wait for its water and seabed, the chunk worker */
-const CHUNK_BAR = { water: 0.4, worker: 0.5 }
+/** One chunk: its tiles (terrain, water and seabed), what is left to do with them, the chunk worker */
+const CHUNK_BAR = { tiles: 0.45, worker: 0.5 }
 
 /** Start of each step of the chunk worker, in order; Erosion takes most of the time when it is on */
 const STEPS: Record<string, number> = { 'upsampling': 0, 'resample': 0.15, 'water fields': 0.25, 'effects': 0.6, 'water': 0.8, 'write': 0.92 }
@@ -19,8 +19,11 @@ const EROSION_STEPS: Record<string, number> = { 'upsampling': 0, 'resample': 0.0
 /** The steps that report their share (stages.ts) */
 const REPORTING = ['hydraulic', 'thermal']
 
-export const chunkFetchBar = (p: DemProgress): BarPosition =>
-  p.done < p.total ? within(stepsDone(p.done, p.total), 0, CHUNK_BAR.water) : { at: CHUNK_BAR.water, upTo: CHUNK_BAR.worker }
+/** `tiles`: from allTiles, undefined until all of them are counted */
+export const chunkFetchBar = (tiles: TileCount | undefined): BarPosition => {
+  if (!tiles) return { at: 0, upTo: 0 }
+  return tiles.done < tiles.total ? within(stepsDone(tiles.done, tiles.total), 0, CHUNK_BAR.tiles) : { at: CHUNK_BAR.tiles, upTo: CHUNK_BAR.worker }
+}
 
 /** `done`: share of the step, from the steps that report it */
 export const chunkStepBar = (step: string, eroding: boolean, done = 0): BarPosition => {

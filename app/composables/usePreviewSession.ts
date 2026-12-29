@@ -4,7 +4,7 @@
 // run.ts (start / cancel / put back), state.ts (snapshots, statuses), layers.ts (the data layers), view.ts (the
 // viewer), display.ts (its display), changes.ts and describe.ts (texts).
 
-import { demStatus, errorMessage, progress, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './preview/state'
+import { demStatus, errorMessage, layerTiles, progress, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './preview/state'
 import { cancel, start } from './preview/run'
 import { attachView, detachView, hasView } from './preview/view'
 import { savePicture } from './preview/picture'
@@ -38,6 +38,7 @@ export const usePreviewSession = () => {
     waterStatus: readonly(waterStatus),
     seabedStatus: readonly(seabedStatus),
     progress: readonly(progress),
+    layerTiles: readonly(layerTiles),
     errorMessage: readonly(errorMessage),
     waterError: readonly(waterError),
     seabedError: readonly(seabedError),

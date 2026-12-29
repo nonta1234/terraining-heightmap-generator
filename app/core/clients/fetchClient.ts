@@ -3,7 +3,7 @@ import { residentWorker } from '~/core/clients/residentWorker'
 import FetchCoordinatorWorker from '~/core/workers/fetchCoordinatorWorker.ts?worker'
 import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
-import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
+import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, TileCount, WaterRequest, WaterResult } from '~/types/fetch'
 
 /** The resident fetch coordinator (ADR 0010 preview side). Created on first use. */
 const onCoordinator = residentWorker<FetchCoordinatorWorkerApi>(() => new FetchCoordinatorWorker(), 'Fetch worker')
@@ -23,10 +23,12 @@ export const buildPreviewDem = (
 export const cancelFetch = () => onCoordinator(c => c.cancel()).catch(() => undefined)
 
 /** Water mask and distance fields; call right after buildPreviewDem (ADR 0005 §17) */
-export const buildWater = (request: WaterRequest): Promise<WaterResult> => onCoordinator(c => c.buildWater(request))
+export const buildWater = (request: WaterRequest, onTiles?: (c: TileCount) => void): Promise<WaterResult> =>
+  onCoordinator(c => c.buildWater(request, onTiles ? Comlink.proxy(onTiles) : undefined))
 
 /** Seabed from Mapzen or MapTiler Ocean on the sample grid (ADR 0006, ADR 0023); call right after buildPreviewDem */
-export const buildBathymetry = (request: BathymetryRequest): Promise<BathymetryResult> => onCoordinator(c => c.buildBathymetry(request))
+export const buildBathymetry = (request: BathymetryRequest, onTiles?: (c: TileCount) => void): Promise<BathymetryResult> =>
+  onCoordinator(c => c.buildBathymetry(request, onTiles ? Comlink.proxy(onTiles) : undefined))
 
 /** Land cover from ESA WorldCover for the realistic colors; call right after buildPreviewDem */
 export const buildLandCover = (request: LandCoverRequest): Promise<LandCoverResult> => onCoordinator(c => c.buildLandCover(request))

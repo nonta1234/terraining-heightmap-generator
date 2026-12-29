@@ -3,7 +3,7 @@
  * then blended into rows. See renderOutput
  */
 import * as Comlink from 'comlink'
-import { within } from '~/core/progress'
+import { allTiles, within } from '~/core/progress'
 import { chunkFetchBar, chunksBar, chunkStepBar, OUTPUT_BAR } from './progress'
 import { getSource, getSourceKey } from '~/core/sources/definitions'
 import { chunkGrid } from '~/core/grid/sampleGrid'
@@ -27,7 +27,7 @@ import { chunkBytes, memoryBudget, parallelChunks } from './budget'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { BarPosition } from '~/types/progress'
 import type { Chunk, ChunkTask, DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater } from '~/types/dl'
-import type { TileCoord, WaterTiles } from '~/types/fetch'
+import type { DemProgress, TileCoord, TileCount, WaterTiles } from '~/types/fetch'
 import type { SampleGrid, TerrainZoom } from '~/types/grid'
 import type { WaterStageSettings } from '~/types/water'
 
@@ -191,17 +191,33 @@ export const renderOutput = async (
     reportChunks()
     const g = chunkGrid(whole, c.x.start, c.y.start, plan.coreX, plan.coreY)
     const tf = performance.now()
+    // Its tiles, all together: the terrain's, the water's and the seabed's (user decision 2026-12-30)
+    let demTiles: DemProgress | undefined
+    let waterCount: TileCount | undefined
+    let seabedCount: TileCount | undefined
+    const reportTiles = () => {
+      bars.set(c.index, chunkFetchBar(allTiles(demTiles, bathymetrySource ? [waterCount, seabedCount] : [waterCount])))
+      // Tiles may come many at a time (from the cache): a report every 100 ms is enough
+      const now = performance.now()
+      if (now - tileReport < 100) return
+      tileReport = now
+      reportChunks()
+    }
     const [dem, water, bathymetry] = await Promise.all([
       assembleDem(ctx, g, job.sourceId, job.keys, terrain.zoom, check, { keepMosaic: true, interpolation: job.interpolation, archive, onProgress: (p) => {
-        // Tiles may come many at a time (from the cache): a report every 100 ms is enough
-        bars.set(c.index, chunkFetchBar(p))
-        const now = performance.now()
-        if (now - tileReport < 100) return
-        tileReport = now
-        reportChunks()
+        demTiles = p
+        reportTiles()
       } }),
-      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false),
-      bathymetrySource ? assembleBathymetry(ctx, g, bathymetrySource, job.keys, check, true) : null,
+      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false, (n) => {
+        waterCount = n
+        reportTiles()
+      }),
+      bathymetrySource
+        ? assembleBathymetry(ctx, g, bathymetrySource, job.keys, check, true, (n) => {
+            seabedCount = n
+            reportTiles()
+          })
+        : null,
     ])
     check()
     const tProcess = performance.now()

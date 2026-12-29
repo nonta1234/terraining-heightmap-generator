@@ -61,11 +61,13 @@ export const assembleDem = async (
 
   const total = plan.tiles.length
   let done = 0
+  /** Steps done after the tiles: holes filled, resampled */
+  let steps = 0
   let fromCache = 0
   let fromParent = 0
   const exactZoom = effectiveZoom(grid)
   const report = (phase: DemProgress['phase']) =>
-    onProgress?.({ phase, done, total, zoom, reachedZoom, effectiveZoom: exactZoom })
+    onProgress?.({ phase, done, total, steps, zoom, reachedZoom, effectiveZoom: exactZoom })
   report('fetching')
 
   const cacheKey = (z: number, x: number, y: number) => `${source.id}/${z}/${x}/${y}`
@@ -127,11 +129,18 @@ export const assembleDem = async (
       const work = new Float32Array(mosaic.data) // keep the mosaic intact for later refetch
       blendParentEdges({ ...mosaic, data: work }, parentFilled, ts)
       const filledPixels = fillMissing(work, mosaic.width, mosaic.height)
+      const step = () => {
+        if (interim) return
+        steps++
+        report('assembling')
+      }
+      step()
       const tResample = performance.now()
       const filled = { ...mosaic, data: work }
       const data = keepMosaic && !interim
         ? new Float32Array(0)
         : upsampleToGridWasm(filled, grid, { ...GBS_DEFAULTS, ...gbs, steps: reachedZoom - zoom }, interpolation)
+      step()
       const now = performance.now()
       return {
         grid,

@@ -9,7 +9,7 @@
 // Preview or download starts (user decision 2026-12-14). A thin line on the top edge shows how far the Preview or a download is
 import { resolutionText } from '~/utils/areaShape'
 import { FLAT_SLOPE, STEEP_SLOPE, wholePercents } from '~/core/preview/landShares'
-import { mapImageBar, previewBar } from '~/core/progress'
+import { allSteps, allTiles, mapImageBar, previewBar, STEP_WEIGHTS } from '~/core/progress'
 import { DL_BAR } from '~/core/dl/progress'
 import type { LoadStatus } from '~/types/preview'
 import type { BarPosition } from '~/types/progress'
@@ -37,20 +37,48 @@ watch(tab, (p) => {
 const layerState = (status: LoadStatus) =>
   status === 'fetching' || status === 'interim' ? 'loading' : status === 'ready' ? 'ready' : status === 'error' ? 'failed' : ''
 
-/** Terrain step, the main message; none once the Preview is ready */
+/** The water or the seabed still loads (they may come after the terrain) */
+const layersLoading = computed(() => session.waterStatus.value === 'fetching' || session.seabedStatus.value === 'fetching')
+/** Tiles of the terrain, the water and the seabed together (user decision 2026-12-29); a layer that failed does not count */
+const countedLayers = computed(() => {
+  const { water, seabed } = session.layerTiles.value
+  return [
+    { status: session.waterStatus.value, count: water, weights: STEP_WEIGHTS.water },
+    { status: session.seabedStatus.value, count: seabed, weights: STEP_WEIGHTS.seabed },
+  ].filter(l => l.status === 'fetching' || l.status === 'ready')
+})
+const tiles = computed(() => allTiles(session.progress.value, countedLayers.value.map(l => l.count)))
+/** Their steps after the tiles; a layer that is ready has done them all */
+const steps = computed(() => {
+  const p = session.progress.value
+  return allSteps([
+    { weights: STEP_WEIGHTS.terrain, done: session.demStatus.value === 'ready' ? STEP_WEIGHTS.terrain.length : p && p.phase !== 'preparing' ? p.steps ?? 0 : 0 },
+    ...countedLayers.value.map(l => ({ weights: l.weights, done: l.status === 'ready' ? l.weights.length : l.count?.steps ?? 0 })),
+  ])
+})
+/** The count stays until the Preview is complete, its water and seabed too. The steps after the tiles work on the whole
+ * area, not tile by tile: their share is a percentage beside it (user decisions 2026-12-30) */
+const tilesText = computed(() => {
+  const t = tiles.value
+  if (!t) return 'Fetching tiles'
+  return t.done < t.total ? `Fetching tiles ${t.done} / ${t.total}` : `Tiles ${t.done} / ${t.total} · Assembling ${Math.floor(steps.value.at * 100)}%`
+})
+const retryText = computed(() => `Retrying tiles that failed${tiles.value ? ` ${tiles.value.done} / ${tiles.value.total}` : ''}`)
+
+/** What the Preview does, the main message; none once it is complete, water and seabed too */
 const terrainText = computed(() => {
   const s = session.demStatus.value
   const p = session.progress.value
   if (s === 'fetching') {
-    if (p?.phase === 'refetching') return 'Retrying tiles that failed'
+    if (p?.phase === 'refetching') return retryText.value
     if (p?.phase === 'preparing') return 'Preparing terrain'
-    if (p?.phase === 'assembling' || p?.phase === 'done') return 'Assembling terrain'
-    return p && p.total > 0 ? `Fetching terrain ${p.done} / ${p.total} tiles` : 'Fetching terrain'
+    return tilesText.value
   }
-  if (s === 'interim') return 'Retrying tiles that failed'
+  if (s === 'interim') return p?.phase === 'refetching' ? retryText.value : tilesText.value
   // A failed Preview leaves the last one in the viewport (and for the downloads): say so
   if (s === 'error') return session.snapshot.value ? 'Preview failed: showing the last preview' : 'Preview failed'
-  return s === 'ready' ? '' : 'Ready'
+  if (s === 'ready') return layersLoading.value ? tilesText.value : ''
+  return 'Ready'
 })
 
 /** Read out when the Preview's state changes, without the tile count (it changes with every tile) */
@@ -65,12 +93,14 @@ const heightmapDone = computed(() => doneOf(dl.progress.value?.chunks ?? []))
 const mapImageTotal = computed(() => mi.progress.value?.tiles.filter(c => c !== 'skipped').length ?? 0)
 const mapImageDone = computed(() => doneOf(mi.progress.value?.tiles ?? []))
 
-/** The line on the top edge, over the whole of a run: the Preview until its terrain is shown, else a running download */
+/** The line on the top edge, over the whole of a run: the Preview until its terrain is shown, else a running
+ * download, else the Preview's water and seabed that still load */
 const bar = computed<{ label: string, position: BarPosition } | undefined>(() => {
   const s = session.demStatus.value
-  if (s === 'fetching' || s === 'interim') return { label: 'Preview', position: previewBar(session.progress.value) }
+  if (s === 'fetching' || s === 'interim') return { label: 'Preview', position: previewBar(session.progress.value, tiles.value, steps.value) }
   if (dl.running.value) return { label: 'Heightmap download', position: dl.progress.value?.bar ?? { at: 0, upTo: DL_BAR.outputs } }
   if (mi.running.value) return { label: 'Map image download', position: mapImageBar(mi.progress.value?.phase, mapImageDone.value, mapImageTotal.value) }
+  if (s === 'ready' && layersLoading.value) return { label: 'Preview', position: previewBar(session.progress.value, tiles.value, steps.value) }
   return undefined
 })
 /** A new Preview may start while one runs: its line starts over */

@@ -15,7 +15,7 @@ import { waterSurfaceBuffers } from '~/core/preview/waterSurface'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import type { FetchContext } from './context'
-import type { WaterResult, WaterTiles } from '~/types/fetch'
+import type { TileCount, WaterResult, WaterTiles } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterFeature, WaterwayClass } from '~/types/water'
 
@@ -58,7 +58,7 @@ export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, 
 }
 
 /** The water tiles of a sample grid */
-const planWater = (grid: SampleGrid, { source }: WaterTiles) => {
+const planWater = (grid: SampleGrid, { source }: Pick<WaterTiles, 'source'>) => {
   const zoom = waterZoom(grid, source)
   return { zoom, plan: planTiles(grid, zoom, WORLD_TILE_SIZE) }
 }
@@ -87,11 +87,14 @@ export const prefetchWater = async (ctx: FetchContext, grids: SampleGrid[], read
 /**
  * Water vector tiles of a sample grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
  * water surface mesh when `mesh` (preview only). The distance fields are built from this by the caller: on this
- * thread for the preview (assembleWater), in the chunk workers for a DL (they are the heavy part)
+ * thread for the preview (assembleWater), in the chunk workers for a DL (they are the heavy part).
+ * `onTiles`: the count at the start, then at every tile that is in or given up
  */
-export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles: WaterTiles, lineClasses: WaterwayClass[], check: () => void, mesh: boolean) => {
+export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles: WaterTiles, lineClasses: WaterwayClass[], check: () => void, mesh: boolean, onTiles?: (c: TileCount) => void) => {
   const { source } = tiles
   const { zoom, plan } = planWater(grid, tiles)
+  const count: TileCount = { done: 0, total: plan.tiles.length }
+  onTiles?.({ ...count })
   const rasterizer = new WaterRasterizer(grid, zoom)
   const meshBuilder = mesh ? new WaterMeshBuilder(rasterizer.toGrid) : null
   let fromCache = 0
@@ -99,7 +102,7 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
   let rasterizeMs = 0
 
   try {
-    await Promise.all(plan.tiles.map(async (t) => {
+    const loadOne = async (t: (typeof plan.tiles)[number]) => {
       const k = waterTileKey(tiles, t)
       let bytes = ctx.vectorCache.get(k)
       if (bytes) {
@@ -145,6 +148,11 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
         rasterizer.addWaterways(plan.tileX0 + t.col, t.y, ways.extent, lines)
       }
       rasterizeMs += performance.now() - tr
+    }
+    await Promise.all(plan.tiles.map(async (t) => {
+      await loadOne(t)
+      count.done++
+      onTiles?.({ ...count })
     }))
     const raster = rasterizer.finish()
     return {
@@ -166,24 +174,32 @@ export const assembleWater = async (
   keys: SourceKeys,
   lineClasses: WaterwayClass[],
   check: () => void,
+  onTiles?: (c: TileCount) => void,
 ): Promise<WaterResult> => {
+  // The number of tiles is known before the tile index is read
+  onTiles?.({ done: 0, total: planWater(grid, { source: getWaterSource(choice) }).plan.tiles.length })
   await ctx.initWasm()
   const t0 = performance.now()
   const tiles = await resolveWaterTiles(ctx, choice, keys, check)
-  const r = await rasterizeWater(ctx, grid, tiles, lineClasses, check, true)
+  const r = await rasterizeWater(ctx, grid, tiles, lineClasses, check, true, onTiles)
+  const stepDone = (steps: number) => onTiles?.({ done: r.stats.tiles, total: r.stats.tiles, steps })
   const tFields = performance.now()
   const { mask, segments, freshShore, lines } = r.raster
   const { rasterizeMs, ...counts } = r.stats
-  const fields = buildWaterFieldsWasm(mask, grid, grid.spacing, segments)
+  const fields = buildWaterFieldsWasm(mask, grid, grid.spacing, segments, stepDone)
   check()
+  stepDone(1)
   const tDistance = performance.now()
   const thin = buildThinWater(freshShore, grid, grid.spacing)
+  stepDone(1.7)
   tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
   const lineDist = buildLineDistance(lines, grid, grid.spacing)
+  stepDone(1.9)
   const channelEstuary = buildChannelEstuaryWasm(mask, grid, grid.spacing, { ...thin, lineDist })
   check()
   const tMesh = performance.now()
   const mesh = r.meshBuilder!.finish()
+  stepDone(2)
   const now = performance.now()
   return {
     grid,

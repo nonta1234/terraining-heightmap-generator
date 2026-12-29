@@ -5,7 +5,7 @@ import { buildBathymetry, buildLandCover, buildPreviewDem, buildWater, cancelFet
 import { previewPaddingMeters } from '~/core/grid/padding'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { stagesOnPreviewStart, stagesOnSettled, stagesOnView, stagesRestoreRange, stagesSaveRange } from '../usePipelineStages'
-import { demStatus, errorMessage, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './state'
+import { demStatus, errorMessage, layerTiles, LINE_CLASSES, progress, runIds, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './state'
 import { dropNextLayers, receiveLandCover, receiveSeabed, receiveWater, restoreLayers, saveLayers, setLayersDem, startRunLayers } from './layers'
 import { disposeView, ensureView } from './view'
 import { clearHeightRange, clearLandShares, clearPickedPoint, setupDisplay } from './display'
@@ -131,6 +131,9 @@ const putBack = () => {
   }
 }
 
+/** A layer still loading when a new Preview starts is cancelled with it: put back, it must not show as loading */
+const settledStatus = (s: LoadStatus): LoadStatus => s === 'fetching' ? 'idle' : s
+
 export const start = async () => {
   const id = ++runIds.run
   const p = takeSnapshot()
@@ -140,8 +143,8 @@ export const start = async () => {
   backup = undefined
   statusBefore = {
     dem: demStatus.value,
-    water: waterStatus.value,
-    seabed: seabedStatus.value,
+    water: settledStatus(waterStatus.value),
+    seabed: settledStatus(seabedStatus.value),
     error: errorMessage.value,
     waterError: waterError.value,
     seabedError: seabedError.value,
@@ -151,6 +154,7 @@ export const start = async () => {
   seabedError.value = ''
   clearUnexpectedError()
   progress.value = undefined
+  layerTiles.value = {}
   demStatus.value = 'fetching'
   waterStatus.value = 'fetching'
   const bathymetrySource = bathymetrySourceOf(p.bathymetry)
@@ -176,7 +180,9 @@ export const start = async () => {
   // Water polygons from their own source, whatever the terrain source (ADR 0005, ADR 0023). Before this run's terrain is
   // shown they wait for it (receiveWater)
   const waterLabel = getWaterSource(p.waterSource).label
-  buildWater({ grid, source: p.waterSource, keys, lineClasses: p.lineClasses })
+  buildWater({ grid, source: p.waterSource, keys, lineClasses: p.lineClasses }, (c) => {
+    if (id === runIds.run) layerTiles.value.water = c
+  })
     .then((w) => {
       if (id !== runIds.run) return
       waterStatus.value = 'ready'
@@ -191,7 +197,9 @@ export const start = async () => {
   // Seabed from Mapzen or MapTiler Ocean (ADR 0006, ADR 0023), unless Bathymetry is None
   if (bathymetrySource) {
     const label = getSource(bathymetrySource).label
-    buildBathymetry({ grid, source: bathymetrySource, keys })
+    buildBathymetry({ grid, source: bathymetrySource, keys }, (c) => {
+      if (id === runIds.run) layerTiles.value.seabed = c
+    })
       .then((b) => {
         if (id !== runIds.run) return
         seabedStatus.value = 'ready'
@@ -259,6 +267,7 @@ export const cancel = () => {
   const before = statusBefore
   statusBefore = undefined
   progress.value = undefined
+  layerTiles.value = {}
   demStatus.value = before?.dem ?? 'idle'
   waterStatus.value = before?.water ?? 'idle'
   seabedStatus.value = before?.seabed ?? 'idle'

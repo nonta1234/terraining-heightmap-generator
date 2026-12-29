@@ -19,7 +19,7 @@ import { ArchiveCache } from '~/core/dl/archiveCache'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
-import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, WaterRequest, WaterResult } from '~/types/fetch'
+import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, TileCount, WaterRequest, WaterResult } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { FetchCoordinatorWorkerApi } from '~/types/workers'
 
@@ -105,10 +105,10 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
    * Water type mask and distance fields on the sample grid (ADR 0005 §17 steps 1-4).
    * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
    */
-  public async buildWater(request: WaterRequest): Promise<WaterResult> {
+  public async buildWater(request: WaterRequest, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
-    const result = await assembleWater(this.ctx, grid, request.source, request.keys, request.lineClasses, check)
+    const result = await assembleWater(this.ctx, grid, request.source, request.keys, request.lineClasses, check, onTiles)
     // The surface needs the preview DEM of the same Preview: the viewer shows the water with that terrain anyway
     const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
     const heights = await copy?.heights
@@ -116,7 +116,14 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (this.demCopy === copy) this.demCopy = undefined
     if (heights?.length === result.mask.length) {
       const t0 = performance.now()
-      result.surface = prepareWaterSurface(grid, result, heights, grid.spacing)
+      // Reported at every triangle: one report in 100 ms is enough
+      let reported = t0
+      result.surface = prepareWaterSurface(grid, result, heights, grid.spacing, onTiles && ((share) => {
+        const now = performance.now()
+        if (now - reported < 100) return
+        reported = now
+        onTiles({ done: result.stats.tiles, total: result.stats.tiles, steps: 2 + share })
+      }))
       result.stats.ms.surface = performance.now() - t0
     }
     return Comlink.transfer(result, waterBuffers(result))
@@ -127,8 +134,8 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
    * to ≤ 0 m (ADR 0006 §1 / §2). Call right after buildPreviewDem; it does not cancel the running build.
    * Missing tiles are filled from the surroundings (no delayed refetch; test).
    */
-  public async buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult> {
-    const result = await assembleBathymetry(this.ctx, createSampleGrid(request.grid), request.source, request.keys, this.canceller())
+  public async buildBathymetry(request: BathymetryRequest, onTiles?: (c: TileCount) => void): Promise<BathymetryResult> {
+    const result = await assembleBathymetry(this.ctx, createSampleGrid(request.grid), request.source, request.keys, this.canceller(), false, onTiles)
     return Comlink.transfer(result, [result.data.buffer])
   }
 
