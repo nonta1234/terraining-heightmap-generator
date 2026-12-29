@@ -1,7 +1,7 @@
 // Heightmap download (ADR 0009, ADR 0013): the job, its chunks, progress and results
 
 import type { BarPosition } from './progress'
-import type { GbsParams, Mosaic, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
+import type { GbsParams, Interpolation, Mosaic, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
 import type { HeightConversion } from './area'
@@ -25,6 +25,8 @@ export interface ChunkTask {
   dem: Mosaic
   /** Upsampling; steps = the zoom to reach − the mosaic's zoom */
   gbs: GbsParams
+  /** Interpolation onto the grid (ADR 0031) */
+  interpolation: Interpolation
   /** Filled Ocean mosaic, or null when the bathymetry is not used */
   bathymetry: Mosaic | null
   /** Rasterized water (WaterRasterizer.finish); the worker builds the distance fields from it */
@@ -93,6 +95,8 @@ export interface DownloadJob {
   erosion: ErosionParams | null
   /** Fetch zoom and Upsampling (ADR 0029) */
   upsampling: Upsampling
+  /** Interpolation onto the grid (ADR 0031) */
+  interpolation: Interpolation
   /** null: water stages off */
   water: DownloadWater | null
   format: HeightmapFormat

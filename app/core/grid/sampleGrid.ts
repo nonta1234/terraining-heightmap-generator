@@ -1,5 +1,5 @@
 import { areaInWorldCoords, heightKmOf, intervalsOf } from '~/utils/areaShape'
-import type { SampleGrid, SampleGridInput } from '~/types/grid'
+import type { ResampleKernel, SampleGrid, SampleGridInput } from '~/types/grid'
 
 export const WORLD_TILE_SIZE = 512
 
@@ -102,11 +102,14 @@ export const requiredZoom = (grid: SampleGrid, maxZoom: number, minZoom = 0) => 
   return Math.min(Math.max(z, minZoom), maxZoom)
 }
 
+/** Radius of the kernels without downscaling (source px; Kernel::support in resample.rs) */
+const KERNEL_SUPPORT: Record<ResampleKernel, number> = { 'bilinear': 1, 'mitchell': 2, 'catmull-rom': 2, 'b-spline': 2, 'lanczos': 3 }
+
 /**
- * Bicubic kernel radius in source pixels for a given scale (source px per grid px).
+ * Kernel radius in source pixels for a given scale (source px per grid px).
  * When downscaling (scale > 1) the kernel is widened by the scale to avoid aliasing.
  */
-export const kernelRadius = (scale: number) => 2 * Math.max(scale, 1)
+export const kernelRadius = (scale: number, kernel: ResampleKernel) => KERNEL_SUPPORT[kernel] * Math.max(scale, 1)
 
 /**
  * Index of local sample i (axis x or y) in the whole output grid's core, and the whole grid's samples along the axis.

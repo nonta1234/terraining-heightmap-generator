@@ -5,13 +5,13 @@ import { TF3_RATIOS, TF3_SIZES, type Tf3Ratio, type Tf3Size } from '~/utils/tf3'
 import { downloadZooms } from '~/core/dl/zoom'
 import { indexedZoomCaps } from '~/core/fetch/regionIndex'
 import { stepsAllowed } from '~/core/grid/zoom'
-import { fetchZoomText, upsamplingText, zoomsText } from '~/utils/zoomText'
+import { fetchZoomText, INTERPOLATION_TEXT, upsamplingText, zoomsText } from '~/utils/zoomText'
 import type { Bathymetry, DemSource, WaterSource } from '~/types/sources'
 import { getSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import type { ZoomCaps } from '~/types/fetch'
-import { FETCH_ZOOM_OFFSET_MIN, UPSAMPLING_STEPS_MAX } from '~/types/grid'
+import { FETCH_ZOOM_OFFSET_MIN, INTERPOLATIONS, UPSAMPLING_STEPS_MAX } from '~/types/grid'
 // Map tab panel: Area (preset, world size, resolution, UE World Partition), Land (terrain source, Fetch zoom,
-// Upsampling) and Water (water source, Bathymetry), then Preview. Values apply on Enter / pick (the grid on the map follows); no map data is fetched until Preview
+// Upsampling, Interpolation) and Water (water source, Bathymetry), then Preview. Values apply on Enter / pick (the grid on the map follows); no map data is fetched until Preview
 // (only Mapterhorn's list of regional zooms, once, when it matters: useRegionIndex).
 // The center, rotation and zoom are in the header
 const session = usePreviewSession()
@@ -127,6 +127,7 @@ const fetchZoomOptions = Array.from({ length: 1 - FETCH_ZOOM_OFFSET_MIN }, (_, i
 /** Factors that would go too far past the target cannot be chosen */
 const upsamplingOptions = computed(() => Array.from({ length: UPSAMPLING_STEPS_MAX + 1 }, (_, steps) =>
   ({ value: steps, label: upsamplingText(steps), disabled: steps > 0 && !stepsAllowed(zooms.value, steps) })))
+const interpolationOptions = INTERPOLATIONS.map(value => ({ value, label: INTERPOLATION_TEXT[value] }))
 
 /** Water polygons and lines: OpenFreeMap needs no key, MapTiler the user's; both serve the same data (ADR 0023) */
 const waterSourceOptions = computed(() => [
@@ -301,7 +302,7 @@ const onPreview = () => {
       </div>
       <div class="section">
         <div class="section-head">
-          <h2 class="section-title"><SectionIcon name="landscape" />Land<HelpTip label="Land">Terrain source: where the heights come from. MapTiler and Mapbox need their key in Settings. Fetch zoom: Auto fetches the zoom the output needs (Target), or the source's highest where that is lower. −1 to −3 fetch that many zooms lower: use them when a grid pattern or steps show: those tiles are coarse data, only stretched. Upsampling: generates detail from the fetched zoom up, x2 per zoom; the detail is plausible, not measured. Short of the target, the rest is interpolated; past it, the terrain is oversampled and shrunk back. The line below them shows the zooms of the download, with the target as a fraction: it depends on the size, the resolution and the latitude, and tiles come in whole zooms only; the preview may stop at a lower zoom, as its resolution needs (see the status bar). Mapterhorn has higher zooms in some regions; Preview may find that a place has less than its region.</HelpTip></h2>
+          <h2 class="section-title"><SectionIcon name="landscape" />Land<HelpTip label="Land">Terrain source: where the heights come from. MapTiler and Mapbox need their key in Settings. Fetch zoom: Auto fetches the zoom the output needs (Target), or the source's highest where that is lower. −1 to −3 fetch that many zooms lower: use them when a grid pattern or steps show: those tiles are coarse data, only stretched. Upsampling: generates detail from the fetched zoom up, x2 per zoom; the detail is plausible, not measured. Short of the target, the rest is interpolated; past it, the terrain is oversampled and shrunk back. Interpolation: how heights between the source's pixels are found. Bicubic suits most places; Bicubic (sharp) and Lanczos keep edges crisper but can overshoot next to cliffs, and Bilinear never overshoots but can show creases. It matters most where the source is coarser than the output. The line below them shows the zooms of the download, with the target as a fraction: it depends on the size, the resolution and the latitude, and tiles come in whole zooms only; the preview may stop at a lower zoom, as its resolution needs (see the status bar). Mapterhorn has higher zooms in some regions; Preview may find that a place has less than its region.</HelpTip></h2>
         </div>
         <div class="rows">
           <div class="row">
@@ -316,6 +317,10 @@ const onPreview = () => {
           <div class="row">
             <label class="label" for="upsampling">Upsampling</label>
             <SelectMenu id="upsampling" v-model="area.upsamplingSteps" class="control" :options="upsamplingOptions" />
+          </div>
+          <div class="row">
+            <label class="label" for="interpolation">Interpolation</label>
+            <SelectMenu id="interpolation" v-model="area.interpolation" class="control" :options="interpolationOptions" />
           </div>
           <p class="zooms">{{ zoomsText(zooms) }}</p>
         </div>

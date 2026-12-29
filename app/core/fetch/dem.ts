@@ -16,7 +16,7 @@ import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
 import type { ArchiveTiles } from './archiveTiles'
 import type { DemProgress, FetchOutcome, PreviewDemResult } from '~/types/fetch'
-import type { GbsParams, Mosaic, ParentFilledTile, SampleGrid, TerrainZoom } from '~/types/grid'
+import type { GbsParams, Interpolation, Mosaic, ParentFilledTile, SampleGrid, TerrainZoom } from '~/types/grid'
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
 const REFETCH_DELAYS_MS = [5_000, 10_000]
@@ -40,11 +40,12 @@ export const assembleDem = async (
     onInterim?: (r: PreviewDemResult) => void
     keepMosaic?: boolean
     gbs?: GbsParams
+    interpolation: Interpolation
     /** DL: the tiles come from the source's archives */
     archive?: ArchiveTiles | null
-  } = {},
+  },
 ): Promise<PreviewDemResult & { mosaic?: Mosaic }> => {
-  const { onProgress, onInterim, keepMosaic = false, gbs, archive } = opts
+  const { onProgress, onInterim, keepMosaic = false, gbs, interpolation, archive } = opts
   await ctx.initWasm()
   const t0 = performance.now()
   const statsAtStart = ctx.scheduler.getStats()
@@ -54,7 +55,7 @@ export const assembleDem = async (
   const source = getSource(sourceId)
   const key = getSourceKey(source, keys)
   const { fetched: zoom, reached: reachedZoom } = zooms
-  const plan = planTiles(grid, zoom, source.tileSize, demPlanMargin(source, zooms))
+  const plan = planTiles(grid, zoom, source.tileSize, demPlanMargin(source, zooms), interpolation)
   const ts = source.tileSize
   const mosaic: Mosaic = { ...emptyMosaic(plan, ts, zoom, source.levelShift?.(zoom) ?? 0), heightStep: source.heightStep?.(zoom) }
 
@@ -130,7 +131,7 @@ export const assembleDem = async (
       const filled = { ...mosaic, data: work }
       const data = keepMosaic && !interim
         ? new Float32Array(0)
-        : upsampleToGridWasm(filled, grid, { ...GBS_DEFAULTS, ...gbs, steps: reachedZoom - zoom })
+        : upsampleToGridWasm(filled, grid, { ...GBS_DEFAULTS, ...gbs, steps: reachedZoom - zoom }, interpolation)
       const now = performance.now()
       return {
         grid,

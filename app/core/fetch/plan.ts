@@ -1,17 +1,17 @@
 import { gridToWorld, kernelRadius, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import type { TilePlan } from '~/types/fetch'
-import type { SampleGrid } from '~/types/grid'
+import type { ResampleKernel, SampleGrid } from '~/types/grid'
 
 /**
  * Plan the tiles that intersect the rotated rectangle of the sample grid (range + padding).
  * Corner tiles of the bounding box that do not touch the rectangle are skipped (ADR 0012 §3).
  */
-export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extraMargin = 0): TilePlan => {
+export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extraMargin = 0, kernel: ResampleKernel = 'mitchell'): TilePlan => {
   const { map, scale } = gridToWorld(grid, zoom)
-  // Extra source pixels around the sample area for the bicubic kernel:
+  // Extra source pixels around the sample area for the kernel:
   // a sample at world coordinate p reads pixel centers within p ± kernel radius (pixel j is centered at j + 0.5)
   // extraMargin: source pixels consumed before resampling (Upsampling, ADR 0029)
-  const margin = Math.ceil(kernelRadius(scale)) + 1 + extraMargin
+  const margin = Math.ceil(kernelRadius(scale, kernel)) + 1 + extraMargin
   const lastX = grid.width - 1
   const lastY = grid.height - 1
   // Sample-area corners in world pixels
@@ -31,14 +31,14 @@ export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extr
   const n = (2 ** zoom * WORLD_TILE_SIZE) / tileSize
   const centerX = (minX + maxX) / 2
   const centerY = (minY + maxY) / 2
-  const quad = expandQuad(corners, margin)
 
   const tiles: TilePlan['tiles'] = []
   for (let ty = tileY0; ty <= tileY1; ty++) {
     if (ty < 0 || ty >= n) continue // outside the Web Mercator range; filled later
     for (let tx = tileX0; tx <= tileX1; tx++) {
-      const box = { x0: tx * tileSize, y0: ty * tileSize, x1: (tx + 1) * tileSize, y1: (ty + 1) * tileSize }
-      if (!quadIntersectsBox(quad, box)) continue
+      // The tile grown by the margin, not the quad: the kernel is a square along the axes at any rotation
+      const box = { x0: tx * tileSize - margin, y0: ty * tileSize - margin, x1: (tx + 1) * tileSize + margin, y1: (ty + 1) * tileSize + margin }
+      if (!quadIntersectsBox(corners, box)) continue
       tiles.push({ z: zoom, x: ((tx % n) + n) % n, y: ty, col: tx - tileX0, row: ty - tileY0 })
     }
   }
@@ -54,18 +54,6 @@ export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extr
 }
 
 type Point = { x: number, y: number }
-
-/** Push each corner of a convex quad outward from its centroid by `margin` px */
-const expandQuad = (quad: Point[], margin: number): Point[] => {
-  const cx = quad.reduce((s, p) => s + p.x, 0) / quad.length
-  const cy = quad.reduce((s, p) => s + p.y, 0) / quad.length
-  return quad.map((p) => {
-    const dx = p.x - cx
-    const dy = p.y - cy
-    const len = Math.hypot(dx, dy) || 1
-    return { x: p.x + dx / len * margin * Math.SQRT2, y: p.y + dy / len * margin * Math.SQRT2 }
-  })
-}
 
 /** Separating axis test between a convex quad and an axis-aligned box */
 const quadIntersectsBox = (quad: Point[], box: { x0: number, y0: number, x1: number, y1: number }) => {

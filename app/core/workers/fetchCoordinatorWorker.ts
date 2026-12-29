@@ -96,6 +96,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
       onProgress: onProgress && (p => onProgress({ ...p, downloadZoom })),
       onInterim: onInterim && (r => onInterim(Comlink.transfer({ ...r, downloadZoom }, [r.data.buffer]))),
       gbs: request.upsampling,
+      interpolation: request.interpolation,
     })
     return { ...result, zoomCaps: caps, downloadZoom }
   }

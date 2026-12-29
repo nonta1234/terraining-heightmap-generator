@@ -25,7 +25,7 @@ class DlChunkWorker implements DlChunkWorkerApi {
     const t0 = performance.now()
     const { grid: g, chunk: c, nx, ny, blend, outer } = task
     onStep?.(task.gbs.steps > 0 ? 'upsampling' : 'resample')
-    const dem = upsampleToGridWasm(task.dem, g, task.gbs)
+    const dem = upsampleToGridWasm(task.dem, g, task.gbs, task.interpolation)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
     const sd = task.seabedDetail
     if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.fields, sd.nodes, g), sd.weights, bathymetry)

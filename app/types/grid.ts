@@ -4,6 +4,12 @@
 export const SAMPLING_MODES = ['vertex', 'cell-center'] as const
 export type SamplingMode = typeof SAMPLING_MODES[number]
 
+/** Interpolation of the terrain onto the output grid (ADR 0031), in the order of the menu */
+export const INTERPOLATIONS = ['bilinear', 'mitchell', 'catmull-rom', 'lanczos'] as const
+export type Interpolation = typeof INTERPOLATIONS[number]
+/** Kernels of the resampling: the B-spline is the bathymetry's (ADR 0006) */
+export type ResampleKernel = Interpolation | 'b-spline'
+
 /** Parameters of the Gradient-Based Subdivision (ADR 0011; the method: core/grid/gbs.ts) */
 export interface GbsParams {
   /** Subdivision steps: 0 (Off), 1 (x2), 2 (x4), 3 (x8) */

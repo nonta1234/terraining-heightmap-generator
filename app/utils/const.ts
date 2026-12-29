@@ -181,6 +181,7 @@ export const defaultArea = (): Area => ({
   demSource: 'mapterhorn',
   fetchZoomOffset: 0,
   upsamplingSteps: 0,
+  interpolation: 'mitchell',
   waterSource: 'openfreemap',
   bathymetry: 'none',
 })

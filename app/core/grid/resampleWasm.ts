@@ -1,8 +1,8 @@
 /**
  * Resampling, GBS and the smoothing of height steps with the Wasm port (wasm/pipeline_lib/src/resample.rs, gbs.rs, unstep.rs). Call `await init()` of
  * pipeline_lib before use.
- * Resampling: the mosaic sampled at the sample grid positions with bicubic interpolation (Mitchell-Netravali
- * B = C = 1/3 for the DEM, same as Ver2 getHeightMapBicubic; cubic B-spline for the bathymetry). DEM pixel j is
+ * Resampling: the mosaic sampled at the sample grid positions with the interpolation of the project (ADR 0031;
+ * the default is Mitchell-Netravali B = C = 1/3, same as Ver2 getHeightMapBicubic; cubic B-spline for the bathymetry). DEM pixel j is
  * centered at world coordinate j + 0.5 (ADR 0008). When downscaling (source px per grid px > 1) the kernel is widened
  * by the scale and normalized, so that every source pixel under a grid pixel contributes (anti-aliasing; user
  * decision 2026-12-04). Indices outside the mosaic are clamped to the edge. No overshoot clamping (same as Ver2).
@@ -12,14 +12,15 @@ import { gridToWorld, kernelRadius } from './sampleGrid'
 import { GBS_PLAN_MARGIN_PX } from './gbs'
 import { STEP_CELL_PX, STEP_MARGIN_PX } from './heightStep'
 import { mosaicAffine } from './resample'
-import type { GbsParams, Mosaic, SampleGrid } from '~/types/grid'
+import type { GbsParams, Interpolation, Mosaic, ResampleKernel, SampleGrid } from '~/types/grid'
 
-type ResampleKernel = 'mitchell' | 'b-spline'
+/** Kernel numbers of resample_to_grid */
+const KERNELS: Record<ResampleKernel, number> = { 'mitchell': 0, 'b-spline': 1, 'catmull-rom': 2, 'bilinear': 3, 'lanczos': 4 }
 
-export const resampleToGridWasm = (mosaic: Mosaic, grid: SampleGrid, kernel: ResampleKernel = 'mitchell'): Float32Array => {
+export const resampleToGridWasm = (mosaic: Mosaic, grid: SampleGrid, kernel: ResampleKernel): Float32Array => {
   const { scale } = gridToWorld(grid, mosaic.zoom)
   const a = mosaicAffine(mosaic, grid)
-  return resample_to_grid(mosaic.data, mosaic.width, mosaic.height, grid.width, grid.height, a.x0, a.y0, a.dxi, a.dyi, a.dxj, a.dyj, scale, kernel === 'b-spline' ? 1 : 0)
+  return resample_to_grid(mosaic.data, mosaic.width, mosaic.height, grid.width, grid.height, a.x0, a.y0, a.dxi, a.dyi, a.dxj, a.dyj, scale, KERNELS[kernel])
 }
 
 /** Seabed on the grid (ADR 0006 §2): B-spline upsampling of the filled Ocean mosaic, limited to ≤ 0 m */
@@ -66,12 +67,12 @@ const BLOCK = 1024
  * the smoothing on the pixels nearby, so the blocks meet without a seam. The mosaic has demPlanMargin more than the
  * resampling needs
  */
-export const upsampleToGridWasm = (m: Mosaic, grid: SampleGrid, p: GbsParams): Float32Array => {
-  if (p.steps <= 0 && !m.heightStep) return resampleToGridWasm(m, grid)
+export const upsampleToGridWasm = (m: Mosaic, grid: SampleGrid, p: GbsParams, interpolation: Interpolation): Float32Array => {
+  if (p.steps <= 0 && !m.heightStep) return resampleToGridWasm(m, grid, interpolation)
   const out = new Float32Array(grid.width * grid.height)
   const from = mosaicAffine(m, grid)
   const sourceScale = gridToWorld(grid, m.zoom).scale
-  const margin = Math.ceil(kernelRadius(sourceScale)) + 1 + (p.steps > 0 ? GBS_PLAN_MARGIN_PX : 0) + (m.heightStep ? STEP_MARGIN_PX : 0)
+  const margin = Math.ceil(kernelRadius(sourceScale, interpolation)) + 1 + (p.steps > 0 ? GBS_PLAN_MARGIN_PX : 0) + (m.heightStep ? STEP_MARGIN_PX : 0)
   const block = Math.ceil(BLOCK / Math.max(sourceScale, 1))
   // The mosaic starts at a tile, so multiples of its cells are multiples in the world too
   const cell = m.heightStep ? STEP_CELL_PX : 1
@@ -93,7 +94,7 @@ export const upsampleToGridWasm = (m: Mosaic, grid: SampleGrid, p: GbsParams): F
         up(Math.ceil(Math.max(...ys)), m.height),
       )), p.steps, p)
       const a = mosaicAffine(part, grid)
-      const heights = resample_to_grid(part.data, part.width, part.height, w, h, a.x0 + i0 * a.dxi + j0 * a.dxj, a.y0 + i0 * a.dyi + j0 * a.dyj, a.dxi, a.dyi, a.dxj, a.dyj, scale, 0)
+      const heights = resample_to_grid(part.data, part.width, part.height, w, h, a.x0 + i0 * a.dxi + j0 * a.dxj, a.y0 + i0 * a.dyi + j0 * a.dyj, a.dxi, a.dyi, a.dxj, a.dyj, scale, KERNELS[interpolation])
       for (let y = 0; y < h; y++) out.set(heights.subarray(y * w, (y + 1) * w), (j0 + y) * grid.width + i0)
     }
   }

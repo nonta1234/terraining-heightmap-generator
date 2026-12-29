@@ -78,7 +78,7 @@ export const prepareTerrain = async (
   // tiles fetched here are the chunks' (cached)
   const fetched = await settleZoom(ctx, source, whole, wanted.fetched, check, archive, onSettle)
   const zoom = fetched < wanted.fetched ? outputZoom(whole, fetched - job.upsampling.fetchZoomOffset, source, job.upsampling) : wanted
-  const { tiles } = planTiles(whole, fetched, source.tileSize, demPlanMargin(source, zoom))
+  const { tiles } = planTiles(whole, fetched, source.tileSize, demPlanMargin(source, zoom), job.interpolation)
   // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
   await archive?.plan(tiles)
   return { zoom, tiles }
@@ -192,7 +192,7 @@ export const renderOutput = async (
     const g = chunkGrid(whole, c.x.start, c.y.start, plan.coreX, plan.coreY)
     const tf = performance.now()
     const [dem, water, bathymetry] = await Promise.all([
-      assembleDem(ctx, g, job.sourceId, job.keys, terrain.zoom, check, { keepMosaic: true, archive, onProgress: (p) => {
+      assembleDem(ctx, g, job.sourceId, job.keys, terrain.zoom, check, { keepMosaic: true, interpolation: job.interpolation, archive, onProgress: (p) => {
         // Tiles may come many at a time (from the cache): a report every 100 ms is enough
         bars.set(c.index, chunkFetchBar(p))
         const now = performance.now()
@@ -225,6 +225,7 @@ export const renderOutput = async (
       fileName: name(c),
       dem: dem.mosaic!,
       gbs: { ...job.upsampling, steps: terrain.zoom.reached - terrain.zoom.fetched },
+      interpolation: job.interpolation,
       bathymetry: bathymetry?.mosaic ?? null,
       water: water.raster,
       coarse,

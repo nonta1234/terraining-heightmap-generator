@@ -65,6 +65,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     waterSource: usableWaterSource(s.waterSource, keys),
     bathymetry: usableBathymetry(s.bathymetry, keys),
     upsampling: upsamplingOf(s, sessionSettings.app!.gbs),
+    interpolation: s.interpolation,
     lineClasses: [...LINE_CLASSES],
   }
 }
@@ -162,7 +163,7 @@ export const start = async () => {
   // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
   // must be asked after it, or they are cancelled
   const demPromise = buildPreviewDem(
-    { grid, sourceId: p.sourceId, waterSource: p.waterSource, keys, upsampling: p.upsampling, cs2: p.gridType === 'cs2' },
+    { grid, sourceId: p.sourceId, waterSource: p.waterSource, keys, upsampling: p.upsampling, interpolation: p.interpolation, cs2: p.gridType === 'cs2' },
     (pr) => {
       if (id === runIds.run) progress.value = pr
     },

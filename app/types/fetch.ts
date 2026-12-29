@@ -1,6 +1,6 @@
 // Tile fetching (ADR 0012): the scheduler's outcomes and the requests and results of the fetch coordinator worker
 
-import type { SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
+import type { Interpolation, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
 import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 
@@ -60,6 +60,8 @@ export interface PreviewDemRequest {
   waterSource?: WaterSource
   /** Fetch zoom and Upsampling (ADR 0029) */
   upsampling: Upsampling
+  /** Interpolation onto the grid (ADR 0031) */
+  interpolation: Interpolation
   /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */
   cs2?: boolean
 }
