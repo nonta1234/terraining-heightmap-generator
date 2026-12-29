@@ -11,7 +11,7 @@ import { AuthError, CancelledError } from '~/core/fetch/scheduler'
 import type { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
 import { planTiles } from '~/core/fetch/plan'
-import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
+import { demPlanMargin } from '~/core/grid/heightStep'
 import { outputZoom } from '~/core/grid/zoom'
 import { assembleDem } from '~/core/fetch/dem'
 import { settleZoom } from '~/core/fetch/region'
@@ -78,7 +78,7 @@ export const prepareTerrain = async (
   // tiles fetched here are the chunks' (cached)
   const fetched = await settleZoom(ctx, source, whole, wanted.fetched, check, archive, onSettle)
   const zoom = fetched < wanted.fetched ? outputZoom(whole, fetched - job.upsampling.fetchZoomOffset, source, job.upsampling) : wanted
-  const { tiles } = planTiles(whole, fetched, source.tileSize, fetched < zoom.reached ? GBS_PLAN_MARGIN_PX : 0)
+  const { tiles } = planTiles(whole, fetched, source.tileSize, demPlanMargin(source, zoom))
   // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
   await archive?.plan(tiles)
   return { zoom, tiles }

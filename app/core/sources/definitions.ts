@@ -103,6 +103,8 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     attribution: '© Mapterhorn',
     regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, index: { url: REGION_INDEX_URL, parse: parseRegionIndex }, connection: 'mapterhorn-region' },
     archives: { url: archiveUrl, connection: 'mapterhorn-archive' },
+    // Measured 2026-12-29 (13 regions, z10–z17): z10 and z11 1 m, z12 0.5 m, z13 0.25 m, … z17 1/64 m, the same everywhere
+    heightStep: zoom => Math.min(1, 2 ** (11 - zoom)),
   },
   'maptiler-ocean': {
     id: 'maptiler-ocean',

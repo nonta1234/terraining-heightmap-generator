@@ -11,5 +11,6 @@ pub mod hash;
 pub mod noise;
 pub mod resample;
 pub mod slope_limit;
+pub mod unstep;
 pub mod water;
 pub mod water_fields;

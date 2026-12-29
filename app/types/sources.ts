@@ -86,6 +86,8 @@ export interface RasterDemSource {
    * levels are offset from each other (measured with the dev panel's Zoom alignment). Absent: 0
    */
   levelShift?: (zoom: number) => number
+  /** Step (m) the heights of a zoom are rounded to, when it leaves terraces on level ground (core/grid/heightStep.ts). Absent: none taken out */
+  heightStep?: (zoom: number) => number
 }
 
 /**

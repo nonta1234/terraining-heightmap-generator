@@ -50,6 +50,8 @@ export interface Mosaic {
    * (the source's levelShift; doubled by each GBS step). Absent: 0
    */
   shift?: number
+  /** The heights are rounded to multiples of this (m; the source's heightStep). Absent: no terraces to take out */
+  heightStep?: number
 }
 
 /**

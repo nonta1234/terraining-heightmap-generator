@@ -9,7 +9,8 @@ import type { RasterDemSourceId, SourceKeys } from '~/types/sources'
 import { effectiveZoom } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromAncestor, writeTile } from '~/core/grid/resample'
 import { upsampleToGridWasm } from '~/core/grid/resampleWasm'
-import { GBS_DEFAULTS, GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
+import { GBS_DEFAULTS } from '~/core/grid/gbs'
+import { demPlanMargin } from '~/core/grid/heightStep'
 import { planTiles } from './plan'
 import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
@@ -23,8 +24,8 @@ const REFETCH_DELAYS_MS = [5_000, 10_000]
 /**
  * DEM on any sample grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.
  * keepMosaic: return the filled mosaic instead of resampling (`data` is empty); a DL chunk worker resamples.
- * zooms: the zoom to fetch and the one Upsampling reaches (core/grid/zoom.ts); above the fetched one the plan is widened by
- * the pixels the subdivision consumes. Without keepMosaic the mosaic is subdivided with `gbs` before resampling; with
+ * zooms: the zoom to fetch and the one Upsampling reaches (core/grid/zoom.ts); the plan is widened by
+ * the pixels that the subdivision and the smoothing of the height steps need (demPlanMargin). Without keepMosaic the mosaic is subdivided with `gbs` before resampling; with
  * keepMosaic the chunk worker does it. `stats.zoom` is the fetched zoom
  */
 export const assembleDem = async (
@@ -53,9 +54,9 @@ export const assembleDem = async (
   const source = getSource(sourceId)
   const key = getSourceKey(source, keys)
   const { fetched: zoom, reached: reachedZoom } = zooms
-  const plan = planTiles(grid, zoom, source.tileSize, zoom < reachedZoom ? GBS_PLAN_MARGIN_PX : 0)
+  const plan = planTiles(grid, zoom, source.tileSize, demPlanMargin(source, zooms))
   const ts = source.tileSize
-  const mosaic = emptyMosaic(plan, ts, zoom, source.levelShift?.(zoom) ?? 0)
+  const mosaic: Mosaic = { ...emptyMosaic(plan, ts, zoom, source.levelShift?.(zoom) ?? 0), heightStep: source.heightStep?.(zoom) }
 
   const total = plan.tiles.length
   let done = 0
