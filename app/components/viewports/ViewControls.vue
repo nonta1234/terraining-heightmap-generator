@@ -3,7 +3,7 @@
 // the same place (bottom right), so the controls do not move between the tabs. Top to bottom: camera reset | 2D / 3D |
 // height exaggeration (opens a vertical slider beside the toolbar) | colors (each click: grayscale, hypsometric,
 // realistic) | water surface on / off | sky and haze on / off (3D, realistic colors only) |
-// elevation contours (each click: none, 5, 10, 20, 50, 100 m).
+// elevation contours (each click: none, 5, 10, 20, 50, 100 m) | border of the playable area on / off (CS1 / CS2 only).
 // Where the stage is too low for it (phones) the toolbar lies along the bottom, as the Map tab's does (user decision
 // 2026-12-20). Display only: nothing here changes the output
 import { EXAGGERATION_STEPS } from '~/composables/usePreviewSession'
@@ -17,6 +17,8 @@ const NEXT_COLOR = { grayscale: 'hypsometric', hypsometric: 'realistic', realist
 const colorName = computed(() => COLOR_NAMES[session.colorMode.value])
 /** The sky and the haze are part of the realistic colors */
 const skyAvailable = computed(() => session.colorMode.value === 'realistic')
+/** Struck through: off by choice, not for want of the realistic colors */
+const skyOff = computed(() => skyAvailable.value && !session.showSky.value)
 const skyTitle = computed(() => {
   if (!skyAvailable.value) return 'The sky shows with the realistic colors'
   return session.showSky.value ? 'Hide the sky and the haze' : 'Show the sky and the haze'
@@ -167,9 +169,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         :aria-pressed="session.showWater.value"
         @click="session.setShowWater(!session.showWater.value)"
       >
-        <!-- Water drop, struck through when hidden -->
+        <!-- Three waves, struck through when hidden: with a gap beside the stroke, and without the ends that would be left as specks -->
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3.5c-3 4-5.5 7-5.5 10.2a5.5 5.5 0 0 0 11 0C17.5 10.5 15 7.5 12 3.5z" :fill="session.showWater.value ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+          <mask id="water-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+            <path d="M0 0h24v24H0z" fill="#fff" />
+            <path d="M4 4l16 16" stroke="#000" stroke-width="5" stroke-linecap="round" />
+          </mask>
+          <path v-if="session.showWater.value" d="M3 7q2.25-3 4.5 0t4.5 0 4.5 0 4.5 0M3 12.5q2.25-3 4.5 0t4.5 0 4.5 0 4.5 0M3 18q2.25-3 4.5 0t4.5 0 4.5 0 4.5 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          <path v-else d="M7.5 7q2.25 3 4.5 0t4.5 0 4.5 0M3 12.5q2.25-3 4.5 0t4.5 0 4.5 0 4.5 0M3 18q2.25-3 4.5 0t4.5 0 4.5 0" mask="url(#water-gap)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           <path v-if="!session.showWater.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </button>
@@ -182,12 +189,24 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         :disabled="!skyAvailable"
         @click="session.setShowSky(!session.showSky.value)"
       >
-        <!-- A mountain under the sky: the sky filled when on, struck through when off (not while disabled) -->
+        <!-- The sun with two lines of haze before it, struck through when off (not while disabled) as the waves -->
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" />
-          <path v-if="session.showSky.value" d="M5 6h14v7H5z" fill="currentColor" opacity=".35" />
-          <path d="M4 19l5.5-7.5 3.5 4.5 2.5-3L20 19z" fill="currentColor" />
-          <path v-if="skyAvailable && !session.showSky.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          <mask id="sky-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+            <path d="M0 0h24v24H0z" fill="#fff" />
+            <path d="M4 4l16 16" stroke="#000" stroke-width="5" stroke-linecap="round" />
+          </mask>
+          <mask id="sun-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+            <path d="M0 0h24v24H0z" fill="#fff" />
+            <path d="M3 15.5h9M6 19.5h10" stroke="#000" stroke-width="5.6" stroke-linecap="round" />
+            <path v-if="skyOff" d="M0 0v24h24z" fill="#000" />
+          </mask>
+          <g :mask="skyOff ? 'url(#sky-gap)' : undefined" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="13.5" cy="10.5" r="5.3" fill="currentColor" stroke="none" mask="url(#sun-cut)" />
+            <path d="M6.3 10.5H4.6M13.5 3.3V1.6M18.6 5.4l1.2-1.2M20.7 10.5h1.7" />
+            <path v-if="!skyOff" d="M8.4 5.4 7.2 4.2M18.6 15.6l1.2 1.2" />
+            <path d="M3 15.5h9M6 19.5h10" />
+          </g>
+          <path v-if="skyOff" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </button>
       <button
@@ -202,6 +221,28 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         <!-- Nested contour rings -->
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c4.8 0 8.5 3.4 8.5 8 0 4.9-3.9 9-8.8 9S3.5 16.6 3.5 12c0-4.8 3.7-8.5 8.5-8.5z" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M12 8c2.6 0 4.5 1.8 4.5 4.1 0 2.5-2 4.4-4.6 4.4S7.5 14.6 7.5 12.3C7.5 9.8 9.5 8 12 8z" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="12" cy="12.2" r="1.3" fill="currentColor" /></svg>
         <span v-if="contoursShown" class="badge">{{ session.contourStep.value }}m</span>
+      </button>
+      <button
+        v-if="session.hasPlayArea.value"
+        type="button"
+        class="tool"
+        :title="session.showPlayArea.value ? 'Hide the playable area' : 'Show the playable area'"
+        aria-label="Playable area"
+        :aria-pressed="session.showPlayArea.value"
+        @click="session.setShowPlayArea(!session.showPlayArea.value)"
+      >
+        <!-- A dashed square inside the area, struck through when hidden as the waves -->
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <mask id="play-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+            <path d="M0 0h24v24H0z" fill="#fff" />
+            <path d="M4 4l16 16" stroke="#000" stroke-width="5" stroke-linecap="round" />
+          </mask>
+          <g :mask="session.showPlayArea.value ? undefined : 'url(#play-gap)'" fill="none" stroke="currentColor">
+            <rect x="3" y="3" width="18" height="18" rx="2" stroke-width="1.6" />
+            <path d="M7.5 10V7.5H10M14 7.5h2.5V10M16.5 14v2.5H14M10 16.5H7.5V14" stroke-width="2" />
+          </g>
+          <path v-if="!session.showPlayArea.value" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
       </button>
     </div>
   </div>
@@ -429,7 +470,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
   }
 }
 // The stage (PreviewViewport.vue) is lower than the toolbar with its margins: a row along the bottom
-@container (max-height: 345px) {
+@container (max-height: 387px) {
   .toolbar {
     flex-direction: row;
     max-width: calc(100cqw - 1.5rem);

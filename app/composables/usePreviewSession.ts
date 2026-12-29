@@ -10,7 +10,7 @@ import { attachView, detachView, hasView } from './preview/view'
 import { savePicture } from './preview/picture'
 import { changesBetween, listChanges } from './preview/changes'
 import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
-import { bindDisplaySettings, clearPickedPoint, colorMode, contourStep, contourSuppressed, cycleColorMode, cycleContourStep, setContourSuppressed, exaggeration, heightRange, landShares, pickedOnScreen, pickedPoint, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setFitRange, setShowSky, setShowWater, setViewMode, showSky, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
+import { bindDisplaySettings, clearPickedPoint, colorMode, contourStep, contourSuppressed, cycleColorMode, cycleContourStep, setContourSuppressed, exaggeration, heightRange, landShares, pickedOnScreen, pickedPoint, playAreaPart, resetCamera, setColorMode, setCorrectionShade, setExaggeration, setFitRange, setShowPlayArea, setShowSky, setShowWater, setViewMode, showPlayArea, showSky, showWater, toNormalized, toScreen, viewMode, viewTick } from './preview/display'
 
 export { EXAGGERATION_STEPS } from './preview/display'
 
@@ -48,6 +48,9 @@ export const usePreviewSession = () => {
     exaggeration: readonly(exaggeration),
     showWater: readonly(showWater),
     showSky: readonly(showSky),
+    showPlayArea: readonly(showPlayArea),
+    /** The terrain shown has a playable area (CS1 / CS2) */
+    hasPlayArea: computed(() => playAreaPart.value !== undefined),
     contourStep: readonly(contourStep),
     contourSuppressed: readonly(contourSuppressed),
     heightRange: readonly(heightRange),
@@ -77,6 +80,7 @@ export const usePreviewSession = () => {
     setExaggeration,
     setShowWater,
     setShowSky,
+    setShowPlayArea,
     cycleContourStep,
     setContourSuppressed,
     setFitRange,

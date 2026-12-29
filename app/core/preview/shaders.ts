@@ -440,23 +440,122 @@ float lineSurfaceAt(ivec2 i) {
 /** No water at the point of waterLevelFragmentShader */
 export const NO_WATER = -1e9
 
-/** Height of the water surface (m) at one point, NO_WATER on land; read back for the point readout (TerrainView.readPoint) */
+/** After waterSurface */
+const waterLevel = /* glsl */ `
+/** Height of the water surface (m) at continuous sample index g, NO_WATER on land */
+float waterLevelAt(vec2 g) {
+  int m = maskAtSample(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)));
+  bool fresh = (m & 3) == 2;
+  float level = ${glsl(NO_WATER)};
+  if (fresh || (m & 1) != 0 || (finalHeightAt(g) < uSeaLevel && seaReaches(g))) level = surfaceAt(g, fresh);
+  else if (channelCover(g, CHANNEL_RISE) > 0.0) {
+    float surface = lineSurfaceAt(ivec2(g + 0.5));
+    if (surface > finalHeightAt(g) + (channelCover(g, 0.0) > 0.0 ? 0.0 : 0.05)) level = surface;
+  }
+  return level;
+}
+`
+
+/** waterLevelAt one point; read back for the point readout (TerrainView.readPoint) */
 export const waterLevelFragmentShader = /* glsl */ `
 ${common}
 ${waterStage}
 ${waterSurface}
+${waterLevel}
 /** Continuous sample index */
 uniform vec2 uPoint;
 void main() {
-  int m = maskAtSample(ivec2(clamp(floor(uPoint + 0.5), vec2(0.0), uSide - 1.0)));
-  bool fresh = (m & 3) == 2;
-  float level = ${glsl(NO_WATER)};
-  if (fresh || (m & 1) != 0 || (finalHeightAt(uPoint) < uSeaLevel && seaReaches(uPoint))) level = surfaceAt(uPoint, fresh);
-  else if (channelCover(uPoint, CHANNEL_RISE) > 0.0) {
-    float surface = lineSurfaceAt(ivec2(uPoint + 0.5));
-    if (surface > finalHeightAt(uPoint) + (channelCover(uPoint, 0.0) > 0.0 ? 0.0 : 0.05)) level = surface;
-  }
-  gl_FragColor = vec4(level, 0.0, 0.0, 1.0);
+  gl_FragColor = vec4(waterLevelAt(uPoint), 0.0, 0.0, 1.0);
+}
+`
+
+/** Border of the playable area (playAreaLine.ts): a strip along each side, spread on the screen to its width */
+export const playAreaVertexShader = /* glsl */ `
+${common}
+${waterStage}
+${waterSurface}
+${waterLevel}
+uniform float uDisplace;
+uniform float uExaggeration;
+uniform float uUnitsPerMeter;
+uniform bool uShowWater;
+/** Width and height of the plane in scene units */
+uniform vec2 uSize;
+/** Size of the view and width of the line (CSS px) */
+uniform vec2 uViewport;
+uniform float uLinePx;
+/** The whole side as a vector (samples), and where on it this vertex is (0..1) */
+attribute vec3 aAlong;
+varying float vAt;
+/** Length (CSS px) the whole side would have at the scale here */
+varying float vSidePx;
+
+/** The line is brought this much closer to the camera (CSS px and m), so that neither the coarse mesh nor the trees beside it cut it up */
+const float CLOSER_PX = 24.0;
+const float CLOSER_M = 30.0;
+/** The direction is taken over this length (CSS px), not from every bump */
+const float SMOOTH_PX = 6.0;
+
+vec2 planeOf(vec2 g) {
+  vec2 uv = (g - uPadding) / (uInner - 1.0);
+  return vec2(uv.x - 0.5, 0.5 - uv.y) * uSize;
+}
+
+/** Position seen from the camera, on the ground or on the water shown over it */
+vec4 viewAt(vec2 g) {
+  float h = finalHeightAt(g);
+  if (uShowWater) h = max(h, waterLevelAt(g));
+  return modelViewMatrix * vec4(planeOf(g), h * uExaggeration * uUnitsPerMeter * uDisplace, 1.0);
+}
+
+/** Direction on the screen (CSS px, not normalized) from a point into the clip space direction d; right also behind the camera */
+vec2 onScreen(vec4 clip, vec4 d) {
+  return (d.xy * clip.w - clip.xy * d.w) * 0.5 * uViewport;
+}
+
+void main() {
+  vec2 g = position.xy;
+  vec4 view = viewAt(g);
+  vec4 clip = projectionMatrix * view;
+  vec4 flatSide = projectionMatrix * modelViewMatrix * vec4(planeOf(g + aAlong.xy) - planeOf(g), 0.0, 0.0);
+  float w2 = max(clip.w * clip.w, 1e-12);
+  vSidePx = length(onScreen(clip, flatSide)) / w2;
+  vAt = aAlong.z;
+
+  float samples = length(aAlong.xy);
+  vec2 dir = aAlong.xy / samples * clamp(SMOOTH_PX * samples / max(vSidePx, 1e-3), 1.0, 0.05 * samples + 1.0);
+  vec2 s = onScreen(clip, projectionMatrix * (viewAt(g + dir) - viewAt(g - dir)));
+  s = length(s) > 1e-9 ? normalize(s) : vec2(1.0, 0.0);
+  // The ends reach over the corner by half the width
+  float end = aAlong.z <= 0.0 ? -1.0 : aAlong.z >= 1.0 ? 1.0 : 0.0;
+  vec2 px = (vec2(-s.y, s.x) * position.z + s * end) * 0.5 * uLinePx;
+
+  float pxUnits = clip.w / (projectionMatrix[1][1] * 0.5 * uViewport.y);
+  float away = max(length(view.xyz), 1e-9);
+  float closer = min(CLOSER_PX * pxUnits + CLOSER_M * max(uExaggeration, 1.0) * uUnitsPerMeter, 0.5 * away);
+  vec4 near = projectionMatrix * vec4(view.xyz * (1.0 - closer / away), 1.0);
+  clip.xy += px * 2.0 / uViewport * clip.w;
+  if (near.w > 0.0) clip.z = near.z / near.w * clip.w;
+  gl_Position = clip;
+}
+`
+
+export const playAreaFragmentShader = /* glsl */ `
+precision highp float;
+uniform vec3 uLineColor;
+/** Length of a dash with its gap (CSS px), and the share of the dash */
+uniform float uPeriodPx;
+uniform float uDashShare;
+varying float vAt;
+varying float vSidePx;
+
+void main() {
+  // A power of two of dashes on a side: one in each corner, and those there stay when their number doubles
+  float n = exp2(max(floor(log2(max(vSidePx, 1e-3) / uPeriodPx) + 0.5), 0.0));
+  float d = abs(fract(vAt * n + 0.5) - 0.5);
+  float alpha = clamp((0.5 * uDashShare - d) * vSidePx / n + 0.5, 0.0, 1.0);
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(uLineColor, alpha);
 }
 `
 
@@ -1315,12 +1414,16 @@ const vec3 ROCK_DEEP = vec3(0.12, 0.12, 0.13);
 const float ROCK_BLEND_M = 10.0;
 /**
  * Elevation contour lines (user decision 2026-12-12): thin lines every step and thicker index lines every 100 m, brown
- * over the land colors and white over grayscale, where dark lines sink into the shading
+ * over the land colors and white over grayscale, where dark lines sink into the shading, and over the realistic colors
+ * (user decision 2026-12-30). There they turn dark where the ground is bright (snow), judged by the colors as lit
  */
 const vec3 CONTOUR_COLOR_LAND = vec3(0.42, 0.27, 0.14);
 const float CONTOUR_ALPHA_LAND = 0.8;
 const vec3 CONTOUR_COLOR_GRAY = vec3(1.0);
 const float CONTOUR_ALPHA_GRAY = 0.55;
+const vec3 CONTOUR_COLOR_SNOW = vec3(0.16, 0.20, 0.28);
+/** Brightness of the ground from which on the lines turn dark, and where they are */
+const vec2 CONTOUR_SNOW_FROM = vec2(0.55, 0.68);
 /** Line widths (lineAt widthPx) of the contours and of the index contours */
 const float CONTOUR_WIDTH = 0.75;
 const float CONTOUR_INDEX_WIDTH = 1.5;
@@ -1883,9 +1986,9 @@ void main() {
   if (uContourStep > 0.0) {
     float line = lineAt(h, uContourStep, CONTOUR_WIDTH);
     if (uContourStep < CONTOUR_INDEX_M) line = max(line, lineAt(h, CONTOUR_INDEX_M, CONTOUR_INDEX_WIDTH));
-    rgb = uLandRamp
+    rgb = uLandRamp && !uRealistic
       ? mix(rgb, CONTOUR_COLOR_LAND, line * CONTOUR_ALPHA_LAND)
-      : mix(rgb, CONTOUR_COLOR_GRAY, line * CONTOUR_ALPHA_GRAY);
+      : mix(rgb, uRealistic ? mix(CONTOUR_COLOR_GRAY, CONTOUR_COLOR_SNOW, smoothstep(CONTOUR_SNOW_FROM.x, CONTOUR_SNOW_FROM.y, dot(rgb, vec3(0.299, 0.587, 0.114)))) : CONTOUR_COLOR_GRAY, line * CONTOUR_ALPHA_GRAY);
   }
 
   // Temporary water display for checking the mask and distance field (final water colors: ADR 0008, user decision)
