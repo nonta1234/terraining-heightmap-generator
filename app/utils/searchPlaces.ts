@@ -34,9 +34,6 @@ const RESULT_LIMIT = '5'
 /** Longest text the Search Box API takes */
 const MAPBOX_QUERY_MAX = 256
 
-/** Names in the browser's language when the service has them */
-const language = () => navigator.language.split('-')[0] || 'en'
-
 const request = async (url: string, signal?: AbortSignal): Promise<Response> => {
   try {
     return await fetch(url, { signal })
@@ -53,7 +50,8 @@ const searchMaptiler = async (query: string, key: string, signal?: AbortSignal):
     limit: RESULT_LIMIT,
     // Searched on Enter with the whole text: match it as typed, not as the start of a longer word
     autocomplete: 'false',
-    language: language(),
+    // Names in the browser's language when MapTiler has them
+    language: navigator.language.split('-')[0] || 'en',
   })
   const res = await request(`https://api.maptiler.com/geocoding/${encodeURIComponent(query)}.json?${params}`, signal)
   if (res.status === 401 || res.status === 403) throw new PlaceSearchError('refused', 'The MapTiler API key was refused.')
@@ -74,7 +72,9 @@ const searchMapbox = async (query: string, token: string | undefined, signal?: A
     q: query.slice(0, MAPBOX_QUERY_MAX),
     access_token: token,
     limit: RESULT_LIMIT,
-    language: language(),
+    // Always English, whatever the browser's language: it also changes the ranking, and a trial of 20 places (some typed in
+    // Japanese) had the right one first with English
+    language: 'en',
   })
   const res = await request(`https://api.mapbox.com/search/searchbox/v1/forward?${params}`, signal)
   if (res.status === 401 || res.status === 403) throw unavailable()
