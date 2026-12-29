@@ -79,10 +79,12 @@ export const gridToWorld = (grid: SampleGrid, zoom: number) => {
 }
 
 /**
- * When the required zoom exceeds an integer by less than this, take the lower zoom and upsample slightly
- * (at most 2^0.05 ≈ 1.035x). Saves about 3/4 of the tiles for a negligible loss of detail (user decision 2026-12-04).
+ * When the lower zoom needs less than this enlargement, take it instead of rounding up. Saves about 3/4 of the tiles
+ * for a negligible loss of detail (user decision 2026-12-04; 105% since 2026-12-30, before that 2^0.05 ≈ 103.5%).
  */
-const ZOOM_FLOOR_THRESHOLD = 0.05
+const MAX_ENLARGEMENT = 1.05
+/** The same limit as a zoom difference (≈ 0.0704) */
+const ZOOM_FLOOR_THRESHOLD = Math.log2(MAX_ENLARGEMENT)
 
 /**
  * Zoom at which the source pixels are exactly as fine as the grid pixels (fractional, no cap): the zoom the grid's
