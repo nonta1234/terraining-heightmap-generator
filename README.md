@@ -41,11 +41,11 @@
 - Your own images for the grass, rock, beaches and deserts of the realistic colors
 - A fixed-order pipeline of terrain stages, applied to the preview in real time&#8202;: Blur / Sharpen, Noise, Erosion, Seabed & Depth, Water Area Slope
 - Upsampling (generated detail) where the terrain data is coarser than the output
-- Presets for Cities: Skylines 1 & 2, Transport Fever 3, Citystate Metropolis, Unity, Unreal Engine, and Custom&#8202;:
+- Presets for Cities: Skylines 1 & 2, Citystate Metropolis, Transport Fever 3, Unity, Unreal Engine, and Custom&#8202;:
   + Cities: Skylines 1&#8202;: 8.64&#8202;km to 69.12&#8202;km
   + Cities: Skylines 2&#8202;: 28.672&#8202;km to 229.376&#8202;km
-  + Transport Fever 3&#8202;: the map sizes and ratios of the game, 4&#8202;m per pixel
   + Citystate Metropolis&#8202;: 8.192&#8202;km, 1&#8202;m per pixel
+  + Transport Fever 3&#8202;: the map sizes and ratios of the game, 4&#8202;m per pixel
   + Unity, Unreal Engine and Custom&#8202;: 0.5&#8202;km to 100&#8202;km
   + Custom can also be a rectangle, up to 8:1
 - Downloads&#8202;:
@@ -86,13 +86,13 @@ Without a rotation it is 0. Whatever is not in the URL stays as you last had it,
 
 ### Area
 
-- **Preset**&#8202;: Cities: Skylines (CS1), Cities: Skylines II (CS2), Transport Fever 3 (TF3), Citystate Metropolis (CSM), Unity, Unreal Engine (UE) or Custom. The status bar, the history and this page use the short names. Sets the size and resolution for the game, and the elevation scale and base level on the Download tab. TF3 and CSM read PNG only, so they also set the format to PNG.
+- **Preset**&#8202;: Cities: Skylines (CS1), Cities: Skylines II (CS2), Citystate Metropolis (CSM), Transport Fever 3 (TF3), Unity, Unreal Engine (UE) or Custom. The status bar, the history and this page use the short names. Sets the size and resolution for the game, and the elevation scale and base level on the Download tab. CSM and TF3 read PNG only, so they also set the format to PNG.
 - **Map size & Ratio**&#8202;: TF3 only. As in the game, from Tiny to Gigantomaniac and 1:1 to 1:5. Tiny, Huge, Megalomaniac and Gigantomaniac are experimental in the game and must be enabled in its `settings.lua`.
 - **World size**&#8202;: The side of the area in km. For CS1 and CS2, the size includes the unplayable area. TF3 and Custom have a width (w) and a height (h); changing one changes the other, as the resolution sets the shape.
 - **World Partition & Cells**&#8202;: For UE5 World Partition. The resolution follows the cells.
 - **Resolution**&#8202;: The heightmap resolution. Fixed for CS1 (1081&#8202;px), CS2 (4096&#8202;px) and CSM (8193&#8202;px), and set by the map size and ratio for TF3. Custom takes any width (w) and height (h) from 16 to 8193&#8202;px, up to a ratio of 8:1. The pixels are always square.
 - **Aspect ratio**&#8202;: Custom only. The resulting shape of the area.
-- **Sampling**&#8202;: Custom only. **Vertex** (pixels on the grid corners, like CS1, TF3, CSM, Unity and UE) or **Cell center** (pixels in the middle of the cells, like CS2).
+- **Sampling**&#8202;: Custom only. **Vertex** (pixels on the grid corners, like CS1, CSM, TF3, Unity and UE) or **Cell center** (pixels in the middle of the cells, like CS2).
 - **Distance per pixel**&#8202;: The resulting meters per pixel. For CS2, the playable map's is shown in parentheses.
 
 ### Land

@@ -60,19 +60,6 @@ export const mapSpec: Record<MapType, MapSpec> = {
     sampling: 'cell-center',
     grid: gridCs2,
   },
-  // Transport Fever 3: the size and ratio of the map set the resolutions (utils/tf3.ts). The player types the heights of
-  // black and white in the game, so these two are only a start (user decision 2026-12-29); its water is best at 0 m
-  tf3: {
-    name: 'TF3',
-    defaultSize: tf3WidthKm(TF3_DEFAULT.w),
-    defaultRes: TF3_DEFAULT.w,
-    defaultEs: 4096,
-    defaultBase: -100,
-    pngOnly: true,
-    resolutions: [],
-    sampling: 'vertex',
-    grid: gridEngine,
-  },
   // Citystate Metropolis: black is 0 m and white 1500 m, 1 m/px. Its sea is at 40 m unless the player moves it, so the
   // base level puts the real sea level there
   csm: {
@@ -84,6 +71,19 @@ export const mapSpec: Record<MapType, MapSpec> = {
     fixedEs: true,
     pngOnly: true,
     resolutions: [8193],
+    sampling: 'vertex',
+    grid: gridEngine,
+  },
+  // Transport Fever 3: the size and ratio of the map set the resolutions (utils/tf3.ts). The player types the heights of
+  // black and white in the game, so these two are only a start (user decision 2026-12-29); its water is best at 0 m
+  tf3: {
+    name: 'TF3',
+    defaultSize: tf3WidthKm(TF3_DEFAULT.w),
+    defaultRes: TF3_DEFAULT.w,
+    defaultEs: 4096,
+    defaultBase: -100,
+    pngOnly: true,
+    resolutions: [],
     sampling: 'vertex',
     grid: gridEngine,
   },

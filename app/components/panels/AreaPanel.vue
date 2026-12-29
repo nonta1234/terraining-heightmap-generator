@@ -59,8 +59,8 @@ const tf3Ratio = computed({
 const presetOptions = [
   { value: 'cs1', label: 'Cities: Skylines' },
   { value: 'cs2', label: 'Cities: Skylines II' },
-  { value: 'tf3', label: 'Transport Fever 3' },
   { value: 'csm', label: 'Citystate Metropolis' },
+  { value: 'tf3', label: 'Transport Fever 3' },
   { value: 'unity', label: 'Unity' },
   { value: 'ue', label: 'Unreal Engine' },
   { value: 'custom', label: 'Custom' },

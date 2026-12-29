@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { BATHYMETRY_CHOICES, DEM_SOURCES, WATER_SOURCES } from './sources'
 import { FETCH_ZOOM_OFFSET_MIN, SAMPLING_MODES, UPSAMPLING_STEPS_MAX, type SamplingMode } from './grid'
 
-export const MAP_TYPES = ['cs1', 'cs2', 'tf3', 'csm', 'unity', 'ue', 'custom'] as const
+export const MAP_TYPES = ['cs1', 'cs2', 'csm', 'tf3', 'unity', 'ue', 'custom'] as const
 export type MapType = typeof MAP_TYPES[number]
 
 /** Ver2's 'cs2play' (CS2 with the playable area shown) is read as 'cs2': Ver3 always shows the playable area */
