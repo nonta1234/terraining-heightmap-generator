@@ -14,7 +14,7 @@
 > #### API keys are optional
 >
 > - Without a key, the terrain, the water and the seafloor come from Mapterhorn, OpenFreeMap and Mapzen, and map images are drawn from OpenFreeMap.
-> - A MapTiler API key adds MapTiler as a source, the place search and MapTiler map images.
+> - A MapTiler API key adds MapTiler as a source and MapTiler map images, and the place search then uses MapTiler.
 > - A Mapbox access token adds Mapbox as the terrain source and Mapbox map images.
 > - The keys stay in your browser and are never written to exported files.
 >
@@ -67,7 +67,7 @@
 
 ## Header
 
-- **Search place**&#8202;: Jump to a place by name. Needs a MapTiler key.
+- **Search place**&#8202;: Jump to a place by name&#8202;: a town, a mountain, a lake or a sight. Type it and press Enter. Searches with Mapbox, or with MapTiler when its key is set.
 - **Coordinates**&#8202;: The longitude, latitude and rotation of the area center, and the map zoom. You can type them directly. After a Preview, the fetched center, rotation and the lowest and highest final heights are shown.
 - **Tabs**&#8202;: The icons on the right open the tabs&#8202;: Map, Modify, Download, History and Settings. Point at one to see its name.
 - **Help**&#8202;: Opens this page.
