@@ -25,6 +25,7 @@ import type { PickButton, Point } from './mouseGestures'
 import { WaterLayer } from './waterLayer'
 import { aridityWeight, treeLineAt, treeLineRise } from './treeLine'
 import { ContourLabels } from './contourLabels'
+import { PlayAreaLine } from './playAreaLine'
 import { groundSampler, landShares } from './landShares'
 import { innerRange } from '~/core/grid/range'
 import { WATER_FRESH, WATER_OCEAN } from '~/core/water/rasterize'
@@ -180,6 +181,8 @@ export class TerrainView {
   private resizeObserver: ResizeObserver
   /** Elevation labels of the contours (contourLabels.ts) */
   private labels: ContourLabels
+  /** Border of the playable area (playAreaLine.ts) */
+  private playArea: PlayAreaLine
   private frame = 0
   /** Lowers the pixel ratio while the camera moves and the GPU cannot keep up */
   private motion = new MotionRatio()
@@ -201,6 +204,7 @@ export class TerrainView {
     this.materials = createMaterials({ ramp: this.rampTexture, ground: this.groundTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
+    this.playArea = new PlayAreaLine(this.materials.terrain2d, this.materials.terrain3d, this.effects.supported)
     this.rig = new CameraRig(canvas, container, {
       requestRender: this.requestRender,
       setDisplace: v => this.setDisplace(v),
@@ -309,6 +313,8 @@ export class TerrainView {
     this.strata3d.frustumCulled = false
     this.scene3d.add(this.strata3d)
     this.labels.addTo(this.scene2d, this.scene3d)
+    this.playArea.setGrid(grid, plane)
+    this.playArea.addTo(this.scene2d, this.scene3d)
     this.addWaterMeshes()
 
     this.effectsDirty = true
@@ -683,6 +689,12 @@ export class TerrainView {
     this.requestRender()
   }
 
+  /** Border of the playable area: its share of the area's side, centered; undefined hides it (display only) */
+  public setPlayArea(part: number | undefined, color: string) {
+    this.playArea.set(part, color)
+    this.requestRender()
+  }
+
   /** Tint the heights (m) below and above these, which the output cannot hold; undefined: none on that side (display only) */
   public setFitRange(lowest: number | undefined, highest: number | undefined) {
     for (const m of this.terrainMaterials) m.uniforms.uFitRange.value.set(lowest ?? -FITS_ALL_M, highest ?? FITS_ALL_M)
@@ -885,6 +897,7 @@ export class TerrainView {
     this.realisticPending = on && !this.groundLoaded
     const shown = on && !this.realisticPending
     for (const m of this.terrainMaterials) m.uniforms.uRealistic.value = shown
+    this.updateLabelColors()
     this.updateSkyVisible()
     this.requestRender()
   }
@@ -894,6 +907,12 @@ export class TerrainView {
     for (const m of this.terrainMaterials) m.uniforms.uSky.value = on
     this.updateSkyVisible()
     this.requestRender()
+  }
+
+  /** The contour labels go with the lines: brown on the land colors, white on grayscale and the realistic colors */
+  private updateLabelColors() {
+    const u = this.materials.terrain2d.uniforms
+    this.labels.setLandColors(u.uLandRamp.value && !u.uRealistic.value)
   }
 
   private updateSkyVisible() {
@@ -951,7 +970,7 @@ export class TerrainView {
       m.uniforms.uLandRamp.value = landRange
     }
     old.dispose()
-    this.labels.setLandColors(landRange)
+    this.updateLabelColors()
     this.requestRender()
   }
 
@@ -987,6 +1006,7 @@ export class TerrainView {
     this.stagedMaterial?.dispose()
     this.waterLevelMaterial?.dispose()
     this.labels.dispose()
+    this.playArea.dispose()
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.renderer.dispose()
@@ -1001,6 +1021,7 @@ export class TerrainView {
     const h = Math.max(this.container.clientHeight, 1)
     this.renderer.setSize(w, h, false)
     this.labels.setViewport(w, h)
+    this.playArea.setViewport(w, h)
     this.rig.resize()
   }
 
@@ -1130,8 +1151,8 @@ export class TerrainView {
     try {
       this.renderer.clearDepth()
       this.renderer.render(trees.group, top)
-      // The labels over the trees
-      if (this.labels.mesh2d.visible) this.renderer.render(this.labels.mesh2d, c2)
+      // The labels and the playable area over the trees
+      for (const mesh of [this.labels.mesh2d, this.playArea.mesh2d]) if (mesh.visible) this.renderer.render(mesh, c2)
     } finally {
       this.renderer.autoClear = autoClear
       u.uHazeStart.value = hazeStart

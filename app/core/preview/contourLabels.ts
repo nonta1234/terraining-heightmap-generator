@@ -31,7 +31,7 @@ const RAY_SKIP_CELLS = 1.5
 const FONT_PX = 12
 const FONT = `700 ${FONT_PX}px Inter, sans-serif`
 const HALO_PX = 3
-/** Colors: [text, halo] for the land colors and for grayscale */
+/** Colors: [text, halo] for the land colors, and for grayscale and the realistic colors */
 const COLORS_LAND = [[0.30, 0.18, 0.08], [1.0, 0.97, 0.90]] as const
 const COLORS_GRAY = [[1.0, 1.0, 1.0], [0.0, 0.0, 0.0]] as const
 const HALO_ALPHA = 0.75
@@ -173,7 +173,7 @@ export class ContourLabels {
     this.invalidate()
   }
 
-  /** Label colors for the land colors (true) or grayscale */
+  /** Label colors for the land colors (true), or for grayscale and the realistic colors */
   setLandColors(land: boolean) {
     const [text, halo] = land ? COLORS_LAND : COLORS_GRAY
     this.common.uTextColor.value.set(text[0], text[1], text[2])

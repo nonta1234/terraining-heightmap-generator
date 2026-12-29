@@ -1,5 +1,5 @@
 // Display of the preview viewer, independent of fetching: 2D / 3D, the height colors, the vertical exaggeration, the
-// water surface, the elevation contours, the correction shade, the camera and the final height range. Display only:
+// water surface, the elevation contours, the playable area, the correction shade, the camera and the final height range. Display only:
 // the output is not changed.
 // Module level, so the choices survive tab switches and apply to the next viewer.
 
@@ -9,6 +9,7 @@ import { getView } from './view'
 import { shownSnapshot } from './state'
 import { groundImages, loadGroundTextures } from '~/composables/useGroundTextures'
 import { mapSpec } from '~/utils/const'
+import { GRID_BLUE } from '~/composables/map/layers'
 // Poly Haven marble_cliff_02 (CC0, https://polyhaven.com/a/marble_cliff_02), reduced to an even grayscale pattern
 import rockImage from '~/assets/textures/rock.webp'
 import type { ViewMode, ColorMode, LandShares, PointReading } from '~/types/preview'
@@ -27,6 +28,11 @@ export const exaggeration = ref(1)
 export const showWater = ref(true)
 /** Sky behind the 3D terrain and haze on it, with the realistic colors (the view controls) */
 export const showSky = ref(true)
+/** Border of the playable area (the view controls), where the shown preset has one */
+export const showPlayArea = ref(false)
+/** Playable area of the terrain in the viewer: share of the area's side; undefined without one */
+export const playAreaPart = computed(() => shownSnapshot.value && mapSpec[shownSnapshot.value.gridType].grid.play)
+const applyPlayArea = () => getView()?.setPlayArea(showPlayArea.value ? playAreaPart.value : undefined, GRID_BLUE)
 /** Intervals (m) of the elevation contours the view controls button cycles through; 0 = none */
 export const CONTOUR_STEPS = [0, 5, 10, 20, 50, 100] as const
 export const contourStep = ref<number>(0)
@@ -145,6 +151,7 @@ export const bindDisplaySettings = (settings: () => DisplaySettings) => {
   effectScope(true).run(() => {
     watch(settings, applyColors, { deep: true })
     watch(groundImages, applyColors)
+    watch(playAreaPart, applyPlayArea)
   })
 }
 
@@ -160,6 +167,7 @@ export const setupDisplay = (v: TerrainView) => {
   v.setExaggeration(exaggeration.value)
   v.setContourStep(shownContourStep())
   v.setSky(showSky.value)
+  applyPlayArea()
   v.setFitRange(fitRange.lowest, fitRange.highest)
 }
 
@@ -187,6 +195,10 @@ export const setShowWater = (on: boolean) => {
 export const setShowSky = (on: boolean) => {
   showSky.value = on
   getView()?.setSky(on)
+}
+export const setShowPlayArea = (on: boolean) => {
+  showPlayArea.value = on
+  applyPlayArea()
 }
 /** The contours button: the next interval of CONTOUR_STEPS, back to none after the last */
 export const cycleContourStep = () => {
