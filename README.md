@@ -40,7 +40,7 @@
 - Realistic colors with forest, rock, snow, shadows and sky, and with deserts, wetlands and glaciers from real land cover data (ESA WorldCover)
 - Your own images for the grass, rock, beaches and deserts of the realistic colors
 - A fixed-order pipeline of terrain stages, applied to the preview in real time&#8202;: Blur / Sharpen, Noise, Erosion, Seabed & Depth, Water Area Slope
-- Oversampling (pseudo super-resolution) for areas where the terrain data is coarse
+- Upsampling (generated detail) where the terrain data is coarser than the output
 - Presets for Cities: Skylines 1 & 2, Transport Fever 3, Citystate Metropolis, Unity, Unreal Engine, and Custom&#8202;:
   + Cities: Skylines 1&#8202;: 8.64&#8202;km to 69.12&#8202;km
   + Cities: Skylines 2&#8202;: 28.672&#8202;km to 229.376&#8202;km
@@ -63,7 +63,7 @@
 1. **Download tab**&#8202;: Set the height conversion and download the heightmap, a map image or OSM data.
 
 > [!NOTE]
-> Nothing is fetched until you press Preview. Modify and Download always use the area of the last Preview. A lamp on the Map tab shows that the area, the sources or the Preview settings have changed since the last Preview.
+> No terrain is fetched until you press Preview. Modify and Download always use the area of the last Preview. A lamp on the Map tab shows that the area, the sources or the Preview settings have changed since the last Preview.
 
 ## Header
 
@@ -94,7 +94,15 @@ Without a rotation it is 0. Whatever is not in the URL stays as you last had it,
 - **Aspect ratio**&#8202;: Custom only. The resulting shape of the area.
 - **Sampling**&#8202;: Custom only. **Vertex** (pixels on the grid corners, like CS1, TF3, CSM, Unity and UE) or **Cell center** (pixels in the middle of the cells, like CS2).
 - **Distance per pixel**&#8202;: The resulting meters per pixel. For CS2, the playable map's is shown in parentheses.
+
+### Land
+
 - **Terrain source**&#8202;: Where the heights come from&#8202;: **Mapterhorn** (no key; finer in some regions), **MapTiler** or **Mapbox** (with their keys).
+- **Fetch zoom**&#8202;: The zoom of the terrain tiles. **Auto** takes the zoom the output needs (Target), or the source's highest zoom where that is lower. **−1** to **−3** fetch that many zooms lower on purpose&#8202;: use them when a grid pattern or steps show, as such tiles are coarse data, only stretched.
+- **Upsampling**&#8202;: **Off**, **x2**, **x4** or **x8**. Generates detail from the fetched zoom up, x2 per zoom, also beyond the source's highest zoom. The detail is plausible, not measured. The line below shows the zooms of the download, and the target as a fraction (it depends on the size, the resolution and the latitude)&#8202;: short of the target, the rest is interpolated; past it, the terrain is oversampled and shrunk back (one zoom at most). Mapterhorn has higher zooms in some regions; a Preview may find that a place has less than its region. The preview itself may stop at a lower zoom, as its resolution needs (see the status bar).
+
+### Water
+
 - **Water source**&#8202;: Where the oceans, lakes and rivers come from&#8202;: **OpenFreeMap** (no key) or **MapTiler**. Both use the same OpenStreetMap data.
 - **Bathymetry**&#8202;: The measured seafloor for the ocean instead of a fixed depth&#8202;: **None**, **Mapzen** (no key) or **MapTiler** (finer in places).
 
@@ -251,7 +259,7 @@ The last 20 previews that succeeded, newest first, kept in your browser. A new p
 
 - **API keys**&#8202;: MapTiler and Mapbox, both optional.
 - **Preview resolution**&#8202;: Up to the output resolution. Default&#8202;: 2048&#8202;px on desktop, 1024&#8202;px on phones and tablets. 4096&#8202;px is offered on desktop GPUs that take it.
-- **Oversampling**&#8202;: Off, x2, x4 or x8. The terrain is fetched at a lower zoom and each step subdivides it with generated detail. The detail is plausible, not measured.
+- **Upsampling**&#8202;: How the detail of Upsampling (Map tab) is generated&#8202;: Enhance, Margin and Damping.
 - **Land colors & Water**&#8202;: The colors of the preview. Display only.
 - **Ground textures**&#8202;: Your own images for the grass, the rock, the beaches (Sand) and the deserts and other bare land (Desert) of the realistic colors (PNG, JPEG or WebP, up to 20&#8202;MB; the middle square is used, resized to 512 x 512&#8202;px). An image covers 120 x 120&#8202;m of the ground and repeats, so images taken from above look more natural than close-ups. Close up the image shows; farther away only its mean color is left, with a rock pattern taken from the image for the rock. The images are kept in your browser, never sent anywhere, and are not part of project files. Display only.
 - **OSM data**&#8202;: The Overpass API instance. Empty uses the public instances.

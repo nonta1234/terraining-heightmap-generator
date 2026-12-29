@@ -1,11 +1,11 @@
 /**
- * DL chunk worker (ADR 0009 / 0010): GBS Oversampling (ADR 0011), resample the fetched mosaics to the chunk grid, run stages 2–6 with the Wasm
+ * DL chunk worker (ADR 0009 / 0010): Upsampling (ADR 0029) and resampling of the fetched mosaics to the chunk grid, run stages 2–6 with the Wasm
  * port, crop the stored part (owned part plus the seam crossfade band) and write it to OPFS.
  * Several of these run in parallel; the fetch coordinator feeds them and terminates them on cancel.
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { resampleToGridWasm, seabedOnGrid, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
+import { seabedOnGrid, upsampleToGridWasm } from '~/core/grid/resampleWasm'
 import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
 import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
@@ -24,10 +24,8 @@ class DlChunkWorker implements DlChunkWorkerApi {
     await this.ready
     const t0 = performance.now()
     const { grid: g, chunk: c, nx, ny, blend, outer } = task
-    if (task.gbs.steps > 0) onStep?.('oversampling')
-    const mosaic = subdivideMosaicWasm(task.dem, task.gbs.steps, task.gbs)
-    onStep?.('resample')
-    const dem = resampleToGridWasm(mosaic, g)
+    onStep?.(task.gbs.steps > 0 ? 'upsampling' : 'resample')
+    const dem = upsampleToGridWasm(task.dem, g, task.gbs)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
     const sd = task.seabedDetail
     if (bathymetry && sd) applySeabedDetail(bathymetry, seabedDetailOnGrid(sd.fields, sd.nodes, g), sd.weights, bathymetry)

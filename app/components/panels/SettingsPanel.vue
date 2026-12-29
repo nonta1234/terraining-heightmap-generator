@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Settings tab panel (the viewport keeps the view of the tab it was opened from; structure.md §2.6). Same sections as
 // the Modify panel. API keys are app settings (never exported, ADR 0022); the preview
-// resolution and Oversampling are app settings (useAppSettings). Both apply on the next Preview.
+// resolution and the Upsampling parameters are app settings (useAppSettings). Both apply on the next Preview.
 // Project: export / import / reset of the area and the pipeline settings (useProject, ADR 0014).
 // Ground textures: the user's images, kept in IndexedDB (GroundTextures.vue, ADR 0025)
 // Land colors and Water: display only (app settings, ADR 0008). OSM data: the Overpass endpoint (app setting, ADR 0016)
@@ -17,7 +17,7 @@ const app = useAppSettings()
 const session = usePreviewSession()
 /** These two are used when the terrain is fetched: a change waits for the next Preview */
 const resolutionPending = computed(() => session.changes.value.includes('preview resolution'))
-const oversamplingPending = computed(() => session.changes.value.includes('oversampling'))
+const upsamplingPending = computed(() => session.changes.value.includes('upsampling'))
 
 // API keys: hidden by default, shown with the eye button. Saved as they are typed (app settings)
 const showMaptiler = ref(false)
@@ -92,13 +92,6 @@ const compressionOptions = [
 ]
 const cacheOptions = MAPTERHORN_CACHE_SIZES.map(v => ({ value: v, label: v ? `${v} MB` : 'Off' }))
 watch(app.mapterhornCacheMb, mb => void limitArchiveCache(mb * 1024 ** 2))
-const stepOptions = [
-  { value: 0, label: 'Off' },
-  { value: 1, label: 'x2' },
-  { value: 2, label: 'x4' },
-  { value: 3, label: 'x8' },
-]
-const oversamplingOff = computed(() => app.oversampling.steps === 0)
 
 const setWaterColor = (e: Event) => {
   const input = e.target as HTMLInputElement
@@ -215,33 +208,29 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
       <p v-if="resolutionPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
     </div>
 
-    <!-- Oversampling (ADR 0011): preview and download -->
+    <!-- Upsampling parameters (ADR 0029): preview and download. On / off and the factor are on the Map tab -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="highRes" />Oversampling<HelpTip label="Oversampling">Pseudo super-resolution: the terrain is fetched at a lower zoom, never above the one the output needs, and each step subdivides it with generated detail (x2 doubles the resolution). The detail is plausible, not measured. Used in the preview and the download (the download goes further than the preview). Applies on the next Preview.</HelpTip></h2>
-        <button type="button" class="icon-button" title="Reset margin, enhance and damping" aria-label="Reset oversampling" @click="app.resetOversampling()">
+        <h2 class="section-title"><SectionIcon name="highRes" />Upsampling<HelpTip label="Upsampling">How the detail of Upsampling is generated; turn it on on the Map tab. Enhance: how strong the generated relief is. Margin: how far a new height may go beyond those around it. Damping: how much weaker the relief gets with each step. The detail is plausible, not measured. Applies on the next Preview.</HelpTip></h2>
+        <button type="button" class="icon-button" title="Reset enhance, margin and damping" aria-label="Reset upsampling" @click="app.resetGbs()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
       </div>
       <div class="rows">
-        <label class="row" for="oversampling">
-          <span class="label">Steps</span>
-          <SelectMenu id="oversampling" v-model="app.oversampling.steps" class="control" :options="stepOptions" />
-        </label>
-        <div class="row">
-          <label class="label" for="gbs-margin">Margin</label>
-          <NumberInput v-model="app.oversampling.margin" input-id="gbs-margin" class="control field" :min="0" :max="GBS_LIMITS.margin" unit="%" :disabled="oversamplingOff" />
-        </div>
         <div class="row">
           <label class="label" for="gbs-enhance">Enhance</label>
-          <NumberInput v-model="app.oversampling.enhance" input-id="gbs-enhance" class="control field" :min="0" :max="GBS_LIMITS.enhance" unit="%" :disabled="oversamplingOff" />
+          <NumberInput v-model="app.gbs.enhance" input-id="gbs-enhance" class="control field" :min="0" :max="GBS_LIMITS.enhance" unit="%" />
+        </div>
+        <div class="row">
+          <label class="label" for="gbs-margin">Margin</label>
+          <NumberInput v-model="app.gbs.margin" input-id="gbs-margin" class="control field" :min="0" :max="GBS_LIMITS.margin" unit="%" />
         </div>
         <div class="row">
           <label class="label" for="gbs-damping">Damping</label>
-          <NumberInput v-model="app.oversampling.damping" input-id="gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" :disabled="oversamplingOff" />
+          <NumberInput v-model="app.gbs.damping" input-id="gbs-damping" class="control field" :min="0" :max="GBS_LIMITS.damping" unit="%" />
         </div>
       </div>
-      <p v-if="oversamplingPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
+      <p v-if="upsamplingPending" class="hint notice-card" role="status">Applies when you press Preview on the Map tab.</p>
     </div>
 
     <!-- Land colors (ADR 0008): the color mode of the view controls; grayscale stays fixed -->

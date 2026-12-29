@@ -2,10 +2,17 @@
 import { areaHeightKm, areaResolutionH, CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
 import { aspectText, resolutionText } from '~/utils/areaShape'
 import { TF3_RATIOS, TF3_SIZES, type Tf3Ratio, type Tf3Size } from '~/utils/tf3'
+import { downloadZooms } from '~/core/dl/zoom'
+import { indexedZoomCaps } from '~/core/fetch/regionIndex'
+import { stepsAllowed } from '~/core/grid/zoom'
+import { fetchZoomText, upsamplingText, zoomsText } from '~/utils/zoomText'
 import type { Bathymetry, DemSource, WaterSource } from '~/types/sources'
-import { usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
-// Map tab panel: the area (preset, world size, resolution, UE World Partition), the terrain source and Bathymetry,
-// then Preview. Values apply on Enter / pick (the grid on the map follows); nothing is fetched until Preview.
+import { getSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
+import type { ZoomCaps } from '~/types/fetch'
+import { FETCH_ZOOM_OFFSET_MIN, UPSAMPLING_STEPS_MAX } from '~/types/grid'
+// Map tab panel: Area (preset, world size, resolution, UE World Partition), Land (terrain source, Fetch zoom,
+// Upsampling) and Water (water source, Bathymetry), then Preview. Values apply on Enter / pick (the grid on the map follows); no map data is fetched until Preview
+// (only Mapterhorn's list of regional zooms, once, when it matters: useRegionIndex).
 // The center, rotation and zoom are in the header
 const session = usePreviewSession()
 const stages = usePipelineStages()
@@ -88,6 +95,39 @@ const source = computed({
   },
 })
 
+const gridInput = computed(() => ({
+  lng: area.lng,
+  lat: area.lat,
+  sizeKm: area.sizeKm,
+  angle: area.angle,
+  outputResolution: area.resolution,
+  outputResolutionH: areaResolutionH(area),
+  previewResolution: area.resolution,
+  sampling: samplingOf(area),
+  paddingMeters: 0,
+}))
+/** Zooms of the output under the given ceilings (CS2: of the playable map, the finer one) */
+const zoomsUnder = (zoomCaps: ZoomCaps | undefined) => downloadZooms({
+  grid: gridInput.value,
+  sourceId: source.value,
+  zoomCaps,
+  upsampling: { fetchZoomOffset: area.fetchZoomOffset, steps: area.upsamplingSteps },
+  cs2: area.preset === 'cs2',
+})[0]!
+// The regional max zooms of Mapterhorn, only when the output needs more than every place has
+const regionIndex = useRegionIndex(() => zoomsUnder(undefined).target > getSource(source.value).maxZoom ? source.value : undefined)
+/** What the last Preview found, when it was of this area; else the list; else (no list) the zoom that every place has */
+const zooms = computed(() => {
+  const previewed = !session.changes.value.some(c => c === 'area' || c === 'terrain source')
+  const list = regionIndex(source.value)
+  return zoomsUnder((previewed ? session.snapshot.value?.zoomCaps : undefined)
+    ?? (list && indexedZoomCaps(getSource(source.value), list, gridInput.value, area.preset === 'cs2')))
+})
+const fetchZoomOptions = Array.from({ length: 1 - FETCH_ZOOM_OFFSET_MIN }, (_, i) => ({ value: -i, label: fetchZoomText(-i) }))
+/** Factors that would go too far past the target cannot be chosen */
+const upsamplingOptions = computed(() => Array.from({ length: UPSAMPLING_STEPS_MAX + 1 }, (_, steps) =>
+  ({ value: steps, label: upsamplingText(steps), disabled: steps > 0 && !stepsAllowed(zooms.value, steps) })))
+
 /** Water polygons and lines: OpenFreeMap needs no key, MapTiler the user's; both serve the same data (ADR 0023) */
 const waterSourceOptions = computed(() => [
   { value: 'openfreemap', label: 'OpenFreeMap' },
@@ -148,122 +188,152 @@ const onPreview = () => {
 
 <template>
   <div class="area-panel">
-    <h2 class="title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Elsewhere the games go by their short names: CS1, CS2, TF3, CSM and UE. With Transport Fever 3, pick the map size and ratio of the game (Tiny, Huge, Megalomaniac and Gigantomaniac are experimental there and must be enabled in its settings.lua). With Custom, the two resolutions set the shape (up to 8:1) and the pixels stay square: changing one world size changes the other. Terrain source: where the heights come from. Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler and Mapbox need their key in Settings. Nothing is fetched until Preview.</HelpTip></h2>
-    <div class="rows">
-      <label class="row" for="preset">
-        <span class="label">Preset</span>
-        <SelectMenu id="preset" v-model="area.preset" class="control" :options="presetOptions" @change="edit.changePreset()" />
-      </label>
-      <template v-if="area.preset === 'tf3'">
-        <label class="row" for="tf3-size">
-          <span class="label">Map size</span>
-          <SelectMenu id="tf3-size" v-model="tf3Size" class="control" :options="[...TF3_SIZES]" />
-        </label>
-        <label class="row" for="tf3-ratio">
-          <span class="label">Ratio</span>
-          <SelectMenu id="tf3-ratio" v-model="tf3Ratio" class="control" :options="[...TF3_RATIOS]" />
-        </label>
-      </template>
-      <div class="row">
-        <label class="label" for="size">{{ hasHeight ? 'World size (w)' : 'World size' }}</label>
-        <div class="control with-action">
-          <NumberInput
-            v-model="area.sizeKm"
-            input-id="size"
-            class="field"
-            :min="edit.sizeRange.value.min"
-            :max="edit.sizeRange.value.max"
-            :step="0.001"
-            unit="km"
-            @change="edit.changeSize"
-          />
-          <button type="button" class="icon-button" title="Reset to the preset size" aria-label="Reset world size" @click="edit.resetSize()">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          </button>
+    <div class="sections">
+      <div class="section">
+        <div class="section-head">
+          <h2 class="section-title"><SectionIcon name="cropFree" />Area<HelpTip label="Area">The area the heightmap is made of. Pick a preset for the game (its size and resolution), then move and rotate the frame on the map, or type the center and rotation in the header. Elsewhere the games go by their short names: CS1, CS2, TF3, CSM and UE. With Transport Fever 3, pick the map size and ratio of the game (Tiny, Huge, Megalomaniac and Gigantomaniac are experimental there and must be enabled in its settings.lua). With Custom, the two resolutions set the shape (up to 8:1) and the pixels stay square: changing one world size changes the other. No terrain is fetched until Preview.</HelpTip></h2>
+        </div>
+        <div class="rows">
+          <label class="row" for="preset">
+            <span class="label">Preset</span>
+            <SelectMenu id="preset" v-model="area.preset" class="control" :options="presetOptions" @change="edit.changePreset()" />
+          </label>
+          <template v-if="area.preset === 'tf3'">
+            <label class="row" for="tf3-size">
+              <span class="label">Map size</span>
+              <SelectMenu id="tf3-size" v-model="tf3Size" class="control" :options="[...TF3_SIZES]" />
+            </label>
+            <label class="row" for="tf3-ratio">
+              <span class="label">Ratio</span>
+              <SelectMenu id="tf3-ratio" v-model="tf3Ratio" class="control" :options="[...TF3_RATIOS]" />
+            </label>
+          </template>
+          <div class="row">
+            <label class="label" for="size">{{ hasHeight ? 'World size (w)' : 'World size' }}</label>
+            <div class="control with-action">
+              <NumberInput
+                v-model="area.sizeKm"
+                input-id="size"
+                class="field"
+                :min="edit.sizeRange.value.min"
+                :max="edit.sizeRange.value.max"
+                :step="0.001"
+                unit="km"
+                @change="edit.changeSize"
+              />
+              <button type="button" class="icon-button" title="Reset to the preset size" aria-label="Reset world size" @click="edit.resetSize()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+            </div>
+          </div>
+          <div v-if="hasHeight" class="row">
+            <label class="label" for="size-h">World size (h)</label>
+            <NumberInput
+              :model-value="edit.heightKm.value"
+              input-id="size-h"
+              class="control field"
+              :min="edit.heightRange.value.min"
+              :max="edit.heightRange.value.max"
+              :step="0.001"
+              unit="km"
+              @change="edit.changeHeight"
+            />
+          </div>
+          <template v-if="area.preset === 'ue'">
+            <div class="row">
+              <label class="label" for="wp">World Partition</label>
+              <ToggleSwitch v-model="area.worldPartition" name="wp" class="control switch" @change="edit.changeWorldPartition()" />
+            </div>
+            <div v-if="area.worldPartition" class="row">
+              <label class="label" for="cells">Cells</label>
+              <NumberInput v-model="area.worldPartitionCells" input-id="cells" class="control field" :min="WORLD_PARTITION_CELLS.min" :max="WORLD_PARTITION_CELLS.max" :step="1" @change="edit.changeCells()" />
+            </div>
+          </template>
+          <template v-if="isCustom">
+            <!-- Custom: any resolution and pixel placement (user decision 2026-12-06), a rectangle too (2026-12-16) -->
+            <div class="row">
+              <label class="label" for="resolution">Resolution (w)</label>
+              <NumberInput
+                v-model="area.resolution"
+                input-id="resolution"
+                class="control field"
+                :min="CUSTOM_RESOLUTION.min"
+                :max="CUSTOM_RESOLUTION.max"
+                :step="1"
+                unit="px"
+                @change="edit.changeResolutionW()"
+              />
+            </div>
+            <div class="row">
+              <label class="label" for="resolution-h">Resolution (h)</label>
+              <NumberInput
+                v-model="area.resolutionH"
+                input-id="resolution-h"
+                class="control field"
+                :min="CUSTOM_RESOLUTION.min"
+                :max="CUSTOM_RESOLUTION.max"
+                :step="1"
+                unit="px"
+                @change="edit.changeResolutionH()"
+              />
+            </div>
+            <div class="row">
+              <span class="label">Aspect ratio</span>
+              <span class="control readout num">{{ aspect }}</span>
+            </div>
+            <label class="row" for="sampling">
+              <span class="label">Sampling</span>
+              <SelectMenu id="sampling" v-model="area.customSampling" class="control" :options="samplingOptions" @change="edit.reshape()" />
+            </label>
+          </template>
+          <div v-else class="row">
+            <label v-if="!resolutionFixed" class="label" for="resolution">Resolution</label>
+            <span v-else class="label">Resolution</span>
+            <!-- Fixed by the game for CS1 / CS2 / Citystate Metropolis, by the map size and ratio for TF3, and by the cells with UE World Partition: shown, not editable -->
+            <span v-if="resolutionFixed" class="control readout num">{{ resolutionText(area.resolution, areaResolutionH(area)) }}<span class="unit">px</span></span>
+            <SelectMenu v-else id="resolution" v-model="area.resolution" class="control num" :options="resolutionOptions" unit="px" />
+          </div>
+          <div class="row">
+            <span class="label">Distance per pixel</span>
+            <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<template v-if="playableMetersPerPixel !== undefined"> ({{ playableMetersPerPixel.toFixed(2) }})</template><span class="unit">m/px</span></span>
+          </div>
         </div>
       </div>
-      <div v-if="hasHeight" class="row">
-        <label class="label" for="size-h">World size (h)</label>
-        <NumberInput
-          :model-value="edit.heightKm.value"
-          input-id="size-h"
-          class="control field"
-          :min="edit.heightRange.value.min"
-          :max="edit.heightRange.value.max"
-          :step="0.001"
-          unit="km"
-          @change="edit.changeHeight"
-        />
-      </div>
-      <template v-if="area.preset === 'ue'">
-        <div class="row">
-          <label class="label" for="wp">World Partition</label>
-          <ToggleSwitch v-model="area.worldPartition" name="wp" class="control switch" @change="edit.changeWorldPartition()" />
+      <div class="section">
+        <div class="section-head">
+          <h2 class="section-title"><SectionIcon name="landscape" />Land<HelpTip label="Land">Terrain source: where the heights come from. MapTiler and Mapbox need their key in Settings. Fetch zoom: Auto fetches the zoom the output needs (Target), or the source's highest where that is lower. −1 to −3 fetch that many zooms lower: use them when a grid pattern or steps show: those tiles are coarse data, only stretched. Upsampling: generates detail from the fetched zoom up, x2 per zoom; the detail is plausible, not measured. Short of the target, the rest is interpolated; past it, the terrain is oversampled and shrunk back. The line below them shows the zooms of the download, with the target as a fraction: it depends on the size, the resolution and the latitude, and tiles come in whole zooms only; the preview may stop at a lower zoom, as its resolution needs (see the status bar). Mapterhorn has higher zooms in some regions; Preview may find that a place has less than its region.</HelpTip></h2>
         </div>
-        <div v-if="area.worldPartition" class="row">
-          <label class="label" for="cells">Cells</label>
-          <NumberInput v-model="area.worldPartitionCells" input-id="cells" class="control field" :min="WORLD_PARTITION_CELLS.min" :max="WORLD_PARTITION_CELLS.max" :step="1" @change="edit.changeCells()" />
+        <div class="rows">
+          <div class="row">
+            <label class="label" for="source">Terrain source</label>
+            <SelectMenu id="source" v-model="source" class="control" :options="sourceOptions" />
+          </div>
+          <!-- Fetch zoom and Upsampling (ADR 0029); the Upsampling parameters are on the Settings tab -->
+          <div class="row">
+            <label class="label" for="fetch-zoom">Fetch zoom</label>
+            <SelectMenu id="fetch-zoom" v-model="area.fetchZoomOffset" class="control" :options="fetchZoomOptions" />
+          </div>
+          <div class="row">
+            <label class="label" for="upsampling">Upsampling</label>
+            <SelectMenu id="upsampling" v-model="area.upsamplingSteps" class="control" :options="upsamplingOptions" />
+          </div>
+          <p class="zooms">{{ zoomsText(zooms) }}</p>
         </div>
-      </template>
-      <template v-if="isCustom">
-        <!-- Custom: any resolution and pixel placement (user decision 2026-12-06), a rectangle too (2026-12-16) -->
-        <div class="row">
-          <label class="label" for="resolution">Resolution (w)</label>
-          <NumberInput
-            v-model="area.resolution"
-            input-id="resolution"
-            class="control field"
-            :min="CUSTOM_RESOLUTION.min"
-            :max="CUSTOM_RESOLUTION.max"
-            :step="1"
-            unit="px"
-            @change="edit.changeResolutionW()"
-          />
+      </div>
+      <div class="section">
+        <div class="section-head">
+          <h2 class="section-title"><SectionIcon name="water" />Water<HelpTip label="Water">Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler needs its key in Settings.</HelpTip></h2>
         </div>
-        <div class="row">
-          <label class="label" for="resolution-h">Resolution (h)</label>
-          <NumberInput
-            v-model="area.resolutionH"
-            input-id="resolution-h"
-            class="control field"
-            :min="CUSTOM_RESOLUTION.min"
-            :max="CUSTOM_RESOLUTION.max"
-            :step="1"
-            unit="px"
-            @change="edit.changeResolutionH()"
-          />
+        <div class="rows">
+          <div class="row">
+            <label class="label" for="water-source">Water source</label>
+            <SelectMenu id="water-source" v-model="waterSource" class="control" :options="waterSourceOptions" />
+          </div>
+          <div class="row">
+            <label class="label" for="bathymetry">Bathymetry</label>
+            <SelectMenu id="bathymetry" v-model="bathymetry" class="control" :options="bathymetryOptions" />
+          </div>
         </div>
-        <div class="row">
-          <span class="label">Aspect ratio</span>
-          <span class="control readout num">{{ aspect }}</span>
-        </div>
-        <label class="row" for="sampling">
-          <span class="label">Sampling</span>
-          <SelectMenu id="sampling" v-model="area.customSampling" class="control" :options="samplingOptions" @change="edit.reshape()" />
-        </label>
-      </template>
-      <div v-else class="row">
-        <label v-if="!resolutionFixed" class="label" for="resolution">Resolution</label>
-        <span v-else class="label">Resolution</span>
-        <!-- Fixed by the game for CS1 / CS2 / Citystate Metropolis, by the map size and ratio for TF3, and by the cells with UE World Partition: shown, not editable -->
-        <span v-if="resolutionFixed" class="control readout num">{{ resolutionText(area.resolution, areaResolutionH(area)) }}<span class="unit">px</span></span>
-        <SelectMenu v-else id="resolution" v-model="area.resolution" class="control num" :options="resolutionOptions" unit="px" />
-      </div>
-      <div class="row">
-        <span class="label">Distance per pixel</span>
-        <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<template v-if="playableMetersPerPixel !== undefined"> ({{ playableMetersPerPixel.toFixed(2) }})</template><span class="unit">m/px</span></span>
-      </div>
-      <div class="row">
-        <label class="label" for="source">Terrain source</label>
-        <SelectMenu id="source" v-model="source" class="control" :options="sourceOptions" />
-      </div>
-      <div class="row">
-        <label class="label" for="water-source">Water source</label>
-        <SelectMenu id="water-source" v-model="waterSource" class="control" :options="waterSourceOptions" />
-      </div>
-      <div class="row">
-        <label class="label" for="bathymetry">Bathymetry</label>
-        <SelectMenu id="bathymetry" v-model="bathymetry" class="control" :options="bathymetryOptions" />
       </div>
     </div>
     <p v-if="session.previewOutdated.value" class="notice notice-card" role="status">
@@ -300,18 +370,28 @@ const onPreview = () => {
   gap: 1rem;
 }
 
-// Same as the other panels' section heads: 2.25rem high, centered, the icon beside the text; the rows still start
-// .5rem under it, where the other panels' rows do (the panel's gap is 1rem)
-.title {
+// Area, Land and Water (user decision 2026-12-29), parted like the sections of the other panels
+.sections {
   display: flex;
-  align-items: center;
-  min-height: 2.25rem;
-  margin: 0 0 -.5rem;
-  font-size: 1rem;
-  font-weight: 700;
+  flex-direction: column;
+  gap: 2rem;
 }
 
 @include panel.controls;
+@include panel.sections;
+
+// One label width for the three sections (the longest label, "Distance per pixel"), so their controls line up
+.rows {
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+}
+
+// Under the two settings it is about, over both columns
+.zooms {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: .875em;
+}
 
 .notice.warning {
   color: var(--md-custom-color-edit);
@@ -333,7 +413,9 @@ const onPreview = () => {
   }
 }
 
+// 1rem more than the panel's gap above it, 2rem in all: as much as the sections have (user decision 2026-12-29)
 .preview-button {
+  margin-top: 1rem;
   border: none;
   font: inherit;
   // The main action keeps 16px above the 14px base

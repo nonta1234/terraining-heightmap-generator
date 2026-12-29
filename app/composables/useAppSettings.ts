@@ -8,10 +8,10 @@
 // Cache for Mapterhorn: the terrain tiles of the DLs kept while the page is open (core/dl/archiveCache.ts)
 
 import { z } from 'zod'
-import { GBS_DEFAULTS, GBS_LIMITS } from '~/core/grid/gbs'
+import { GBS_DEFAULTS } from '~/core/grid/gbs'
 import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 import { autoSave, readStored } from '~/core/storage/persist'
-import type { GbsParams } from '~/types/grid'
+import { UPSAMPLING_STEPS_MAX } from '~/types/grid'
 import type { ColorStop } from '~/types/preview'
 
 const STORAGE_KEY = 'terraining-app'
@@ -63,8 +63,8 @@ const schema = z.object({
   map: z.object({ zoom: z.number(), hillshade: z.boolean() }),
   /** undefined: the device default (phones and tablets 1024, desktop 2048); 4096 only where offered */
   previewResolution: z.union([z.literal(512), z.literal(1024), z.literal(2048), z.literal(4096)]).optional(),
+  /** Parameters of Upsampling (the key is its name before ADR 0029); its steps are the project's (areaSchema) */
   oversampling: z.object({
-    steps: z.number().int().min(0).max(GBS_LIMITS.steps),
     margin: pct,
     enhance: pct,
     damping: pct,
@@ -124,6 +124,16 @@ export const initAppSettings = (ver2: unknown) => {
   if (carry) saveNow()
 }
 
+/**
+ * Steps of the Oversampling setting from before ADR 0029, which are the project's now (0: Off or nothing saved). Read
+ * before initAppSettings: the next save drops them
+ */
+export const savedOversamplingSteps = (): number => {
+  const raw = readStored(STORAGE_KEY) as { oversampling?: { steps?: unknown } } | undefined
+  const r = z.number().int().min(0).max(UPSAMPLING_STEPS_MAX).safeParse(raw?.oversampling?.steps)
+  return r.success ? r.data : 0
+}
+
 /** API keys of the tile services (Settings tab) */
 export const useApiKeys = () => state.apiKeys
 /** The map's zoom and hillshade (the Map tab) */
@@ -152,11 +162,10 @@ export const useAppSettings = () => {
       state.mapterhornCacheMb = v
     },
   })
-  const oversampling = state.oversampling as GbsParams
-  /** Margin, enhance and damping back to the defaults; the steps stay (like the stage resets) */
-  const resetOversampling = () => {
-    const { margin, enhance, damping } = GBS_DEFAULTS
-    Object.assign(state.oversampling, { margin, enhance, damping })
+  /** Parameters of Upsampling (GBS) */
+  const gbs = state.oversampling
+  const resetGbs = () => {
+    Object.assign(gbs, GBS_DEFAULTS)
   }
   const display = state.display
   const resetLandColors = () => {
@@ -167,5 +176,5 @@ export const useAppSettings = () => {
     display.waterColor = w.color
     display.waterOpacity = w.opacity
   }
-  return { previewResolution, previewResolutions, oversampling, resetOversampling, display, resetLandColors, resetWater, osm: state.osm, download: state.download, mapterhornCacheMb }
+  return { previewResolution, previewResolutions, gbs, resetGbs, display, resetLandColors, resetWater, osm: state.osm, download: state.download, mapterhornCacheMb }
 }

@@ -4,12 +4,13 @@
  * worker exposes it and cancels it: buildPreviewDem and cancel() cancel everything in flight, a DL included
  */
 import * as Comlink from 'comlink'
-import { createSampleGrid, requiredZoom } from '~/core/grid/sampleGrid'
+import { createSampleGrid } from '~/core/grid/sampleGrid'
+import { outputZoom, previewZoom } from '~/core/grid/zoom'
 import { getSource } from '~/core/sources/definitions'
 import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
-import { assembleDem, previewDownloadZoom, previewFetchZoom } from '~/core/fetch/dem'
+import { assembleDem } from '~/core/fetch/dem'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
 import { prepareWaterSurface } from '~/core/preview/waterSurface'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
@@ -81,17 +82,20 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
     // the zoom the preview fetches; the DL gets the ceilings through the snapshot
     const caps = await zoomCaps(this.ctx, source, request.grid, !!request.cs2, check)
-    const wanted = previewFetchZoom(request, grid, caps.world) ?? requiredZoom(grid, caps.world, source.minZoom)
+    const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
+    const zoomsOf = (cap: number) => {
+      const download = outputZoom(output, cap, source, request.upsampling)
+      return { download, preview: previewZoom(grid, download, source) }
+    }
+    const wanted = zoomsOf(caps.world).preview.fetched
     const settled = await settleZoom(this.ctx, source, grid, wanted, check, null, share => onProgress?.({ phase: 'preparing', share }))
-    if (settled < wanted) caps.world -= wanted - settled
-    const fetchZoom = previewFetchZoom(request, grid, caps.world)
-    const downloadZoom = previewDownloadZoom(request, caps.world)
-    const result = await assembleDem(this.ctx, grid, request.sourceId, request.keys, check, {
+    // The ceiling at which this zoom is the one to fetch
+    if (settled < wanted) caps.world = settled - request.upsampling.fetchZoomOffset
+    const { download: downloadZoom, preview: zooms } = zoomsOf(caps.world)
+    const result = await assembleDem(this.ctx, grid, request.sourceId, request.keys, zooms, check, {
       onProgress: onProgress && (p => onProgress({ ...p, downloadZoom })),
       onInterim: onInterim && (r => onInterim(Comlink.transfer({ ...r, downloadZoom }, [r.data.buffer]))),
-      fetchZoom,
-      gbs: request.oversampling,
-      maxZoom: caps.world,
+      gbs: request.upsampling,
     })
     return { ...result, zoomCaps: caps, downloadZoom }
   }

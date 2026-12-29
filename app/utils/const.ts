@@ -1,6 +1,6 @@
 import type { Area, HeightConversion, GridSpec, MapSpec, MapType } from '~/types/area'
 import type { StyleList } from '~/types/map'
-import type { SamplingMode } from '~/types/grid'
+import type { GbsParams, SamplingMode, Upsampling } from '~/types/grid'
 import { heightKmOf } from '~/utils/areaShape'
 import { TF3_DEFAULT, nearestTf3Shape, tf3WidthKm } from '~/utils/tf3'
 
@@ -179,9 +179,15 @@ export const defaultArea = (): Area => ({
   worldPartition: false,
   worldPartitionCells: 1,
   demSource: 'mapterhorn',
+  fetchZoomOffset: 0,
+  upsamplingSteps: 0,
   waterSource: 'openfreemap',
   bathymetry: 'none',
 })
+
+/** Fetch zoom and Upsampling of an area, with the parameters of the Settings tab */
+export const upsamplingOf = (a: Pick<Area, 'fetchZoomOffset' | 'upsamplingSteps'>, gbs: Omit<GbsParams, 'steps'>): Upsampling =>
+  ({ ...gbs, fetchZoomOffset: a.fetchZoomOffset, steps: a.upsamplingSteps })
 
 /** Height scale (trim mode) input range, ×: the panel and a loaded project (user decision 2026-12-11) */
 export const HEIGHT_SCALE_MAX = 10

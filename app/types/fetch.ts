@@ -1,6 +1,6 @@
 // Tile fetching (ADR 0012): the scheduler's outcomes and the requests and results of the fetch coordinator worker
 
-import type { GbsParams, SampleGrid, SampleGridInput } from './grid'
+import type { SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
 import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 
@@ -58,8 +58,8 @@ export interface PreviewDemRequest {
   keys: SourceKeys
   /** Water of the same Preview (buildWater follows): its tiles are asked for before the terrain */
   waterSource?: WaterSource
-  /** GBS Oversampling (ADR 0011); steps 0 or absent = Off */
-  oversampling?: GbsParams
+  /** Fetch zoom and Upsampling (ADR 0029) */
+  upsampling: Upsampling
   /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */
   cs2?: boolean
 }
@@ -71,12 +71,12 @@ export interface DemProgress {
   total: number
   /** Fetched zoom */
   zoom: number
-  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivides it */
-  targetZoom: number
+  /** Zoom of the resampled mosaic: above `zoom` when Upsampling subdivides it */
+  reachedZoom: number
   /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
   effectiveZoom: number
-  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
-  downloadZoom?: number
+  /** Preview only: the zooms of its DL */
+  downloadZoom?: TerrainZoom
 }
 
 /** preparing: the zoom is being checked (settleZoom), `share` of it done */
@@ -85,8 +85,8 @@ export type PreviewDemProgress = DemProgress | { phase: 'preparing', share: numb
 export interface PreviewDemStats {
   /** Fetched zoom */
   zoom: number
-  /** Zoom of the resampled mosaic: above `zoom` when GBS Oversampling subdivided it */
-  targetZoom: number
+  /** Zoom of the resampled mosaic: above `zoom` when Upsampling subdivided it */
+  reachedZoom: number
   /** Zoom the grid calls for, fractional and uncapped (effectiveZoom) */
   effectiveZoom: number
   tiles: number
@@ -109,8 +109,8 @@ export interface PreviewDemResult {
   stats: PreviewDemStats
   /** Preview only: the zoom ceilings of the area, kept for its DL (region.ts) */
   zoomCaps?: ZoomCaps
-  /** Preview with GBS Oversampling only: the zoom its DL subdivides up to (the output's required zoom) */
-  downloadZoom?: number
+  /** Preview only: the zooms of its DL */
+  downloadZoom?: TerrainZoom
 }
 
 export interface TileCoord {
@@ -130,6 +130,9 @@ export interface TilePlan {
   /** Tiles to fetch, nearest to the center first (ADR 0012 §4). x is wrapped. */
   tiles: (TileCoord & { col: number, row: number })[]
 }
+
+/** Max zoom of the regions (`x/y` at the region zoom) that have levels above the source's maxZoom */
+export type RegionZooms = ReadonlyMap<string, number>
 
 /** Zoom ceilings fixed by a Preview and used by its DL: the world (whole area) and the CS2 playable map */
 export interface ZoomCaps {

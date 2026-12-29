@@ -4,7 +4,7 @@
 export const SAMPLING_MODES = ['vertex', 'cell-center'] as const
 export type SamplingMode = typeof SAMPLING_MODES[number]
 
-/** Parameters of the Oversampling by Gradient-Based Subdivision (ADR 0011; the method: core/grid/gbs.ts) */
+/** Parameters of the Gradient-Based Subdivision (ADR 0011; the method: core/grid/gbs.ts) */
 export interface GbsParams {
   /** Subdivision steps: 0 (Off), 1 (x2), 2 (x4), 3 (x8) */
   steps: number
@@ -14,6 +14,27 @@ export interface GbsParams {
   enhance: number
   /** % the noise decreases per step */
   damping: number
+}
+
+/** Lowest Fetch zoom setting (zooms below the one to fetch otherwise) */
+export const FETCH_ZOOM_OFFSET_MIN = -3
+/** Most Upsampling steps (x8) */
+export const UPSAMPLING_STEPS_MAX = 3
+
+/** Fetch zoom and Upsampling (ADR 0029): `steps` are those asked for, fewer when they would pass the target (core/grid/zoom.ts) */
+export interface Upsampling extends GbsParams {
+  /** Zooms below the one to fetch otherwise: 0 to FETCH_ZOOM_OFFSET_MIN */
+  fetchZoomOffset: number
+}
+
+/** Terrain zooms of a grid (core/grid/zoom.ts) */
+export interface TerrainZoom {
+  /** The zoom the grid needs, whatever the source has */
+  target: number
+  /** The zoom of the tiles */
+  fetched: number
+  /** Where Upsampling ends, from the fetched zoom up; equal to it without Upsampling */
+  reached: number
 }
 
 export interface Mosaic {

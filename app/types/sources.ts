@@ -99,6 +99,8 @@ export interface RegionalZooms {
   range: string
   /** Max zoom of the region; undefined when the region holds nothing above maxZoom */
   parse: (bytes: ArrayBuffer) => number | undefined
+  /** List of all regions with their max zooms (JSON), `parse` gives them by `x/y`: read before a Preview (fetch/regionIndex.ts) */
+  index: { url: string, parse: (json: unknown) => ReadonlyMap<string, number> }
   /** The scheduler lane of the regional files, and its requests at a time (fetch/connections.ts) */
   connection: ConnectionId
 }

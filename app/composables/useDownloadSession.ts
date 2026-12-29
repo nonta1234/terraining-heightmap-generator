@@ -1,5 +1,5 @@
 // The heightmap download (ADR 0013, structure.md §2.5 / §3.4). The job is made when Download is pressed,
-// from the last Preview (its area, source, Bathymetry and Oversampling), the Modify stages and the height conversion
+// from the last Preview (its area, source, Bathymetry and Upsampling), the Modify stages and the height conversion
 // of the project, and stays fixed while it runs: changing Modify meanwhile does not change the running DL.
 // idle → running (progress) → done (files) / error / cancelled.
 // The files stay in OPFS until the next DL; each is saved with the save dialog, under the name `lng_lat_angle`
@@ -19,6 +19,7 @@ import { estimateDownloadTiles } from '~/core/dl/estimate'
 import { downloadZooms } from '~/core/dl/zoom'
 import { checkKeylessQuota, describeQuotaRefusal, noteKeylessUsage, settleKeylessUsage } from '~/core/dl/keylessQuota'
 import type { DownloadJob, DownloadProgress, DownloadResult, QuotaRefusal, HeightmapFormat } from '~/types/dl'
+import type { TerrainZoom } from '~/types/grid'
 import type { PreviewSnapshot } from '~/types/preview'
 
 
@@ -41,7 +42,7 @@ const progress = ref<DownloadProgress>()
 const result = shallowRef<Omit<DownloadResult, 'files'> & { files: SavedFile[] }>()
 const error = ref('')
 /** Zooms the DL of a Preview really fetches, per output, once known (settleZoom may lower the expected ones) */
-const settledZooms = shallowRef<{ of: object, zooms: Record<string, { target: number, fetched: number }> }>()
+const settledZooms = shallowRef<{ of: object, zooms: Record<string, TerrainZoom> }>()
 
 /** `139.76710_35.68120_15.00`: the center (5 decimals, about 1 m) and the rotation of the Preview */
 export const baseFileName = (p: Pick<PreviewSnapshot, 'lng' | 'lat' | 'angle'>) =>
@@ -128,7 +129,7 @@ export const useDownloadSession = () => {
     const p = session.snapshot.value
     if (!p) return []
     const settled = settledZooms.value?.of === p ? settledZooms.value.zooms : {}
-    return downloadZooms({ grid: gridOf(p), sourceId: p.sourceId, zoomCaps: p.zoomCaps, oversampling: p.oversampling, cs2: p.gridType === 'cs2' })
+    return downloadZooms({ grid: gridOf(p), sourceId: p.sourceId, zoomCaps: p.zoomCaps, upsampling: p.upsampling, cs2: p.gridType === 'cs2' })
       .map(z => ({ ...z, ...settled[z.output] }))
   })
 
@@ -147,7 +148,7 @@ export const useDownloadSession = () => {
       // From the memory budget and the cores (the development panel keeps the manual values)
       maxChunk: 2048,
       parallel: 0,
-      oversampling: clone(p.oversampling),
+      upsampling: clone(p.upsampling),
       effects: clone(st.effects),
       erosion: st.erosionActive.value ? clone(st.erosion) : null,
       // The water stages always run (ADR 0015 §1)
@@ -187,7 +188,7 @@ export const useDownloadSession = () => {
         progress.value = pr
         const known = settledZooms.value?.of === p ? settledZooms.value.zooms : {}
         const last = known[pr.output]
-        if (pr.zoom && (last?.fetched !== pr.zoom.fetched || last.target !== pr.zoom.target)) {
+        if (pr.zoom && (last?.fetched !== pr.zoom.fetched || last.reached !== pr.zoom.reached)) {
           settledZooms.value = { of: p, zooms: { ...known, [pr.output]: pr.zoom } }
         }
       })

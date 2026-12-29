@@ -1,70 +1,44 @@
 /**
  * The DEM of a sample grid (ADR 0012): the tiles of the source fetched through the shared scheduler and decoded, the
- * transient failures fetched again after a delay (an interim result meanwhile), the holes filled, then resampled (GBS
- * Oversampling first when the fetch zoom is below the required one, ADR 0011). For the preview and the DL chunks
+ * transient failures fetched again after a delay (an interim result meanwhile), the holes filled, then resampled (after
+ * Upsampling when the zoom to reach is above the fetched one, ADR 0029). For the preview and the DL chunks
  */
 import * as Comlink from 'comlink'
 import { getSource, getSourceKey } from '~/core/sources/definitions'
 import type { RasterDemSourceId, SourceKeys } from '~/types/sources'
-import { createSampleGrid, effectiveZoom, requiredZoom } from '~/core/grid/sampleGrid'
+import { effectiveZoom } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromAncestor, writeTile } from '~/core/grid/resample'
-import { resampleToGridWasm, subdivideMosaicWasm } from '~/core/grid/resampleWasm'
-import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
+import { upsampleToGridWasm } from '~/core/grid/resampleWasm'
+import { GBS_DEFAULTS, GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
 import { planTiles } from './plan'
 import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
 import type { ArchiveTiles } from './archiveTiles'
-import type { DemProgress, FetchOutcome, PreviewDemRequest, PreviewDemResult } from '~/types/fetch'
-import type { GbsParams, Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
+import type { DemProgress, FetchOutcome, PreviewDemResult } from '~/types/fetch'
+import type { GbsParams, Mosaic, ParentFilledTile, SampleGrid, TerrainZoom } from '~/types/grid'
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
 const REFETCH_DELAYS_MS = [5_000, 10_000]
 
 /**
- * Fetch zoom of a preview with GBS Oversampling: the DL's zoom (the steps below the output's), subdivided up to the
- * preview's zoom only. GBS levels depend on the world position alone, so the preview shows the level the DL passes
- * through (ADR 0011). maxZoom: the area's world ceiling (ZoomCaps). undefined without Oversampling (the required zoom)
- */
-export const previewFetchZoom = (request: PreviewDemRequest, grid: SampleGrid, maxZoom: number): number | undefined => {
-  const gbs = request.oversampling
-  if (!gbs || gbs.steps <= 0) return undefined
-  const source = getSource(request.sourceId)
-  const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
-  const dlFetch = requiredZoom(output, maxZoom, source.minZoom) - gbs.steps
-  return Math.max(Math.min(requiredZoom(grid, maxZoom, source.minZoom), dlFetch), source.minZoom)
-}
-
-/**
- * Zoom the DL of a preview with GBS Oversampling subdivides up to: the output's required zoom under the area's world
- * ceiling (ZoomCaps), as the DL takes it. undefined without Oversampling
- */
-export const previewDownloadZoom = (request: PreviewDemRequest, maxZoom: number): number | undefined => {
-  if (!request.oversampling || request.oversampling.steps <= 0) return undefined
-  const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
-  return requiredZoom(output, maxZoom, getSource(request.sourceId).minZoom)
-}
-
-/**
  * DEM on any sample grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.
  * keepMosaic: return the filled mosaic instead of resampling (`data` is empty); a DL chunk worker resamples.
- * fetchZoom: fetch at this zoom (≤ the required one) for GBS Oversampling (ADR 0011), with the plan widened by the
- * pixels the subdivision consumes. Without keepMosaic the mosaic is subdivided with `gbs` up to the required zoom
- * before resampling; with keepMosaic the chunk worker does it. `stats.zoom` is the fetched zoom
+ * zooms: the zoom to fetch and the one Upsampling reaches (core/grid/zoom.ts); above the fetched one the plan is widened by
+ * the pixels the subdivision consumes. Without keepMosaic the mosaic is subdivided with `gbs` before resampling; with
+ * keepMosaic the chunk worker does it. `stats.zoom` is the fetched zoom
  */
 export const assembleDem = async (
   ctx: FetchContext,
   grid: SampleGrid,
   sourceId: RasterDemSourceId,
   keys: SourceKeys,
+  zooms: Pick<TerrainZoom, 'fetched' | 'reached'>,
   check: () => void,
   opts: {
     onProgress?: (p: DemProgress) => void
     onInterim?: (r: PreviewDemResult) => void
     keepMosaic?: boolean
-    fetchZoom?: number
     gbs?: GbsParams
-    /** Zoom ceiling of the area (ZoomCaps); absent: the source's maxZoom */
-    maxZoom?: number
     /** DL: the tiles come from the source's archives */
     archive?: ArchiveTiles | null
   } = {},
@@ -78,9 +52,8 @@ export const assembleDem = async (
 
   const source = getSource(sourceId)
   const key = getSourceKey(source, keys)
-  const targetZoom = requiredZoom(grid, opts.maxZoom ?? source.maxZoom, source.minZoom)
-  const zoom = Math.min(opts.fetchZoom ?? targetZoom, targetZoom)
-  const plan = planTiles(grid, zoom, source.tileSize, zoom < targetZoom ? GBS_PLAN_MARGIN_PX : 0)
+  const { fetched: zoom, reached: reachedZoom } = zooms
+  const plan = planTiles(grid, zoom, source.tileSize, zoom < reachedZoom ? GBS_PLAN_MARGIN_PX : 0)
   const ts = source.tileSize
   const mosaic = emptyMosaic(plan, ts, zoom, source.levelShift?.(zoom) ?? 0)
 
@@ -90,7 +63,7 @@ export const assembleDem = async (
   let fromParent = 0
   const exactZoom = effectiveZoom(grid)
   const report = (phase: DemProgress['phase']) =>
-    onProgress?.({ phase, done, total, zoom, targetZoom, effectiveZoom: exactZoom })
+    onProgress?.({ phase, done, total, zoom, reachedZoom, effectiveZoom: exactZoom })
   report('fetching')
 
   const cacheKey = (z: number, x: number, y: number) => `${source.id}/${z}/${x}/${y}`
@@ -156,7 +129,7 @@ export const assembleDem = async (
       const filled = { ...mosaic, data: work }
       const data = keepMosaic && !interim
         ? new Float32Array(0)
-        : resampleToGridWasm(gbs && zoom < targetZoom ? subdivideMosaicWasm(filled, targetZoom - zoom, gbs) : filled, grid)
+        : upsampleToGridWasm(filled, grid, { ...GBS_DEFAULTS, ...gbs, steps: reachedZoom - zoom })
       const now = performance.now()
       return {
         grid,
@@ -165,7 +138,7 @@ export const assembleDem = async (
         interim,
         stats: {
           zoom,
-          targetZoom,
+          reachedZoom,
           effectiveZoom: exactZoom,
           tiles: total,
           fromCache,

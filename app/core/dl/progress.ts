@@ -13,8 +13,8 @@ export const OUTPUT_BAR = { check: 0.04, chunks: 0.08, assembling: 0.9 }
 const CHUNK_BAR = { water: 0.4, worker: 0.5 }
 
 /** Start of each step of the chunk worker, in order; Erosion takes most of the time when it is on */
-const STEPS: Record<string, number> = { 'oversampling': 0, 'resample': 0.15, 'water fields': 0.25, 'effects': 0.6, 'water': 0.8, 'write': 0.92 }
-const EROSION_STEPS: Record<string, number> = { 'oversampling': 0, 'resample': 0.03, 'water fields': 0.06, 'effects': 0.15, 'hydraulic': 0.2, 'thermal': 0.75, 'water': 0.93, 'write': 0.97 }
+const STEPS: Record<string, number> = { 'upsampling': 0, 'resample': 0.15, 'water fields': 0.25, 'effects': 0.6, 'water': 0.8, 'write': 0.92 }
+const EROSION_STEPS: Record<string, number> = { 'upsampling': 0, 'resample': 0.03, 'water fields': 0.06, 'effects': 0.15, 'hydraulic': 0.2, 'thermal': 0.75, 'water': 0.93, 'write': 0.97 }
 
 /** The steps that report their share (stages.ts) */
 const REPORTING = ['hydraulic', 'thermal']

@@ -7,8 +7,9 @@ import { applyUrlArea, clearUrlArea } from '~/composables/project/urlArea'
 
 export default defineNuxtPlugin((nuxtApp) => {
   const ver2 = readStored('map-settings')
+  const oversamplingSteps = savedOversamplingSteps()
   initAppSettings(ver2)
-  initLastProject(ver2)
+  initLastProject(ver2, oversamplingSteps)
   applyUrlArea()
   nuxtApp.hook('app:mounted', clearUrlArea)
 })

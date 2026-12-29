@@ -1,5 +1,5 @@
 import type { Bathymetry, BathymetrySourceId, DemSource, RasterDemSourceId, WaterSource, RasterDemSource, SourceAuth, SourceKeys, VectorWaterSource } from '~/types/sources'
-import { PLANET_MAX_ZOOM, REGION_HEADER_RANGE, REGION_ZOOM, archiveUrl, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
+import { PLANET_MAX_ZOOM, REGION_HEADER_RANGE, REGION_INDEX_URL, REGION_ZOOM, archiveUrl, parseRegionIndex, parseRegionMaxZoom, regionUrl } from './mapterhornRegions'
 
 /**
  * MapTiler terrain-rgb-v2 level positions (ADR 0011; dev panel Zoom alignment, 2026-12-05). Step = shift of a level
@@ -101,7 +101,7 @@ const rasterDemSources: Record<RasterDemSourceId, RasterDemSource> = {
     url: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
     sparse: true,
     attribution: '© Mapterhorn',
-    regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, connection: 'mapterhorn-region' },
+    regional: { zoom: REGION_ZOOM, url: regionUrl, range: REGION_HEADER_RANGE, parse: parseRegionMaxZoom, index: { url: REGION_INDEX_URL, parse: parseRegionIndex }, connection: 'mapterhorn-region' },
     archives: { url: archiveUrl, connection: 'mapterhorn-archive' },
   },
   'maptiler-ocean': {

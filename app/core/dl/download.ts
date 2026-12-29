@@ -183,7 +183,7 @@ export const runDownload = async (
       paddingMeters,
       requests: ctx.scheduler.takeTally(),
       stages: [
-        ...(z.target > z.fetched ? [`oversampling x${2 ** (z.target - z.fetched)}`] : []),
+        ...(z.reached > z.fetched ? [`upsampling x${2 ** (z.reached - z.fetched)}`] : []),
         ...(job.effects.blur.enabled && job.effects.blur.amount > 0 ? ['blur'] : []),
         ...(job.effects.sharpen.enabled && job.effects.sharpen.amount > 0 ? ['sharpen'] : []),
         ...(job.effects.noise.enabled && job.effects.noise.amplitude > 0 ? ['noise'] : []),

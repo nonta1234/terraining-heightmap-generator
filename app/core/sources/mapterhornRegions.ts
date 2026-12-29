@@ -42,3 +42,22 @@ export const parseRegionMaxZoom = (bytes: ArrayBuffer): number | undefined => {
   if (view.getBigUint64(OFFSET_TILE_CONTENTS, true) <= 1n) return undefined
   return view.getUint8(OFFSET_MAX_ZOOM)
 }
+
+/** List of the files with their max zooms (about 20 KB compressed, readable from other origins since 2026-12-29 at the latest) */
+export const REGION_INDEX_URL = 'https://download.mapterhorn.com/download_urls.json'
+
+/** A file of one repeated tile holds no detail (parseRegionMaxZoom): about 300 B, the smallest others have several KB */
+const EMPTY_FILE_BYTES = 1000
+
+/** Max zoom per region (`x/y`) from the list; anything unexpected in it is left out */
+export const parseRegionIndex = (json: unknown): ReadonlyMap<string, number> => {
+  const zooms = new Map<string, number>()
+  const items = (json as { items?: unknown } | null)?.items
+  if (!Array.isArray(items)) return zooms
+  for (const item of items as ({ name?: unknown, size?: unknown, max_zoom?: unknown } | null)[]) {
+    const m = new RegExp(`^${REGION_ZOOM}-(\\d+)-(\\d+)\\.pmtiles$`).exec(String(item?.name))
+    if (!m || typeof item?.max_zoom !== 'number' || !(Number(item.size) > EMPTY_FILE_BYTES)) continue
+    zooms.set(`${m[1]}/${m[2]}`, Math.max(item.max_zoom, PLANET_MAX_ZOOM))
+  }
+  return zooms
+}

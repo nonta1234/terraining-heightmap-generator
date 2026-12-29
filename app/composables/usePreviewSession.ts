@@ -24,10 +24,10 @@ export const usePreviewSession = () => {
     if (!snapshot.value) return []
     const s = useArea()
     const keys = useApiKeys()
-    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, outputResolutionH: areaResolutionH(s), gridType: s.preset, sampling: samplingOf(s), sourceId: usableDemSource(s.demSource, keys), waterSource: usableWaterSource(s.waterSource, keys), bathymetry: usableBathymetry(s.bathymetry, keys), previewResolution: settings.previewResolution.value, oversampling: { ...settings.oversampling } })
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, outputResolutionH: areaResolutionH(s), gridType: s.preset, sampling: samplingOf(s), sourceId: usableDemSource(s.demSource, keys), waterSource: usableWaterSource(s.waterSource, keys), bathymetry: usableBathymetry(s.bathymetry, keys), previewResolution: settings.previewResolution.value, upsampling: upsamplingOf(s, settings.gbs) })
   })
   const previewOutdated = computed(() => changes.value.length > 0)
-  /** "Area and oversampling changed since the last preview" (empty when nothing changed) */
+  /** "Area and upsampling changed since the last preview" (empty when nothing changed) */
   const changesText = computed(() => previewOutdated.value ? `${listChanges(changes.value)} changed since the last preview` : '')
 
   return {
