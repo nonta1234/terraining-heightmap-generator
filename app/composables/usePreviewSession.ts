@@ -4,7 +4,7 @@
 // run.ts (start / cancel / put back), state.ts (snapshots, statuses), layers.ts (the data layers), view.ts (the
 // viewer), display.ts (its display), changes.ts and describe.ts (texts).
 
-import { demStatus, errorMessage, progress, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './preview/state'
+import { demStatus, errorMessage, layerTiles, progress, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './preview/state'
 import { cancel, start } from './preview/run'
 import { attachView, detachView, hasView } from './preview/view'
 import { savePicture } from './preview/picture'
@@ -24,7 +24,7 @@ export const usePreviewSession = () => {
     if (!snapshot.value) return []
     const s = useArea()
     const keys = useApiKeys()
-    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, outputResolutionH: areaResolutionH(s), gridType: s.preset, sampling: samplingOf(s), sourceId: usableDemSource(s.demSource, keys), waterSource: usableWaterSource(s.waterSource, keys), bathymetry: usableBathymetry(s.bathymetry, keys), previewResolution: settings.previewResolution.value, upsampling: upsamplingOf(s, settings.gbs) })
+    return changesBetween(snapshot.value, { ...snapshot.value, lng: s.lng, lat: s.lat, sizeKm: s.sizeKm, angle: s.angle, outputResolution: s.resolution, outputResolutionH: areaResolutionH(s), gridType: s.preset, sampling: samplingOf(s), sourceId: usableDemSource(s.demSource, keys), waterSource: usableWaterSource(s.waterSource, keys), bathymetry: usableBathymetry(s.bathymetry, keys), previewResolution: settings.previewResolution.value, upsampling: upsamplingOf(s, settings.gbs), interpolation: s.interpolation })
   })
   const previewOutdated = computed(() => changes.value.length > 0)
   /** "Area and upsampling changed since the last preview" (empty when nothing changed) */
@@ -38,6 +38,7 @@ export const usePreviewSession = () => {
     waterStatus: readonly(waterStatus),
     seabedStatus: readonly(seabedStatus),
     progress: readonly(progress),
+    layerTiles: readonly(layerTiles),
     errorMessage: readonly(errorMessage),
     waterError: readonly(waterError),
     seabedError: readonly(seabedError),

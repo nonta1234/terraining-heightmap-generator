@@ -5,6 +5,15 @@
 
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen]
+extern "C" {
+    /// A JS function that takes the share done (0–1)
+    #[wasm_bindgen(typescript_type = "(share: number) => void")]
+    pub type Report;
+    #[wasm_bindgen(method)]
+    fn call(this: &Report, this_arg: &JsValue, share: f64);
+}
+
 // Mask bits (app/core/water/rasterize.ts)
 const WATER_OCEAN: u8 = 1;
 const WATER_FRESH: u8 = 2;
@@ -664,16 +673,19 @@ fn exact_px(assigned: &[i32], active: &[u8], xy: &[f32], n: usize, i: usize) -> 
     }
 }
 
-/// sdf, toOcean, toFresh, estuary
+/// sdf, toOcean, toFresh, estuary. `report`: called with the share done after each part (by its usual time)
 pub fn build(
     mask: &[u8],
     w: usize,
     h: usize,
     spacing: f64,
     segments: Option<&[f32]>,
+    report: &dyn Fn(f64),
 ) -> [Vec<f32>; 4] {
     let mut to_ocean = to_meters(&edt(mask, w, h, |m| m & WATER_OCEAN != 0), spacing);
+    report(0.1);
     let mut to_fresh = to_meters(&edt(mask, w, h, |m| m & WATER_FRESH != 0), spacing);
+    report(0.2);
     let to_land = to_meters(&edt(mask, w, h, is_land), spacing);
     let mut sdf: Vec<f32> = (0..mask.len())
         .map(|i| {
@@ -686,7 +698,9 @@ pub fn build(
             }
         })
         .collect();
+    report(0.3);
     let estuary = estuary_distance(mask, w, h, spacing, ESTUARY_LIMIT_M);
+    report(0.4);
     let xy = match segments {
         Some(s) if !s.is_empty() => s,
         _ => return [sdf, to_ocean, to_fresh, estuary],
@@ -717,10 +731,11 @@ pub fn build(
             sdf[i] = ((if mask[i] & WATER != 0 { -d } else { d }) * spacing) as f32;
         }
     }
+    report(0.7);
     // Land side of each water type
-    for (types, bit, field) in [
-        (SEG_OCEAN, WATER_OCEAN, &mut to_ocean),
-        (SEG_FRESH, WATER_FRESH, &mut to_fresh),
+    for (types, bit, field, share) in [
+        (SEG_OCEAN, WATER_OCEAN, &mut to_ocean, 0.85),
+        (SEG_FRESH, WATER_FRESH, &mut to_fresh, 1.0),
     ] {
         let active: Vec<u8> = (0..count)
             .map(|i| ((field[i] as f64) / spacing <= limit_land && is_land(mask[i])) as u8)
@@ -733,12 +748,14 @@ pub fn build(
                 }
             }
         }
+        report(share);
     }
     [sdf, to_ocean, to_fresh, estuary]
 }
 
 /// Wasm entry: the four fields concatenated (sdf, toOcean, toFresh, estuary; width × height each).
-/// `segments`: polygon edges in grid coordinates (x0, y0, x1, y1 per edge), or omitted for the binary version
+/// `segments`: polygon edges in grid coordinates (x0, y0, x1, y1 per edge), or omitted for the binary version.
+/// `report`: called with the share done on the way
 #[wasm_bindgen]
 pub fn build_water_fields(
     mask: &[u8],
@@ -746,9 +763,15 @@ pub fn build_water_fields(
     height: usize,
     spacing: f64,
     segments: Option<Box<[f32]>>,
+    report: Option<Report>,
 ) -> Vec<f32> {
+    let report = |share: f64| {
+        if let Some(r) = &report {
+            r.call(&JsValue::UNDEFINED, share);
+        }
+    };
     let [sdf, to_ocean, to_fresh, estuary] =
-        build(mask, width, height, spacing, segments.as_deref());
+        build(mask, width, height, spacing, segments.as_deref(), &report);
     let mut out = Vec::with_capacity(4 * width * height);
     out.extend_from_slice(&sdf);
     out.extend_from_slice(&to_ocean);

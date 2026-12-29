@@ -149,6 +149,7 @@ export const useDownloadSession = () => {
       maxChunk: 2048,
       parallel: 0,
       upsampling: clone(p.upsampling),
+      interpolation: p.interpolation,
       effects: clone(st.effects),
       erosion: st.erosionActive.value ? clone(st.erosion) : null,
       // The water stages always run (ADR 0015 §1)

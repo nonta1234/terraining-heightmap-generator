@@ -14,9 +14,9 @@ import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { CS2_RING_M, playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
 import type { DownloadJob, TileEstimate } from '~/types/dl'
-import type { SampleGrid } from '~/types/grid'
+import type { Interpolation, SampleGrid } from '~/types/grid'
 
-type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'upsampling' | 'effects' | 'erosion' | 'water' | 'cs2'>
+type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'upsampling' | 'interpolation' | 'effects' | 'erosion' | 'water' | 'cs2'>
 
 export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   const worldInput = { ...job.grid, previewResolution: Number.POSITIVE_INFINITY }
@@ -30,12 +30,12 @@ export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   const water = getWaterSource(job.waterSource)
   const bathymetry = job.water?.bathymetry ? getSource(job.water.bathymetry) : null
   const sets = { dem: new Set<string>(), water: new Set<string>(), bathymetry: new Set<string>() }
-  const add = (set: Set<string>, grid: SampleGrid, zoom: number, tileSize: number, margin = 0) => {
-    for (const t of planTiles(grid, zoom, tileSize, margin).tiles) set.add(`${t.z}/${t.x}/${t.y}`)
+  const add = (set: Set<string>, grid: SampleGrid, zoom: number, tileSize: number, margin?: number, kernel?: Interpolation) => {
+    for (const t of planTiles(grid, zoom, tileSize, margin, kernel).tiles) set.add(`${t.z}/${t.x}/${t.y}`)
   }
   for (const { grid, cap } of outputs) {
     const { fetched, reached } = outputZoom(grid, cap ?? dem.maxZoom, dem, job.upsampling)
-    add(sets.dem, grid, fetched, dem.tileSize, demPlanMargin(dem, { fetched, reached }))
+    add(sets.dem, grid, fetched, dem.tileSize, demPlanMargin(dem, { fetched, reached }), job.interpolation)
     // rasterizeWater
     add(sets.water, grid, waterZoom(grid, water), WORLD_TILE_SIZE)
     // assembleBathymetry (the seabed detail field reads a coarser grid of the same area)

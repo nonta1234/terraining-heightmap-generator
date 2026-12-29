@@ -6,8 +6,9 @@ import { build_channel_estuary, build_water_fields } from '~~/wasm/pipeline_lib/
 import type { RasterSize } from '~/types/grid'
 import type { WaterFields } from '~/types/water'
 
-export const buildWaterFieldsWasm = (mask: Uint8Array, size: RasterSize, spacing: number, segments?: Float32Array): WaterFields => {
-  const all = build_water_fields(mask, size.width, size.height, spacing, segments && segments.length > 0 ? segments : undefined)
+/** `onShare`: called with the share done (0–1) after each part */
+export const buildWaterFieldsWasm = (mask: Uint8Array, size: RasterSize, spacing: number, segments?: Float32Array, onShare?: (share: number) => void): WaterFields => {
+  const all = build_water_fields(mask, size.width, size.height, spacing, segments && segments.length > 0 ? segments : undefined, onShare)
   const n = size.width * size.height
   // Separate buffers (slice, not subarray): the preview transfers each field on its own
   return {

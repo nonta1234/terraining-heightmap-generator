@@ -17,6 +17,7 @@ export const changesBetween = (a: PreviewSnapshot, b: PreviewSnapshot) => {
   if (a.previewResolution !== b.previewResolution) changes.push('preview resolution')
   if (a.upsampling.fetchZoomOffset !== b.upsampling.fetchZoomOffset) changes.push('fetch zoom')
   if (gbsKey(a.upsampling) !== gbsKey(b.upsampling)) changes.push('upsampling')
+  if (a.interpolation !== b.interpolation) changes.push('interpolation')
   return changes
 }
 

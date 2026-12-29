@@ -24,19 +24,25 @@ const MAX_TRIANGLES = 400_000
 /** Squares of this size and larger have their height range worked out ahead */
 const TABLE_SIZE = 8
 
-/** heights: the terrain on the same grid */
-export const refineWaterMesh = (mesh: WaterMesh, grid: WaterGrid, heights: Float32Array): WaterMesh => {
+/** heights: the terrain on the same grid; onShare: called with the share done (0–1) at every triangle */
+export const refineWaterMesh = (mesh: WaterMesh, grid: WaterGrid, heights: Float32Array, onShare?: (share: number) => void): WaterMesh => {
   if (!mesh.types.includes(FRESH)) return mesh
   const range = heightRanges(grid, heights)
   const max = Math.max(MAX_TRIANGLES, mesh.indices.length)
+  // A try that takes too many triangles starts over: the next one takes what is left of the share
+  let share = 0
   for (let tolerance = LEVEL_M; ; tolerance *= 2) {
-    const cut = cutMesh(mesh, grid, range, tolerance, max)
+    const start = share
+    const cut = cutMesh(mesh, grid, range, tolerance, max, onShare && ((s) => {
+      share = start + (1 - start) * s
+      onShare(share)
+    }))
     if (cut) return cut
   }
 }
 
 /** undefined when it takes more triangles than max */
-const cutMesh = (mesh: WaterMesh, { width, height }: WaterGrid, range: (x: number, y: number, size: number) => number, tolerance: number, max: number): WaterMesh | undefined => {
+const cutMesh = (mesh: WaterMesh, { width, height }: WaterGrid, range: (x: number, y: number, size: number) => number, tolerance: number, max: number, onShare?: (share: number) => void): WaterMesh | undefined => {
   const positions: number[] = []
   const types: number[] = []
   const indices: number[] = []
@@ -63,6 +69,7 @@ const cutMesh = (mesh: WaterMesh, { width, height }: WaterGrid, range: (x: numbe
   }
   const root = 2 ** Math.ceil(Math.log2(Math.max(width, height)))
   for (let t = 0; t < mesh.indices.length; t += 3) {
+    onShare?.(t / mesh.indices.length)
     const type = mesh.types[mesh.indices[t]!]!
     let polygon = [0, 1, 2].map((k) => {
       const i = mesh.indices[t + k]!

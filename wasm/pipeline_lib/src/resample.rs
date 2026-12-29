@@ -2,7 +2,14 @@
 //! map (mosaicAffine in `app/core/grid/resample.ts`) is computed in TS and passed in, so gridToWorld stays in one
 //! place.
 
+use std::f64::consts::PI;
 use wasm_bindgen::prelude::*;
+
+/// An interpolation kernel: its weight at a distance in source pixels, 0 from `support` on
+trait Kernel {
+    fn support(&self) -> f64;
+    fn at(&self, x: f64) -> f64;
+}
 
 /// Cubic of the Mitchell-Netravali family (bcCubic in resample.ts)
 #[derive(Clone, Copy)]
@@ -28,6 +35,12 @@ impl Cubic {
             q3: (4.0 / 3.0) * b + 4.0 * c,
         }
     }
+}
+
+impl Kernel for Cubic {
+    fn support(&self) -> f64 {
+        2.0
+    }
 
     #[inline]
     fn at(&self, x: f64) -> f64 {
@@ -39,6 +52,64 @@ impl Cubic {
             return ((self.q0 * ax + self.q1) * ax + self.q2) * ax + self.q3;
         }
         0.0
+    }
+}
+
+/// Bilinear
+struct Triangle;
+
+impl Kernel for Triangle {
+    fn support(&self) -> f64 {
+        1.0
+    }
+
+    #[inline]
+    fn at(&self, x: f64) -> f64 {
+        (1.0 - x.abs()).max(0.0)
+    }
+}
+
+/// Entries per source pixel of the Lanczos table; read linearly, the weights are off by less than 1e-6
+const LANCZOS_STEPS: usize = 1024;
+
+/// Lanczos with 3 lobes, from a table: a sine per weight would take most of the time
+struct Lanczos3 {
+    table: Vec<f64>,
+}
+
+impl Lanczos3 {
+    fn new() -> Self {
+        let table = (0..=3 * LANCZOS_STEPS + 1)
+            .map(|k| {
+                let x = PI * k as f64 / LANCZOS_STEPS as f64;
+                if k == 0 {
+                    1.0
+                } else if k >= 3 * LANCZOS_STEPS {
+                    0.0
+                } else {
+                    3.0 * x.sin() * (x / 3.0).sin() / (x * x)
+                }
+            })
+            .collect();
+        Lanczos3 { table }
+    }
+}
+
+impl Kernel for Lanczos3 {
+    fn support(&self) -> f64 {
+        3.0
+    }
+
+    #[inline]
+    fn at(&self, x: f64) -> f64 {
+        let ax = x.abs();
+        if ax >= 3.0 {
+            return 0.0;
+        }
+        let p = ax * LANCZOS_STEPS as f64;
+        let k = p as usize;
+        let t = p - k as f64;
+        self.table[k] * (1.0 - t) + self.table[k + 1] * t
     }
 }
 
@@ -64,25 +135,21 @@ fn clamp(v: i64, max: i64) -> i64 {
     }
 }
 
-/// kernelRadius in app/core/grid/sampleGrid.ts
-#[inline]
-fn kernel_radius(scale: f64) -> f64 {
-    2.0 * if scale > 1.0 { scale } else { 1.0 }
-}
-
-fn widened(
+/// Any kernel, normalized; widened by the scale when downscaling (scale > 1; kernelRadius in app/core/grid/sampleGrid.ts)
+fn weighted<K: Kernel>(
     data: &[f32],
     width: usize,
     height: usize,
     size: (usize, usize),
     a: &Affine,
     scale: f64,
-    cubic: Cubic,
+    kernel: &K,
 ) -> Vec<f32> {
     let mut out = vec![0f32; size.0 * size.1];
     let max_x = width as i64 - 1;
     let max_y = height as i64 - 1;
-    let radius = kernel_radius(scale);
+    let scale = scale.max(1.0);
+    let radius = kernel.support() * scale;
     let inv = 1.0 / scale;
     let max_taps = (2.0 * radius).ceil() as usize + 1;
     let mut wx = vec![0f64; max_taps];
@@ -103,12 +170,12 @@ fn widened(
             let ny = (yb - ya + 1) as usize;
             let mut sum_wx = 0.0;
             for (k, w) in wx.iter_mut().enumerate().take(nx) {
-                *w = cubic.at(((xa + k as i64) as f64 - sx) * inv);
+                *w = kernel.at(((xa + k as i64) as f64 - sx) * inv);
                 sum_wx += *w;
             }
             let mut sum_wy = 0.0;
             for (k, w) in wy.iter_mut().enumerate().take(ny) {
-                *w = cubic.at(((ya + k as i64) as f64 - sy) * inv);
+                *w = kernel.at(((ya + k as i64) as f64 - sy) * inv);
                 sum_wy += *w;
             }
             let mut sum = 0.0;
@@ -144,6 +211,7 @@ fn widened(
     out
 }
 
+/// A cubic without downscaling: its 4 × 4 weights add up to 1 already
 fn bicubic(
     data: &[f32],
     width: usize,
@@ -199,8 +267,8 @@ fn bicubic(
     out
 }
 
-/// Mosaic sampled at the grid positions (`size`: grid width and height). kernel 0: Mitchell-Netravali (DEM), 1: cubic B-spline (bathymetry)
-pub fn resample(
+/// Mosaic sampled at the grid positions (`size`: grid width and height). `kernel`: KERNELS in resampleWasm.ts
+fn resample(
     data: &[f32],
     width: usize,
     height: usize,
@@ -209,13 +277,18 @@ pub fn resample(
     scale: f64,
     kernel: u8,
 ) -> Vec<f32> {
-    let cubic = if kernel == 1 {
-        Cubic::new(1.0, 0.0)
-    } else {
-        Cubic::new(1.0 / 3.0, 1.0 / 3.0)
+    let cubic = match kernel {
+        // Cubic B-spline (bathymetry)
+        1 => Cubic::new(1.0, 0.0),
+        // Catmull-Rom
+        2 => Cubic::new(0.0, 0.5),
+        3 => return weighted(data, width, height, size, a, scale, &Triangle),
+        4 => return weighted(data, width, height, size, a, scale, &Lanczos3::new()),
+        // Mitchell-Netravali
+        _ => Cubic::new(1.0 / 3.0, 1.0 / 3.0),
     };
     if scale > 1.0 {
-        widened(data, width, height, size, a, scale, cubic)
+        weighted(data, width, height, size, a, scale, &cubic)
     } else {
         bicubic(data, width, height, size, a, cubic)
     }

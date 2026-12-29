@@ -1,7 +1,7 @@
 // State of the Preview shared by the preview modules: the snapshots, the statuses and errors of the status bar, and
 // the run ids. Module level, so it survives tab switches. Imports no other preview module.
 
-import type { PreviewDemProgress } from '~/types/fetch'
+import type { PreviewDemProgress, TileCount } from '~/types/fetch'
 import type { LoadStatus, PreviewSnapshot } from '~/types/preview'
 import type { WaterwayClass } from '~/types/water'
 
@@ -20,6 +20,8 @@ export const demStatus = ref<LoadStatus>('idle')
 export const waterStatus = ref<LoadStatus>('idle')
 export const seabedStatus = ref<LoadStatus>('idle')
 export const progress = ref<PreviewDemProgress>()
+/** Tiles of the running Preview's water and seabed (none until their first report) */
+export const layerTiles = ref<{ water?: TileCount, seabed?: TileCount }>({})
 export const errorMessage = ref('')
 /** Why the water / seabed layer failed (shown in the status bar) */
 export const waterError = ref('')

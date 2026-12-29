@@ -1,6 +1,6 @@
 // Tile fetching (ADR 0012): the scheduler's outcomes and the requests and results of the fetch coordinator worker
 
-import type { SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
+import type { Interpolation, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
 import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 
@@ -60,15 +60,24 @@ export interface PreviewDemRequest {
   waterSource?: WaterSource
   /** Fetch zoom and Upsampling (ADR 0029) */
   upsampling: Upsampling
+  /** Interpolation onto the grid (ADR 0031) */
+  interpolation: Interpolation
   /** CS2: the playable map's zoom ceiling is found too (ZoomCaps) */
   cs2?: boolean
 }
 
-/** Progress of assembling a DEM (a Preview's, or a DL chunk's) */
-export interface DemProgress {
-  phase: 'fetching' | 'refetching' | 'assembling' | 'done'
+/** Tiles in (or given up) of the tiles a layer needs */
+export interface TileCount {
   done: number
   total: number
+  /** Preview: the layer's steps after its tiles that are done, in their order (STEP_WEIGHTS, core/progress.ts); 1.4: one
+   * done and 40% of the second */
+  steps?: number
+}
+
+/** Progress of assembling a DEM (a Preview's, or a DL chunk's) */
+export interface DemProgress extends TileCount {
+  phase: 'fetching' | 'refetching' | 'assembling' | 'done'
   /** Fetched zoom */
   zoom: number
   /** Zoom of the resampled mosaic: above `zoom` when Upsampling subdivides it */

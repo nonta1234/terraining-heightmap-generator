@@ -12,7 +12,7 @@ import { buildSeabedDetail, detailGrid, detailNodes, mosaicRelief } from '~/core
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import { emptyMosaic, type FetchContext } from './context'
-import type { BathymetryResult, FetchOutcome, SeabedDetailRequest } from '~/types/fetch'
+import type { BathymetryResult, FetchOutcome, SeabedDetailRequest, TileCount } from '~/types/fetch'
 import type { Mosaic, ParentFilledTile, SampleGrid } from '~/types/grid'
 import type { SeabedDetailNeed } from '~/types/water'
 
@@ -24,14 +24,17 @@ export const assembleBathymetry = async (
   keys: SourceKeys,
   check: () => void,
   keepMosaic = false,
+  onTiles?: (c: TileCount) => void,
 ): Promise<BathymetryResult & { mosaic?: Mosaic }> => {
-  await ctx.initWasm()
-  const t0 = performance.now()
-  ctx.ensureDecoders()
   const source = getSource(sourceId)
   const key = getSourceKey(source, keys)
   const zoom = requiredZoom(grid, source.maxZoom, source.minZoom)
   const plan = planTiles(grid, zoom, source.tileSize)
+  const count: TileCount = { done: 0, total: plan.tiles.length }
+  onTiles?.({ ...count })
+  await ctx.initWasm()
+  const t0 = performance.now()
+  ctx.ensureDecoders()
   const ts = source.tileSize
   const mosaic = emptyMosaic(plan, ts, zoom, source.levelShift?.(zoom) ?? 0)
   let fromCache = 0
@@ -53,7 +56,7 @@ export const assembleBathymetry = async (
   }
 
   try {
-    await Promise.all(plan.tiles.map(async (t) => {
+    const loadOne = async (t: (typeof plan.tiles)[number]) => {
       const { tile, status } = await getTile(t.z, t.x, t.y)
       if (tile) {
         writeTile(mosaic, tile, ts, t.col, t.row)
@@ -69,6 +72,11 @@ export const assembleBathymetry = async (
         }
       }
       missingTiles++
+    }
+    await Promise.all(plan.tiles.map(async (t) => {
+      await loadOne(t)
+      count.done++
+      onTiles?.({ ...count })
     }))
     const tResample = performance.now()
     blendParentEdges(mosaic, parentFilled, ts)

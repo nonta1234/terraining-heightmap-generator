@@ -12,6 +12,7 @@ import type {
   PreviewDemResult,
   SeabedDetailRequest,
   SeabedDetailResult,
+  TileCount,
   WaterRequest,
   WaterResult,
 } from './fetch'
@@ -34,8 +35,8 @@ export interface FetchCoordinatorWorkerApi {
     onProgress?: (p: PreviewDemProgress) => void,
     onInterim?: (r: PreviewDemResult) => void,
   ): Promise<PreviewDemResult>
-  buildWater(request: WaterRequest): Promise<WaterResult>
-  buildBathymetry(request: BathymetryRequest): Promise<BathymetryResult>
+  buildWater(request: WaterRequest, onTiles?: (c: TileCount) => void): Promise<WaterResult>
+  buildBathymetry(request: BathymetryRequest, onTiles?: (c: TileCount) => void): Promise<BathymetryResult>
   buildLandCover(request: LandCoverRequest): Promise<LandCoverResult>
   buildSeabedDetail(request: SeabedDetailRequest): Promise<SeabedDetailResult>
   download(job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult>

@@ -3,7 +3,7 @@
 import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
 import type { SeabedDetailFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
-import type { RasterSize, SamplingMode, TerrainZoom, Upsampling } from './grid'
+import type { Interpolation, RasterSize, SamplingMode, TerrainZoom, Upsampling } from './grid'
 import type { MapType } from './area'
 
 /** What the viewer shows, kept to put back */
@@ -39,6 +39,8 @@ export interface PreviewSnapshot {
   bathymetry: Bathymetry
   /** Fetch zoom and Upsampling (ADR 0029) */
   upsampling: Upsampling
+  /** Interpolation onto the grid (ADR 0031) */
+  interpolation: Interpolation
   lineClasses: WaterwayClass[]
   /** Zoom ceilings the Preview found for the area (regional zooms, ADR 0018 §4); set once it came to the end */
   zoomCaps?: ZoomCaps
