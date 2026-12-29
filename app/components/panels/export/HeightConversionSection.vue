@@ -45,6 +45,17 @@ const tf3Heights = computed(() => {
   return { min, max: min + hc.elevationScale }
 })
 
+// UE: the Scale of the landscape at the import (cm per pixel; at a Z of 100 the 16-bit range is 512 m), as in Ver2.
+// X and Y go by what is downloaded, the last Preview; by the area before the first one
+const ueScale = computed(() => {
+  const p = session.snapshot.value
+  const { preset, sizeKm, resolution } = p
+    ? { preset: p.gridType, sizeKm: p.sizeKm, resolution: p.outputResolution }
+    : area
+  if (preset !== 'ue') return undefined
+  return { xy: sizeKm * 100000 / (resolution - 1), z: hc.elevationScale * 100 / 512 }
+})
+
 // Heights that do not fit the 16-bit range (user decision 2026-12-07), from the preview's final heights (padding
 // excluded, the header's Max / Min); HeightmapSection checks the DL's exact range after it
 const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value))
@@ -53,7 +64,7 @@ const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value)
 <template>
   <div class="section">
     <div class="section-head">
-      <h2 class="section-title"><SectionIcon name="height" />Height conversion<HelpTip label="Height conversion">How heights become the 16-bit values of the file. Elevation scale: the height of the full 0–65535 range in the game (fixed for CS1 and CSM). Base level: the height written as 0, or Adjust to min to use the lowest point. Scale mode: Trim multiplies the heights by the height scale and cuts off what goes over the top; Normalize fits the heights from the base level to the highest point into the elevation scale, shrinking or stretching them; the height scale then shows the resulting factor, estimated from the preview. For TF3, type the Min and Max height shown here as Minimum and Maximum Height when you import the heightmap in the game, with the Water level at 0.</HelpTip></h2>
+      <h2 class="section-title"><SectionIcon name="height" />Height conversion<HelpTip label="Height conversion">How heights become the 16-bit values of the file. Elevation scale: the height of the full 0–65535 range in the game (fixed for CS1 and CSM). Base level: the height written as 0, or Adjust to min to use the lowest point. Scale mode: Trim multiplies the heights by the height scale and cuts off what goes over the top; Normalize fits the heights from the base level to the highest point into the elevation scale, shrinking or stretching them; the height scale then shows the resulting factor, estimated from the preview. For TF3, type the Min and Max height shown here as Minimum and Maximum Height when you import the heightmap in the game, with the Water level at 0. For UE, type Scale X, Y and Scale Z as the Scale of the landscape when you import the heightmap.</HelpTip></h2>
     </div>
     <div class="rows">
       <div class="row">
@@ -84,6 +95,16 @@ const warnings = computed(() => heightFitWarnings(hc, session.heightRange.value)
         <div class="row">
           <span class="label">Max height</span>
           <span class="control readout num">{{ tf3Heights ? tf3Heights.max.toFixed(1) : '–' }}<span class="unit">m</span></span>
+        </div>
+      </template>
+      <template v-if="ueScale">
+        <div class="row">
+          <span class="label">Scale X, Y</span>
+          <span class="control readout num">{{ ueScale.xy.toFixed(4) }}</span>
+        </div>
+        <div class="row">
+          <span class="label">Scale Z</span>
+          <span class="control readout num">{{ ueScale.z.toFixed(4) }}</span>
         </div>
       </template>
     </div>

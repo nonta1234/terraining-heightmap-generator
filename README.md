@@ -220,6 +220,7 @@ How heights become the 16-bit values of the file.
   * Trim&#8202;: Multiplies the heights by the **Height scale** and cuts off what goes over the top.
   * Normalize&#8202;: Fits the heights from the base level to the highest point into the elevation scale. **Height scale** then shows the resulting factor, estimated from the preview (read-only).
 - **Min height & Max height**&#8202;: TF3 only. Type these as Minimum Height and Maximum Height when you import the heightmap in the game's map editor, with the water level at 0.
+- **Scale X, Y & Scale Z**&#8202;: UE only. Type these as the Scale of the landscape when you import the heightmap, for the real distances and the heights set here.
 - **Heights that do not fit**&#8202;: While this tab is open, the preview shows in red the heights that are cut off at the top, and in purple those below the base level, which are written as 0. Display only.
 
 ### Heightmap
