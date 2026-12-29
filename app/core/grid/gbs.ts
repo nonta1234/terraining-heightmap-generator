@@ -1,8 +1,8 @@
 /**
- * Oversampling by Gradient-Based Subdivision (GBS, ADR 0011): pseudo-detail for sources that are interpolated from
- * 30 m / 90 m data. The DEM is fetched n zooms below the target and subdivided n times (x2 each), so the grid noise
- * of the provider's interpolation is not in the input. DL only (ADR 0015). The steps run in
- * wasm/pipeline_lib/src/gbs.rs (subdivideMosaicWasm in resampleWasm.ts); this file holds the parameters.
+ * Upsampling by Gradient-Based Subdivision (GBS, ADR 0011, ADR 0029): pseudo-detail where the source is coarser than the
+ * output needs, or is interpolated from 30 m / 90 m data (fetched at a lower zoom, the grid noise of the provider's
+ * interpolation is not in the input). The fetched DEM is subdivided n times (x2 each). The steps run in
+ * wasm/pipeline_lib/src/gbs.rs (upsampleToGridWasm in resampleWasm.ts); this file holds the parameters.
  *
  * One step (from the research branch, src/processes/subdivideTile.ts):
  * - At each corner shared by 4 pixels, every pixel is extrapolated to the corner by half its central gradient; the
@@ -16,8 +16,8 @@
 import type { GbsParams } from '~/types/grid'
 
 /** Defaults of the research branch (subdivisionMargin / Enhance / Damping) */
-export const GBS_DEFAULTS: GbsParams = { steps: 0, margin: 25, enhance: 15, damping: 10 }
-export const GBS_LIMITS = { steps: 3, margin: 100, enhance: 100, damping: 100 }
+export const GBS_DEFAULTS: Omit<GbsParams, 'steps'> = { margin: 25, enhance: 15, damping: 10 }
+export const GBS_LIMITS = { margin: 100, enhance: 100, damping: 100 }
 /**
  * Pixels to add around the planned tiles so that n steps still cover the sample area: each step loses 2 source px on
  * each side of the mosaic, halved per step (2 + 1 + 0.5 + … < 4)

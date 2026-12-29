@@ -10,7 +10,7 @@ export const planTiles = (grid: SampleGrid, zoom: number, tileSize: number, extr
   const { map, scale } = gridToWorld(grid, zoom)
   // Extra source pixels around the sample area for the bicubic kernel:
   // a sample at world coordinate p reads pixel centers within p ± kernel radius (pixel j is centered at j + 0.5)
-  // extraMargin: source pixels consumed before resampling (GBS Oversampling, ADR 0011)
+  // extraMargin: source pixels consumed before resampling (Upsampling, ADR 0029)
   const margin = Math.ceil(kernelRadius(scale)) + 1 + extraMargin
   const lastX = grid.width - 1
   const lastY = grid.height - 1

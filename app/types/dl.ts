@@ -1,7 +1,7 @@
 // Heightmap download (ADR 0009, ADR 0013): the job, its chunks, progress and results
 
 import type { BarPosition } from './progress'
-import type { GbsParams, Mosaic, SampleGrid, SampleGridInput } from './grid'
+import type { GbsParams, Mosaic, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
 import type { HeightConversion } from './area'
@@ -23,7 +23,7 @@ export interface ChunkTask {
   fileName: string
   /** Filled DEM mosaic (subdivided and resampled in the worker) */
   dem: Mosaic
-  /** GBS Oversampling; steps = target zoom − the mosaic's zoom */
+  /** Upsampling; steps = the zoom to reach − the mosaic's zoom */
   gbs: GbsParams
   /** Filled Ocean mosaic, or null when the bathymetry is not used */
   bathymetry: Mosaic | null
@@ -91,8 +91,8 @@ export interface DownloadJob {
   effects: ChunkEffects
   /** null: no erosion */
   erosion: ErosionParams | null
-  /** GBS Oversampling (ADR 0011); steps 0 = Off */
-  oversampling: GbsParams
+  /** Fetch zoom and Upsampling (ADR 0029) */
+  upsampling: Upsampling
   /** null: water stages off */
   water: DownloadWater | null
   format: HeightmapFormat
@@ -123,18 +123,15 @@ export interface DownloadProgress {
   /** The progress line: of this output from renderOutput, of the whole DL from runDownload */
   bar: BarPosition
   /** Chunks and assembling: the output's DEM zoom, settled (DownloadOutputStats.zoom) */
-  zoom?: { target: number, fetched: number }
+  zoom?: TerrainZoom
 }
 
 /** Terrain zooms of one output of a DL (zoom.ts) */
-export interface DownloadZoom {
+export interface DownloadZoom extends TerrainZoom {
   /** As DownloadProgress.output */
   output: string
   /** Zoom the output's resolution and size call for, fractional and uncapped (effectiveZoom) */
   effective: number
-  /** Required zoom, and the fetched one (lower by the oversampling steps) */
-  target: number
-  fetched: number
 }
 
 /** One output grid of a DL (pass 1) */
@@ -149,8 +146,8 @@ export interface DownloadOutputStats {
   coreX: number
   coreY: number
   padding: number
-  /** DEM zoom: required by the output, and fetched (lower by the oversampling steps) */
-  zoom: { target: number, fetched: number }
+  /** DEM zooms, settled */
+  zoom: TerrainZoom
   /** Chunks that were processed at the same time */
   parallel: number
   /** Estimated peak per chunk worker and the budget (bytes) */

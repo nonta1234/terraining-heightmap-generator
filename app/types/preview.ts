@@ -3,7 +3,7 @@
 import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
 import type { SeabedDetailFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
-import type { GbsParams, RasterSize, SamplingMode } from './grid'
+import type { RasterSize, SamplingMode, TerrainZoom, Upsampling } from './grid'
 import type { MapType } from './area'
 
 /** What the viewer shows, kept to put back */
@@ -37,7 +37,8 @@ export interface PreviewSnapshot {
   waterSource: WaterSource
   /** Seabed source; none skips the request */
   bathymetry: Bathymetry
-  oversampling: GbsParams
+  /** Fetch zoom and Upsampling (ADR 0029) */
+  upsampling: Upsampling
   lineClasses: WaterwayClass[]
   /** Zoom ceilings the Preview found for the area (regional zooms, ADR 0018 §4); set once it came to the end */
   zoomCaps?: ZoomCaps
@@ -49,9 +50,9 @@ export interface PreviewSnapshot {
 export interface PreviewZoom {
   effective: number
   fetched: number
-  target: number
-  /** With GBS Oversampling: the zoom the DL subdivides up to */
-  download?: number
+  reached: number
+  /** The zooms of its DL */
+  download?: TerrainZoom
 }
 
 export type LoadStatus = 'idle' | 'fetching' | 'interim' | 'ready' | 'error'

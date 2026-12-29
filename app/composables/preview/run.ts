@@ -64,7 +64,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     sourceId: usableDemSource(s.demSource, keys),
     waterSource: usableWaterSource(s.waterSource, keys),
     bathymetry: usableBathymetry(s.bathymetry, keys),
-    oversampling: { ...sessionSettings.app!.oversampling },
+    upsampling: upsamplingOf(s, sessionSettings.app!.gbs),
     lineClasses: [...LINE_CLASSES],
   }
 }
@@ -162,7 +162,7 @@ export const start = async () => {
   // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
   // must be asked after it, or they are cancelled
   const demPromise = buildPreviewDem(
-    { grid, sourceId: p.sourceId, waterSource: p.waterSource, keys, oversampling: p.oversampling, cs2: p.gridType === 'cs2' },
+    { grid, sourceId: p.sourceId, waterSource: p.waterSource, keys, upsampling: p.upsampling, cs2: p.gridType === 'cs2' },
     (pr) => {
       if (id === runIds.run) progress.value = pr
     },
@@ -221,7 +221,7 @@ export const start = async () => {
     snapshot.value = {
       ...p,
       zoomCaps: r.zoomCaps,
-      zoom: { effective: r.stats.effectiveZoom, fetched: r.stats.zoom, target: r.stats.targetZoom, download: r.downloadZoom },
+      zoom: { effective: r.stats.effectiveZoom, fetched: r.stats.zoom, reached: r.stats.reachedZoom, download: r.downloadZoom },
     }
     runSnapshot.value = undefined
     backup = undefined

@@ -91,24 +91,28 @@ const layers = computed(() => {
 
 /**
  * `14.05 → 14 (103.5%)`: effective zoom → fetched zoom, and the size the resampling gives the terrain's pixels (above
- * 100% enlarged, below reduced), after Oversampling when it subdivides them (user decision 2026-12-15)
+ * 100% enlarged, below reduced), after Upsampling when it subdivides them (user decision 2026-12-15); oversampled: it went
+ * past the zoom the output needs (ADR 0029)
  */
-const zoomPair = (z: { effective: number, fetched: number, target: number }, note = '') => {
-  const scale = `${(100 * 2 ** (z.effective - z.target)).toFixed(1)}%`
-  const oversampled = z.fetched < z.target ? `oversampled to ${z.target}, ` : ''
-  return `${z.effective.toFixed(2)} → ${z.fetched} (${oversampled}${scale}${note})`
+const zoomPair = (z: { effective: number, fetched: number, reached: number, target?: number }, note = '') => {
+  const scale = `${(100 * 2 ** (z.effective - z.reached)).toFixed(1)}%`
+  const upsampled = z.fetched < z.reached ? `${upsampledTo(z)}, ` : ''
+  return `${z.effective.toFixed(2)} → ${z.fetched} (${upsampled}${scale}${note})`
 }
+
+/** The preview never goes past what it needs: it has no target to compare with */
+const upsampledTo = (z: { reached: number, target?: number }) => `${z.target !== undefined && z.reached > z.target ? 'oversampled' : 'upsampled'} to ${z.reached}`
 
 /** Zooms of the heightmap download. CS2 has two outputs, the playable map 4 x finer than the world map */
 const downloadZoomText = computed(() => {
   const [first, second] = dl.zooms.value
   if (!first) return ''
-  return second ? `Zoom: Playable ${zoomPair(first)} / World ${zoomPair(second)}` : `Zoom: ${zoomPair(first)}`
+  return second ? `Download zoom: Playable ${zoomPair(first)} / World ${zoomPair(second)}` : `Download zoom: ${zoomPair(first)}`
 })
 
 /**
  * Zooms of the Preview's terrain: the effective zoom its resolution and size call for (fractional), and the zoom of the
- * tiles fetched (with GBS Oversampling, subdivided up to the required one). With Oversampling on but nothing to
+ * tiles fetched (with Upsampling, subdivided up to the zoom reached). With Upsampling on but nothing to
  * subdivide in the preview (its resolution needs no more than the DL fetches), the zoom the DL subdivides up to.
  * The running Preview's while it fetches, else the last one's. On the Download tab, once the Preview is ready: the
  * zooms of its heightmap download instead (the output resolution, not the preview's)
@@ -119,14 +123,13 @@ const zoomText = computed(() => {
   const p = session.progress.value
   const running = s === 'fetching' || s === 'interim'
   const z = running
-    ? p && p.phase !== 'preparing' && { effective: p.effectiveZoom, fetched: p.zoom, target: p.targetZoom, download: p.downloadZoom }
+    ? p && p.phase !== 'preparing' && { effective: p.effectiveZoom, fetched: p.zoom, reached: p.reachedZoom, download: p.downloadZoom }
     : s === 'ready' ? session.snapshot.value?.zoom : undefined
   if (!z) return ''
-  const steps = (running ? session.runSnapshot.value : session.snapshot.value)?.oversampling.steps ?? 0
-  const inDownload = z.fetched >= z.target && steps > 0 && z.download !== undefined && z.download > z.fetched
-    ? `, oversampled to ${z.download} in the download`
+  const inDownload = z.fetched >= z.reached && z.download && z.download.reached > z.download.fetched
+    ? `, ${upsampledTo(z.download)} in the download`
     : ''
-  return `Zoom: ${zoomPair(z, inDownload)}`
+  return `Preview zoom: ${zoomPair(z, inDownload)}`
 })
 
 const error = computed(() =>

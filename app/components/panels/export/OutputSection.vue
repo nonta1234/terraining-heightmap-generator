@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { resolutionText } from '~/utils/areaShape'
+import { fetchZoomText, upsamplingText } from '~/utils/zoomText'
 // Download tab: what the downloads are made from, the last Preview (ADR 0013)
 const session = usePreviewSession()
 const snap = computed(() => session.snapshot.value)
@@ -18,10 +19,8 @@ const playableMetersPerPixel = computed(() => {
   return play ? metersPerPixel.value * play : undefined
 })
 const presetName = computed(() => snap.value ? mapSpec[snap.value.gridType].name : '')
-const oversamplingLabel = computed(() => {
-  const steps = snap.value?.oversampling.steps ?? 0
-  return steps > 0 ? `x${2 ** steps}` : 'Off'
-})
+const fetchZoomLabel = computed(() => fetchZoomText(snap.value?.upsampling.fetchZoomOffset ?? 0))
+const upsamplingLabel = computed(() => upsamplingText(snap.value?.upsampling.steps ?? 0))
 </script>
 
 <template>
@@ -43,8 +42,12 @@ const oversamplingLabel = computed(() => {
         <span class="control readout num">{{ metersPerPixel.toFixed(2) }}<template v-if="playableMetersPerPixel !== undefined"> ({{ playableMetersPerPixel.toFixed(2) }})</template><span class="unit">m/px</span></span>
       </div>
       <div class="row">
-        <span class="label">Oversampling</span>
-        <span class="control readout">{{ oversamplingLabel }}</span>
+        <span class="label">Fetch zoom</span>
+        <span class="control readout">{{ fetchZoomLabel }}</span>
+      </div>
+      <div class="row">
+        <span class="label">Upsampling</span>
+        <span class="control readout">{{ upsamplingLabel }}</span>
       </div>
     </div>
     <p v-else class="hint notice-card">Press Preview on the Map tab first.</p>

@@ -41,8 +41,12 @@ const defaults = (): ProjectValue => ({
   exports: useExportSettings().exportsState(),
 })
 
-/** Load the last project (or carry the Ver2 settings over once) and save it after each change from now on */
-export const initLastProject = (ver2: unknown) => {
+/**
+ * Load the last project (or carry the Ver2 settings over once) and save it after each change from now on.
+ * oversamplingSteps: the app setting from before Fetch zoom and Upsampling (ADR 0029), which fetched that many zooms
+ * lower and climbed back; carried over once, while the project has no such keys
+ */
+export const initLastProject = (ver2: unknown, oversamplingSteps: number) => {
   const stored = readStored(STORAGE_KEY)
   const version = !!stored && typeof stored === 'object' ? (stored as { schemaVersion?: unknown }).schemaVersion : undefined
   const current = version === PROJECT_SCHEMA_VERSION
@@ -54,6 +58,8 @@ export const initLastProject = (ver2: unknown) => {
     const r = ver2 === undefined ? undefined : parseProject(ver2, defaults())
     if (r?.ok) applyProjectValue(r)
   }
+  const carry = oversamplingSteps > 0 && (stored as { area?: { upsamplingSteps?: unknown } } | undefined)?.area?.upsamplingSteps === undefined
+  if (carry) Object.assign(useArea(), { fetchZoomOffset: -oversamplingSteps, upsamplingSteps: oversamplingSteps })
   const ex = useExportSettings()
   const { saveNow } = autoSave(
     STORAGE_KEY,
@@ -61,5 +67,5 @@ export const initLastProject = (ver2: unknown) => {
     () => [useArea(), useHeightConversion(), ...pipelineSources, ex.heightmap, ex.mapImage, ex.osm],
   )
   // Written at once, so the carry-over happens only once; an old pipeline-only value is replaced as well
-  if (!current) saveNow()
+  if (!current || carry) saveNow()
 }

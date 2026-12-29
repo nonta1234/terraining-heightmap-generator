@@ -12,6 +12,7 @@ import type { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
 import { planTiles } from '~/core/fetch/plan'
 import { GBS_PLAN_MARGIN_PX } from '~/core/grid/gbs'
+import { outputZoom } from '~/core/grid/zoom'
 import { assembleDem } from '~/core/fetch/dem'
 import { settleZoom } from '~/core/fetch/region'
 import { rasterizeWater } from '~/core/fetch/water'
@@ -23,12 +24,11 @@ import { axisWeight, blendSamples, planChunks, storedRange } from './plan'
 import { readFloats, openDlDir } from './opfs'
 import { chunkTaskBuffers } from './chunkTask'
 import { chunkBytes, memoryBudget, parallelChunks } from './budget'
-import { outputZoom } from './zoom'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { BarPosition } from '~/types/progress'
 import type { Chunk, ChunkTask, DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater } from '~/types/dl'
 import type { TileCoord, WaterTiles } from '~/types/fetch'
-import type { SampleGrid } from '~/types/grid'
+import type { SampleGrid, TerrainZoom } from '~/types/grid'
 import type { WaterStageSettings } from '~/types/water'
 
 /** DL pass 2 and encoding: samples per band (64 MB of f32) */
@@ -58,7 +58,7 @@ const MAX_TILES_AHEAD = 200
 
 /** Terrain zoom and tiles of one output, settled and grouped into ranges */
 export interface OutputTerrain {
-  zoom: { target: number, fetched: number }
+  zoom: TerrainZoom
   tiles: TileCoord[]
 }
 
@@ -73,15 +73,15 @@ export const prepareTerrain = async (
   onSettle?: (share: number) => void,
 ): Promise<OutputTerrain> => {
   const source = getSource(job.sourceId)
-  const wanted = outputZoom(whole, maxZoom, source, job.oversampling.steps)
-  // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts); the ceiling
-  // comes down with it, so Oversampling keeps its steps. The tiles fetched here are the chunks' (cached)
+  const wanted = outputZoom(whole, maxZoom, source, job.upsampling)
+  // One zoom for the whole output: lower while land tiles are missing at it (regional zooms, region.ts). The
+  // tiles fetched here are the chunks' (cached)
   const fetched = await settleZoom(ctx, source, whole, wanted.fetched, check, archive, onSettle)
-  const target = wanted.target - (wanted.fetched - fetched)
-  const { tiles } = planTiles(whole, fetched, source.tileSize, fetched < target ? GBS_PLAN_MARGIN_PX : 0)
+  const zoom = fetched < wanted.fetched ? outputZoom(whole, fetched - job.upsampling.fetchZoomOffset, source, job.upsampling) : wanted
+  const { tiles } = planTiles(whole, fetched, source.tileSize, fetched < zoom.reached ? GBS_PLAN_MARGIN_PX : 0)
   // Neighbouring tiles of the whole output share a byte range, whichever chunks they belong to
   await archive?.plan(tiles)
-  return { zoom: { target, fetched }, tiles }
+  return { zoom, tiles }
 }
 
 /**
@@ -168,7 +168,6 @@ export const renderOutput = async (
   const settled = (share: number) => report('preparing', within({ at: share, upTo: share }, OUTPUT_BAR.check, OUTPUT_BAR.chunks))
   const terrain = await (ahead.terrain?.() ?? prepareTerrain(ctx, whole, maxZoom, job, archive, check, settled))
   zoom = terrain.zoom
-  const { target: targetZoom, fetched: fetchedZoom } = zoom
   check()
   let fetchMs = 0
   const fetched = new Set<number>()
@@ -193,7 +192,7 @@ export const renderOutput = async (
     const g = chunkGrid(whole, c.x.start, c.y.start, plan.coreX, plan.coreY)
     const tf = performance.now()
     const [dem, water, bathymetry] = await Promise.all([
-      assembleDem(ctx, g, job.sourceId, job.keys, check, { keepMosaic: true, fetchZoom: fetchedZoom, maxZoom: targetZoom, archive, onProgress: (p) => {
+      assembleDem(ctx, g, job.sourceId, job.keys, terrain.zoom, check, { keepMosaic: true, archive, onProgress: (p) => {
         // Tiles may come many at a time (from the cache): a report every 100 ms is enough
         bars.set(c.index, chunkFetchBar(p))
         const now = performance.now()
@@ -213,7 +212,7 @@ export const renderOutput = async (
       if (fetched.size === plan.chunks.length) ahead.onFetched?.()
     }
     if (attempt === 0) states[c.index] = 'processing'
-    bars.set(c.index, chunkStepBar('oversampling', eroding))
+    bars.set(c.index, chunkStepBar('upsampling', eroding))
     reportChunks()
     const task: ChunkTask = {
       chunk: c,
@@ -225,7 +224,7 @@ export const renderOutput = async (
       storage: job.storage,
       fileName: name(c),
       dem: dem.mosaic!,
-      gbs: { ...job.oversampling, steps: targetZoom - dem.stats.zoom },
+      gbs: { ...job.upsampling, steps: terrain.zoom.reached - terrain.zoom.fetched },
       bathymetry: bathymetry?.mosaic ?? null,
       water: water.raster,
       coarse,
