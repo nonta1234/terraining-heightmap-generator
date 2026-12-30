@@ -109,7 +109,7 @@ Without a rotation it is 0. Whatever is not in the URL stays as you last had it,
 ### Water
 
 - **Water source**&#8202;: Where the oceans, lakes and rivers come from&#8202;: **OpenFreeMap** (no key) or **MapTiler**. Both use the same OpenStreetMap data.
-- **Bathymetry**&#8202;: The measured seafloor for the ocean instead of a fixed depth&#8202;: **None**, **Mapzen** (no key) or **MapTiler** (finer in places).
+- **Bathymetry**&#8202;: The measured seafloor for the ocean instead of a fixed depth&#8202;: **None**, **Mapzen** (no key) or **MapTiler** (finer in places). The data is coarse near the shore, so the **Ocean** depth on the Modify tab sets a minimum (Seabed & Depth).
 
 ### Map controls
 
@@ -151,7 +151,9 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 ### Seabed & Depth
 
-- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor, and **Ocean** is its minimum depth&#8202;: shallower seafloor is lowered to it, as the coarse data often comes up to 0&#8202;m near the shore (0 keeps the data as it is). The sea level is 0&#8202;m, or the level in the terrain data where the sea lies lower (the Caspian Sea).
+- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). The sea level is 0&#8202;m, or the level in the terrain data where the sea lies lower (the Caspian Sea).
+  * With a Bathymetry source, the ocean takes the measured seafloor, and **Ocean (minimum)** is its least depth&#8202;: shallower seafloor is lowered to it, as the coarse data often comes up to 0&#8202;m near the shore.
+  * In shallow seas, lower the value (5 to 10&#8202;m, for example) to keep more of the measured seafloor. 0 uses the data as it is.
 - **Raise land**&#8202;: Lifts all the land while the water stays where it is, from nothing at the shoreline to the full height at the **Land** width (Water Area Slope).
 - **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs a Bathymetry source.
 - **Area depth correction**&#8202;: Makes parts of the water deeper with points on the 2D preview. Each point adds 0 to 100&#8202;m, spread smoothly between the points. **Contours** show the correction every 10&#8202;m.
