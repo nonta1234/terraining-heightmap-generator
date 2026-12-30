@@ -5,7 +5,7 @@
  * It writes the water uniforms of the terrain materials; the scene meshes stay with the view
  */
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
-import { MAX_LINE_WIDTH_M, THIN_CORE_PX, THIN_FALLOFF_PX } from '~/core/water/thin'
+import { LINE_CORE_PX, LINE_FALLOFF_PX, MAX_LINE_WIDTH_M, THIN_SLOPE_PX } from '~/core/water/thin'
 import { findSeaLevel } from '~/core/water/seaLevel'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
 import { createDataTexture, createPairTexture, createProfileTexture } from './textures'
@@ -125,8 +125,8 @@ export class WaterLayer {
     if (!lineData || !this.lineDist || (!lines && !thin)) return undefined
     if (this.channels?.for !== key) {
       this.channels?.geometry?.dispose()
-      const reach = Math.max(THIN_CORE_PX * spacing, MAX_LINE_WIDTH_M / 2) + THIN_FALLOFF_PX * spacing
-      const near = (i: number) => (lines && lineData[i]! <= reach) || (thin && !!thinEdge && thinEdge[i]! <= THIN_FALLOFF_PX * spacing)
+      const reach = Math.max(LINE_CORE_PX * spacing, MAX_LINE_WIDTH_M / 2) + LINE_FALLOFF_PX * spacing
+      const near = (i: number) => (lines && lineData[i]! <= reach) || (thin && !!thinEdge && thinEdge[i]! <= THIN_SLOPE_PX * spacing)
       this.channels = { for: key, geometry: createLineGeometry(this.lineDist.image, near) }
     }
     return this.channels.geometry

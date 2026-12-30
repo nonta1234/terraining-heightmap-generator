@@ -23,7 +23,7 @@ export const defaultWaterStage = (): WaterStageParams => ({
 /** Water lines width like Ver2 streamWidth (m) */
 export const DEFAULT_LINE_WIDTH = 10
 /** Thin water channels and water lines off; seabed gullies low, seabed noise none (user decisions 2026-12-09) */
-export const defaultWaterOptions = (): ProjectPipeline['water'] => ({ thinWater: false, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH, seabedDetail: 'low', seabedNoise: 'none' })
+export const defaultWaterOptions = (): ProjectPipeline['water'] => ({ thinWater: true, waterLines: false, lineWidth: DEFAULT_LINE_WIDTH, seabedDetail: 'low', seabedNoise: 'none' })
 export const defaultCorrection = () => ({ enabled: true, points: defaultDepthPoints() as DepthPoint[], contours: true })
 
 // Stages 2–3: Blur / Sharpen and Noise (GPU, real time)

@@ -7,8 +7,10 @@ const PROFILE_LUT_SIZE: usize = 256;
 // Thin water constants (app/core/water/thin.ts)
 const THIN_MAX_WIDTH_PX: f64 = 2.5;
 const THIN_FADE_START_PX: f64 = 1.5;
-const THIN_CORE_PX: f64 = 0.5;
-const THIN_FALLOFF_PX: f64 = 1.0;
+const THIN_SLOPE_PX: f64 = 2.0;
+const THIN_FULL_WIDTH_PX: f64 = 1.0;
+const LINE_CORE_PX: f64 = 0.5;
+const LINE_FALLOFF_PX: f64 = 1.0;
 // Narrowest fresh water bank (app/core/water/profile.ts)
 const FRESH_BANK_MIN_PX: f64 = 2.0;
 
@@ -100,7 +102,8 @@ pub fn apply(
         }
     };
     // Channels through thin water (§25) and along waterway lines (§26) at a sample: (weight k, fresh profile at
-    // the half width, half width), k = 1 − smoothstep(core, core + 1 px, r) (thin water: times its fade)
+    // the half width, half width). Lines: k = 1 − smoothstep(core, core + 1 px, r). Thin water: over 2 px around the bank,
+    // times its fade, and shallower in proportion where it is narrower than a sample
     let thin_channel = |i: usize| -> Option<(f64, f64, f64)> {
         if !s.thin_water {
             return None;
@@ -110,15 +113,16 @@ pub fn apply(
             return None;
         }
         let hw = f.thin_half[i] as f64;
-        let core = fmax(THIN_CORE_PX * sp, hw);
-        let k = 1.0 - smoothstep(core, core + THIN_FALLOFF_PX * sp, dist);
+        let core = fmax(hw - 0.5 * THIN_SLOPE_PX * sp, 0.0);
+        let k = 1.0 - smoothstep(core, core + THIN_SLOPE_PX * sp, dist);
         let fade = 1.0 - smoothstep(THIN_FADE_START_PX, THIN_MAX_WIDTH_PX, 2.0 * hw / sp);
         let p = if s.width_fresh > 0.0 {
             profile_at(table, 2, hw / s.width_fresh)
         } else {
             1.0
         };
-        Some((k * fade, p, hw))
+        let narrow = fmin(2.0 * hw / (THIN_FULL_WIDTH_PX * sp), 1.0);
+        Some((k * fade, p * narrow, hw))
     };
     let line_channel = |i: usize| -> Option<(f64, f64, f64)> {
         if !s.water_lines {
@@ -129,8 +133,8 @@ pub fn apply(
             return None;
         }
         let hw = 0.5 * s.line_width;
-        let core = fmax(THIN_CORE_PX * sp, hw);
-        let k = 1.0 - smoothstep(core, core + THIN_FALLOFF_PX * sp, dist);
+        let core = fmax(LINE_CORE_PX * sp, hw);
+        let k = 1.0 - smoothstep(core, core + LINE_FALLOFF_PX * sp, dist);
         let p = if s.width_fresh > 0.0 {
             profile_at(table, 2, hw / s.width_fresh)
         } else {
@@ -150,14 +154,14 @@ pub fn apply(
         if s.thin_water {
             let dist = f.thin_dist[i] as f64;
             if dist < 1e5 {
-                let core = fmax(THIN_CORE_PX * sp, f.thin_half[i] as f64);
+                let core = fmax(LINE_CORE_PX * sp, f.thin_half[i] as f64);
                 b = fmax(dist - core, 0.0);
             }
         }
         if s.water_lines {
             let dist = f.line_dist[i] as f64;
             if dist < 1e5 {
-                let core = fmax(THIN_CORE_PX * sp, 0.5 * s.line_width);
+                let core = fmax(LINE_CORE_PX * sp, 0.5 * s.line_width);
                 b = fmin(b, fmax(dist - core, 0.0));
             }
         }
@@ -230,6 +234,22 @@ pub fn apply(
         }
         dm.map_or(0.0, |m| t_f * fresh_bank(-d) * estuary_weight(m))
     };
+    // Lowering by the fresh water polygons and by the channels together: the deeper one, but in the thin water only the
+    // channels, near its centerline (withChannels in the shaders)
+    let with_channels = |i: usize, polygon: f64, channels: f64| {
+        let both = fmax(polygon, channels);
+        if !s.thin_water {
+            return both;
+        }
+        let dist = f.thin_dist[i] as f64;
+        if dist >= 1e5 {
+            return both;
+        }
+        let hw = f.thin_half[i] as f64;
+        let thin = (1.0 - smoothstep(THIN_FADE_START_PX, THIN_MAX_WIDTH_PX, 2.0 * hw / sp))
+            * (1.0 - smoothstep(hw + 0.25 * sp, hw + 1.25 * sp, dist));
+        mix(both, channels, thin)
+    };
     let mut out = vec![0f32; heights.len()];
     for i in 0..heights.len() {
         let h = heights[i] as f64;
@@ -257,8 +277,9 @@ pub fn apply(
             }
             let w = estuary_weight(f.estuary[i] as f64);
             // The channels move to the ocean profile towards the estuary with the polygon's own lowering (§28)
-            out[i] =
-                (mix(s.sea_level, h, w) - mix(d_o, fmax(d_f, channels_in_water(i, t_f)), w)) as f32;
+            out[i] = (mix(s.sea_level, h, w)
+                - mix(d_o, with_channels(i, d_f, channels_in_water(i, t_f)), w))
+                as f32;
             continue;
         }
         if m & 4 != 0 {
@@ -283,7 +304,8 @@ pub fn apply(
             };
             land += s.land_offset * fmin(so, sf);
         }
-        out[i] = (land - fmax(channels_on_land(i, land, t_f, c), bank_lowering(i, t_f))) as f32;
+        out[i] = (land - with_channels(i, bank_lowering(i, t_f), channels_on_land(i, land, t_f, c)))
+            as f32;
     }
     out
 }

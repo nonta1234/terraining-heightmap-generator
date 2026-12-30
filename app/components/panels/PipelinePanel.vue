@@ -432,7 +432,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="thin-water"><SectionIcon name="stream" />Thin water channels</label>
-            <HelpTip label="Thin water channels">Rivers narrower than about two samples break up or vanish at this resolution. This carves a channel at least about 1.5 samples wide along them, as deep as the fresh water profile would make it.</HelpTip>
+            <HelpTip label="Thin water channels">Rivers narrower than about two samples break up or vanish at this resolution. This carves a channel along them, as deep as the fresh water profile would make it, and shallower where the river is narrower than a sample.</HelpTip>
             <ToggleSwitch v-model="water.thinWater" name="thin-water" label="Thin water channels" />
           </div>
         </div>

@@ -1,9 +1,9 @@
 /**
  * Where the surface of the thin water (core/water/thin.ts) ends in the preview: its channel is carved wider than the
- * polygons, at least about 1.5 samples, so the polygons alone would leave a gap to its sides. Kept apart from the
+ * polygons, with sides of 2 samples, so the polygons alone would leave a gap to its sides. Kept apart from the
  * distances that carve, which the download shares: display only
  */
-import { THIN_CORE_PX } from '~/core/water/thin'
+import { thinCorePx } from '~/core/water/thin'
 import { smoothstep } from '~/utils/math'
 import type { RasterSize } from '~/types/grid'
 
@@ -26,7 +26,7 @@ export const thinWaterEdge = ({ width, height }: RasterSize, thinDist: Float32Ar
     if (thinDist[i]! >= NONE) continue
     const half = thinHalf[i]!
     const rise = RISE_PX.narrow + (RISE_PX.wide - RISE_PX.narrow) * smoothstep(RISE_WIDTH_PX.from, RISE_WIDTH_PX.to, 2 * half / spacing)
-    out[i] = thinDist[i]! - Math.max(THIN_CORE_PX * spacing, half) - rise * spacing
+    out[i] = thinDist[i]! - thinCorePx(half / spacing) * spacing - rise * spacing
     ring.push(i)
   }
   for (let r = 0; r < RINGS; r++) {
