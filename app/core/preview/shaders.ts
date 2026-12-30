@@ -463,7 +463,8 @@ float surfaceAt(vec2 g, bool fresh) {
 
 /**
  * Surface in a channel (water line, thin water) at a sample: the ground before the channel was cut, so that it follows the valley and fills
- * the channel. Without a positive land offset, which raises only the land: the surface stays level and ends below its edge.
+ * the channel, down to the water beside it on a steep bank (waterLevel.ts), as the other fresh water. Without a positive land
+ * offset, which raises only the land: the surface stays level and ends below its edge.
  * Towards the sea, through channels that reach it, pulled to the sea level like the channel centre (ADR 0005 §28)
  */
 float lineSurfaceAt(ivec2 i) {
@@ -475,7 +476,7 @@ float lineSurfaceAt(ivec2 i) {
   float h = texelFetch(uHeight, i, 0).r;
   float land = landHeight(i, h);
   vec2 ch = channelsOnLand(i, land, max(uDepthFresh + c, 0.0), c);
-  return mix(min(h, land), uSeaLevel, ch.y);
+  return mix(min(h, land) - texelFetch(uLevelDrop, i, 0).r, uSeaLevel, ch.y);
 }
 
 /** Whether the water stands over a land sample carved for the bank, and its level there: that of the highest fresh water beside it, up to the ground before the carving */
@@ -1841,7 +1842,8 @@ float waterDepth(vec2 g, float h) {
       surface = min(surface, level) - 0.5;
     }
   }
-  if (line && d > 0.0) surface = min(surface, h);
+  // High up a steep bank only to the bottom of the channel: farther, what is behind the ground would show through it
+  if (line && d > 0.0) surface = h > surface + WATER_BANK_M ? h : min(surface, h);
   else if (d > 0.5 * uSpacing ? h >= surface : d > 0.0 && h > surface + WATER_BANK_M) return gl_FragCoord.z;
   if (d > 0.0) surface = min(surface, h);
   if (vMeshHeight <= surface) return gl_FragCoord.z;
@@ -3311,8 +3313,10 @@ void main() {
   bool water = fresh || (m & 1) != 0 || (bottom < uSeaLevel && seaReaches(g));
   float top = water ? max(surfaceAt(g, fresh), bottom) : bottom;
   if (!water && channelCover(g, CHANNEL_RISE) > 0.0) {
-    top = max(lineSurfaceAt(ivec2(g + 0.5)), bottom);
-    water = channelCover(g, 0.0) > 0.0 || top > bottom + 0.05;
+    float surface = lineSurfaceAt(ivec2(g + 0.5));
+    top = max(surface, bottom);
+    // Also at the rim of the channel, where the two are level: the side of the water runs out there
+    water = surface > bottom + (channelCover(g, 0.0) > 0.0 ? -0.01 : 0.05);
   }
   float bank;
   if (!water && bankWaterAt(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)), bank)) {
