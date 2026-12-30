@@ -149,7 +149,7 @@ export interface SeabedDetailNeed {
  * in step.
  *
  * Stage "Seabed & Depth": target depths T_fresh = max(depthFresh + C, 0) and
- * T_ocean = max((bathymetry ? max(L − B, 0) : depthOcean) + C, 0), C = area depth correction, L = sea level.
+ * T_ocean = max((bathymetry ? max(L − B, depthOcean) : depthOcean) + C, 0), C = area depth correction, L = sea level.
  * Stage "Water Area Slope": ocean h = L − T_o × P_ow(−d / W_o); fresh water (estuary blend, §24)
  * h = mix(L, DEM, s) − max(mix(Δ_o, Δ_f, s), thin, line), s = smoothstep(d_m / W_o); land
  * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh' / Wl_f)) − max(thin, line), where toFresh' also counts the
@@ -159,6 +159,7 @@ export interface SeabedDetailNeed {
 
 /** Parameters of the two water stages as edited on the Modify tab and kept in the project (ADR 0005 §22). Lengths in m */
 export interface WaterStageParams {
+  /** Ocean depth; with the bathymetry, the least depth of the seabed (ADR 0006 §7) */
   depthOcean: number
   depthFresh: number
   ocean: WaterProfile

@@ -151,7 +151,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 ### Seabed & Depth
 
-- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor instead. The sea level is 0&#8202;m, or the level in the terrain data where the sea lies lower (the Caspian Sea).
+- **Depth**&#8202;: How deep the water is, for the **Ocean** and for **Fresh water** (lakes and rivers). With a Bathymetry source, the ocean takes the measured seafloor, and **Ocean** is its minimum depth&#8202;: shallower seafloor is lowered to it, as the coarse data often comes up to 0&#8202;m near the shore (0 keeps the data as it is). The sea level is 0&#8202;m, or the level in the terrain data where the sea lies lower (the Caspian Sea).
 - **Raise land**&#8202;: Lifts all the land while the water stays where it is, from nothing at the shoreline to the full height at the **Land** width (Water Area Slope).
 - **Seabed detail**&#8202;: The measured seafloor is coarse and looks blurred when enlarged. **Gullies** carves gullies down its slopes, **Noise** adds bumps. A correction for the coarse data, not measured detail. Needs a Bathymetry source.
 - **Area depth correction**&#8202;: Makes parts of the water deeper with points on the 2D preview. Each point adds 0 to 100&#8202;m, spread smoothly between the points. **Contours** show the correction every 10&#8202;m.

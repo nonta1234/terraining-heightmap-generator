@@ -66,6 +66,7 @@ pub struct WaterStageFields<'a> {
 pub struct WaterStageSettings {
     /// Height of the sea (m): 0, or lower for an inland sea (app/core/water/seaLevel.ts)
     pub sea_level: f64,
+    /// Ocean depth (m); with the bathymetry, the least depth of the seabed
     pub depth_ocean: f64,
     pub depth_fresh: f64,
     pub width_ocean: f64,
@@ -171,7 +172,7 @@ pub fn apply(
         let w = estuary_weight(f.channel_estuary[i] as f64);
         let t_o = if w < 1.0 {
             let base = match (s.use_bathymetry, f.bathymetry) {
-                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, 0.0),
+                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, s.depth_ocean),
                 _ => s.depth_ocean,
             };
             fmax(base + c, 0.0)
@@ -201,7 +202,7 @@ pub fn apply(
         if m & 3 != 0 {
             let ocean = m & 1 != 0;
             let base = match (s.use_bathymetry, f.bathymetry) {
-                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, 0.0),
+                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, s.depth_ocean),
                 _ => s.depth_ocean,
             };
             let t_o = fmax(base + c, 0.0);
