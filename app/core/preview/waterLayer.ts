@@ -283,7 +283,7 @@ export class WaterLayer {
       u.uLandOffset.value = st.landOffset
     }
     // Extend the color range down to the carved bottom
-    const carve = has && st ? Math.max(bathy ? this.seaLevel - this.bathymetryMin : st.depthOcean, st.depthFresh) + this.correctionMax : 0
+    const carve = has && st ? Math.max(bathy ? this.seaLevel - this.bathymetryMin : 0, st.depthOcean, st.depthFresh) + this.correctionMax : 0
     u.uMinHeight.value = heightRange.min - carve
     u.uMaxHeight.value = heightRange.max + (has && st ? Math.max(st.landOffset, 0) : 0)
     // A negative land offset lowers the land next to the water

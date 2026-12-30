@@ -92,8 +92,8 @@ const thermalFields = [
   f(erosion, 'talusAngle', 'Talus angle', EROSION_LIMITS.talusAngleMin, EROSION_LIMITS.talusAngleMax, '°'),
 ]
 
-/** With the seabed of the Preview in the viewport the ocean depth comes from it; the field is not used (ADR 0006 §4) */
-const oceanDepthUnused = computed(() => (session.shownSnapshot.value?.bathymetry ?? 'none') !== 'none' && session.seabedStatus.value === 'ready')
+/** With the seabed of the Preview in the viewport the ocean depth is the least depth of it (ADR 0006 §7) */
+const oceanDepthIsMinimum = computed(() => (session.shownSnapshot.value?.bathymetry ?? 'none') !== 'none' && session.seabedStatus.value === 'ready')
 /** Seabed detail works on the bathymetry only (Map tab) */
 const noBathymetry = computed(() => (session.shownSnapshot.value?.bathymetry ?? 'none') === 'none')
 const detailOptions = [
@@ -309,15 +309,15 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <h3 class="section-title"><SectionIcon name="verticalAlignBottom" />Depth & height</h3>
-            <HelpTip label="Depth & height">How deep the water is below its surface, for the ocean and for lakes and rivers. With a Bathymetry source (Map tab), the ocean takes the measured seafloor instead. Raise land lifts all the land, from nothing at the shoreline to the full height at the land width (Water Area Slope).</HelpTip>
+            <HelpTip label="Depth & height">How deep the water is below its surface, for the ocean and for lakes and rivers. With a Bathymetry source (Map tab), the ocean takes the measured seafloor, and Ocean is its minimum depth: the coarse data often comes up to 0 m near the shore. Set 0 to keep the data as it is. Raise land lifts all the land, from nothing at the shoreline to the full height at the land width (Water Area Slope).</HelpTip>
             <button type="button" class="icon-button" title="Reset the depths and Raise land" aria-label="Reset depths and Raise land" @click="st.resetDepth()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           </div>
           <div class="rows">
             <div class="row">
-              <label class="label" for="depth-ocean">Ocean</label>
-              <NumberInput v-model="waterStage.depthOcean" input-id="depth-ocean" class="control field" :min="0" :max="9999" unit="m" :disabled="oceanDepthUnused" />
+              <label class="label" for="depth-ocean">{{ oceanDepthIsMinimum ? 'Ocean (minimum)' : 'Ocean' }}</label>
+              <NumberInput v-model="waterStage.depthOcean" input-id="depth-ocean" class="control field" :min="0" :max="9999" unit="m" />
             </div>
             <div class="row">
               <label class="label" for="depth-fresh">Fresh water</label>
@@ -328,7 +328,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
               <NumberInput v-model="waterStage.landOffset" input-id="land-offset" class="control field" :min="0" :max="PROFILE_LIMITS.landOffset" :step="0.1" unit="m" />
             </div>
           </div>
-          <p v-if="oceanDepthUnused" class="hint notice-card">The ocean depth comes from the bathymetry.</p>
+          <p v-if="oceanDepthIsMinimum" class="hint notice-card">The ocean depth comes from the bathymetry. Seafloor shallower than the Ocean value is lowered to it.</p>
         </div>
         <div class="section">
           <div class="section-head">

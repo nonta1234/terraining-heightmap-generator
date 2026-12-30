@@ -124,7 +124,7 @@ float channelCover(vec2 g, float grow) {
 /**
  * Water stages for the test (ADR 0005 §22, ADR 0015 stages 6 and 7), evaluated at each sample and then
  * interpolated, like the game interpolates the output samples.
- * Stage 6 (simplified): target depth T = ocean / fresh water depth, or −B of the bathymetry for the ocean
+ * Stage 6 (simplified): target depth T = ocean / fresh water depth, or −B of the bathymetry for the ocean where it is deeper
  * (ADR 0005 §22, ADR 0006), plus the area correction C (ADR 0007), clamped to T ≥ 0.
  * Stage 7: water side h = base − T × P(|d| / W) (base: the sea level for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
  * P: profiles with free control points (ADR 0005 §14), sampled from a table.
@@ -238,7 +238,7 @@ vec2 channelsOnLand(ivec2 i, float land, float tF, float c) {
   if (t.x <= 0.0 && l.x <= 0.0) return vec2(0.0);
   float s = estuaryWeight(texelFetch(uEstuary, i, 0).r); // d_c on land
   float tO = 0.0;
-  if (s < 1.0) tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
+  if (s < 1.0) tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
   float pT = uWidthOcean > 0.0 ? profile(0, t.z / uWidthOcean) : 1.0;
   float pL = uWidthOcean > 0.0 ? profile(0, l.z / uWidthOcean) : 1.0;
   float dT = t.x * max(mix(land - uSeaLevel + tO * pT, tF * t.y, s), 0.0);
@@ -283,12 +283,13 @@ float stagedSample(ivec2 i) {
   int m = maskAtSample(i);
   float d = texelFetch(uSdf, i, 0).r;
   // Stage 6 (simplified): target depths of both types at this sample (the other one is needed at estuaries).
-  // Ocean T = −B with bathymetry (reaches the seabed at the band end), else the depth; plus the area correction C
+  // Ocean T = −B with bathymetry (reaches the seabed at the band end), at least the depth: the coarse seabed comes up to
+  // 0 m near the shore; else the depth; plus the area correction C
   float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
   float tF = max(uDepthFresh + c, 0.0);
   if ((m & 3) != 0) {
     bool ocean = (m & 1) != 0;
-    float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, 0.0) : uDepthOcean) + c, 0.0);
+    float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
     // Stage 7: lowering of each type, Δ = T × P(|d| / W) on the union distance d
     float dO = tO * (uWidthOcean > 0.0 ? profile(0, -d / uWidthOcean) : 1.0);
     float dF = tF * (uWidthFresh > 0.0 ? profile(2, -d / uWidthFresh) : 1.0);
