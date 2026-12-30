@@ -5,7 +5,7 @@
  */
 import * as Comlink from 'comlink'
 import { getSource, getSourceKey } from '~/core/sources/definitions'
-import type { RasterDemSourceId, SourceKeys } from '~/types/sources'
+import type { RasterDemSource, RasterDemSourceId, SourceKeys } from '~/types/sources'
 import { effectiveZoom } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromAncestor, writeTile } from '~/core/grid/resample'
 import { upsampleToGridWasm } from '~/core/grid/resampleWasm'
@@ -15,11 +15,23 @@ import { planTiles } from './plan'
 import { AuthError, sleep } from './scheduler'
 import { emptyMosaic, statsSince, type FetchContext } from './context'
 import type { ArchiveTiles } from './archiveTiles'
-import type { DemProgress, FetchOutcome, PreviewDemResult } from '~/types/fetch'
+import type { DemProgress, FetchOutcome, PreviewDemResult, TileCoord } from '~/types/fetch'
 import type { GbsParams, Interpolation, Mosaic, ParentFilledTile, SampleGrid, TerrainZoom } from '~/types/grid'
 
 // Delayed refetch of transient failures (ADR 0012 §6, user decision 2026-12-03)
 const REFETCH_DELAYS_MS = [5_000, 10_000]
+
+/**
+ * Fetch tiles of a keyless source into the cache ahead of assembleDem, which joins the requests still running. No more
+ * than the cache holds. Never rejects: failures are left to assembleDem
+ */
+export const prefetchDem = async (ctx: FetchContext, source: RasterDemSource, tiles: TileCoord[]): Promise<void> => {
+  if (!ctx.holdsTiles(tiles.length, source.tileSize)) return
+  await Promise.allSettled(tiles.map(async (t) => {
+    const k = `${source.id}/${t.z}/${t.x}/${t.y}`
+    if (!ctx.cache.get(k)) await ctx.loadRasterTile(source, k, source.url(t.z, t.x, t.y, ''))
+  }))
+}
 
 /**
  * DEM on any sample grid (preview or DL chunk): fetch, decode, delayed refetch of transient failures, resample.

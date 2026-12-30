@@ -1,0 +1,5 @@
+# SIMD: every browser the build targets has it (Vite's default: Safari 16.4, Chrome 111, Firefox 114 or later). The same
+# operations in the same order, so the results are the same to the bit; the smoothing of the height steps takes less
+# than half the time
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

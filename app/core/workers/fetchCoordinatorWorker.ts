@@ -10,7 +10,9 @@ import { getSource } from '~/core/sources/definitions'
 import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
-import { assembleDem } from '~/core/fetch/dem'
+import { assembleDem, prefetchDem } from '~/core/fetch/dem'
+import { planTiles } from '~/core/fetch/plan'
+import { demPlanMargin } from '~/core/grid/heightStep'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
 import { prepareWaterSurface } from '~/core/preview/waterSurface'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
@@ -81,13 +83,25 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     const source = getSource(request.sourceId)
     // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
     // the zoom the preview fetches; the DL gets the ceilings through the snapshot
-    const caps = await zoomCaps(this.ctx, source, request.grid, !!request.cs2, check)
     const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
     const zoomsOf = (cap: number) => {
       const download = outputZoom(output, cap, source, request.upsampling)
       return { download, preview: previewZoom(grid, download, source) }
     }
-    const wanted = zoomsOf(caps.world).preview.fetched
+    // The regional files are asked first, which takes up to a second. When the zoom to fetch is the same whatever they
+    // offer, its tiles come meanwhile
+    const least = zoomsOf(source.maxZoom).preview
+    const prefetch = (zooms: typeof least) => {
+      void prefetchDem(this.ctx, source, planTiles(grid, zooms.fetched, source.tileSize, demPlanMargin(source, zooms), request.interpolation).tiles)
+    }
+    if (source.regional && least.fetched <= source.maxZoom && zoomsOf(Number.POSITIVE_INFINITY).preview.fetched === least.fetched) {
+      prefetch(least)
+    }
+    const caps = await zoomCaps(this.ctx, source, request.grid, !!request.cs2, check)
+    const planned = zoomsOf(caps.world).preview
+    const wanted = planned.fetched
+    // settleZoom asks for the tiles of the grid alone: those of the margin around it come at the same time
+    if (wanted > source.maxZoom) prefetch(planned)
     const settled = await settleZoom(this.ctx, source, grid, wanted, check, null, share => onProgress?.({ phase: 'preparing', share }))
     // The ceiling at which this zoom is the one to fetch
     if (settled < wanted) caps.world = settled - request.upsampling.fetchZoomOffset
