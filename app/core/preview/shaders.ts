@@ -397,6 +397,18 @@ float shoreHeightAt(vec2 g) {
   const float R = 0.75;
   return 0.25 * (finalHeightAt(g + vec2(R, R)) + finalHeightAt(g + vec2(-R, R)) + finalHeightAt(g + vec2(R, -R)) + finalHeightAt(g - vec2(R, R)));
 }
+
+/**
+ * Height of the ground that ends the fresh water beyond its mapped shoreline: smoothed (shoreHeightAt), but at least the
+ * ground itself along thin water. The mean takes in its channel, deep beside land that is raised or level with the water,
+ * and would put a second edge outside that of the water in the channel (LINE), which ends at the ground
+ */
+float freshShoreAt(vec2 g) {
+  float h = shoreHeightAt(g);
+  if (!uThinWater) return h;
+  float along = 1.0 - smoothstep(${glsl(THIN_SLOPE_PX)} * uSpacing, ${glsl(THIN_SLOPE_PX + LINE_MARGIN_PX)} * uSpacing, channelEdges(g).y);
+  return along > 0.0 ? mix(h, max(h, finalHeightAt(g)), along) : h;
+}
 `
 
 /** Height of the 3D mesh, which is coarser than the heights: between its vertices it may dip below the water where they do not */
@@ -1849,11 +1861,11 @@ float waterDepth(vec2 g, float h) {
     surface = d > 1.5 * uSpacing ? h : surfaceAt(g, fresh);
   }
   if (fresh && d > 0.0 && d < 1.5 * uSpacing) {
-    // On the bank the strip ends at the smoothed ground (shoreHeightAt): give way to it up to there, not up to the steps of
+    // On the bank the strip ends at the smoothed ground (freshShoreAt): give way to it up to there, not up to the steps of
     // the samples. Its level is that of the nearest water
     vec2 away = vec2(bilinear(uSdf, g + vec2(1.0, 0.0)) - bilinear(uSdf, g - vec2(1.0, 0.0)), bilinear(uSdf, g + vec2(0.0, 1.0)) - bilinear(uSdf, g - vec2(0.0, 1.0)));
     float level = surfaceAt(g - away / max(length(away), 1e-6) * (d / uSpacing + 0.5), true);
-    if (shoreHeightAt(g) < level && h < level + WATER_BANK_M) {
+    if (freshShoreAt(g) < level && h < level + WATER_BANK_M) {
       d = 0.0;
       surface = min(surface, level) - 0.5;
     }
@@ -3091,7 +3103,7 @@ vec4 realisticWater(vec2 g, float depth) {
  * would put water on the land beside narrow rivers that 2D does not show
  */
 float bankHeightAt(vec2 g) {
-  return bilinear(uSdf, g) < 1.5 * uSpacing ? shoreHeightAt(g) : finalHeightAt(g);
+  return bilinear(uSdf, g) < 1.5 * uSpacing ? freshShoreAt(g) : finalHeightAt(g);
 }
 
 /** Depth (m) of the strip along the banks where it stands at this level by the water: it comes down to land lower than that (waterVertexShader) */
