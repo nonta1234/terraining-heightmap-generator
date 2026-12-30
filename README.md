@@ -166,6 +166,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 
 - **Shore profile**&#8202;: The shape of the slope at the shoreline, for the ocean and fresh water separately.
   * Slope width&#8202;: Down into the water over the **Water** width, and up onto the land over the **Land** width.
+  * In fresh water, a **Water** width under 2 pixels of the heightmap is widened to 2 pixels, half of it onto the land, so that the banks do not turn into steps. 0 keeps the banks as steep as the pixels allow.
   * Drag the curve's points, or pick a preset (Linear, Sine, Cubic, Quint, Concave, Convex).
 - **Thin water channels**&#8202;: Rivers narrower than about two samples break up or vanish at the resolution. This carves a channel along them.
 - **Water lines**&#8202;: Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the **Line width**.

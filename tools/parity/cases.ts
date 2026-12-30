@@ -91,6 +91,8 @@ export const CASES: Case[] = [
     },
   },
   { name: 'thin water + water lines', thinWater: true, waterLines: true },
+  { name: 'fresh bank, narrow band', thinWater: true, water: w => w.fresh.waterWidth = 1 },
+  { name: 'fresh bank, no band', water: w => w.fresh.waterWidth = 0 },
   { name: 'bathymetry', bathymetry: true },
   { name: 'bathymetry, no least depth', bathymetry: true, water: w => w.depthOcean = 0 },
   { name: 'bathymetry, least depth 150 m', bathymetry: true, water: w => w.depthOcean = 150 },

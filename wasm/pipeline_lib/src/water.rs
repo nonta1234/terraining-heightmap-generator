@@ -9,6 +9,8 @@ const THIN_MAX_WIDTH_PX: f64 = 2.5;
 const THIN_FADE_START_PX: f64 = 1.5;
 const THIN_CORE_PX: f64 = 0.5;
 const THIN_FALLOFF_PX: f64 = 1.0;
+// Narrowest fresh water bank (app/core/water/profile.ts)
+const FRESH_BANK_MIN_PX: f64 = 2.0;
 
 #[inline]
 fn mix(a: f64, b: f64, t: f64) -> f64 {
@@ -86,8 +88,10 @@ pub fn apply(
     f: &WaterStageFields,
     s: &WaterStageSettings,
     table: &[f32],
+    width: usize,
 ) -> Vec<f32> {
     let sp = s.spacing;
+    let height = heights.len() / width.max(1);
     let estuary_weight = |dm: f64| {
         if s.width_ocean > 0.0 {
             smoothstep(0.0, 1.0, dm / s.width_ocean)
@@ -192,6 +196,40 @@ pub fn apply(
         };
         fmax(one(thin), one(line))
     };
+    // Fresh water bank (§30): the band at least FRESH_BANK_MIN_PX samples wide, half of what is added on each side of the
+    // shoreline. `d`: distance (m) from the shoreline into the water, negative on land
+    let spread = if s.width_fresh > 0.0 {
+        0.5 * fmax(FRESH_BANK_MIN_PX * sp - s.width_fresh, 0.0)
+    } else {
+        0.0
+    };
+    let fresh_bank = |d: f64| {
+        if s.width_fresh > 0.0 {
+            profile_at(table, 2, (d + spread) / (s.width_fresh + 2.0 * spread))
+        } else {
+            1.0
+        }
+    };
+    // Lowering of the land beside fresh water, the part of the bank beyond the shoreline. Towards the estuary it goes with
+    // the water's own lowering, by the smallest d_m of the fresh water samples around; 0 without one
+    let bank_lowering = |i: usize, t_f: f64| {
+        let d = f.to_fresh[i] as f64;
+        if d >= spread {
+            return 0.0;
+        }
+        let (x, y) = (i % width, i / width);
+        let mut dm: Option<f64> = None;
+        for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                let n = ny * width + nx;
+                if f.mask[n] & 3 == 2 {
+                    let v = f.estuary[n] as f64;
+                    dm = Some(dm.map_or(v, |m| fmin(m, v)));
+                }
+            }
+        }
+        dm.map_or(0.0, |m| t_f * fresh_bank(-d) * estuary_weight(m))
+    };
     let mut out = vec![0f32; heights.len()];
     for i in 0..heights.len() {
         let h = heights[i] as f64;
@@ -212,12 +250,7 @@ pub fn apply(
                 } else {
                     1.0
                 };
-            let d_f = t_f
-                * if s.width_fresh > 0.0 {
-                    profile_at(table, 2, -d / s.width_fresh)
-                } else {
-                    1.0
-                };
+            let d_f = t_f * fresh_bank(-d);
             if ocean {
                 out[i] = (s.sea_level - d_o) as f32;
                 continue;
@@ -250,17 +283,18 @@ pub fn apply(
             };
             land += s.land_offset * fmin(so, sf);
         }
-        out[i] = (land - channels_on_land(i, land, t_f, c)) as f32;
+        out[i] = (land - fmax(channels_on_land(i, land, t_f, c), bank_lowering(i, t_f))) as f32;
     }
     out
 }
 
-/// Wasm entry: water stages on a grid (any width × height). Fields as WaterStageFields in stage.ts (correction and bathymetry
+/// Wasm entry: water stages on a grid of `width` samples a row (any height). Fields as WaterStageFields in stage.ts (correction and bathymetry
 /// optional), settings as WaterStageSettings, `table` = profileTable() (4 × 256)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn apply_water_stage(
     heights: &[f32],
+    width: usize,
     mask: &[u8],
     sdf: &[f32],
     to_ocean: &[f32],
@@ -315,5 +349,5 @@ pub fn apply_water_stage(
         line_width,
         spacing,
     };
-    apply(heights, &f, &s, table)
+    apply(heights, &f, &s, table, width)
 }
