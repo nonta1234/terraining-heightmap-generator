@@ -79,7 +79,10 @@ export const zoomCaps = async (
   return playable === undefined ? { world } : { world, playable }
 }
 
-/** Tiles checked at a time by settleZoom: what may be asked for nothing when a land tile is missing */
+/**
+ * Tiles checked at a time by settleZoom when they are only checked: what may be asked for nothing when a land tile is
+ * missing. Tiles that are kept go all at once: each group waits for its slowest tile, seconds when the CDN has none
+ */
 const SETTLE_BATCH = 64
 
 /** Share of land (non-zero) pixels the source needs before a missing tile counts as land */
@@ -104,8 +107,9 @@ const landShare = (ancestor: Float32Array, tileSize: number, x: number, y: numbe
  * Highest zoom ≤ `zoom` at which no land tile of the grid is missing (user decision 2026-12-12): a regional file's max
  * zoom does not cover its whole region (Switzerland: z18 in the header, z17 at Zermatt), and a land tile filled from a
  * coarser ancestor would mix levels. Over the sea, missing tiles are expected (0 m in the ancestor) and do not count.
- * Only above the source's maxZoom. The tiles are only checked (not decoded); the ancestors of missing ones are
- * decoded and cached for the fetch that follows. With a DL's `archive` its directories answer, without tile requests
+ * Only above the source's maxZoom. Tiles that all fit the cache are decoded right away, so the fetch that follows finds
+ * them there; more are only checked. The ancestors of missing ones are decoded and cached. With a DL's `archive` its
+ * directories answer, without tile requests
  */
 export const settleZoom = async (
   ctx: FetchContext,
@@ -120,8 +124,11 @@ export const settleZoom = async (
   const ts = source.tileSize
   let share = 0
   for (let z = zoom; z > source.maxZoom; z--) {
-    // Nearest to the center first (planTiles), a batch at a time, so a missing land tile stops the zoom early
+    // Nearest to the center first (planTiles)
     const tiles = planTiles(grid, z, ts).tiles
+    // Not for a DL's archive: its directories answer without a tile
+    const keep = !archive && ctx.holdsTiles(tiles.length, ts)
+    const batch = keep ? tiles.length : SETTLE_BATCH
     let landMissing = false
     const start = share
     let checked = 0
@@ -134,8 +141,11 @@ export const settleZoom = async (
       return loaded
     }
     const settleOne = async (t: (typeof tiles)[number]) => {
-      // Existence only: the tile itself is not decoded (a whole output may not fit the cache)
-      const own = await ctx.probeRasterTile(source, `${source.id}/${t.z}/${t.x}/${t.y}`, source.url(t.z, t.x, t.y, ''), archive ? () => archive.probe(t) : undefined)
+      const k = `${source.id}/${t.z}/${t.x}/${t.y}`
+      const url = source.url(t.z, t.x, t.y, '')
+      const own = keep && !ctx.cache.get(k)
+        ? (await ctx.loadRasterTile(source, k, url)).status
+        : await ctx.probeRasterTile(source, k, url, archive ? () => archive.probe(t) : undefined)
       check()
       // A transient failure tells nothing: the fetch refetches it later
       if (own !== 'nodata') return
@@ -147,8 +157,8 @@ export const settleZoom = async (
         return
       }
     }
-    for (let i = 0; i < tiles.length && !landMissing; i += SETTLE_BATCH) {
-      await Promise.all(tiles.slice(i, i + SETTLE_BATCH).map(async (t) => {
+    for (let i = 0; i < tiles.length && !landMissing; i += batch) {
+      await Promise.all(tiles.slice(i, i + batch).map(async (t) => {
         await settleOne(t)
         share = start + (1 - start) * ++checked / tiles.length
         onProgress?.(share)

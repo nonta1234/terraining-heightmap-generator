@@ -88,28 +88,27 @@ fn halve(a: &[f32], w: usize, h: usize) -> Vec<f32> {
     c
 }
 
-/// Laplacian of the heights. A neighbour farther than `limit` away in height is not on the same ground (the bank of a
-/// lake, a wall) and does not count, nor does one beyond the edge
-fn laplacian(a: &[f32], w: usize, h: usize, limit: f32, o: &mut [f32]) {
+/// Row `y` of the Laplacian of the heights. A neighbour farther than `limit` away in height is not on the same ground
+/// (the bank of a lake, a wall) and does not count, nor does one beyond the edge
+fn laplacian_row(a: &[f32], w: usize, h: usize, y: usize, limit: f32, r: &mut [f32]) {
     let near = |d: f32| if d.abs() <= limit { d } else { 0.0 };
-    for y in 0..h {
-        let c = &a[y * w..(y + 1) * w];
-        let up = &a[y.max(1) * w - w..][..w];
-        let up = if y == 0 { c } else { up };
-        let dn = if y + 1 < h {
-            &a[(y + 1) * w..(y + 2) * w]
-        } else {
-            c
-        };
-        let r = &mut o[y * w..(y + 1) * w];
-        for x in 1..w - 1 {
-            let v = c[x];
-            r[x] = near(c[x - 1] - v) + near(c[x + 1] - v) + near(up[x] - v) + near(dn[x] - v);
-        }
-        r[0] = near(c[1] - c[0]) + near(up[0] - c[0]) + near(dn[0] - c[0]);
-        r[w - 1] =
-            near(c[w - 2] - c[w - 1]) + near(up[w - 1] - c[w - 1]) + near(dn[w - 1] - c[w - 1]);
+    let c = &a[y * w..(y + 1) * w];
+    let up = if y == 0 { c } else { &a[(y - 1) * w..y * w] };
+    let dn = if y + 1 < h {
+        &a[(y + 1) * w..(y + 2) * w]
+    } else {
+        c
+    };
+    let n = w - 2;
+    let sides = c[..n].iter().zip(&c[2..]);
+    let across = up[1..=n].iter().zip(&dn[1..=n]);
+    for (((o, &v), (&left, &right)), (&up, &dn)) in
+        r[1..=n].iter_mut().zip(&c[1..=n]).zip(sides).zip(across)
+    {
+        *o = near(left - v) + near(right - v) + near(up - v) + near(dn - v);
     }
+    r[0] = near(c[1] - c[0]) + near(up[0] - c[0]) + near(dn[0] - c[0]);
+    r[w - 1] = near(c[w - 2] - c[w - 1]) + near(up[w - 1] - c[w - 1]) + near(dn[w - 1] - c[w - 1]);
 }
 
 /// The smoothest surface within `e` of `q`: the halved grid's as the start, then `sweeps` relaxations, kept in range
@@ -151,15 +150,31 @@ fn solve(
             }
         }
     }
+    // Rows that may move: the others keep their heights, and their Laplacians are only read next to one of these
+    let moving: Vec<bool> = (0..h)
+        .map(|y| e[y * w..(y + 1) * w].iter().any(|&v| v > 0.0))
+        .collect();
     let mut l = vec![0f32; w * h];
-    let mut b = vec![0f32; w * h];
+    let mut b = vec![0f32; w];
     for _ in 0..sweeps {
-        laplacian(&u, w, h, limit, &mut l);
-        laplacian(&l, w, h, f32::INFINITY, &mut b);
-        for (((u, &q), &e), &b) in u.iter_mut().zip(q).zip(e).zip(&b) {
-            let v = *u - b * RELAX;
-            let v = if v < q - e { q - e } else { v };
-            *u = if v > q + e { q + e } else { v };
+        for (y, row) in l.chunks_exact_mut(w).enumerate() {
+            if moving[y.max(1) - 1..(y + 2).min(h)].contains(&true) {
+                laplacian_row(&u, w, h, y, limit, row);
+            }
+        }
+        for (y, _) in moving.iter().enumerate().filter(|(_, &m)| m) {
+            laplacian_row(&l, w, h, y, f32::INFINITY, &mut b);
+            let r = y * w..(y + 1) * w;
+            for (((u, &q), &e), &b) in u[r.clone()]
+                .iter_mut()
+                .zip(&q[r.clone()])
+                .zip(&e[r])
+                .zip(&b)
+            {
+                let v = *u - b * RELAX;
+                let v = if v < q - e { q - e } else { v };
+                *u = if v > q + e { q + e } else { v };
+            }
         }
     }
     u

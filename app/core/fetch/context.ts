@@ -50,6 +50,11 @@ export class FetchContext {
     }
   }
 
+  /** Whether this many decoded tiles stay in the cache together, beside as much again */
+  holdsTiles(count: number, tileSize: number) {
+    return count * tileSize * tileSize * Float32Array.BYTES_PER_ELEMENT <= CACHE_BYTES / 2
+  }
+
   private decode(bytes: ArrayBuffer, source: RasterDemSource) {
     this.ensureDecoders()
     const slot = this.decoders[this.nextDecoder % this.decoders.length]!
