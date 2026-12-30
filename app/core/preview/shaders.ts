@@ -12,6 +12,7 @@ import { COVER_LEVELS } from './coverThresholds'
 import { REACH_HEIGHT_SHARE } from './forestTuning'
 import { CHUNK } from './terrainMesh'
 import { GROUND_MATERIALS } from '~/types/preview'
+import { FRESH_BANK_MIN_PX } from '~/core/water/profile'
 import { LINE_MARGIN_PX, THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
 
 /** Color of the sky at the horizon and of the haze */
@@ -128,6 +129,7 @@ float channelCover(vec2 g, float grow) {
  * (ADR 0005 §22, ADR 0006), plus the area correction C (ADR 0007), clamped to T ≥ 0.
  * Stage 7: water side h = base − T × P(|d| / W) (base: the sea level for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
  * P: profiles with free control points (ADR 0005 §14), sampled from a table.
+ * The fresh water band is at least FRESH_BANK_MIN_PX samples wide, then half of what is added lies on the land (§30).
  * Estuary (§24): on fresh water h = mix(sea level, DEM, s) − mix(Δ_ocean, Δ_fresh, s), s = smoothstep(d_m / W_ocean).
  */
 const waterStage = /* glsl */ `
@@ -218,6 +220,34 @@ vec3 lineChannel(ivec2 i) {
   return vec3(k, p, hw);
 }
 
+/** How far (m) the fresh water bank reaches beyond the shoreline to either side of its band (ADR 0005 §30), 0 where the band is wide enough */
+float bankSpread() {
+  return uWidthFresh > 0.0 ? 0.5 * max(${glsl(FRESH_BANK_MIN_PX)} * uSpacing - uWidthFresh, 0.0) : 0.0;
+}
+
+/** Fresh profile at the distance d (m) from the shoreline into the water, negative on land */
+float freshBank(float d) {
+  float e = bankSpread();
+  return uWidthFresh > 0.0 ? profile(2, (d + e) / (uWidthFresh + 2.0 * e)) : 1.0;
+}
+
+/**
+ * Lowering of the land beside fresh water: the part of the bank beyond the shoreline (ADR 0005 §30). Towards the estuary
+ * it goes with the water's own lowering, by the smallest d_m of the fresh water samples around; 0 without one
+ */
+float bankLowering(ivec2 i, float tF) {
+  float d = texelFetch(uToFresh, i, 0).r;
+  if (d >= bankSpread()) return 0.0;
+  float dm = -1.0;
+  for (int k = 0; k < 9; k++) {
+    ivec2 n = clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1);
+    if ((maskAtSample(n) & 3) != 2) continue;
+    float v = texelFetch(uEstuary, n, 0).r;
+    dm = dm < 0.0 ? v : min(dm, v);
+  }
+  return dm < 0.0 ? 0.0 : tF * freshBank(-d) * estuaryWeight(dm);
+}
+
 /** Lowering of the channels in fresh water: Δ = T_f × P_f(half width / W_f) × k */
 float channelsInWater(ivec2 i, float tF) {
   vec3 t = thinChannel(i);
@@ -292,7 +322,7 @@ float stagedSample(ivec2 i) {
     float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
     // Stage 7: lowering of each type, Δ = T × P(|d| / W) on the union distance d
     float dO = tO * (uWidthOcean > 0.0 ? profile(0, -d / uWidthOcean) : 1.0);
-    float dF = tF * (uWidthFresh > 0.0 ? profile(2, -d / uWidthFresh) : 1.0);
+    float dF = tF * freshBank(-d);
     if (ocean) return uSeaLevel - dO; // ocean: from the sea level (user decisions 2026-12-04, 2026-12-19)
     // Fresh water: carved down from the DEM at the same place (user decision 2026-12-04). Towards the estuary,
     // over the ocean water-side band width, both the base and the lowering move to the ocean ones
@@ -304,7 +334,18 @@ float stagedSample(ivec2 i) {
   }
   if ((m & 4) != 0) return h;
   float land = landHeight(i, h);
-  return land - channelsOnLand(i, land, tF, c).x;
+  return land - max(channelsOnLand(i, land, tF, c).x, bankLowering(i, tF));
+}
+
+/**
+ * The ground that ends the fresh water surface at a land sample of this final height: where the bank was carved out of the
+ * land (bankLowering), the ground before that, so that the surface stays level over the carved part. As lineSurfaceAt, without
+ * a positive land offset
+ */
+float bankTop(ivec2 i, float final) {
+  if (!uWaterStage || maskAtSample(i) != 0 || texelFetch(uToFresh, i, 0).r >= bankSpread()) return final;
+  float h = texelFetch(uHeight, i, 0).r;
+  return max(min(h, landHeight(i, h)), final);
 }
 
 #ifdef STAGED_HEIGHTS
@@ -436,6 +477,19 @@ float lineSurfaceAt(ivec2 i) {
   vec2 ch = channelsOnLand(i, land, max(uDepthFresh + c, 0.0), c);
   return mix(min(h, land), uSeaLevel, ch.y);
 }
+
+/** Whether the water stands over a land sample carved for the bank, and its level there: that of the highest fresh water beside it, up to the ground before the carving */
+bool bankWaterAt(ivec2 i, out float level) {
+  level = finalHeightAt(vec2(i));
+  float ground = level;
+  float top = bankTop(i, ground);
+  if (top <= ground + 0.05) return false;
+  for (int k = 0; k < 9; k++) {
+    ivec2 n = clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1);
+    if ((maskAtSample(n) & 3) == 2) level = max(level, min(surfaceAt(vec2(n), true), top));
+  }
+  return level > ground + 0.05;
+}
 `
 
 /** No water at the point of waterLevelFragmentShader */
@@ -453,6 +507,8 @@ float waterLevelAt(vec2 g) {
     float surface = lineSurfaceAt(ivec2(g + 0.5));
     if (surface > finalHeightAt(g) + (channelCover(g, 0.0) > 0.0 ? 0.0 : 0.05)) level = surface;
   }
+  float bank;
+  if (level == ${glsl(NO_WATER)} && bankWaterAt(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)), bank) && bank > finalHeightAt(g)) level = bank;
   return level;
 }
 `
@@ -2858,7 +2914,7 @@ void main() {
   float surface = surfaceAt(aBank, aType > 1.5);
   vLevel = surface;
   // On the land side it ends in the ground, also where that is lower than the water
-  if (position.z > 0.5) surface = min(surface, finalHeightAt(g));
+  if (position.z > 0.5) surface = min(surface, bankTop(ivec2(g), finalHeightAt(g)));
   vSurface = surface;
 #elif defined(LINE)
   float surface = lineSurfaceAt(ivec2(g));
@@ -3033,7 +3089,7 @@ float bankDepthAt(vec2 g, float level) {
 #else
     float land = stagedSample(at);
 #endif
-    h[k] = maskAtSample(at) != 0 ? level : min(level, land);
+    h[k] = maskAtSample(at) != 0 || land >= level ? level : min(level, bankTop(at, land));
   }
   float surface = mix(mix(h.x, h.y, t.x), mix(h.z, h.w, t.x), t.y);
   return surface - bankHeightAt(g);
@@ -3257,6 +3313,11 @@ void main() {
   if (!water && channelCover(g, CHANNEL_RISE) > 0.0) {
     top = max(lineSurfaceAt(ivec2(g + 0.5)), bottom);
     water = channelCover(g, 0.0) > 0.0 || top > bottom + 0.05;
+  }
+  float bank;
+  if (!water && bankWaterAt(ivec2(clamp(floor(g + 0.5), vec2(0.0), uSide - 1.0)), bank)) {
+    top = max(bank, bottom);
+    water = true;
   }
   float h = mix(bottom, top, position.z);
   vWater = water ? 1.0 : 0.0;

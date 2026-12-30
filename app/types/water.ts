@@ -154,7 +154,8 @@ export interface SeabedDetailNeed {
  * h = mix(L, DEM, s) − max(mix(Δ_o, Δ_f, s), thin, line), s = smoothstep(d_m / W_o); land
  * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh' / Wl_f)) − max(thin, line), where toFresh' also counts the
  * distance from the bank of the thin water and waterway line channels (they stay at the DEM like fresh water
- * polygons); unknown water keeps the DEM.
+ * polygons); unknown water keeps the DEM. The fresh band W_f is at least FRESH_BANK_MIN_PX samples wide, half of what is
+ * added on the land, which is lowered there too (§30).
  */
 
 /** Parameters of the two water stages as edited on the Modify tab and kept in the project (ADR 0005 §22). Lengths in m */

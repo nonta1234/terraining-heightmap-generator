@@ -116,6 +116,7 @@ export const runChunkStages = (
     const f = water.fields
     h = apply_water_stage(
       h,
+      g.width,
       f.mask,
       f.sdf,
       f.toOcean,
