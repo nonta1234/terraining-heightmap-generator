@@ -2,16 +2,17 @@
  * Water narrower than the grid (ADR 0005 §25).
  * The water mask only knows whether a sample lies in water, so rivers narrower than about two samples break up
  * or vanish. Here the thin parts of fresh water polygons are found from the geometry and turned into
- * centerline points with their half width; the shader carves a channel at least about 1.5 samples wide
- * through them, as deep as the fresh water profile would make it if the grid were fine enough.
+ * centerline points with their half width; the shader carves a channel through them with sides of 2 samples, as deep as
+ * the fresh water profile would make it if the grid were fine enough, and shallower the narrower the water is than a sample.
  *
  * 1. Fresh water edges oriented with the water on the left (WaterRasterizer). Edges shared by two fresh polygons
  *    (one in each direction) are not banks and are dropped
  * 2. From points every SAMPLE_STEP px along each bank, cast a ray into the water up to MAX_WIDTH_PX; the first
  *    opposite bank hit gives the width w, and the midpoint is a centerline point with half width w / 2. Not in the
  *    corners of wider water (a pond), where the banks are close too but open up right away
- * 3. Each centerline point is splatted onto the grid: every sample keeps the point with the largest weight
- *    k = 1 − smoothstep(core, core + 1 px, r), core = max(0.5 px, w / 2) (the same weight as the shader)
+ * 3. The widths are evened out along the water (evenHalves)
+ * 4. Each centerline point is splatted onto the grid: every sample keeps the point with the largest weight
+ *    k = 1 − smoothstep(core, core + 2 px, r), core = max(w / 2 − 1 px, 0), times its fade (the same weight as the shader)
  */
 import { smoothstep } from '~/utils/math'
 import { WATER_FRESH, WATER_OCEAN } from './rasterize'
@@ -20,9 +21,17 @@ import type { RasterSize } from '~/types/grid'
 /** Widths below this (px) are thin; the carving fades out from FADE_START_PX to here (shader) */
 export const THIN_MAX_WIDTH_PX = 2.5
 export const THIN_FADE_START_PX = 1.5
-/** Flat core radius (px) at least, and the falloff (px) outside the core */
-export const THIN_CORE_PX = 0.5
-export const THIN_FALLOFF_PX = 1
+/** Width (px) of the sides of the thin water channel, half of it on each side of the bank (as wide as those of wider fresh water, FRESH_BANK_MIN_PX) */
+export const THIN_SLOPE_PX = 2
+/** Water narrower than this (px) gets a shallower channel, in proportion: the channel is wider than the water */
+export const THIN_FULL_WIDTH_PX = 1
+/** Flat radius (px) of the thin water channel around the centerline, by the half width (px) of the water */
+export const thinCorePx = (halfPx: number) => Math.max(halfPx - THIN_SLOPE_PX / 2, 0)
+/** Water lines: flat core radius (px) at least, and the falloff (px) outside the core */
+export const LINE_CORE_PX = 0.5
+export const LINE_FALLOFF_PX = 1
+/** How far (px) around the area banks change the thin water in it: across the water, along it (evenHalves) and the sides */
+export const THIN_REACH_PX = 8
 
 /**
  * A corner of wider water: its banks open at more than this angle (degrees), and within CORNER_REACH_PX from there the water is
@@ -33,6 +42,8 @@ const CORNER_REACH_PX = 2.5
 const CORNER_COS = Math.cos(CORNER_ANGLE * Math.PI / 180)
 
 const SAMPLE_STEP = 0.25
+/** The widths are averaged with those this near (px) */
+const EVEN_PX = 3
 const NONE = 1e6
 
 interface ThinWaterFields {
@@ -47,8 +58,9 @@ interface ThinWaterFields {
 }
 
 const thinWeight = (rPx: number, halfPx: number) => {
-  const core = Math.max(THIN_CORE_PX, halfPx)
-  return 1 - smoothstep(core, core + THIN_FALLOFF_PX, rPx)
+  const core = thinCorePx(halfPx)
+  // Water that is left to the mask carves nothing, and must not take the place of thin water beside it
+  return (1 - smoothstep(core, core + THIN_SLOPE_PX, rPx)) * (1 - smoothstep(THIN_FADE_START_PX, THIN_MAX_WIDTH_PX, 2 * halfPx))
 }
 
 export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: number): ThinWaterFields => {
@@ -61,7 +73,8 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
   if (count === 0) return { thinDist, thinHalf, points: 0, banks: segs }
 
   const index = new BucketIndex(segs, size, 2)
-  let points = 0
+  /** x, y and half width (px) of each centerline point */
+  const centers: number[] = []
   const banks: number[] = []
   for (let s = 0; s < count; s++) {
     const x0 = segs[s * 4]!
@@ -86,12 +99,68 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
       const cx = px + nx * hit.t / 2
       const cy = py + ny * hit.t / 2
       if (inCorner(index, cx, cy, nx, ny, hit.segment)) continue
-      points++
-      splat(cx, cy, hit.t / 2, size, spacing, thinDist, thinHalf, weight)
+      centers.push(cx, cy, hit.t / 2)
     }
     if (isBank) banks.push(x0, y0, x1, y1)
   }
-  return { thinDist, thinHalf, points, banks: new Float32Array(banks) }
+  const halves = evenHalves(centers, size)
+  for (let p = 0; p < halves.length; p++) splat(centers[p * 3]!, centers[p * 3 + 1]!, halves[p]!, size, spacing, thinDist, thinHalf, weight)
+  return { thinDist, thinHalf, points: halves.length, banks: new Float32Array(banks) }
+}
+
+/**
+ * The half widths (px) of the centerline points, each averaged with those within EVEN_PX. The mapped shapes are simplified
+ * and pinch in bends, where the channel, as deep as the water is wide, would break up
+ */
+const evenHalves = (centers: number[], size: RasterSize): Float32Array => {
+  const count = centers.length / 3
+  // By pixels, not by points: the points lie much closer (SAMPLE_STEP, from both banks), and long rivers stay fast
+  const margin = EVEN_PX + 4
+  const cols = size.width + 2 * margin
+  const cells = new Map<number, number>()
+  const cellOf = new Uint32Array(count)
+  /** Key, number of points, and their sums of x, y and half width per cell */
+  const keys: number[] = []
+  const points: number[] = []
+  const xs: number[] = []
+  const ys: number[] = []
+  const halves: number[] = []
+  for (let p = 0; p < count; p++) {
+    const x = centers[p * 3]!
+    const y = centers[p * 3 + 1]!
+    const key = Math.floor(y + margin) * cols + Math.floor(x + margin)
+    let c = p > 0 && keys[cellOf[p - 1]!] === key ? cellOf[p - 1]! : cells.get(key)
+    if (c === undefined) {
+      c = keys.push(key) - 1
+      cells.set(key, c)
+      for (const sums of [points, xs, ys, halves]) sums.push(0)
+    }
+    cellOf[p] = c
+    points[c]!++
+    xs[c]! += x
+    ys[c]! += y
+    halves[c]! += centers[p * 3 + 2]!
+  }
+  const even = new Float32Array(keys.length)
+  for (let c = 0; c < keys.length; c++) {
+    const x = xs[c]! / points[c]!
+    const y = ys[c]! / points[c]!
+    let half = 0
+    let total = 0
+    for (let j = -EVEN_PX; j <= EVEN_PX; j++) {
+      for (let i = -EVEN_PX; i <= EVEN_PX; i++) {
+        const o = cells.get(keys[c]! + j * cols + i)
+        if (o === undefined) continue
+        const dx = xs[o]! / points[o]! - x
+        const dy = ys[o]! / points[o]! - y
+        const w = Math.max(1 - Math.sqrt(dx * dx + dy * dy) / EVEN_PX, 0)
+        half += w * halves[o]!
+        total += w * points[o]!
+      }
+    }
+    even[c] = half / total
+  }
+  return Float32Array.from(cellOf, c => even[c]!)
 }
 
 /** Whether the point between a bank (its inward normal nx, ny) and the opposite one (segment) is in a corner of wider water */
@@ -133,14 +202,14 @@ const splat = (
   thinHalf: Float32Array,
   weight: Float32Array,
 ) => {
-  const reach = Math.max(THIN_CORE_PX, half) + THIN_FALLOFF_PX
+  const reach = thinCorePx(half) + THIN_SLOPE_PX
   const i0 = Math.max(0, Math.ceil(cx - reach))
   const i1 = Math.min(size.width - 1, Math.floor(cx + reach))
   const j0 = Math.max(0, Math.ceil(cy - reach))
   const j1 = Math.min(size.height - 1, Math.floor(cy + reach))
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
-      const r = Math.hypot(i - cx, j - cy)
+      const r = Math.sqrt((i - cx) ** 2 + (j - cy) ** 2)
       const k = thinWeight(r, half)
       if (k <= 0) continue
       const idx = j * size.width + i
@@ -290,7 +359,7 @@ export const LINE_MARGIN_PX = 1.5
 
 export const buildLineDistance = (lines: Float32Array, size: RasterSize, spacing: number): Float32Array => {
   const out = new Float32Array(size.width * size.height).fill(NONE)
-  const reach = Math.max(THIN_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + THIN_FALLOFF_PX + LINE_MARGIN_PX
+  const reach = Math.max(LINE_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + LINE_FALLOFF_PX + LINE_MARGIN_PX
   forSamplesNear(lines, size, reach, (i, r) => {
     const m = r * spacing
     if (m < out[i]!) out[i] = m

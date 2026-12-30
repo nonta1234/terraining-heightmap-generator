@@ -5,7 +5,7 @@
  */
 import { SEA_REACH } from './seaReach'
 import { findSeaLevel } from '~/core/water/seaLevel'
-import { THIN_CORE_PX, THIN_FALLOFF_PX } from '~/core/water/thin'
+import { LINE_CORE_PX, LINE_FALLOFF_PX } from '~/core/water/thin'
 import { WATER_FRESH, WATER_OCEAN, WATER_UNKNOWN } from '~/core/water/rasterize'
 import type { SampleGrid } from '~/types/grid'
 import type { LandShares } from '~/types/preview'
@@ -37,7 +37,7 @@ export const groundSampler = ({ width, height, spacing }: SampleGrid, heights: F
     return (t & WATER) !== 0 || (t === SEA_REACH && heights[i]! < seaLevel)
   }
   // The channel dug for a line, with its sides
-  const dug = lines ? Math.max(THIN_CORE_PX * spacing, lines.width / 2) + THIN_FALLOFF_PX * spacing : 0
+  const dug = lines ? Math.max(LINE_CORE_PX * spacing, lines.width / 2) + LINE_FALLOFF_PX * spacing : 0
   const isDug = (i: number) => !!lines && lines.dist[i]! < dug
   const noGround = (i: number) => isWater(i) || isDug(i)
   const reach = Math.max(REACH_M / spacing, 1)

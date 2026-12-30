@@ -13,7 +13,7 @@ import { REACH_HEIGHT_SHARE } from './forestTuning'
 import { CHUNK } from './terrainMesh'
 import { GROUND_MATERIALS } from '~/types/preview'
 import { FRESH_BANK_MIN_PX } from '~/core/water/profile'
-import { LINE_MARGIN_PX, THIN_CORE_PX, THIN_FADE_START_PX, THIN_FALLOFF_PX, THIN_MAX_WIDTH_PX } from '~/core/water/thin'
+import { LINE_CORE_PX, LINE_FALLOFF_PX, LINE_MARGIN_PX, THIN_FADE_START_PX, THIN_FULL_WIDTH_PX, THIN_MAX_WIDTH_PX, THIN_SLOPE_PX } from '~/core/water/thin'
 
 /** Color of the sky at the horizon and of the haze */
 const SKY_HORIZON = 'vec3(0.66, 0.73, 0.82)'
@@ -88,14 +88,14 @@ uniform bool uThinWater;
 
 /** Half width (m) of the flat bottom of the channel of a water line */
 float lineCore() {
-  return max(${glsl(THIN_CORE_PX)} * uSpacing, 0.5 * uLineWidth);
+  return max(${glsl(LINE_CORE_PX)} * uSpacing, 0.5 * uLineWidth);
 }
 
 /** Distance (m) beyond the flat bottom of the nearest channel at continuous sample index g: x of a water line, y of thin water; far away without them */
 vec2 channelEdges(vec2 g) {
   if (!uWaterLines && !uThinWater) return vec2(1e9);
   // Up to a little beyond the reach of buildLineDistance, where it holds no distance
-  vec2 far = vec2(${glsl(THIN_FALLOFF_PX + LINE_MARGIN_PX)} * uSpacing);
+  vec2 far = vec2(${glsl(LINE_FALLOFF_PX + LINE_MARGIN_PX)}, ${glsl(THIN_SLOPE_PX + LINE_MARGIN_PX)}) * uSpacing;
   vec2 core = vec2(lineCore(), 0.0);
   vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
   ivec2 i0 = ivec2(c);
@@ -189,32 +189,32 @@ float estuaryWeight(float dm) {
 /**
  * Channel through fresh water narrower than the grid (ADR 0005 §25) at a sample: (weight k, fresh profile at the half
  * width, half width). The channel is as deep as the fresh profile at the half width, i.e. the depth the river centre
- * would get on a fine enough grid. Weight k = 1 inside the core (at least ${THIN_CORE_PX} px, or the half width) and falls off
- * over ${THIN_FALLOFF_PX} px, so the channel never breaks between samples; fades out for widths from ${THIN_FADE_START_PX} to ${THIN_MAX_WIDTH_PX} px,
- * where the mask resolves the water. k = 0 where there is none
+ * would get on a fine enough grid, and shallower in proportion where the water is narrower than ${THIN_FULL_WIDTH_PX} px. The weight k falls off
+ * over ${THIN_SLOPE_PX} px around the bank (from the centerline on, where the water is narrower), wide enough not to break between samples or to show
+ * their steps; fades out for widths from ${THIN_FADE_START_PX} to ${THIN_MAX_WIDTH_PX} px, where the mask resolves the water. k = 0 where there is none
  */
 vec3 thinChannel(ivec2 i) {
   if (!uThinWater) return vec3(0.0);
   float dist = texelFetch(uThinDist, i, 0).r;
   if (dist >= 1e5) return vec3(0.0);
   float hw = texelFetch(uThinHalf, i, 0).r;
-  float core = max(${glsl(THIN_CORE_PX)} * uSpacing, hw);
-  float k = 1.0 - smoothstep(core, core + ${glsl(THIN_FALLOFF_PX)} * uSpacing, dist);
+  float core = max(hw - ${glsl(THIN_SLOPE_PX / 2)} * uSpacing, 0.0);
+  float k = 1.0 - smoothstep(core, core + ${glsl(THIN_SLOPE_PX)} * uSpacing, dist);
   float fade = 1.0 - smoothstep(${glsl(THIN_FADE_START_PX)}, ${glsl(THIN_MAX_WIDTH_PX)}, 2.0 * hw / uSpacing);
   float p = uWidthFresh > 0.0 ? profile(2, hw / uWidthFresh) : 1.0;
-  return vec3(k * fade, p, hw);
+  return vec3(k * fade, p * min(2.0 * hw / (${glsl(THIN_FULL_WIDTH_PX)} * uSpacing), 1.0), hw);
 }
 
 /**
- * Channel along waterway lines (ADR 0005 §26): same weight and depth rule as thin water, with the half width from the
- * line width setting
+ * Channel along waterway lines (ADR 0005 §26), with the half width from the line width setting: k = 1 inside the core (at
+ * least ${LINE_CORE_PX} px, or the half width), falling off over ${LINE_FALLOFF_PX} px
  */
 vec3 lineChannel(ivec2 i) {
   if (!uWaterLines) return vec3(0.0);
   float dist = texelFetch(uLineDist, i, 0).r;
   if (dist >= 1e5) return vec3(0.0);
   float core = lineCore();
-  float k = 1.0 - smoothstep(core, core + ${glsl(THIN_FALLOFF_PX)} * uSpacing, dist);
+  float k = 1.0 - smoothstep(core, core + ${glsl(LINE_FALLOFF_PX)} * uSpacing, dist);
   float hw = 0.5 * uLineWidth;
   float p = uWidthFresh > 0.0 ? profile(2, hw / uWidthFresh) : 1.0;
   return vec3(k, p, hw);
@@ -284,7 +284,7 @@ float channelBank(ivec2 i) {
   float b = 1e30;
   if (uThinWater) {
     float dist = texelFetch(uThinDist, i, 0).r;
-    if (dist < 1e5) b = max(dist - max(${glsl(THIN_CORE_PX)} * uSpacing, texelFetch(uThinHalf, i, 0).r), 0.0);
+    if (dist < 1e5) b = max(dist - max(${glsl(LINE_CORE_PX)} * uSpacing, texelFetch(uThinHalf, i, 0).r), 0.0);
   }
   if (uWaterLines) {
     float dist = texelFetch(uLineDist, i, 0).r;
@@ -304,6 +304,22 @@ float landHeight(ivec2 i, float h) {
     land += uLandOffset * min(so, sf);
   }
   return land;
+}
+
+/**
+ * Lowering by the fresh water polygons and by the channels together: the deeper one, but in the thin water only the
+ * channels. The polygon would dig pits there, at the few samples that happen to lie in it. Only this near the
+ * centerline, to keep the banks of wider water that the thin water runs into
+ */
+float withChannels(ivec2 i, float polygon, float channels) {
+  float both = max(polygon, channels);
+  if (!uThinWater) return both;
+  float dist = texelFetch(uThinDist, i, 0).r;
+  if (dist >= 1e5) return both;
+  float hw = texelFetch(uThinHalf, i, 0).r;
+  float thin = 1.0 - smoothstep(${glsl(THIN_FADE_START_PX)}, ${glsl(THIN_MAX_WIDTH_PX)}, 2.0 * hw / uSpacing);
+  thin *= 1.0 - smoothstep(hw + 0.25 * uSpacing, hw + 1.25 * uSpacing, dist);
+  return mix(both, channels, thin);
 }
 
 /** Height of one sample after the water stages */
@@ -330,11 +346,11 @@ float stagedSample(ivec2 i) {
     // (user decisions 2026-12-05). d_m is measured through water from the ocean / fresh water boundary
     float s = estuaryWeight(texelFetch(uEstuary, i, 0).r);
     // The channels move to the ocean profile with the polygon's own lowering (ADR 0005 §28)
-    return mix(uSeaLevel, h, s) - mix(dO, max(dF, channelsInWater(i, tF)), s);
+    return mix(uSeaLevel, h, s) - mix(dO, withChannels(i, dF, channelsInWater(i, tF)), s);
   }
   if ((m & 4) != 0) return h;
   float land = landHeight(i, h);
-  return land - max(channelsOnLand(i, land, tF, c).x, bankLowering(i, tF));
+  return land - withChannels(i, bankLowering(i, tF), channelsOnLand(i, land, tF, c).x);
 }
 
 /**
@@ -3189,7 +3205,7 @@ float lineFoam(vec2 g, float depth) {
   vec2 edges = channelEdges(g);
   bool thin = edges.y < edges.x;
   float edge = min(edges.x, edges.y);
-  float wide = (thin ? ${glsl(THIN_CORE_PX)} * uSpacing : lineCore()) + 0.55 * uSpacing;
+  float wide = (thin ? ${glsl(LINE_CORE_PX)} * uSpacing : lineCore()) + 0.55 * uSpacing;
   float share = (1.0 - smoothstep(0.12, 0.35, fw / wide)) * (thin ? 1.0 : smoothstep(1.5, 2.5, bilinear(uSdf, g) / uSpacing)) * channelCoverOf(edge, CHANNEL_RISE);
   if (share <= 0.0) return 0.0;
   // Up the side from here: by what the channel took away, not by the ground, which also falls along the river
