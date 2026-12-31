@@ -13,7 +13,7 @@ import { PROFILE_LIMITS } from './profile'
 import { WATER_OCEAN } from './rasterize'
 import { globalIndex, globalN } from '~/core/grid/sampleGrid'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { PackedWaterLevel, WaterLevelFields, WaterLevelGrid, WaterLevelInput, WaterLevelRows, WaterLevelSetup } from '~/types/water'
+import type { PackedWaterLevel, WaterLevelFields, WaterLevelGrid, WaterLevelInput, WaterLevelRows, WaterLevelSetup, WaterLook } from '~/types/water'
 
 /** Samples handed over at a time: the copies in the Wasm memory, which never shrinks, stay small */
 const PART_SAMPLES = 1 << 20
@@ -22,6 +22,9 @@ export const LEVEL_REACH_PX = 64
 /** Fields hold more than this (m) where there is no water near, no way to the sea or no level */
 const NOWHERE = 1e5
 const FAR = 1e6
+
+/** buildWaterLook, or what does it elsewhere. shape and half may be transferred, sea may not */
+type LookOf<T> = (shape: Float32Array, half: Float32Array, sea: Uint8Array, size: RasterSize, spacing: number) => T
 
 /** The computation in parts: rows in order, then one of the ends. free() when done */
 export class WaterLevelBuild {
@@ -46,18 +49,25 @@ export class WaterLevelBuild {
     this.builder.add_rows(r.mask, r.heights, r.sdf, r.toOcean, r.toFresh, none ?? r.thinDist, r.thinHalf)
   }
 
-  /** Everything the preview draws the water from: the fields for the shader's texture in one array, the surface and its look */
-  finishPacked(): PackedWaterLevel {
-    this.builder.finish()
+  /**
+   * Everything the preview draws the water from: the fields for the shader's texture in one array, the surface and its look.
+   * `lookOf` may hand its fields to a worker, which then works beside the rest
+   */
+  finishPacked<T>(lookOf: LookOf<T>): Omit<PackedWaterLevel, 'look'> & { look: T } {
+    this.builder.finish_shape()
     const { size, spacing, seaLevel, options } = this.setup
     const data = new Float32Array(4 * size.width * size.height)
-    // One at a time: each is a copy as large as the grid
-    for (const [k, get] of (['shape', 'level', 'path', 'half'] as const).entries()) {
-      const v = this.builder[get]()
+    // Each a copy as large as the grid
+    const put = (k: number, v: Float32Array) => {
       for (let i = 0; i < v.length; i++) data[4 * i + k] = v[i]!
+      return v
     }
     const sea = this.sea ?? new Uint8Array(size.width * size.height).fill(255)
-    return { options, data, mesh: buildFreshMesh(data, sea, size, spacing, seaLevel), look: buildWaterLook(data, sea, size, spacing) }
+    const look = lookOf(put(0, this.builder.shape()), put(3, this.builder.half()), sea, size, spacing)
+    this.builder.finish_level()
+    put(1, this.builder.level())
+    put(2, this.builder.path())
+    return { options, data, mesh: buildFreshMesh(data, sea, size, spacing, seaLevel), look }
   }
 
   finish(): WaterLevelFields {
@@ -107,7 +117,14 @@ const build = <T>(input: WaterLevelInput, size: RasterSize, spacing: number, end
   }
 }
 
-export const buildPackedWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishPacked())
+export const buildPackedWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishPacked(buildWaterLook))
+
+/** The same with the look made in a worker beside the rest */
+export const buildPackedWaterLevelBeside = (input: WaterLevelInput, size: RasterSize, spacing: number, lookOf: LookOf<Promise<WaterLook>>): Promise<PackedWaterLevel> =>
+  withLook(build(input, size, spacing, b => b.finishPacked(lookOf)))
+
+export const withLook = async ({ look, ...rest }: Omit<PackedWaterLevel, 'look'> & { look: Promise<WaterLook> }): Promise<PackedWaterLevel> => ({ ...rest, look: await look })
+
 export const buildWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finish())
 export const buildWaterShape = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishShape())
 

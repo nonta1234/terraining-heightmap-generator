@@ -5,6 +5,7 @@ import type { ErosionGrid, ErosionParams, ErosionPhase } from './effects'
 import type {
   BathymetryRequest,
   BathymetryResult,
+  LandCoverMosaic,
   LandCoverRequest,
   LandCoverResult,
   PreviewDemProgress,
@@ -19,7 +20,8 @@ import type {
 import type { MapImageJob, MapImageProgress, MapImageResult, TileRequest } from './mapImage'
 import type { OsmJob, OsmProgress, OsmResult } from './osm'
 import type { DemEncoding, ImageFormat } from './sources'
-import type { PackedWaterLevel, WaterLevelRows, WaterLevelSetup } from './water'
+import type { RasterSize, SampleGrid } from './grid'
+import type { PackedWaterLevel, WaterFields, WaterLevelRows, WaterLevelSetup, WaterLook } from './water'
 
 /** Tile decoding (one of the coordinator's decode workers) */
 export interface DecodeWorkerApi {
@@ -70,7 +72,14 @@ export interface WaterLevelWorkerApi {
   begin(setup: WaterLevelSetup): Promise<void>
   add(rows: WaterLevelRows): void
   /** Transferred */
-  finish(): PackedWaterLevel
+  finish(): Promise<PackedWaterLevel>
+}
+
+/** One part of a Preview beside the others (core/fetch/previewParts.ts). The results are transferred */
+export interface PreviewPartWorkerApi {
+  field(name: keyof WaterFields, mask: Uint8Array, size: RasterSize, spacing: number, segments: Float32Array): Promise<Float32Array>
+  look(shape: Float32Array, half: Float32Array, sea: Uint8Array, size: RasterSize, spacing: number): WaterLook
+  landCover(mosaic: LandCoverMosaic, grid: SampleGrid, heights?: Float32Array): Pick<LandCoverResult, 'data' | 'wet' | 'aridity'>
 }
 
 /** Map images (ADR 0016). `render`: the sections drawn on the main thread (OpenFreeMap) */

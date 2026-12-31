@@ -1,6 +1,6 @@
 // Tile fetching (ADR 0012): the scheduler's outcomes and the requests and results of the fetch coordinator worker
 
-import type { Interpolation, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
+import type { Interpolation, RasterSize, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
 import type { CoarseNodes, PackedWaterLevel, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterLevelOptions, WaterwayClass } from './water'
 
@@ -180,6 +180,15 @@ export interface LandCoverRequest {
   grid: SampleGridInput
 }
 
+/** The classes of the land cover map around a grid, one byte per pixel (fetch/landCoverBlend.ts) */
+export interface LandCoverMosaic extends RasterSize {
+  data: Uint8Array
+  /** World pixel of the upper left corner at `zoom` (512 px tiles) */
+  originX: number
+  originY: number
+  zoom: number
+}
+
 /** Land cover of the sample grid (fetch/landCover.ts), display only */
 export interface LandCoverResult {
   grid: SampleGrid
@@ -230,6 +239,7 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
+    /** distance: until the workers' fields were in, the thin water and the terrain meanwhile included */
     ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, level?: number }
   }
 }

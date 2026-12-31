@@ -5,15 +5,6 @@
 
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen]
-extern "C" {
-    /// A JS function that takes the share done (0–1)
-    #[wasm_bindgen(typescript_type = "(share: number) => void")]
-    pub type Report;
-    #[wasm_bindgen(method)]
-    fn call(this: &Report, this_arg: &JsValue, share: f64);
-}
-
 // Mask bits (app/core/water/rasterize.ts)
 const WATER_OCEAN: u8 = 1;
 const WATER_FRESH: u8 = 2;
@@ -87,59 +78,79 @@ fn edt1d(f: &[f64], d: &mut [f64], arg: &mut [i32], v: &mut [usize], z: &mut [f6
     }
 }
 
-/// Squared distance to the nearest seed and its index
-fn transform(seeds: &[u8], w: usize, h: usize) -> (Vec<f64>, Vec<i32>) {
-    let mut col_dist = vec![0f64; w * h];
-    let mut col_row = vec![0i32; w * h];
-    let long = w.max(h);
-    let mut f = vec![0f64; long];
-    let mut d = vec![0f64; long];
-    let mut arg = vec![0i32; long];
-    let mut v = vec![0usize; long];
-    let mut z = vec![0f64; long + 1];
-    for x in 0..w {
-        for y in 0..h {
-            f[y] = if seeds[y * w + x] != 0 { 0.0 } else { INF };
-        }
-        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, h);
-        for y in 0..h {
-            col_dist[y * w + x] = d[y];
-            col_row[y * w + x] = arg[y];
+/// Row of the nearest seed in the column of every sample, the upper one of two as near; -1 in columns without seeds.
+/// Row by row, so that the memory is read in its order
+fn nearest_in_column(is_seed: impl Fn(usize) -> bool, w: usize, h: usize) -> Vec<i32> {
+    let mut row_of = vec![-1i32; w * h];
+    let mut last = vec![-1i32; w];
+    for y in 0..h {
+        let row = &mut row_of[y * w..(y + 1) * w];
+        for x in 0..w {
+            if is_seed(y * w + x) {
+                last[x] = y as i32;
+            }
+            row[x] = last[x];
         }
     }
-    let mut dist2 = vec![0f64; w * h];
-    let mut nearest = vec![0i32; w * h];
-    for y in 0..h {
-        let row = y * w;
-        f[..w].copy_from_slice(&col_dist[row..row + w]);
-        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, w);
-        for x in 0..w {
-            dist2[row + x] = d[x];
-            let c = arg[x];
-            nearest[row + x] = if d[x] >= INF || c < 0 {
-                -1
+    last.fill(-1);
+    for y in (0..h).rev() {
+        let row = &mut row_of[y * w..(y + 1) * w];
+        let y = y as i32;
+        for (up, down) in row.iter_mut().zip(&mut last) {
+            *down = if *up == y { y } else { *down };
+            *up = if *down >= 0 && (*up < 0 || *down - y < y - *up) {
+                *down
             } else {
-                col_row[row + c as usize] * w as i32 + c
+                *up
             };
         }
     }
-    (dist2, nearest)
+    row_of
+}
+
+/// Nearest seed of every sample: visit(first sample of the row, squared distances, columns of the seeds, rows of the seeds by
+/// column); the distance is INF without seeds
+fn transform(
+    is_seed: impl Fn(usize) -> bool,
+    w: usize,
+    h: usize,
+    mut visit: impl FnMut(usize, &[f64], &[i32], &[i32]),
+) {
+    let row_of = nearest_in_column(is_seed, w, h);
+    let mut f = vec![0f64; w];
+    let mut d = vec![0f64; w];
+    let mut arg = vec![0i32; w];
+    let mut v = vec![0usize; w];
+    let mut z = vec![0f64; w + 1];
+    for y in 0..h {
+        let rows = &row_of[y * w..(y + 1) * w];
+        for (f, &r) in f.iter_mut().zip(rows) {
+            let up = (y as i32 - r) as f64;
+            *f = if r < 0 { INF } else { up * up };
+        }
+        edt1d(&f, &mut d, &mut arg, &mut v, &mut z, w);
+        visit(y * w, &d, &arg, rows);
+    }
 }
 
 /// Euclidean distance (px) to the nearest sample where `is_seed`; ∞ without seeds
 fn edt(mask: &[u8], w: usize, h: usize, is_seed: impl Fn(u8) -> bool) -> Vec<f32> {
-    let seeds: Vec<u8> = mask.iter().map(|&m| is_seed(m) as u8).collect();
-    let (dist2, _) = transform(&seeds, w, h);
-    dist2
-        .iter()
-        .map(|&d| {
-            if d >= INF {
-                f32::INFINITY
-            } else {
-                d.sqrt() as f32
+    let mut out = vec![0f32; w * h];
+    transform(
+        |i| is_seed(mask[i]),
+        w,
+        h,
+        |at, d, _, _| {
+            for (o, &d) in out[at..at + w].iter_mut().zip(d) {
+                *o = if d >= INF {
+                    f32::INFINITY
+                } else {
+                    d.sqrt() as f32
+                };
             }
-        })
-        .collect()
+        },
+    );
+    out
 }
 
 /// Half a sample to meters
@@ -428,17 +439,26 @@ fn exact_assign(
             }
         }
     }
-    let (_, nearest_seed) = transform(&seed, n, rows);
     let mut assigned = vec![-1i32; n * rows];
-    for i in 0..n * rows {
-        let k = nearest_seed[i];
-        if k >= 0 {
-            assigned[i] = seg_of[k as usize];
-        }
-    }
-    let refine = |assigned: &mut Vec<i32>, x: usize, y: usize| {
+    transform(
+        |i| seed[i] != 0,
+        n,
+        rows,
+        |at, d, column, row_of| {
+            for x in 0..n {
+                if d[x] < INF {
+                    let c = column[x] as usize;
+                    assigned[at + x] = seg_of[row_of[c] as usize * n + c];
+                }
+            }
+        },
+    );
+    // Samples whose neighbors have changed since they were looked at: for the others the way back finds the same again
+    let mut stale = vec![false; n * rows];
+    let refine = |assigned: &mut Vec<i32>, stale: &mut Vec<bool>, x: usize, y: usize| {
         let i = y * n + x;
-        let mut best = assigned[i];
+        let before = assigned[i];
+        let mut best = before;
         if best < 0 || active[i] == 0 {
             return;
         }
@@ -466,7 +486,7 @@ fn exact_assign(
             }
         }
         for step in [-1i32, 1] {
-            for _ in 0..256 {
+            for k in 0..256 {
                 let s = best + step;
                 if s < 0 || s as usize >= segs.count || segs.ty[s as usize] & types == 0 {
                     break;
@@ -477,18 +497,29 @@ fn exact_assign(
                 }
                 best_d = d;
                 best = s;
+                stale[i] |= k == 255;
             }
         }
-        assigned[i] = best;
+        if best != before {
+            assigned[i] = best;
+            for yy in y.saturating_sub(1)..(y + 2).min(rows) {
+                for xx in x.saturating_sub(1)..(x + 2).min(n) {
+                    stale[yy * n + xx] |= yy != y || xx != x;
+                }
+            }
+        }
     };
     for y in 0..rows {
         for x in 0..n {
-            refine(&mut assigned, x, y);
+            stale[y * n + x] = false;
+            refine(&mut assigned, &mut stale, x, y);
         }
     }
     for y in (0..rows).rev() {
         for x in (0..n).rev() {
-            refine(&mut assigned, x, y);
+            if stale[y * n + x] {
+                refine(&mut assigned, &mut stale, x, y);
+            }
         }
     }
     assigned
@@ -505,87 +536,139 @@ fn exact_px(assigned: &[i32], active: &[u8], xy: &[f32], n: usize, i: usize) -> 
     }
 }
 
-/// sdf, toOcean, toFresh. `report`: called with the share done after each part (by its usual time)
+/// The edges as shoreline for the exact distances; none for the binary version
+struct Shore<'a> {
+    segs: Segments<'a>,
+    index: SegmentIndex,
+}
+
+impl<'a> Shore<'a> {
+    fn new(mask: &[u8], w: usize, h: usize, segments: Option<&'a [f32]>) -> Option<Shore<'a>> {
+        let xy = segments.filter(|s| !s.is_empty())?;
+        let segs = classify_segments(mask, w, h, xy);
+        let index = SegmentIndex::new(&segs, w, h);
+        Some(Shore { segs, index })
+    }
+}
+
+/// Binary distance (m) to the water with one of `bits`
+fn to_water(mask: &[u8], w: usize, h: usize, spacing: f64, bits: u8) -> Vec<f32> {
+    to_meters(&edt(mask, w, h, |m| m & bits != 0), spacing)
+}
+
+/// Signed distance (m) to the shoreline of all water; `sdf`: the binary distance to all water
+fn signed(
+    mask: &[u8],
+    w: usize,
+    h: usize,
+    spacing: f64,
+    shore: Option<&Shore>,
+    mut sdf: Vec<f32>,
+) -> Vec<f32> {
+    let to_land = to_meters(&edt(mask, w, h, is_land), spacing);
+    for i in 0..mask.len() {
+        if mask[i] & WATER != 0 {
+            sdf[i] = -to_land[i];
+        }
+    }
+    drop(to_land);
+    let Some(Shore { segs, index }) = shore else {
+        return sdf;
+    };
+    let limit = EXACT_LIMIT_SDF_M / spacing;
+    let active: Vec<u8> = sdf
+        .iter()
+        .map(|&v| ((v.abs() as f64) / spacing <= limit) as u8)
+        .collect();
+    let types = SEG_OCEAN | SEG_FRESH;
+    let assigned = exact_assign(mask, w, h, segs, index, types, |m| m & WATER != 0, &active);
+    for i in 0..mask.len() {
+        if let Some(d) = exact_px(&assigned, &active, segs.xy, w, i) {
+            sdf[i] = ((if mask[i] & WATER != 0 { -d } else { d }) * spacing) as f32;
+        }
+    }
+    sdf
+}
+
+/// The land side of one type of water, exact near it; `field`: the binary distance to it
+fn land_side(
+    mask: &[u8],
+    w: usize,
+    h: usize,
+    spacing: f64,
+    shore: Option<&Shore>,
+    (types, bit): (u8, u8),
+    mut field: Vec<f32>,
+) -> Vec<f32> {
+    let Some(Shore { segs, index }) = shore else {
+        return field;
+    };
+    let limit = EXACT_LIMIT_LAND_M / spacing;
+    let active: Vec<u8> = (0..mask.len())
+        .map(|i| ((field[i] as f64) / spacing <= limit && is_land(mask[i])) as u8)
+        .collect();
+    let assigned = exact_assign(mask, w, h, segs, index, types, |m| m & bit != 0, &active);
+    for i in 0..mask.len() {
+        if let Some(d) = exact_px(&assigned, &active, segs.xy, w, i) {
+            if is_land(mask[i]) {
+                field[i] = (d * spacing) as f32;
+            }
+        }
+    }
+    field
+}
+
+const OCEAN_SIDE: (u8, u8) = (SEG_OCEAN, WATER_OCEAN);
+const FRESH_SIDE: (u8, u8) = (SEG_FRESH, WATER_FRESH);
+
+/// sdf, toOcean, toFresh
 pub fn build(
     mask: &[u8],
     w: usize,
     h: usize,
     spacing: f64,
     segments: Option<&[f32]>,
-    report: &dyn Fn(f64),
 ) -> [Vec<f32>; 3] {
-    let mut to_ocean = to_meters(&edt(mask, w, h, |m| m & WATER_OCEAN != 0), spacing);
-    report(0.1);
-    let mut to_fresh = to_meters(&edt(mask, w, h, |m| m & WATER_FRESH != 0), spacing);
-    report(0.2);
-    let to_land = to_meters(&edt(mask, w, h, is_land), spacing);
-    let mut sdf: Vec<f32> = (0..mask.len())
-        .map(|i| {
-            if mask[i] & WATER != 0 {
-                -to_land[i]
-            } else if to_ocean[i] < to_fresh[i] {
-                to_ocean[i]
-            } else {
-                to_fresh[i]
-            }
-        })
-        .collect();
-    report(0.3);
-    let xy = match segments {
-        Some(s) if !s.is_empty() => s,
-        _ => return [sdf, to_ocean, to_fresh],
-    };
-    let segs = classify_segments(mask, w, h, xy);
-    let index = SegmentIndex::new(&segs, w, h);
-    let count = w * h;
-    let limit_sdf = EXACT_LIMIT_SDF_M / spacing;
-    let limit_land = EXACT_LIMIT_LAND_M / spacing;
-
-    // Union shoreline: signed exact distance
-    let active: Vec<u8> = sdf
+    let shore = Shore::new(mask, w, h, segments);
+    let to_ocean = to_water(mask, w, h, spacing, WATER_OCEAN);
+    let to_fresh = to_water(mask, w, h, spacing, WATER_FRESH);
+    let nearer: Vec<f32> = to_ocean
         .iter()
-        .map(|&v| ((v.abs() as f64) / spacing <= limit_sdf) as u8)
+        .zip(&to_fresh)
+        .map(|(&o, &f)| if o < f { o } else { f })
         .collect();
-    let assigned = exact_assign(
-        mask,
-        w,
-        h,
-        &segs,
-        &index,
-        SEG_OCEAN | SEG_FRESH,
-        |m| m & WATER != 0,
-        &active,
-    );
-    for i in 0..count {
-        if let Some(d) = exact_px(&assigned, &active, xy, w, i) {
-            sdf[i] = ((if mask[i] & WATER != 0 { -d } else { d }) * spacing) as f32;
-        }
+    [
+        signed(mask, w, h, spacing, shore.as_ref(), nearer),
+        land_side(mask, w, h, spacing, shore.as_ref(), OCEAN_SIDE, to_ocean),
+        land_side(mask, w, h, spacing, shore.as_ref(), FRESH_SIDE, to_fresh),
+    ]
+}
+
+/// One of the three alone (0: sdf, 1: toOcean, 2: toFresh), the same to the bit: they do not need each other, so the
+/// Preview makes them side by side
+#[wasm_bindgen]
+pub fn build_water_field(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+    spacing: f64,
+    segments: &[f32],
+    field: u8,
+) -> Vec<f32> {
+    let (w, h) = (width, height);
+    let shore = Shore::new(mask, w, h, Some(segments));
+    if field == 0 {
+        // The nearer of the two waters
+        let nearer = to_water(mask, w, h, spacing, WATER);
+        return signed(mask, w, h, spacing, shore.as_ref(), nearer);
     }
-    report(0.7);
-    // Land side of each water type
-    for (types, bit, field, share) in [
-        (SEG_OCEAN, WATER_OCEAN, &mut to_ocean, 0.85),
-        (SEG_FRESH, WATER_FRESH, &mut to_fresh, 1.0),
-    ] {
-        let active: Vec<u8> = (0..count)
-            .map(|i| ((field[i] as f64) / spacing <= limit_land && is_land(mask[i])) as u8)
-            .collect();
-        let assigned = exact_assign(mask, w, h, &segs, &index, types, |m| m & bit != 0, &active);
-        for i in 0..count {
-            if let Some(d) = exact_px(&assigned, &active, xy, w, i) {
-                if is_land(mask[i]) {
-                    field[i] = (d * spacing) as f32;
-                }
-            }
-        }
-        report(share);
-    }
-    [sdf, to_ocean, to_fresh]
+    let side = if field == 1 { OCEAN_SIDE } else { FRESH_SIDE };
+    let binary = to_water(mask, w, h, spacing, side.1);
+    land_side(mask, w, h, spacing, shore.as_ref(), side, binary)
 }
 
 /// Wasm entry: the three fields concatenated (sdf, toOcean, toFresh; width × height each).
-/// `segments`: polygon edges in grid coordinates (x0, y0, x1, y1 per edge), or omitted for the binary version.
-/// `report`: called with the share done on the way
+/// `segments`: polygon edges in grid coordinates (x0, y0, x1, y1 per edge), or omitted for the binary version
 #[wasm_bindgen]
 pub fn build_water_fields(
     mask: &[u8],
@@ -593,18 +676,40 @@ pub fn build_water_fields(
     height: usize,
     spacing: f64,
     segments: Option<Box<[f32]>>,
-    report: Option<Report>,
 ) -> Vec<f32> {
-    let report = |share: f64| {
-        if let Some(r) = &report {
-            r.call(&JsValue::UNDEFINED, share);
-        }
-    };
-    let [sdf, to_ocean, to_fresh] =
-        build(mask, width, height, spacing, segments.as_deref(), &report);
+    let fields = build(mask, width, height, spacing, segments.as_deref());
     let mut out = Vec::with_capacity(3 * width * height);
-    out.extend_from_slice(&sdf);
-    out.extend_from_slice(&to_ocean);
-    out.extend_from_slice(&to_fresh);
+    for f in fields {
+        out.extend_from_slice(&f);
+    }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_alone_is_the_same() {
+        let (w, h) = (40, 30);
+        // Sea on the left, a river across, a pond; land and an unknown corner
+        let mask: Vec<u8> = (0..w * h)
+            .map(|i| match (i % w, i / w) {
+                (x, y) if x < 6 + y / 6 => WATER_OCEAN,
+                (_, 12..=14) => WATER_FRESH,
+                (30..=33, 20..=24) => WATER_FRESH,
+                (36.., 26..) => WATER_UNKNOWN,
+                _ => 0,
+            })
+            .collect();
+        let edges = [
+            5.6, -0.5, 10.3, 29.5, 8.0, 11.6, 39.5, 11.4, 39.5, 14.6, 8.4, 14.5, 29.7, 19.6, 33.4,
+            19.5, 33.4, 24.4, 29.6, 24.5,
+        ];
+        let all = build(&mask, w, h, 10.0, Some(&edges));
+        for (k, f) in all.iter().enumerate() {
+            assert!(*f == build_water_field(&mask, w, h, 10.0, &edges, k as u8));
+            assert!(f.iter().any(|&d| d != 0.0 && d.abs() < 100.0));
+        }
+    }
 }

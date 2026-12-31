@@ -7,10 +7,10 @@
  * the class colors. A failed tile leaves its part as grass (the colors of before)
  */
 import { decode_png } from '~~/wasm/png_lib/pkg'
-import { gridToWorld } from '~/core/grid/sampleGrid'
-import { treeLineAt } from '~/core/preview/treeLine'
+import { BARE, MANGROVE, NONE, SCRUB, SNOW, TREES, UNKNOWN, WETLAND } from './landCoverBlend'
 import { planTiles } from './plan'
 import type { FetchContext } from './context'
+import type { PreviewPart } from './previewParts'
 import type { LandCoverResult } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 
@@ -18,37 +18,12 @@ const URL = (z: number, x: number, y: number) =>
   `https://mapproxy.terrascope.be/mapproxy/wmts/esa-worldcover-map-10m-2021-v2_map/webmercator/${z}/${x}/${y}.png`
 const TILE = 256
 /**
- * Ground size (m) of a map pixel at least: the classes are blurred over BLUR_M anyway, and coarser tiles keep the
+ * Ground size (m) of a map pixel at least: the classes are blurred anyway (landCoverBlend.ts), and coarser tiles keep the
  * requests few (a 20 km area takes about 4 to 9 tiles at z11)
  */
 const MIN_PIXEL_M = 60
 const MIN_ZOOM = 1
 const MAX_ZOOM = 12
-/** Radius (m) of the blur over the class edges (two box passes), so that desert and grass fade into each other */
-const BLUR_M = 150
-/** The same for the tree cover: the edges of a forest are sharper, and small woods keep most of their density. Wide enough to hide the map pixels (60 m and more) */
-const TREE_BLUR_M = 90
-/**
- * Radius (m) over which the share of desert and scrub tells how dry the land is: WorldCover's grassland is green
- * meadow in a wet climate and dry steppe in an arid one, and only the surroundings tell them apart
- */
-const ARID_M = 3000
-/**
- * Bare ground counts toward the dryness only this far (m) below the tree line: above it, bare rock is the mountains,
- * not a dry climate, and the valleys under them stay green
- */
-const ARID_BELOW_TREE_LINE_M = 300
-
-/** Classes kept: everything else (grass, fields, towns, water) stays as the colors of before */
-const NONE = 0
-const BARE = 1
-const SCRUB = 2
-const SNOW = 3
-const WETLAND = 4
-const MANGROVE = 5
-const TREES = 6
-/** No map there (a failed tile, outside the coverage): the trees are placed as without land cover */
-const UNKNOWN = 7
 
 /** WorldCover's class colors (its legend), and what each class becomes */
 const PALETTE: [number, number, number, number][] = [
@@ -105,30 +80,11 @@ const zoomOf = (grid: SampleGrid) => {
   return Math.min(Math.max(z, MIN_ZOOM), MAX_ZOOM)
 }
 
-/** Two box passes of radius r over the grid, in place */
-const blur = (data: Float32Array, width: number, height: number, r: number) => {
-  const tmp = new Float32Array(Math.max(width, height))
-  const pass = (n: number, count: number, at: (line: number, k: number) => number) => {
-    for (let line = 0; line < count; line++) {
-      let sum = 0
-      for (let k = -r; k <= r; k++) sum += data[at(line, Math.min(Math.max(k, 0), n - 1))]!
-      for (let k = 0; k < n; k++) {
-        tmp[k] = sum / (2 * r + 1)
-        sum += data[at(line, Math.min(k + r + 1, n - 1))]! - data[at(line, Math.max(k - r, 0))]!
-      }
-      for (let k = 0; k < n; k++) data[at(line, k)] = tmp[k]!
-    }
-  }
-  for (let i = 0; i < 2; i++) {
-    pass(width, height, (y, x) => y * width + x)
-    pass(height, width, (x, y) => y * width + x)
-  }
-}
-
-/** `heights`: the preview DEM of the same grid, if it comes; without it all bare ground counts toward the dryness */
+/** `part`: the worker for the blending; `heights`: the preview DEM of the same grid, if it comes; without it all bare ground counts toward the dryness */
 export const assembleLandCover = async (
   ctx: FetchContext,
   grid: SampleGrid,
+  part: PreviewPart,
   check: () => void,
   heights?: Promise<Float32Array | undefined>,
 ): Promise<LandCoverResult> => {
@@ -168,69 +124,9 @@ export const assembleLandCover = async (
   }))
   check()
 
-  const { map } = gridToWorld(grid, zoom - 1)
-  const { width, height } = grid
-  const bare = new Float32Array(width * height)
-  const scrub = new Float32Array(width * height)
-  const snow = new Float32Array(width * height)
-  const wetland = new Float32Array(width * height)
-  const mangrove = new Float32Array(width * height)
-  const trees = new Float32Array(width * height)
-  const known = new Float32Array(width * height)
-  const ox = plan.tileX0 * TILE
-  const oy = plan.tileY0 * TILE
-  const mosaicHeight = rows * TILE
-  for (let j = 0; j < height; j++) {
-    for (let i = 0; i < width; i++) {
-      const w = map(i, j)
-      const x = Math.floor(w.x) - ox
-      const y = Math.floor(w.y) - oy
-      if (x < 0 || y < 0 || x >= mosaicWidth || y >= mosaicHeight) continue
-      const c = mosaic[y * mosaicWidth + x]
-      if (c === BARE) bare[j * width + i] = 1
-      else if (c === SCRUB) scrub[j * width + i] = 1
-      else if (c === SNOW) snow[j * width + i] = 1
-      else if (c === WETLAND) wetland[j * width + i] = 1
-      else if (c === MANGROVE) mangrove[j * width + i] = 1
-      else if (c === TREES) trees[j * width + i] = 1
-      if (c !== UNKNOWN) known[j * width + i] = 1
-    }
-  }
   const dem = await heights
   check()
-  const lowest = treeLineAt(grid.lat) - ARID_BELOW_TREE_LINE_M
-  const withHeights = dem?.length === width * height
-  const arid = new Float32Array(width * height)
-  for (let i = 0; i < arid.length; i++) arid[i] = (withHeights && dem[i]! > lowest ? 0 : bare[i]!) + scrub[i]!
-  // How dry the whole area is: the share of desert and scrub over its inner samples
-  let aridSum = 0
-  for (let j = grid.padding; j < grid.padding + grid.ny; j++) {
-    for (let i = grid.padding; i < grid.padding + grid.nx; i++) aridSum += arid[j * width + i]!
-  }
-  const aridity = aridSum / (grid.nx * grid.ny)
-  const r = Math.max(1, Math.round(BLUR_M / grid.spacing / 2))
-  blur(bare, width, height, r)
-  blur(scrub, width, height, r)
-  blur(snow, width, height, r)
-  blur(wetland, width, height, r)
-  blur(mangrove, width, height, r)
-  const rt = Math.max(1, Math.round(TREE_BLUR_M / grid.spacing / 2))
-  blur(trees, width, height, rt)
-  blur(known, width, height, rt)
-  blur(arid, width, height, Math.max(1, Math.round(ARID_M / grid.spacing / 2)))
-  const data = new Uint8Array(width * height * 4)
-  for (let i = 0; i < width * height; i++) {
-    data[i * 4] = Math.round(bare[i]! * 255)
-    data[i * 4 + 1] = Math.round(scrub[i]! * 255)
-    data[i * 4 + 2] = Math.round(arid[i]! * 255)
-    data[i * 4 + 3] = Math.round(snow[i]! * 255)
-  }
-  const wet = new Uint8Array(width * height * 4)
-  for (let i = 0; i < width * height; i++) {
-    wet[i * 4] = Math.round(wetland[i]! * 255)
-    wet[i * 4 + 1] = Math.round(mangrove[i]! * 255)
-    wet[i * 4 + 2] = Math.round(trees[i]! * 255)
-    wet[i * 4 + 3] = Math.round(known[i]! * 255)
-  }
-  return { grid, data, wet, aridity, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
+  const blended = await part.run(w => w.landCover({ data: mosaic, width: mosaicWidth, height: rows * TILE, originX: plan.tileX0 * TILE, originY: plan.tileY0 * TILE, zoom: zoom - 1 }, grid, dem))
+  check()
+  return { grid, ...blended, stats: { zoom, tiles: plan.tiles.length, fromCache, missingTiles, ms: performance.now() - t0 } }
 }

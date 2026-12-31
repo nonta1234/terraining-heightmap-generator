@@ -8,7 +8,6 @@ import { getSourceKey, getWaterSource } from '~/core/sources/definitions'
 import type { WaterSource, SourceKeys } from '~/types/sources'
 import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { acceptWaterway, WaterRasterizer } from '~/core/water/rasterize'
-import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { packedLevelBuffers } from '~/core/water/level'
 import { planTiles } from './plan'
@@ -173,20 +172,29 @@ export const assembleWater = async (
   onTiles?.({ done: 0, total: planWater(grid, { source: getWaterSource(choice) }).plan.tiles.length })
   await ctx.initWasm()
   const t0 = performance.now()
-  const tiles = await resolveWaterTiles(ctx, choice, keys, check)
-  const r = await rasterizeWater(ctx, grid, tiles, lineClasses, check, onTiles)
+  check()
+  const workers = ctx.parts.openFields()
+  const r = await resolveWaterTiles(ctx, choice, keys, check)
+    .then(tiles => rasterizeWater(ctx, grid, tiles, lineClasses, check, onTiles))
+    .catch((error: unknown) => {
+      workers.end()
+      throw error
+    })
   const stepDone = (steps: number) => onTiles?.({ done: r.stats.tiles, total: r.stats.tiles, steps })
-  const tFields = performance.now()
   const { mask, segments, freshShore, lines } = r.raster
   const { rasterizeMs, ...counts } = r.stats
-  const fields = buildWaterFieldsWasm(mask, grid, grid.spacing, segments, stepDone)
-  check()
-  stepDone(1)
-  const tDistance = performance.now()
+  // The fields in workers while this thread goes on with the thin water, and with the terrain
+  const tFields = performance.now()
+  const distance = workers.build(mask, grid, grid.spacing, segments, stepDone)
+  // A failure waits for its await below
+  distance.catch(() => undefined)
+  const tThin = performance.now()
   const thin = buildThinWater(freshShore, grid, grid.spacing)
-  stepDone(1.9)
-  tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
+  const thinMs = performance.now() - tThin
+  const fields = await distance
   check()
+  const distanceMs = performance.now() - tFields
+  tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
   stepDone(2)
   const now = performance.now()
   return {
@@ -199,7 +207,7 @@ export const assembleWater = async (
     stats: {
       ...counts,
       thinPoints: thin.points,
-      ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tDistance - tFields, thin: now - tDistance },
+      ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: distanceMs, thin: thinMs },
     },
   }
 }

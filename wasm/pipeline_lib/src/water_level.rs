@@ -180,6 +180,8 @@ pub struct WaterLevel {
     band: Band,
     /// Per sample of the grid: its place in the band
     place: Vec<u32>,
+    /// The samples of the fresh water, between finish_shape and finish_level
+    river: Vec<u32>,
     path: Vec<f32>,
     level: Vec<f32>,
 }
@@ -219,6 +221,7 @@ impl WaterLevel {
             beside_line,
             band: Band::default(),
             place: Vec::new(),
+            river: Vec::new(),
             path: Vec::new(),
             level: Vec::new(),
         }
@@ -285,18 +288,22 @@ impl WaterLevel {
         }
     }
 
-    /// After the last row
-    pub fn finish(&mut self) {
-        let river = self.make_shape();
-        self.make_level(&river);
-        self.band.half = self.half_widths(&river);
+    /// After the last row: shape and half. All of it for a chunk of a download, which takes the level and the way to the sea
+    /// from the Preview, since they depend on water far away
+    pub fn finish_shape(&mut self) {
+        self.river = self.make_shape();
+        self.band.half = self.half_widths(&self.river);
     }
 
-    /// The same without the level and the way to the sea: for a chunk of a download, which takes them from the Preview,
-    /// since they depend on water far away
-    pub fn finish_shape(&mut self) {
-        let river = self.make_shape();
-        self.band.half = self.half_widths(&river);
+    /// Then the level and the way to the sea
+    pub fn finish_level(&mut self) {
+        let river = std::mem::take(&mut self.river);
+        self.make_level(&river);
+    }
+
+    pub fn finish(&mut self) {
+        self.finish_shape();
+        self.finish_level();
     }
 
     /// Samples kept (for the memory in tests)
@@ -975,32 +982,30 @@ impl WaterLevel {
         self.smooth_along(&mut follow, river, &across, FOLLOW_ROUNDS, 1.0);
 
         // On beyond the water, from its edge outward
-        let outward = sorted_by(
-            (0..n as u32).filter(|&k| self.band.kind[k as usize] & (RIVER | OCEAN) == 0),
-            &self.band.shape,
-        );
         let mut known: Vec<bool> = (0..n)
             .map(|k| self.is_river(k) || self.is_ocean(k))
             .collect();
-        for &k in &outward {
-            let k = k as usize;
-            let mut sum = [0f32; 3];
-            let mut count = 0.0;
-            for (j, _) in self.around(k) {
-                if known[j] {
-                    for (s, v) in sum.iter_mut().zip([level[j], path[j], follow[j]]) {
-                        *s += v;
+        self.outward(
+            |k| self.is_river(k) || self.is_ocean(k),
+            |k| {
+                let mut sum = [0f32; 3];
+                let mut count = 0.0;
+                for (j, _) in self.around(k) {
+                    if known[j] {
+                        for (s, v) in sum.iter_mut().zip([level[j], path[j], follow[j]]) {
+                            *s += v;
+                        }
+                        count += 1.0;
                     }
-                    count += 1.0;
                 }
-            }
-            if count > 0.0 {
-                [level[k], path[k], follow[k]] = sum.map(|s| s / count);
-                known[k] = true;
-            } else {
-                level[k] = self.sea;
-            }
-        }
+                if count > 0.0 {
+                    [level[k], path[k], follow[k]] = sum.map(|s| s / count);
+                    known[k] = true;
+                } else {
+                    level[k] = self.sea;
+                }
+            },
+        );
         for k in 0..n {
             if follow[k] > 0.0 && !self.is_ocean(k) {
                 level[k] += (self.band.dem[k] - level[k]) * follow[k];
@@ -1015,6 +1020,39 @@ impl WaterLevel {
         }
         self.level = level;
         self.path = path;
+    }
+
+    /// visit(sample) for every sample not `known`, each after all its neighbors nearer to the water (`shape`, then the order
+    /// of the grid). As in the order of the distance over the whole grid, but one place after the other: the memory is
+    /// read far faster
+    fn outward(&self, known: impl Fn(usize) -> bool, mut visit: impl FnMut(usize)) {
+        let n = self.band.at.len();
+        let shape = &self.band.shape;
+        let mut done: Vec<bool> = (0..n).map(known).collect();
+        let mut stack: Vec<usize> = Vec::new();
+        for start in 0..n {
+            if done[start] {
+                continue;
+            }
+            stack.push(start);
+            while let Some(&k) = stack.last() {
+                if done[k] {
+                    stack.pop();
+                    continue;
+                }
+                let before = stack.len();
+                for (j, _) in self.around(k) {
+                    if !done[j] && shape[j].total_cmp(&shape[k]).then(j.cmp(&k)) == Ordering::Less {
+                        stack.push(j);
+                    }
+                }
+                if stack.len() == before {
+                    done[k] = true;
+                    stack.pop();
+                    visit(k);
+                }
+            }
+        }
     }
 
     /// Lowest ground beside the middle of the water, for every sample across it
@@ -1103,28 +1141,26 @@ impl WaterLevel {
         drop(next);
         // On beyond the water, from its edge outward, also into the sea: there the channel of a line has its own
         let mut known: Vec<bool> = (0..half.len()).map(|k| self.is_river(k)).collect();
-        let outward = sorted_by(
-            (0..half.len() as u32).filter(|&k| !self.is_river(k as usize)),
-            &self.band.shape,
-        );
-        for &k in &outward {
-            let k = k as usize;
-            let (mut sum, mut count) = (0.0, 0.0);
-            if self.is_ocean(k) && self.band.half[k] < least {
-                (sum, count) = (self.band.half[k], 1.0);
-            } else {
-                for (j, _) in self.around(k) {
-                    if known[j] {
-                        sum += half[j];
-                        count += 1.0;
+        self.outward(
+            |k| self.is_river(k),
+            |k| {
+                let (mut sum, mut count) = (0.0, 0.0);
+                if self.is_ocean(k) && self.band.half[k] < least {
+                    (sum, count) = (self.band.half[k], 1.0);
+                } else {
+                    for (j, _) in self.around(k) {
+                        if known[j] {
+                            sum += half[j];
+                            count += 1.0;
+                        }
                     }
                 }
-            }
-            if count > 0.0 {
-                half[k] = sum / count;
-                known[k] = true;
-            }
-        }
+                if count > 0.0 {
+                    half[k] = sum / count;
+                    known[k] = true;
+                }
+            },
+        );
         half
     }
 }
