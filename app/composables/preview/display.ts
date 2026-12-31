@@ -4,7 +4,7 @@
 // Module level, so the choices survive tab switches and apply to the next viewer.
 
 import type { TerrainView } from '~/core/preview/TerrainView'
-import { COLOR_PRESETS } from '~/core/preview/colors'
+import { COLOR_PRESETS, WATER_DEFAULT } from '~/core/preview/colors'
 import { getView } from './view'
 import { shownSnapshot } from './state'
 import { groundImages, loadGroundTextures } from '~/composables/useGroundTextures'
@@ -140,7 +140,8 @@ const applyColors = () => {
   const realistic = colorMode.value === 'realistic'
   view.setRealistic(realistic)
   if (realistic) void showGround()
-  view.setWaterColor(d.waterColor, d.waterOpacity / 100)
+  const auto = d.waterColorMode === 'auto'
+  view.setWaterColor(auto ? WATER_DEFAULT.color : d.waterColor, (realistic ? d.waterOpacityRealistic : d.waterOpacity) / 100, auto)
 }
 
 /** Settings > Display for the colors; the first call binds them and watches them, later calls do nothing */

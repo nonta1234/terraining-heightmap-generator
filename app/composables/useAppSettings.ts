@@ -50,6 +50,9 @@ const getMaxTextureSize = () => {
 const pct = z.number().int().min(0).max(100)
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
 
+/** Color of the water: Auto (the default color, in the realistic colors with shallows by the latitude) or Fixed (waterColor everywhere) */
+const WATER_COLOR_MODES = ['auto', 'fixed'] as const
+
 /** At least 2 stops (the ramp needs both ends) */
 export const MIN_STOPS = 2
 export const MAX_STOPS = 16
@@ -57,7 +60,7 @@ const stopsSchema = z.array(z.object({ at: pct, color: hex })).min(MIN_STOPS).ma
 
 /** Land colors of the color mode: Hypsometric (the only preset, user decision 2026-12-07) */
 const defaultLandStops = (): ColorStop[] => COLOR_PRESETS.hypsometric.map(([p, color]) => ({ at: Math.round(p * 100), color }))
-const defaultWater = () => ({ color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100) })
+const defaultWater = () => ({ mode: 'auto' as const, color: WATER_DEFAULT.color as string, opacity: Math.round(WATER_DEFAULT.opacity * 100), realisticOpacity: Math.round(WATER_DEFAULT.realisticOpacity * 100) })
 const schema = z.object({
   apiKeys: z.object({ mapbox: z.string(), maptiler: z.string() }),
   map: z.object({ zoom: z.number(), hillshade: z.boolean() }),
@@ -71,9 +74,13 @@ const schema = z.object({
   }),
   display: z.object({
     landStops: stopsSchema,
+    waterColorMode: z.enum(WATER_COLOR_MODES),
+    /** The color of Fixed */
     waterColor: hex,
-    /** % */
+    /** %, with grayscale and the land colors: the ground under the water shows */
     waterOpacity: pct,
+    /** %, with the realistic colors */
+    waterOpacityRealistic: pct,
   }),
   osm: z.object({
     /** Overpass interpreter URL; empty: overpass-api.de, then overpass.private.coffee */
@@ -89,7 +96,7 @@ type AppSettings = z.infer<typeof schema>
 
 const defaultDisplay = (): AppSettings['display'] => {
   const w = defaultWater()
-  return { landStops: defaultLandStops(), waterColor: w.color, waterOpacity: w.opacity }
+  return { landStops: defaultLandStops(), waterColorMode: w.mode, waterColor: w.color, waterOpacity: w.opacity, waterOpacityRealistic: w.realisticOpacity }
 }
 const defaults = (): AppSettings => ({ apiKeys: { mapbox: '', maptiler: '' }, map: { zoom: 10, hillshade: false }, previewResolution: undefined, oversampling: { ...GBS_DEFAULTS }, display: defaultDisplay(), osm: { overpassUrl: '' }, download: { pngCompression: 'best' }, mapterhornCacheMb: undefined })
 
@@ -99,12 +106,28 @@ const state = reactive<AppSettings>(defaults())
 const ver2Schema = z.object({ accessToken: z.string(), accessTokenMT: z.string(), zoom: z.number(), displayEffectArea: z.boolean() }).partial()
 
 /**
+ * Saved display from before Auto and Fixed, and before the opacity of the realistic colors: a color of the user's own
+ * becomes Fixed, and an opacity of the user's own is taken for the realistic colors too
+ */
+const withWaterDefaults = (display: unknown) => {
+  if (!display || typeof display !== 'object') return display
+  const d = display as { waterColor?: unknown, waterOpacity?: unknown }
+  const w = defaultWater()
+  return {
+    waterColorMode: d.waterColor === w.color ? 'auto' : 'fixed',
+    waterOpacityRealistic: d.waterOpacity === w.opacity ? w.realisticOpacity : d.waterOpacity,
+    ...d,
+  }
+}
+
+/**
  * Saved values over the defaults (each top-level key kept only if it is valid), then saved after each change. Without
  * saved API keys (a first start, or a value from before ADR 0022), the keys, the zoom and the hillshade come from Ver2
  */
 export const initAppSettings = (ver2: unknown) => {
   const raw = readStored(STORAGE_KEY)
   const saved = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  saved.display = withWaterDefaults(saved.display)
   const shape = schema.shape
   for (const key of Object.keys(shape) as (keyof AppSettings)[]) {
     const r = shape[key].safeParse(saved[key])
@@ -173,8 +196,10 @@ export const useAppSettings = () => {
   }
   const resetWater = () => {
     const w = defaultWater()
+    display.waterColorMode = w.mode
     display.waterColor = w.color
     display.waterOpacity = w.opacity
+    display.waterOpacityRealistic = w.realisticOpacity
   }
   return { previewResolution, previewResolutions, gbs, resetGbs, display, resetLandColors, resetWater, osm: state.osm, download: state.download, mapterhornCacheMb }
 }

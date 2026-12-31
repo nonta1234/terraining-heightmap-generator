@@ -269,7 +269,12 @@ The last 20 previews that succeeded, newest first, kept in your browser. A new p
 - **API keys**&#8202;: MapTiler and Mapbox, both optional.
 - **Preview resolution**&#8202;: Up to the output resolution. Default&#8202;: 2048&#8202;px on desktop, 1024&#8202;px on phones and tablets. 4096&#8202;px is offered on desktop GPUs that take it.
 - **Upsampling**&#8202;: How the detail of Upsampling (Map tab) is generated&#8202;: Enhance, Margin and Damping.
-- **Land colors & Water**&#8202;: The colors of the preview. Display only.
+- **Land colors**&#8202;: The colors of the preview. Display only.
+- **Water**&#8202;: The color and the opacity of the water on the preview. Display only.
+  * **Auto** (default)&#8202;: A deep blue. With the realistic colors, the shallows are lighter, and the sea turns turquoise toward the tropics.
+  * **Fixed**&#8202;: The color you pick, everywhere.
+  * **Opacity**&#8202;: With grayscale and the land colors. Default&#8202;: 50%, which shows the ground under the water.
+  * **Opacity (realistic)**&#8202;: With the realistic colors. Default&#8202;: 100%. Shallow water is always clearer than this.
 - **Ground textures**&#8202;: Your own images for the grass, the rock, the beaches (Sand) and the deserts and other bare land (Desert) of the realistic colors (PNG, JPEG or WebP, up to 20&#8202;MB; the middle square is used, resized to 512 x 512&#8202;px). An image covers 120 x 120&#8202;m of the ground and repeats, so images taken from above look more natural than close-ups. Close up the image shows; farther away only its mean color is left, with a rock pattern taken from the image for the rock. The images are kept in your browser, never sent anywhere, and are not part of project files. Display only.
 - **OSM data**&#8202;: The Overpass API instance. Empty uses the public instances.
 - **PNG option**&#8202;: Fast or Best compression. Both are lossless.

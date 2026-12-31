@@ -77,6 +77,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uTreeDensity: { value: t.emptyMask as Texture },
   uTreeEye: { value: new Vector4() },
   uTreeLine: { value: 2000 },
+  uSeaWarmth: { value: 0 },
   uLight: { value: t.light },
   uLightSize: { value: new Vector2(1, 1) },
   uLandCover: { value: t.landCover },
@@ -170,6 +171,7 @@ const SHARED_WITH_WATER = [
   'uSky',
   'uLight',
   'uFitRange',
+  'uSeaWarmth',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 
 /** Steps from the water to its bank for the foam (bankDistance in shaders.ts) */
@@ -186,6 +188,7 @@ const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
   uSize: { value: new Vector2(1, 1) },
   uOpacity: { value: WATER_DEFAULT.opacity as number },
   uWaterColor: { value: new Vector3(...hexToUnit(WATER_DEFAULT.color)) },
+  uWaterAuto: { value: true },
   uCorrectionShade: { value: false },
   uFoamSteps: { value: FOAM_STEPS },
 })
@@ -303,6 +306,8 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     visible: false,
     ...keepCards,
   })
+  // All at one height in 2D: over the ground by the order alone, as rounding would let it show through in places
+  for (const material of [water2d, sea2d, shore2d, line2d]) material.depthTest = false
   for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
   for (const material of [line2d, line3d]) material.defines = { ...material.defines, LINE: '' }
   for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
