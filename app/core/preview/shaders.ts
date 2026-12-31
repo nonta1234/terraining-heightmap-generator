@@ -1759,7 +1759,9 @@ void main() {
   // Hillshade from central differences at the grid resolution. x = grid i (right), y = grid j (down)
   // On a bank down to the water only: the bed beside it is steeper, and level ground would look like rock
   float freshAway = freshEdge(g);
-  bool bank = uWaterStage && freshAway > 0.0 && freshAway < 2.5 * uSpacing;
+  // Not on the bottom of the sea around a mouth, which would look as if it rose to the surface there
+  bool seaBed = uHasOcean && h < uSeaLevel - SHELF_M && bilinear(uToOcean, g) < 1.5 * uSpacing;
+  bool bank = uWaterStage && freshAway > 0.0 && freshAway < 2.5 * uSpacing && !seaBed;
   float hxp = groundFrom(g + vec2(1.0, 0.0), bank);
   float hxm = groundFrom(g - vec2(1.0, 0.0), bank);
   float hyp = groundFrom(g + vec2(0.0, 1.0), bank);
@@ -2815,8 +2817,11 @@ ${meshHeight}
  */
 float seaCover(vec2 g, float soft) {
   float cover = inMappedSea(g) ? smoothstep(0.0, soft, -bilinear(uSdf, g)) : 0.0;
-  if (cover < 1.0 && seaReaches(g)) cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - shoreHeightAt(g)));
-  if (cover < 1.0 && uHasOcean && uDisplace > 0.5 && bilinear(uToOcean, g) < 1.5 * max(uMeshCell.x, uMeshCell.y) * uSpacing) {
+  // On the banks of a river the height itself: the mean around takes in its deep bed, and the sea would cover them
+  if (cover < 1.0 && seaReaches(g)) cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - (freshEdge(g) < 2.0 * uSpacing ? finalHeightAt(g) : shoreHeightAt(g))));
+  // Where the mesh dips below the sea; not nearer to a river, whose water ends at its own edge
+  float toOcean = uHasOcean ? bilinear(uToOcean, g) : 1e9;
+  if (cover < 1.0 && uDisplace > 0.5 && toOcean < 1.5 * max(uMeshCell.x, uMeshCell.y) * uSpacing && toOcean < freshEdge(g)) {
     cover = max(cover, smoothstep(0.0, FULL_DEPTH_M, uSeaLevel - meshHeightAt(g, true)));
   }
   return cover;
