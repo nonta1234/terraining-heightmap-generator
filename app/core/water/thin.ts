@@ -46,7 +46,7 @@ const SAMPLE_STEP = 0.25
 const EVEN_PX = 3
 const NONE = 1e6
 
-interface ThinWaterFields {
+export interface ThinWaterFields {
   /** Distance (m) from each sample to its centerline point; NONE (1e6) where there is none */
   thinDist: Float32Array
   /** Half width (m) of the water at that centerline point */

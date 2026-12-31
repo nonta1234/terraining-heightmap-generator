@@ -62,6 +62,18 @@ export interface WaterFields {
   estuary: Float32Array
 }
 
+/** One shape and one surface for all fresh water (core/water/level.ts) */
+export interface WaterLevelFields {
+  /** Signed distance (m) to the edge of the fresh water, negative inside, half a sample beyond the mapped shoreline; 1e6 m away from it */
+  shape: Float32Array
+  /** Height (m) of the surface, also beside the water, before it is pulled to the sea level at a mouth; the sea level away from it */
+  level: Float32Array
+  /** Way through the water to the sea (m); 1e6 m without one */
+  path: Float32Array
+  /** Half width (m) of the water; less than a sample only where it is narrower than the grid */
+  half: Float32Array
+}
+
 export interface WaterMesh {
   /** x, y per vertex (grid coordinates) */
   positions: Float32Array
