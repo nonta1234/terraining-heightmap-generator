@@ -14,13 +14,15 @@ import { assembleDem, prefetchDem } from '~/core/fetch/dem'
 import { planTiles } from '~/core/fetch/plan'
 import { demPlanMargin } from '~/core/grid/heightStep'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
-import { buildPackedWaterLevel } from '~/core/water/level'
+import { buildPackedWaterLevelBeside } from '~/core/water/level'
 import { findSeaLevel } from '~/core/water/seaLevel'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { assembleLandCover } from '~/core/fetch/landCover'
+import { lookIn } from '~/core/fetch/previewParts'
 import { ArchiveCache } from '~/core/dl/archiveCache'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
+import type { PreviewPart } from '~/core/fetch/previewParts'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, TileCount, WaterRequest, WaterResult } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
@@ -41,6 +43,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   public cancel() {
     this.generation++
     this.ctx.scheduler.cancel()
+    this.ctx.parts.stop(new CancelledError())
     this.chunks.stop()
     this.chunks.abort(new CancelledError())
   }
@@ -121,6 +124,16 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
    * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
    */
   public async buildWater(request: WaterRequest, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
+    const look = this.ctx.parts.open()
+    try {
+      const result = await this.assembleWaterWithLevel(request, look, onTiles)
+      return Comlink.transfer(result, waterBuffers(result))
+    } finally {
+      look.end()
+    }
+  }
+
+  private async assembleWaterWithLevel(request: WaterRequest, look: PreviewPart, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
     const result = await assembleWater(this.ctx, grid, request.source, request.keys, request.lineClasses, check, onTiles)
@@ -131,10 +144,11 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (this.demCopy === copy) this.demCopy = undefined
     if (heights?.length === result.mask.length) {
       const t0 = performance.now()
-      result.level = buildPackedWaterLevel({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, grid.spacing)
+      result.level = await buildPackedWaterLevelBeside({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, grid.spacing, lookIn(look))
+      check()
       result.stats.ms.level = performance.now() - t0
     }
-    return Comlink.transfer(result, waterBuffers(result))
+    return result
   }
 
   /**
@@ -154,8 +168,13 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   public async buildLandCover(request: LandCoverRequest): Promise<LandCoverResult> {
     // The heights of the same Preview tell bare mountains from desert; taken now, before buildWater lets them go
     const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
-    const result = await assembleLandCover(this.ctx, createSampleGrid(request.grid), this.canceller(), copy?.heights)
-    return Comlink.transfer(result, [result.data.buffer, result.wet.buffer])
+    const part = this.ctx.parts.open()
+    try {
+      const result = await assembleLandCover(this.ctx, createSampleGrid(request.grid), part, this.canceller(), copy?.heights)
+      return Comlink.transfer(result, [result.data.buffer, result.wet.buffer])
+    } finally {
+      part.end()
+    }
   }
 
   /**

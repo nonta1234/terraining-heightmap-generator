@@ -10,6 +10,7 @@ import initPipeline from '~~/wasm/pipeline_lib/pkg'
 import initPng from '~~/wasm/png_lib/pkg'
 import { FetchScheduler } from './scheduler'
 import { TileCache } from './tileCache'
+import { PreviewParts } from './previewParts'
 import type { FetchOutcome, SchedulerStats, TilePlan } from '~/types/fetch'
 import type { Mosaic } from '~/types/grid'
 import type { RasterDemSource } from '~/types/sources'
@@ -26,6 +27,8 @@ export class FetchContext {
   readonly scheduler = new FetchScheduler()
   readonly cache = new TileCache(CACHE_BYTES)
   readonly vectorCache = new TileCache<Uint8Array>(VECTOR_CACHE_BYTES)
+  /** Workers for the parts of the Preview; cancel() stops them */
+  readonly parts = new PreviewParts()
   private decoders: DecoderSlot[] = []
   private nextDecoder = 0
   /** Raster tiles being fetched and decoded, shared by concurrent requests of the same tile (DL chunks overlap) */

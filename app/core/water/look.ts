@@ -67,8 +67,8 @@ const evenOut = (v: Float32Array, { width, height }: RasterSize, r: number) => {
   pass(height, width, width, 1)
 }
 
-/** data: PackedWaterLevel; sea: as SEA_PARTS; spacing in m */
-export const buildWaterLook = (data: Float32Array, sea: Uint8Array, size: RasterSize, spacing: number): WaterLook => {
+/** shape and halfWidth: as in WaterLevelFields; sea: as SEA_PARTS; spacing in m */
+export const buildWaterLook = (shapes: Float32Array, halfWidth: Float32Array, sea: Uint8Array, size: RasterSize, spacing: number): WaterLook => {
   const step = Math.max(1, Math.ceil(LEAST_CELL_M / spacing))
   const cell = step * spacing
   const width = Math.ceil(size.width / step)
@@ -83,8 +83,8 @@ export const buildWaterLook = (data: Float32Array, sea: Uint8Array, size: Raster
       let shape = Infinity
       for (let j = y * step; j < Math.min((y + 1) * step, size.height); j++) {
         for (let i = j * size.width + x * step; i < j * size.width + Math.min((x + 1) * step, size.width); i++) {
-          shape = Math.min(shape, data[4 * i]!)
-          if (data[4 * i]! < 0) half[k] = Math.min(Math.max(half[k]!, data[4 * i + 3]!), HALF_WIDE_M)
+          shape = Math.min(shape, shapes[i]!)
+          if (shapes[i]! < 0) half[k] = Math.min(Math.max(half[k]!, halfWidth[i]!), HALF_WIDE_M)
         }
       }
       const isSea = sea[c] === 0

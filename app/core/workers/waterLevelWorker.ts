@@ -4,14 +4,18 @@
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { packedLevelBuffers, WaterLevelBuild } from '~/core/water/level'
+import { packedLevelBuffers, WaterLevelBuild, withLook } from '~/core/water/level'
+import { lookIn, PreviewParts } from '~/core/fetch/previewParts'
+import type { PreviewPart } from '~/core/fetch/previewParts'
 import type { PackedWaterLevel, WaterLevelRows, WaterLevelSetup } from '~/types/water'
 import type { WaterLevelWorkerApi } from '~/types/workers'
 
 class WaterLevelWorker implements WaterLevelWorkerApi {
   private build?: WaterLevelBuild
+  private look?: PreviewPart
 
   public async begin(setup: WaterLevelSetup) {
+    this.look = new PreviewParts().open()
     await init()
     this.build = new WaterLevelBuild(setup)
   }
@@ -20,8 +24,8 @@ class WaterLevelWorker implements WaterLevelWorkerApi {
     this.build!.add(rows)
   }
 
-  public finish(): PackedWaterLevel {
-    const packed = this.build!.finishPacked()
+  public async finish(): Promise<PackedWaterLevel> {
+    const packed = await withLook(this.build!.finishPacked(lookIn(this.look!)))
     return Comlink.transfer(packed, packedLevelBuffers(packed))
   }
 }
