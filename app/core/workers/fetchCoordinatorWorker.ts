@@ -14,7 +14,8 @@ import { assembleDem, prefetchDem } from '~/core/fetch/dem'
 import { planTiles } from '~/core/fetch/plan'
 import { demPlanMargin } from '~/core/grid/heightStep'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
-import { prepareWaterSurface } from '~/core/preview/waterSurface'
+import { buildPackedWaterLevel } from '~/core/water/level'
+import { findSeaLevel } from '~/core/water/seaLevel'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { assembleLandCover } from '~/core/fetch/landCover'
 import { ArchiveCache } from '~/core/dl/archiveCache'
@@ -130,15 +131,8 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (this.demCopy === copy) this.demCopy = undefined
     if (heights?.length === result.mask.length) {
       const t0 = performance.now()
-      // Reported at every triangle: one report in 100 ms is enough
-      let reported = t0
-      result.surface = prepareWaterSurface(grid, result, heights, grid.spacing, onTiles && ((share) => {
-        const now = performance.now()
-        if (now - reported < 100) return
-        reported = now
-        onTiles({ done: result.stats.tiles, total: result.stats.tiles, steps: 2 + share })
-      }))
-      result.stats.ms.surface = performance.now() - t0
+      result.level = buildPackedWaterLevel({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, grid.spacing)
+      result.stats.ms.level = performance.now() - t0
     }
     return Comlink.transfer(result, waterBuffers(result))
   }

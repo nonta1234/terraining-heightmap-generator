@@ -33,8 +33,6 @@ const pushWater = () => {
   const v = view()
   if (!v) return
   v.setShowCorrection(correction.contours)
-  v.setThinWater(water.thinWater)
-  v.setWaterLines(water.waterLines, water.lineWidth)
   v.setWaterStage(clone(waterStage))
 }
 /** The correction is used: on, and the Preview in the viewer is without Bathymetry */
@@ -60,7 +58,7 @@ const pushCorrection = () => {
 }
 
 watch(effects, pushEffects, { deep: true })
-watch([waterStage, water], pushWater, { deep: true })
+watch(waterStage, pushWater, { deep: true })
 watch(() => [correctionActive.value, correction.points], pushCorrection, { deep: true })
 watch(() => correction.contours, v => view()?.setShowCorrection(v))
 

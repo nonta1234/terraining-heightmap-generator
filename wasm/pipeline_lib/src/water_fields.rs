@@ -1,4 +1,4 @@
-//! Water distance fields (ADR 0005 §16 / §18 / §19 / §21 / §22; method and result type in
+//! Water distance fields (ADR 0005 §16 / §18 / §22; method and result type in
 //! `app/core/water/distance.ts`). f64 arithmetic, f32 storage, fixed loop orders and tie breaks.
 //! Index loops are kept on purpose (the grid indices are the algorithm's).
 #![allow(clippy::needless_range_loop)]
@@ -20,8 +20,6 @@ const WATER_FRESH: u8 = 2;
 const WATER_UNKNOWN: u8 = 4;
 const WATER: u8 = WATER_OCEAN | WATER_FRESH;
 
-/// ESTUARY_LIMIT_M = PROFILE_LIMITS.ocean.water (app/core/water/profile.ts)
-const ESTUARY_LIMIT_M: f64 = 500.0;
 const NO_SHORE_M: f64 = 1e6;
 const EXACT_LIMIT_SDF_M: f64 = 600.0;
 const EXACT_LIMIT_LAND_M: f64 = 200.0;
@@ -155,172 +153,6 @@ fn to_meters(edt_px: &[f32], spacing: f64) -> Vec<f32> {
                 ((d as f64 - 0.5) * spacing) as f32
             } else {
                 0.0
-            }
-        })
-        .collect()
-}
-
-/// Binary min-heap of (key, index) with lazy deletion
-struct MinHeap {
-    keys: Vec<f64>,
-    vals: Vec<usize>,
-}
-
-impl MinHeap {
-    fn push(&mut self, key: f64, val: usize) {
-        let mut c = self.keys.len();
-        self.keys.push(key);
-        self.vals.push(val);
-        while c > 0 {
-            let p = (c - 1) >> 1;
-            if self.keys[p] <= key {
-                break;
-            }
-            self.keys[c] = self.keys[p];
-            self.vals[c] = self.vals[p];
-            c = p;
-        }
-        self.keys[c] = key;
-        self.vals[c] = val;
-    }
-
-    fn pop(&mut self) -> (f64, usize) {
-        let top = (self.keys[0], self.vals[0]);
-        let key = self.keys.pop().unwrap();
-        let val = self.vals.pop().unwrap();
-        let size = self.keys.len();
-        if size == 0 {
-            return top;
-        }
-        let mut c = 0;
-        loop {
-            let mut k = 2 * c + 1;
-            if k >= size {
-                break;
-            }
-            if k + 1 < size && self.keys[k + 1] < self.keys[k] {
-                k += 1;
-            }
-            if self.keys[k] >= key {
-                break;
-            }
-            self.keys[c] = self.keys[k];
-            self.vals[c] = self.vals[k];
-            c = k;
-        }
-        self.keys[c] = key;
-        self.vals[c] = val;
-        top
-    }
-}
-
-/// 16-neighbour steps (dx, dy, length)
-const STEP_XY: [(i32, i32); 16] = [
-    (1, 0),
-    (-1, 0),
-    (0, 1),
-    (0, -1),
-    (1, 1),
-    (1, -1),
-    (-1, 1),
-    (-1, -1),
-    (2, 1),
-    (2, -1),
-    (-2, 1),
-    (-2, -1),
-    (1, 2),
-    (1, -2),
-    (-1, 2),
-    (-1, -2),
-];
-
-/// Distance within water to the ocean / fresh boundary
-fn estuary_distance(mask: &[u8], w: usize, h: usize, spacing: f64, limit_m: f64) -> Vec<f32> {
-    let n = w * h;
-    let mut dist = vec![f64::INFINITY; n];
-    let ty = |m: u8| -> u8 {
-        if m & WATER_OCEAN != 0 {
-            1
-        } else if m & WATER_FRESH != 0 {
-            2
-        } else {
-            0
-        }
-    };
-    let mut heap = MinHeap {
-        keys: Vec::with_capacity(1024),
-        vals: Vec::with_capacity(1024),
-    };
-    for y in 0..h {
-        for x in 0..w {
-            let i = y * w + x;
-            let t = ty(mask[i]);
-            if t == 0 {
-                continue;
-            }
-            let other = 3 - t;
-            if (x > 0 && ty(mask[i - 1]) == other)
-                || (x < w - 1 && ty(mask[i + 1]) == other)
-                || (y > 0 && ty(mask[i - w]) == other)
-                || (y < h - 1 && ty(mask[i + w]) == other)
-            {
-                dist[i] = 0.5;
-                heap.push(0.5, i);
-            }
-        }
-    }
-    let steps: Vec<(i32, i32, f64)> = STEP_XY
-        .iter()
-        .map(|&(dx, dy)| (dx, dy, ((dx * dx + dy * dy) as f64).sqrt()))
-        .collect();
-    let limit = limit_m / spacing;
-    let (s, rows) = (w as i32, h as i32);
-    while !heap.keys.is_empty() {
-        let (d, i) = heap.pop();
-        if d > dist[i] || d > limit {
-            continue;
-        }
-        let x = (i % w) as i32;
-        let y = (i / w) as i32;
-        for &(dx, dy, len) in &steps {
-            let nx = x + dx;
-            let ny = y + dy;
-            if nx < 0 || nx >= s || ny < 0 || ny >= rows {
-                continue;
-            }
-            let j = (ny * s + nx) as usize;
-            if ty(mask[j]) == 0 {
-                continue;
-            }
-            // Knight moves pass between two samples: both must be water. Diagonal moves are not tested on purpose: a
-            // river one sample wide on a diagonal is rasterized as samples joined at their corners only, the same shape
-            // as two land samples touching at a corner, and testing would cut such rivers off from the estuary (user
-            // decision 2026-12-11: the shortcut of a few samples between corner-touching water bodies is accepted)
-            if dx.abs() == 2
-                && (ty(mask[(y * s + x + dx / 2) as usize]) == 0
-                    || ty(mask[(ny * s + x + dx / 2) as usize]) == 0)
-            {
-                continue;
-            }
-            if dy.abs() == 2
-                && (ty(mask[((y + dy / 2) * s + x) as usize]) == 0
-                    || ty(mask[((y + dy / 2) * s + nx) as usize]) == 0)
-            {
-                continue;
-            }
-            let nd = d + len;
-            if nd < dist[j] {
-                dist[j] = nd;
-                heap.push(nd, j);
-            }
-        }
-    }
-    dist.iter()
-        .map(|&d| {
-            if d <= limit {
-                (d * spacing) as f32
-            } else {
-                NO_SHORE_M as f32
             }
         })
         .collect()
@@ -673,7 +505,7 @@ fn exact_px(assigned: &[i32], active: &[u8], xy: &[f32], n: usize, i: usize) -> 
     }
 }
 
-/// sdf, toOcean, toFresh, estuary. `report`: called with the share done after each part (by its usual time)
+/// sdf, toOcean, toFresh. `report`: called with the share done after each part (by its usual time)
 pub fn build(
     mask: &[u8],
     w: usize,
@@ -681,7 +513,7 @@ pub fn build(
     spacing: f64,
     segments: Option<&[f32]>,
     report: &dyn Fn(f64),
-) -> [Vec<f32>; 4] {
+) -> [Vec<f32>; 3] {
     let mut to_ocean = to_meters(&edt(mask, w, h, |m| m & WATER_OCEAN != 0), spacing);
     report(0.1);
     let mut to_fresh = to_meters(&edt(mask, w, h, |m| m & WATER_FRESH != 0), spacing);
@@ -699,11 +531,9 @@ pub fn build(
         })
         .collect();
     report(0.3);
-    let estuary = estuary_distance(mask, w, h, spacing, ESTUARY_LIMIT_M);
-    report(0.4);
     let xy = match segments {
         Some(s) if !s.is_empty() => s,
-        _ => return [sdf, to_ocean, to_fresh, estuary],
+        _ => return [sdf, to_ocean, to_fresh],
     };
     let segs = classify_segments(mask, w, h, xy);
     let index = SegmentIndex::new(&segs, w, h);
@@ -750,10 +580,10 @@ pub fn build(
         }
         report(share);
     }
-    [sdf, to_ocean, to_fresh, estuary]
+    [sdf, to_ocean, to_fresh]
 }
 
-/// Wasm entry: the four fields concatenated (sdf, toOcean, toFresh, estuary; width × height each).
+/// Wasm entry: the three fields concatenated (sdf, toOcean, toFresh; width × height each).
 /// `segments`: polygon edges in grid coordinates (x0, y0, x1, y1 per edge), or omitted for the binary version.
 /// `report`: called with the share done on the way
 #[wasm_bindgen]
@@ -770,133 +600,11 @@ pub fn build_water_fields(
             r.call(&JsValue::UNDEFINED, share);
         }
     };
-    let [sdf, to_ocean, to_fresh, estuary] =
+    let [sdf, to_ocean, to_fresh] =
         build(mask, width, height, spacing, segments.as_deref(), &report);
-    let mut out = Vec::with_capacity(4 * width * height);
+    let mut out = Vec::with_capacity(3 * width * height);
     out.extend_from_slice(&sdf);
     out.extend_from_slice(&to_ocean);
     out.extend_from_slice(&to_fresh);
-    out.extend_from_slice(&estuary);
     out
-}
-
-/// Samples this close (px) to a waterway line or to a thin water centerline link the channel (any line width: a line
-/// always has a sample within 0.5 px in every step along it, so these samples form an 8-connected path)
-const CHANNEL_LINK_PX: f64 = 0.75;
-
-/// Channel estuary distance (m, ADR 0005 §28) on land samples near thin water and waterway line channels: the
-/// distance from the ocean measured through fresh water and the channels, so only channels that reach the sea are
-/// pulled to the ocean profile. Steps (8 neighbours) go from the ocean into "links" (fresh water, or land within
-/// the channel core) and from links into "banks" (other land samples the channel distances reach: the channel
-/// walls), and banks pass on only to banks, so a channel does not connect to the sea through the walls of another.
-/// NO_SHORE_M on water samples, farther than ESTUARY_LIMIT_M, or unconnected.
-pub fn channel_estuary(
-    mask: &[u8],
-    thin_dist: &[f32],
-    thin_half: &[f32],
-    line_dist: &[f32],
-    w: usize,
-    h: usize,
-    spacing: f64,
-) -> Vec<f32> {
-    const BLOCKED: u8 = 0;
-    const LINK: u8 = 1;
-    const BANK: u8 = 2;
-    const OCEAN: u8 = 3;
-    let n = w * h;
-    let link = CHANNEL_LINK_PX * spacing;
-    let class: Vec<u8> = (0..n)
-        .map(|i| {
-            let m = mask[i];
-            if m & WATER_OCEAN != 0 {
-                return OCEAN;
-            }
-            if m & WATER_FRESH != 0 {
-                return LINK;
-            }
-            let t = thin_dist[i] as f64;
-            let l = line_dist[i] as f64;
-            if l <= link || (t < 1e5 && t <= link.max(thin_half[i] as f64)) {
-                LINK
-            } else if (l < 1e5 || t < 1e5) && m & WATER_UNKNOWN == 0 {
-                BANK
-            } else {
-                BLOCKED
-            }
-        })
-        .collect();
-    let mut dist = vec![f64::INFINITY; n];
-    let mut heap = MinHeap {
-        keys: Vec::with_capacity(1024),
-        vals: Vec::with_capacity(1024),
-    };
-    for (i, &c) in class.iter().enumerate() {
-        if c == OCEAN {
-            dist[i] = 0.0;
-            heap.push(0.0, i);
-        }
-    }
-    let limit = ESTUARY_LIMIT_M / spacing;
-    let (s, rows) = (w as i32, h as i32);
-    while !heap.keys.is_empty() {
-        let (d, i) = heap.pop();
-        if d > dist[i] || d > limit {
-            continue;
-        }
-        let from = class[i];
-        let x = (i % w) as i32;
-        let y = (i / w) as i32;
-        for &(dx, dy) in &STEP_XY[..8] {
-            let nx = x + dx;
-            let ny = y + dy;
-            if nx < 0 || nx >= s || ny < 0 || ny >= rows {
-                continue;
-            }
-            let j = (ny * s + nx) as usize;
-            let to = class[j];
-            let ok = match from {
-                OCEAN => to == LINK,
-                LINK => to == LINK || to == BANK,
-                _ => to == BANK,
-            };
-            if !ok {
-                continue;
-            }
-            let nd = d + if dx != 0 && dy != 0 {
-                std::f64::consts::SQRT_2
-            } else {
-                1.0
-            };
-            if nd < dist[j] {
-                dist[j] = nd;
-                heap.push(nd, j);
-            }
-        }
-    }
-    (0..n)
-        .map(|i| {
-            if is_land(mask[i]) && dist[i] <= limit {
-                (dist[i] * spacing) as f32
-            } else {
-                NO_SHORE_M as f32
-            }
-        })
-        .collect()
-}
-
-/// Wasm entry: channel_estuary (width × height)
-#[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn build_channel_estuary(
-    mask: &[u8],
-    thin_dist: &[f32],
-    thin_half: &[f32],
-    line_dist: &[f32],
-    width: usize,
-    height: usize,
-    spacing: f64,
-) -> Vec<f32> {
-    channel_estuary(
-        mask, thin_dist, thin_half, line_dist, width, height, spacing,
-    )
 }

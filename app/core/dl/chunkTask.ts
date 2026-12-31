@@ -4,5 +4,6 @@ import type { ChunkTask } from '~/types/dl'
 export const chunkTaskBuffers = (t: ChunkTask): ArrayBuffer[] => [
   t.dem.data.buffer,
   ...(t.bathymetry ? [t.bathymetry.data.buffer] : []),
+  ...(t.level ? [t.level.level.buffer, t.level.path.buffer] : []),
   ...Object.values(t.water).map(a => (a as Float32Array | Uint8Array).buffer),
 ] as ArrayBuffer[]

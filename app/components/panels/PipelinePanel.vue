@@ -400,7 +400,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <h3 class="section-title"><SectionIcon name="waves" />Shore profile</h3>
-            <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. Drag the curve's points or pick a preset.</HelpTip>
+            <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. Along rivers and lakes, the land may be adjusted over 2 pixels or more so that the shoreline looks natural (0 turns this off). Drag the curve's points or pick a preset.</HelpTip>
             <button type="button" class="icon-button" title="Reset the shore profiles" aria-label="Reset shore profiles" @click="st.resetProfile()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>

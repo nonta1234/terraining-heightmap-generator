@@ -7,7 +7,8 @@
  *   distance there (mask within shoreFade). So the chain is E + max(shoreFade, blur + sharpen). With
  *   erosion, the seam crossfade band (SEAM_BLEND_M) is added: the neighbour's values in the band must be complete too
  * - water stages: they read the height of the sample only, but the distance fields there need the water within the
- *   widest band (water / land side, ocean / fresh), and the banks around the thin water (THIN_REACH_PX)
+ *   widest band (water / land side, ocean / fresh), and the shape of the fresh water beside a bank
+ *   depends on that of LEVEL_REACH_PX samples around
  * The padding is the larger of the two plus the interpolation margin
  */
 import { SEAM_BLEND_M } from './plan'
@@ -15,7 +16,7 @@ import { EFFECT_MAX_RADIUS_M } from '~/core/effects/blurSharpen'
 import { blurLimited, sharpenLimited, spreadReachM, WIDE_REACH_M } from '~/core/effects/slopeLimit'
 import { thermalReachM } from '~/core/effects/erosion'
 import { INTERPOLATION_MARGIN_M } from '~/core/grid/padding'
-import { THIN_REACH_PX } from '~/core/water/thin'
+import { LEVEL_REACH_PX } from '~/core/water/level'
 import type { ChunkEffects } from '~/types/dl'
 import type { ErosionParams } from '~/types/effects'
 import type { WaterProfile } from '~/types/water'
@@ -45,7 +46,7 @@ export const dlPaddingMeters = ({ effects, erosion, water }: PaddingStages, spac
   const eroding = hydraulic + thermal > 0
   const heights = hydraulic + thermal + (eroding ? SEAM_BLEND_M : 0) + Math.max(noise, blurReach + sharpenReach)
   const bands = water
-    ? Math.max(water.ocean.waterWidth, water.ocean.landWidth, water.fresh.waterWidth, water.fresh.landWidth, THIN_REACH_PX * spacing)
+    ? Math.max(water.ocean.waterWidth, water.ocean.landWidth, water.fresh.waterWidth, water.fresh.landWidth + LEVEL_REACH_PX * spacing)
     : 0
   return Math.max(heights, bands) + INTERPOLATION_MARGIN_M
 }

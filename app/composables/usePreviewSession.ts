@@ -5,6 +5,7 @@
 // viewer), display.ts (its display), changes.ts and describe.ts (texts).
 
 import { demStatus, errorMessage, layerTiles, progress, runSnapshot, seabedError, seabedStatus, sessionSettings, shownSnapshot, snapshot, waterError, waterStatus } from './preview/state'
+import { levelPending } from './preview/level'
 import { cancel, start } from './preview/run'
 import { attachView, detachView, hasView } from './preview/view'
 import { savePicture } from './preview/picture'
@@ -36,6 +37,8 @@ export const usePreviewSession = () => {
     runSnapshot: readonly(runSnapshot),
     demStatus: readonly(demStatus),
     waterStatus: readonly(waterStatus),
+    /** The surface of the fresh water is being made again for changed settings */
+    levelPending,
     seabedStatus: readonly(seabedStatus),
     progress: readonly(progress),
     layerTiles: readonly(layerTiles),

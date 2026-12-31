@@ -21,15 +21,10 @@ import type { RasterSize } from '~/types/grid'
 /** Widths below this (px) are thin; the carving fades out from FADE_START_PX to here (shader) */
 export const THIN_MAX_WIDTH_PX = 2.5
 export const THIN_FADE_START_PX = 1.5
-/** Width (px) of the sides of the thin water channel, half of it on each side of the bank (as wide as those of wider fresh water, FRESH_BANK_MIN_PX) */
+/** Width (px) of the sides of the thin water channel, half of it on each side of the bank */
 export const THIN_SLOPE_PX = 2
-/** Water narrower than this (px) gets a shallower channel, in proportion: the channel is wider than the water */
-export const THIN_FULL_WIDTH_PX = 1
 /** Flat radius (px) of the thin water channel around the centerline, by the half width (px) of the water */
 export const thinCorePx = (halfPx: number) => Math.max(halfPx - THIN_SLOPE_PX / 2, 0)
-/** Water lines: flat core radius (px) at least, and the falloff (px) outside the core */
-export const LINE_CORE_PX = 0.5
-export const LINE_FALLOFF_PX = 1
 /** How far (px) around the area banks change the thin water in it: across the water, along it (evenHalves) and the sides */
 export const THIN_REACH_PX = 8
 
@@ -46,7 +41,7 @@ const SAMPLE_STEP = 0.25
 const EVEN_PX = 3
 const NONE = 1e6
 
-interface ThinWaterFields {
+export interface ThinWaterFields {
   /** Distance (m) from each sample to its centerline point; NONE (1e6) where there is none */
   thinDist: Float32Array
   /** Half width (m) of the water at that centerline point */
@@ -348,24 +343,8 @@ class BucketIndex {
   }
 }
 
-/**
- * Water lines (ADR 0005 §26): distance (m) from each sample to the nearest waterway segment, up to the reach of
- * the widest line (core max(0.5 px, MAX_LINE_WIDTH_M / 2) plus the falloff) and a margin; NONE beyond. The width itself is
- * applied in the shader, so changing it does not need a rebuild.
- */
+/** Widest water line (m; ADR 0005 §26) */
 export const MAX_LINE_WIDTH_M = 15
-/** Distances this far (px) beyond the channel too: the preview interpolates them between the samples */
-export const LINE_MARGIN_PX = 1.5
-
-export const buildLineDistance = (lines: Float32Array, size: RasterSize, spacing: number): Float32Array => {
-  const out = new Float32Array(size.width * size.height).fill(NONE)
-  const reach = Math.max(LINE_CORE_PX, MAX_LINE_WIDTH_M / 2 / spacing) + LINE_FALLOFF_PX + LINE_MARGIN_PX
-  forSamplesNear(lines, size, reach, (i, r) => {
-    const m = r * spacing
-    if (m < out[i]!) out[i] = m
-  })
-  return out
-}
 
 /** Each sample within reach (px) of a segment (x0, y0, x1, y1 each, px) with its distance to it (px); a sample may come more than once */
 const forSamplesNear = (segments: Float32Array, size: RasterSize, reach: number, visit: (i: number, r: number) => void) => {

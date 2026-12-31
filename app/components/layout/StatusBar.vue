@@ -114,7 +114,7 @@ const layers = computed(() => {
   // The states are the running Preview's while one runs, else the last one's
   const p = session.runSnapshot.value ?? session.snapshot.value
   if (!p || session.demStatus.value === 'idle') return []
-  const items = [{ name: 'Water', state: layerState(session.waterStatus.value) }]
+  const items = [{ name: 'Water', state: session.levelPending.value ? 'loading' : layerState(session.waterStatus.value) }]
   if (p.bathymetry !== 'none') items.push({ name: 'Seabed', state: layerState(session.seabedStatus.value) })
   return items.filter(i => i.state === 'loading' || i.state === 'failed')
 })

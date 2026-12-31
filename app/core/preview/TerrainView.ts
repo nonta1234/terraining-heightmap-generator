@@ -13,7 +13,7 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EffectPipeline, vertexShader as passVertexShader } from './effectPasses'
 import { COLOR_PRESETS } from './colors'
 import { lightFragmentShader, NO_WATER, skyFragmentShader, skyVertexShader, stagedHeightsFragmentShader, treeDensityFragmentShader, waterLevelFragmentShader } from './shaders'
-import { createDataTexture, createEmptyGroundTexture, createFloatTarget, createFullLightTexture, createLandCoverTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, createTreeTarget, hexToUnit, loadGroundTexture } from './textures'
+import { createDataTexture, createEmptyGroundTexture, createFilteredTexture, createFloatTarget, createFullLightTexture, createLightTarget, createNoLandCoverTexture, createRampTexture, createTreeTarget, hexToUnit, loadGroundTexture } from './textures'
 import { MotionRatio } from './motionRatio'
 import { createMaterials, disposeMaterials, FITS_ALL_M, UNITS_PER_METER, type SceneMaterials } from './materials'
 import { createSeaGeometry, createWallGeometry } from './geometry'
@@ -36,7 +36,7 @@ import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
 import type { AreaPlace, CameraState, ColorStops, FinalHeights, GroundImages, PointReading, ViewMode, ViewState, WaterFieldsInput } from '~/types/preview'
-import type { WaterStageParams } from '~/types/water'
+import type { PackedWaterLevel, WaterStageParams } from '~/types/water'
 
 /** Height between the four samples around a position, as the shaders read it */
 const heightBetween = ({ width, height }: RasterSize, data: Float32Array, x: number, y: number) => {
@@ -163,21 +163,12 @@ export class TerrainView {
   /** The final heights as last read back (readFinalHeights) */
   private finalData?: Float32Array
   private waterLevelMaterial?: ShaderMaterial
-  private water2d?: Mesh
-  private water3d?: Mesh
-  /** The sea beyond its polygons, over all ground it gets to (seaReach.ts) */
+  /** The fresh water, the sea and the sides of the water, in 2D and 3D */
+  private waterMeshes: Mesh[] = []
+  /** The sea, over all ground it gets to (seaReach.ts) */
   private seaGeometry?: BufferGeometry
-  private sea2d?: Mesh
-  private sea3d?: Mesh
-  /** The fresh water surface carried on into the banks */
-  private shore2d?: Mesh
-  private shore3d?: Mesh
-  /** The water in the channels of the water lines and the thin water; made when they are first on */
-  private line2d?: Mesh
-  private line3d?: Mesh
-  /** 3D only: the sides of the water along the area edges, from the surface down to the bottom */
+  /** The sides along the area edges: of the water, from the surface down to the bottom, and of the ground */
   private wallGeometry?: BufferGeometry
-  private wall3d?: Mesh
   /** 3D only: the cross-section of the ground along the area edges, from the terrain down to a base below the lowest point */
   private strata3d?: Mesh
   private resizeObserver: ResizeObserver
@@ -193,7 +184,8 @@ export class TerrainView {
   /** Camera of the last frame, to see whether it has moved */
   private lastView = new Matrix4()
 
-  constructor(container: HTMLElement) {
+  /** sampleGrid: show the grid of the samples, on a mesh with a vertex on each of them (?grid=true) */
+  constructor(container: HTMLElement, private readonly sampleGrid = false) {
     this.container = container
     this.renderer = new WebGLRenderer({ antialias: true, stencil: true })
     this.renderer.setPixelRatio(this.fullRatio)
@@ -203,7 +195,8 @@ export class TerrainView {
     this.rampTexture = createRampTexture(COLOR_PRESETS.grayscale)
     const w = this.water
     this.effects = new EffectPipeline(this.renderer)
-    this.materials = createMaterials({ ramp: this.rampTexture, ground: this.groundTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover }, this.effects.supported)
+    this.materials = createMaterials({ ramp: this.rampTexture, ground: this.groundTexture, emptyMask: w.emptyMask, emptySdf: w.emptySdf, profile: w.profileTexture, light: this.fullLight, landCover: this.noLandCover, look: w.emptyLook }, this.effects.supported)
+    for (const m of this.terrainMaterials) m.uniforms.uSampleGrid.value = sampleGrid
     const t3 = this.materials.terrain3d.uniforms
     this.labels = new ContourLabels({ uExaggeration: t3.uExaggeration, uUnitsPerMeter: t3.uUnitsPerMeter, uDisplace: t3.uDisplace }, this.requestRender)
     this.playArea = new PlayAreaLine(this.materials.terrain2d, this.materials.terrain3d, this.effects.supported)
@@ -271,13 +264,13 @@ export class TerrainView {
     this.demData = data
     this.updateLandMin()
     const m = this.materials
-    const segments = meshSegments(grid)
+    const segments = meshSegments(grid, this.sampleGrid)
     // The plane spans the inner samples: (n - 1) * spacing on each axis
     const plane: RasterSize = {
       width: (grid.nx - 1) * grid.spacing * UNITS_PER_METER,
       height: (grid.ny - 1) * grid.spacing * UNITS_PER_METER,
     }
-    for (const wm of [m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) wm.uniforms.uSize!.value.set(plane.width, plane.height)
+    for (const wm of [m.fresh2d, m.fresh3d, m.sea2d, m.sea3d, m.wall, m.strata]) wm.uniforms.uSize!.value.set(plane.width, plane.height)
     for (const tm of this.terrainMaterials) {
       const u = tm.uniforms
       u.uHeight.value = texture
@@ -304,7 +297,7 @@ export class TerrainView {
     this.scene2d.add(this.mesh2d)
     this.wallGeometry?.dispose()
     this.wallGeometry = createWallGeometry(grid, segments)
-    this.mesh3d = new TerrainMesh(plane, segments, m.terrain3d, m.terrainDepth, m.terrainDepthClear, this.wallGeometry)
+    this.mesh3d = new TerrainMesh(plane, segments, m.terrain3d, m.terrainDepth, m.terrainDepthClear, this.wallGeometry, this.sampleGrid)
     this.mesh3d.setHeights(meshHeights(grid, data, segments))
     this.scene3d.add(this.sky)
     this.scene3d.add(this.mesh3d.group)
@@ -408,7 +401,7 @@ export class TerrainView {
     this.applyColorRange()
     this.requestRender()
     const types = this.water.typesWithReach
-    return { range, shares: types?.length === data.length ? landShares(g, data, types, this.seaLevel, part, this.water.shownLines) : undefined }
+    return { range, shares: types?.length === data.length ? landShares(g, data, types, this.seaLevel, part, this.water.shownFresh) : undefined }
   }
 
   /** Color range of the terrain (and the base of the 3D cross-section): the final range once read back */
@@ -519,14 +512,21 @@ export class TerrainView {
   }
 
   /**
-   * Water type mask, signed distance field (same grid as the preview DEM; ADR 0005 §20 / §21)
-   * and the water polygons for the semi-transparent water surface
+   * Water type mask, distance fields and the surface of the fresh water, on the same grid as the preview DEM (ADR 0005 §20 / §32)
    */
   public setWater(size: RasterSize, water: WaterFieldsInput) {
-    this.water.setFields(size, water, this.demData, this.grid?.spacing ?? 1)
+    this.water.setFields(size, water, this.demData)
     this.updateLandMin()
     this.addWaterMeshes()
     this.effectsDirty = true // noise is land only
+    this.applyWaterUniforms()
+  }
+
+  /** Another shape and surface of the fresh water, for the same water */
+  public setWaterLevel(size: RasterSize, level: PackedWaterLevel) {
+    this.water.setLevel(size, level)
+    this.addWaterMeshes()
+    this.treesDirty = true
     this.applyWaterUniforms()
   }
 
@@ -551,7 +551,7 @@ export class TerrainView {
     this.landCoverTexture?.dispose()
     // Twice the grid height: a device that cannot hold it shows the colors of before
     const fits = 2 * size.height <= this.renderer.capabilities.maxTextureSize
-    this.landCoverTexture = data && fits ? createLandCoverTexture(stackLandCover(data, wet, size), { width: size.width, height: 2 * size.height }) : undefined
+    this.landCoverTexture = data && fits ? createFilteredTexture(stackLandCover(data, wet, size), { width: size.width, height: 2 * size.height }) : undefined
     this.treeLineRise = data && fits ? treeLineRise(aridity) : 0
     for (const m of this.terrainMaterials) {
       m.uniforms.uLandCover.value = this.landCoverTexture ?? this.noLandCover
@@ -621,7 +621,7 @@ export class TerrainView {
     if (!Number.isFinite(height)) return undefined
     const level = this.waterLevelAt(sx, sy)
     if (level !== undefined) return { height, depth: Math.max(level - height, 0) }
-    const ground = groundSampler(g, data, this.water.typesWithReach, this.seaLevel, this.water.shownLines)
+    const ground = groundSampler(g, data, this.water.typesWithReach, this.seaLevel, this.water.shownFresh)
     return { height, slope: ground.slopeAt(Math.round(sx), Math.round(sy)) }
   }
 
@@ -704,7 +704,7 @@ export class TerrainView {
    */
   public setWaterColor(color: string, opacity: number, auto: boolean) {
     const m = this.materials
-    for (const wm of [m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall]) {
+    for (const wm of [m.fresh2d, m.fresh3d, m.sea2d, m.sea3d, m.wall]) {
       ;(wm.uniforms.uWaterColor.value as Vector3).set(...hexToUnit(color))
       wm.uniforms.uOpacity.value = opacity
       if ('uWaterAuto' in wm.uniforms) wm.uniforms.uWaterAuto.value = auto
@@ -747,18 +747,6 @@ export class TerrainView {
     this.requestRender()
   }
 
-  /** Channels through water narrower than the grid (ADR 0005 §25) */
-  public setThinWater(on: boolean) {
-    this.water.setThinWater(on)
-    this.applyWaterUniforms()
-  }
-
-  /** Channels along waterway lines (ADR 0005 §26); width in m */
-  public setWaterLines(on: boolean, width: number) {
-    this.water.setWaterLines(on, width)
-    this.applyWaterUniforms()
-  }
-
   public setUseBathymetry(use: boolean) {
     this.water.setUseBathymetry(use)
     this.applyWaterUniforms()
@@ -799,118 +787,46 @@ export class TerrainView {
   }
 
   private addWaterMeshes() {
-    if (this.water2d) this.scene2d.remove(this.water2d)
-    if (this.water3d) this.scene3d.remove(this.water3d)
-    if (this.sea2d) this.scene2d.remove(this.sea2d)
-    if (this.sea3d) this.scene3d.remove(this.sea3d)
-    if (this.shore2d) this.scene2d.remove(this.shore2d)
-    if (this.shore3d) this.scene3d.remove(this.shore3d)
-    if (this.line2d) this.scene2d.remove(this.line2d)
-    if (this.line3d) this.scene3d.remove(this.line3d)
-    if (this.wall3d) this.scene3d.remove(this.wall3d)
-    this.water2d = undefined
-    this.water3d = undefined
-    this.sea2d = undefined
-    this.sea3d = undefined
-    this.shore2d = undefined
-    this.shore3d = undefined
-    this.line2d = undefined
-    this.line3d = undefined
-    this.wall3d = undefined
-    const geometry = this.water.geometry
-    if (!geometry) return
+    for (const mesh of this.waterMeshes) mesh.removeFromParent()
+    this.waterMeshes = []
+    if (!this.water.hasWater) return
     const m = this.materials
-    const visible = this.water.showWater
-    if (this.wallGeometry) {
-      this.wall3d = new Mesh(this.wallGeometry, m.wall)
-      this.wall3d.rotation.x = -Math.PI / 2
-      this.wall3d.frustumCulled = false
-      this.wall3d.renderOrder = 1
-      this.wall3d.visible = visible
-      this.scene3d.add(this.wall3d)
-    }
-    this.water2d = new Mesh(geometry, m.water2d)
-    this.water3d = new Mesh(geometry, m.water3d)
-    this.water3d.rotation.x = -Math.PI / 2
-    for (const mesh of [this.water2d, this.water3d]) {
-      mesh.frustumCulled = false
-      mesh.renderOrder = 1
-      mesh.visible = visible
-    }
-    this.scene2d.add(this.water2d)
-    this.scene3d.add(this.water3d)
-    if (this.water.hasOcean && this.seaGeometry) {
-      this.sea2d = new Mesh(this.seaGeometry, m.sea2d)
-      this.sea3d = new Mesh(this.seaGeometry, m.sea3d)
-      this.sea3d.rotation.x = -Math.PI / 2
-      for (const mesh of [this.sea2d, this.sea3d]) {
+    const add = (geometry: BufferGeometry | undefined, material2d: ShaderMaterial | undefined, material3d: ShaderMaterial, order: number) => {
+      if (!geometry) return
+      const mesh3d = new Mesh(geometry, material3d)
+      mesh3d.rotation.x = -Math.PI / 2
+      this.scene3d.add(mesh3d)
+      const meshes = [mesh3d]
+      if (material2d) {
+        const mesh2d = new Mesh(geometry, material2d)
+        this.scene2d.add(mesh2d)
+        meshes.push(mesh2d)
+      }
+      for (const mesh of meshes) {
         mesh.frustumCulled = false
-        mesh.renderOrder = 3 // after the fresh water, which may lie over ground below the sea level
-        mesh.visible = visible
+        mesh.renderOrder = order
+        mesh.visible = this.water.showWater
       }
-      this.scene2d.add(this.sea2d)
-      this.scene3d.add(this.sea3d)
+      this.waterMeshes.push(...meshes)
     }
-    if (this.water.shoreGeometry) {
-      this.shore2d = new Mesh(this.water.shoreGeometry, m.shore2d)
-      this.shore3d = new Mesh(this.water.shoreGeometry, m.shore3d)
-      this.shore3d.rotation.x = -Math.PI / 2
-      for (const mesh of [this.shore2d, this.shore3d]) {
-        mesh.frustumCulled = false
-        mesh.renderOrder = 2 // after the polygons, which it leaves out
-        mesh.visible = visible
-      }
-      this.scene2d.add(this.shore2d)
-      this.scene3d.add(this.shore3d)
-    }
-    this.updateLineMeshes()
-  }
-
-  /** Show the water in the channels of the water lines and the thin water while they are cut */
-  private updateLineMeshes() {
-    const geometry = this.water.geometry && this.grid ? this.water.channelGeometry() : undefined
-    if (this.line2d?.geometry !== geometry) {
-      if (this.line2d) this.scene2d.remove(this.line2d)
-      if (this.line3d) this.scene3d.remove(this.line3d)
-      this.line2d = this.line3d = undefined
-      if (geometry) {
-        this.line2d = new Mesh(geometry, this.materials.line2d)
-        this.line3d = new Mesh(geometry, this.materials.line3d)
-        this.line3d.rotation.x = -Math.PI / 2
-        for (const mesh of [this.line2d, this.line3d]) {
-          mesh.frustumCulled = false
-          mesh.renderOrder = 1.5 // after the polygons they run through, before the strip and the sea, which fade out where they meet
-        }
-        this.scene2d.add(this.line2d)
-        this.scene3d.add(this.line3d)
-      }
-    }
-    for (const mesh of [this.line2d, this.line3d]) if (mesh) mesh.visible = this.water.showWater
+    add(this.wallGeometry, undefined, m.wall, 1)
+    add(this.water.geometry, m.fresh2d, m.fresh3d, 1)
+    // After the fresh water, which may lie over ground below the sea level
+    if (this.water.hasOcean) add(this.seaGeometry, m.sea2d, m.sea3d, 2)
   }
 
   private applyWaterUniforms() {
     this.stagedDirty = true
     this.onHeightsChange?.()
-    const { uWaterLines, uLineWidth, uThinWater } = this.materials.terrain2d.uniforms
-    const channels = () => `${uWaterLines.value ? uLineWidth.value : 0} ${uThinWater.value}`
-    const before = channels()
     for (const m of this.terrainMaterials) this.water.applyTo(m.uniforms, this.heightRange, this.landMin)
-    // No trees in the channels
-    if (channels() !== before) this.treesDirty = true
-    this.updateLineMeshes()
     // Keep the last read-back range while the stages change, so the colors do not jump to the estimate and back
     this.applyColorRange()
     const m = this.materials
-    for (const wm of [m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d]) wm.uniforms.uCorrectionShade.value = this.water.correctionShadeOn
+    for (const wm of [m.fresh2d, m.fresh3d, m.sea2d, m.sea3d]) wm.uniforms.uCorrectionShade.value = this.water.correctionShadeOn
+    for (const wm of [m.fresh2d, m.fresh3d, m.sea2d, m.sea3d]) this.water.applyLook(wm.uniforms)
     const visible = this.water.showWater
-    m.terrainDepth.visible = m.terrainDepthClear.visible = visible && !!this.water.geometry
-    if (this.water2d) this.water2d.visible = visible
-    if (this.water3d) this.water3d.visible = visible
-    if (this.sea2d) this.sea2d.visible = visible
-    if (this.sea3d) this.sea3d.visible = visible
-    if (this.shore2d) this.shore2d.visible = visible
-    if (this.shore3d) this.shore3d.visible = visible
-    if (this.wall3d) this.wall3d.visible = visible
+    m.terrainDepth.visible = m.terrainDepthClear.visible = visible && this.water.hasWater
+    for (const mesh of this.waterMeshes) mesh.visible = visible
     this.requestRender()
   }
 
@@ -927,7 +843,7 @@ export class TerrainView {
   /** Relief of the 3D terrain, water surface and edge sides: 1 normal, 0 flat */
   private setDisplace(value: number) {
     const m = this.materials
-    for (const material of [m.terrain3d, m.water3d, m.sea3d, m.shore3d, m.line3d, m.wall, m.strata]) material.uniforms.uDisplace!.value = value
+    for (const material of [m.terrain3d, m.fresh3d, m.sea3d, m.wall, m.strata]) material.uniforms.uDisplace!.value = value
   }
 
   public setExaggeration(value: number) {

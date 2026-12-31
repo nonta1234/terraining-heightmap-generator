@@ -19,6 +19,7 @@ import { rasterizeWater } from '~/core/fetch/water'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { coarseCorrection } from '~/core/water/depthCorrection'
 import { seabedDetailActive, seabedDetailNeed } from '~/core/water/seabedDetail'
+import { cropLevel } from '~/core/water/level'
 import { profileTable } from '~/core/water/profile'
 import { axisWeight, blendSamples, planChunks, storedRange } from './plan'
 import { readFloats, openDlDir } from './opfs'
@@ -47,9 +48,6 @@ const waterSettings = (w: DownloadWater, spacing: number): WaterStageSettings =>
   landWidthFresh: w.fresh.landWidth,
   landOffset: w.landOffset,
   useBathymetry: w.bathymetry !== null,
-  thinWater: w.thinWater,
-  waterLines: w.waterLines,
-  lineWidth: w.lineWidth,
   spacing,
 })
 
@@ -208,7 +206,7 @@ export const renderOutput = async (
         demTiles = p
         reportTiles()
       } }),
-      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false, (n) => {
+      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, (n) => {
         waterCount = n
         reportTiles()
       }),
@@ -244,6 +242,8 @@ export const renderOutput = async (
       interpolation: job.interpolation,
       bathymetry: bathymetry?.mosaic ?? null,
       water: water.raster,
+      level: w?.level ? cropLevel(w.level, g) : null,
+      levelOptions: { thinWater: !!w?.thinWater, waterLines: !!w?.waterLines, lineWidth: w?.lineWidth ?? 0 },
       coarse,
       seabedDetail,
       settings: w ? waterSettings(w, g.spacing) : null,

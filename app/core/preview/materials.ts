@@ -28,6 +28,8 @@ interface UniformTextures {
   light: Texture
   /** No land cover until it is fetched */
   landCover: Texture
+  /** Look of the water until there is one */
+  look: Texture
 }
 
 /** Directions in which the realistic colors look for the land around at the sea (uCoastTaps) */
@@ -94,20 +96,13 @@ const terrainUniforms = (t: UniformTextures) => ({
   uWaterMask: { value: t.emptyMask },
   uSdf: { value: t.emptySdf },
   uToOcean: { value: t.emptySdf },
-  uToFresh: { value: t.emptySdf },
   uWaterStage: { value: false },
   uBathymetry: { value: t.emptySdf },
   uUseBathymetry: { value: false },
   uCorrection: { value: t.emptySdf },
   uUseCorrection: { value: false },
-  uEstuary: { value: t.emptySdf },
-  uLevelDrop: { value: null as Texture | null },
-  uThinDist: { value: t.emptySdf },
-  uThinHalf: { value: t.emptySdf },
-  uThinWater: { value: false },
-  uLineDist: { value: t.emptySdf },
-  uWaterLines: { value: false },
-  uLineWidth: { value: 10 },
+  uLevel: { value: t.emptySdf },
+  uHasFresh: { value: false },
   uDepthOcean: { value: 0 },
   uDepthFresh: { value: 0 },
   uWidthOcean: { value: 0 },
@@ -121,6 +116,7 @@ const terrainUniforms = (t: UniformTextures) => ({
   uDistanceStep: { value: 100 },
   uShowCorrection: { value: false },
   uContourStep: { value: 0 },
+  uSampleGrid: { value: false },
   uFitRange: { value: new Vector2(-FITS_ALL_M, FITS_ALL_M) },
 })
 
@@ -143,21 +139,14 @@ const SHARED_WITH_WATER = [
   'uWaterMask',
   'uSdf',
   'uToOcean',
-  'uToFresh',
   'uWaterStage',
   'uHasOcean',
   'uBathymetry',
   'uUseBathymetry',
   'uCorrection',
   'uUseCorrection',
-  'uEstuary',
-  'uLevelDrop',
-  'uThinDist',
-  'uThinHalf',
-  'uThinWater',
-  'uLineDist',
-  'uWaterLines',
-  'uLineWidth',
+  'uLevel',
+  'uHasFresh',
   'uDepthOcean',
   'uDepthFresh',
   'uWidthOcean',
@@ -172,6 +161,7 @@ const SHARED_WITH_WATER = [
   'uLight',
   'uFitRange',
   'uSeaWarmth',
+  'uSampleGrid',
 ] as const satisfies readonly (keyof TerrainUniforms)[]
 
 /** Steps from the water to its bank for the foam (bankDistance in shaders.ts) */
@@ -181,7 +171,7 @@ const FOAM_STEPS = 3
  * Uniforms of the water surface shaders (shaders.ts). The shared ones are the terrain material's own objects, so
  * every change to the terrain reaches the water without being set twice
  */
-const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
+const waterUniforms = (terrain: TerrainUniforms, displace: number, look: Texture) => ({
   ...(Object.fromEntries(SHARED_WITH_WATER.map(k => [k, terrain[k]])) as Pick<TerrainUniforms, typeof SHARED_WITH_WATER[number]>),
   uUnitsPerMeter: { value: UNITS_PER_METER },
   uDisplace: { value: displace },
@@ -191,6 +181,8 @@ const waterUniforms = (terrain: TerrainUniforms, displace: number) => ({
   uWaterAuto: { value: true },
   uCorrectionShade: { value: false },
   uFoamSteps: { value: FOAM_STEPS },
+  uLook: { value: look },
+  uLookSize: { value: new Vector2(1, 1) },
 })
 
 /** Materials with their uniforms typed by name (ShaderMaterial types them as a string index) */
@@ -208,17 +200,12 @@ export interface SceneMaterials {
   terrainDepth: TerrainMaterial
   /** Sets the depth back to the far end, but not where the cards are (terrainDepth) */
   terrainDepthClear: ShaderMaterial
-  water2d: WaterMaterial
-  water3d: WaterMaterial
-  /** The sea beyond its polygons */
+  /** The fresh water, and the sea where it runs into that */
+  fresh2d: WaterMaterial
+  fresh3d: WaterMaterial
+  /** The rest of the sea */
   sea2d: WaterMaterial
   sea3d: WaterMaterial
-  /** The strip that carries the fresh water surface on into the banks */
-  shore2d: WaterMaterial
-  shore3d: WaterMaterial
-  /** The water in the channels of the water lines and the thin water */
-  line2d: WaterMaterial
-  line3d: WaterMaterial
   /** 3D only: the sides of the water along the area edges */
   wall: WaterMaterial
   /** 3D only: the cross-section of the ground along the area edges */
@@ -255,21 +242,17 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   }
-  const water2d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
-  const water3d = new ShaderMaterial({ ...waterParams, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
-  // Each pixel takes the water once: the sea and the strip overlap the polygons, and a surface on a slope can lie behind another
+  const waterOf = (terrain: TerrainMaterial, displace: number) => waterUniforms(terrain.uniforms, displace, textures.look)
+  // Each pixel takes the water once: the sea lies under the fresh water at a mouth, and a surface on a slope can lie behind another
   const once = { stencilWrite: true, stencilRef: WATER_STENCIL, stencilFunc: NotEqualStencilFunc, stencilFuncMask: WATER_STENCIL, stencilWriteMask: WATER_STENCIL, stencilZPass: ReplaceStencilOp }
-  for (const material of [water2d, water3d]) Object.assign(material, once)
-  const sea2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
-  const sea3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
-  const shore2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
-  const shore3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
-  const line2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain2d.uniforms, 0) }) as WaterMaterial
-  const line3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterUniforms(terrain3d.uniforms, 1) }) as WaterMaterial
+  const fresh2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterOf(terrain2d, 0) }) as WaterMaterial
+  const fresh3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterOf(terrain3d, 1) }) as WaterMaterial
+  const sea2d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterOf(terrain2d, 0) }) as WaterMaterial
+  const sea3d = new ShaderMaterial({ ...waterParams, ...once, uniforms: waterOf(terrain3d, 1) }) as WaterMaterial
   const wall = new ShaderMaterial({
     vertexShader: waterWallVertexShader,
     fragmentShader: waterWallFragmentShader,
-    uniforms: waterUniforms(terrain3d.uniforms, 1),
+    uniforms: waterOf(terrain3d, 1),
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
@@ -279,11 +262,11 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     vertexShader: strataVertexShader,
     fragmentShader: strataFragmentShader,
     // The color range sets the base and the layer thickness; shared, so it follows the carving
-    uniforms: { ...waterUniforms(t3, 1), uMinHeight: t3.uMinHeight, uMaxHeight: t3.uMaxHeight },
+    uniforms: { ...waterOf(terrain3d, 1), uMinHeight: t3.uMinHeight, uMaxHeight: t3.uMaxHeight },
     side: DoubleSide,
   })
   if (stagedHeights) {
-    for (const material of [terrain2d, terrain3d, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
+    for (const material of [terrain2d, terrain3d, fresh2d, fresh3d, sea2d, sea3d, wall, strata]) material.defines = { STAGED_HEIGHTS: '' }
   }
   terrain3d.defines = { ...terrain3d.defines, CHUNKED: '' }
   // The cards of the trees are drawn before the terrain (treeCards.ts), so that it is not shaded under them: the depth
@@ -307,13 +290,11 @@ export const createMaterials = (textures: UniformTextures, stagedHeights: boolea
     ...keepCards,
   })
   // All at one height in 2D: over the ground by the order alone, as rounding would let it show through in places
-  for (const material of [water2d, sea2d, shore2d, line2d]) material.depthTest = false
-  for (const material of [shore2d, shore3d]) material.defines = { ...material.defines, SHORE: '' }
-  for (const material of [line2d, line3d]) material.defines = { ...material.defines, LINE: '' }
+  for (const material of [fresh2d, sea2d]) material.depthTest = false
   for (const material of [sea2d, sea3d]) material.defines = { ...material.defines, SEA: '' }
-  return { terrain2d, terrain3d, terrainDepth, terrainDepthClear, water2d, water3d, sea2d, sea3d, shore2d, shore3d, line2d, line3d, wall, strata }
+  return { terrain2d, terrain3d, terrainDepth, terrainDepthClear, fresh2d, fresh3d, sea2d, sea3d, wall, strata }
 }
 
 export const disposeMaterials = (m: SceneMaterials) => {
-  for (const material of [m.terrain2d, m.terrain3d, m.terrainDepth, m.terrainDepthClear, m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall, m.strata]) material.dispose()
+  for (const material of [m.terrain2d, m.terrain3d, m.terrainDepth, m.terrainDepthClear, m.fresh2d, m.fresh3d, m.sea2d, m.sea3d, m.wall, m.strata]) material.dispose()
 }

@@ -1,18 +1,32 @@
 //! Water stages per sample ("Seabed & Depth" and "Water Area Slope"; ADR 0005 §22–§26, ADR 0006, ADR 0007).
-//! Mirrors `stagedSample` in the preview shaders (`app/core/preview/shaders.ts`) operation by operation. The distance fields and the profile table are built in TS and passed in.
+//! Mirrors `stagedSample` in the preview shaders (`app/core/preview/shaders.ts`) operation by operation. The fields and the profile table are built in TS and passed in.
+//!
+//! The fresh water has one surface W (water_level.rs), and the ground is made from it: the bed below, the bank from it up or down
+//! to the land. So the water and the ground meet at the shoreline by construction
 
 use wasm_bindgen::prelude::*;
 
 const PROFILE_LUT_SIZE: usize = 256;
-// Thin water constants (app/core/water/thin.ts)
-const THIN_MAX_WIDTH_PX: f64 = 2.5;
-const THIN_FADE_START_PX: f64 = 1.5;
-const THIN_SLOPE_PX: f64 = 2.0;
-const THIN_FULL_WIDTH_PX: f64 = 1.0;
-const LINE_CORE_PX: f64 = 0.5;
-const LINE_FALLOFF_PX: f64 = 1.0;
-// Narrowest fresh water bank (app/core/water/profile.ts)
-const FRESH_BANK_MIN_PX: f64 = 2.0;
+/// Fields without water near, a way to the sea or a level hold more than this (m); water_level.rs FAR
+const NOWHERE: f64 = 1e5;
+/// The water reaches this far (samples) beyond the mapped shoreline, over a shelf at least SHELF_M deep (water_level.rs SHELF)
+const SHELF: f64 = 0.5;
+const SHELF_M: f64 = 0.3;
+/// The outer part of the shelf (samples), where a cliff keeps its ground. Less than SHELF: many samples lie on the mapped
+/// shoreline itself, and rounding (f32 in the shader) would decide about them
+const CLIFF: f64 = 0.499;
+/// Half of the way (samples) over which the bed goes over into the bank at the shoreline
+const EDGE: f64 = 0.02;
+/// Narrowest bank (samples), unless its width is set to 0: then the land stays as it is
+const BANK_MIN: f64 = 2.0;
+/// A bank is cut into the land by about this much at most (m): a cliff stays a cliff
+const CUT_M: f64 = 10.0;
+/// Low land beside the water is raised by at most this much (m): below a dam it stays low
+const RAISE_M: f64 = 1.0;
+/// Land right beside the water stands at least this much (m) over it, where RAISE_M allows
+const FREEBOARD_M: f64 = 0.1;
+/// How far (samples) into the sea a river keeps some of its depth, so that it does not end at a beach under water
+const SEA_REACH: f64 = 5.0;
 
 #[inline]
 fn mix(a: f64, b: f64, t: f64) -> f64 {
@@ -56,13 +70,11 @@ pub struct WaterStageFields<'a> {
     pub mask: &'a [u8],
     pub sdf: &'a [f32],
     pub to_ocean: &'a [f32],
-    pub to_fresh: &'a [f32],
-    pub estuary: &'a [f32],
-    pub thin_dist: &'a [f32],
-    pub thin_half: &'a [f32],
-    pub line_dist: &'a [f32],
-    /// Channel estuary distance d_c (m, §28; water_fields::channel_estuary)
-    pub channel_estuary: &'a [f32],
+    /// One shape, surface, way to the sea and half width of all fresh water (water_level.rs)
+    pub shape: &'a [f32],
+    pub level: &'a [f32],
+    pub path: &'a [f32],
+    pub half: &'a [f32],
     pub correction: Option<&'a [f32]>,
     pub bathymetry: Option<&'a [f32]>,
 }
@@ -79,9 +91,6 @@ pub struct WaterStageSettings {
     pub land_width_fresh: f64,
     pub land_offset: f64,
     pub use_bathymetry: bool,
-    pub thin_water: bool,
-    pub water_lines: bool,
-    pub line_width: f64,
     pub spacing: f64,
 }
 
@@ -94,224 +103,141 @@ pub fn apply(
 ) -> Vec<f32> {
     let sp = s.spacing;
     let height = heights.len() / width.max(1);
-    let estuary_weight = |dm: f64| {
-        if s.width_ocean > 0.0 {
-            smoothstep(0.0, 1.0, dm / s.width_ocean)
+    // Profile over a band of this width (m); without a band all of it at once
+    let band = |row: usize, d: f64, w: f64| {
+        if w > 0.0 {
+            profile_at(table, row, d / w)
         } else {
             1.0
         }
     };
-    // Channels through thin water (§25) and along waterway lines (§26) at a sample: (weight k, fresh profile at
-    // the half width, half width). Lines: k = 1 − smoothstep(core, core + 1 px, r). Thin water: over 2 px around the bank,
-    // times its fade, and shallower in proportion where it is narrower than a sample
-    let thin_channel = |i: usize| -> Option<(f64, f64, f64)> {
-        if !s.thin_water {
-            return None;
+    // Share of the depth in the middle of water of one sample to each side, the narrowest the grid holds
+    let least = band(2, sp, s.width_fresh);
+    // Depth share of water narrower than that, by its real width
+    let narrow = |half: f64| {
+        if half >= sp || least < 1e-6 {
+            return 1.0;
         }
-        let dist = f.thin_dist[i] as f64;
-        if dist >= 1e5 {
-            return None;
-        }
-        let hw = f.thin_half[i] as f64;
-        let core = fmax(hw - 0.5 * THIN_SLOPE_PX * sp, 0.0);
-        let k = 1.0 - smoothstep(core, core + THIN_SLOPE_PX * sp, dist);
-        let fade = 1.0 - smoothstep(THIN_FADE_START_PX, THIN_MAX_WIDTH_PX, 2.0 * hw / sp);
-        let p = if s.width_fresh > 0.0 {
-            profile_at(table, 2, hw / s.width_fresh)
-        } else {
-            1.0
-        };
-        let narrow = fmin(2.0 * hw / (THIN_FULL_WIDTH_PX * sp), 1.0);
-        Some((k * fade, p * narrow, hw))
-    };
-    let line_channel = |i: usize| -> Option<(f64, f64, f64)> {
-        if !s.water_lines {
-            return None;
-        }
-        let dist = f.line_dist[i] as f64;
-        if dist >= 1e5 {
-            return None;
-        }
-        let hw = 0.5 * s.line_width;
-        let core = fmax(LINE_CORE_PX * sp, hw);
-        let k = 1.0 - smoothstep(core, core + LINE_FALLOFF_PX * sp, dist);
-        let p = if s.width_fresh > 0.0 {
-            profile_at(table, 2, hw / s.width_fresh)
-        } else {
-            1.0
-        };
-        Some((k, p, hw))
-    };
-    // Lowering of the channels in fresh water: Δ = T_f × P_f(half width / W_f) × k
-    let channels_in_water = |i: usize, t_f: f64| {
-        let one = |c: Option<(f64, f64, f64)>| c.map_or(0.0, |(k, p, _)| t_f * p * k);
-        fmax(one(thin_channel(i)), one(line_channel(i)))
-    };
-    // Distance (m) from the bank of the thin water and the waterway line channels (their core), for the taper of the
-    // land offset: like fresh water polygons, the channels stay at the DEM and only the land beside them is raised
-    let channel_bank = |i: usize| {
-        let mut b = f64::INFINITY;
-        if s.thin_water {
-            let dist = f.thin_dist[i] as f64;
-            if dist < 1e5 {
-                let core = fmax(LINE_CORE_PX * sp, f.thin_half[i] as f64);
-                b = fmax(dist - core, 0.0);
-            }
-        }
-        if s.water_lines {
-            let dist = f.line_dist[i] as f64;
-            if dist < 1e5 {
-                let core = fmax(LINE_CORE_PX * sp, 0.5 * s.line_width);
-                b = fmin(b, fmax(dist - core, 0.0));
-            }
-        }
-        b
-    };
-    // Lowering of the channels on land (§28). Towards the sea, through channels that reach it (channel estuary
-    // distance d_c), the channel centre moves from DEM − Δ_f to the ocean profile at the half width, as fresh water
-    // polygons do (§24): centre = mix(sea level, land, s) − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the
-    // weight k and never rise above the ground: Δ = k × max(mix(land − sea level + Δ_o, Δ_f, s), 0)
-    let channels_on_land = |i: usize, land: f64, t_f: f64, c: f64| {
-        let thin = thin_channel(i);
-        let line = line_channel(i);
-        if thin.is_none() && line.is_none() {
-            return 0.0;
-        }
-        let w = estuary_weight(f.channel_estuary[i] as f64);
-        let t_o = if w < 1.0 {
-            let base = match (s.use_bathymetry, f.bathymetry) {
-                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, s.depth_ocean),
-                _ => s.depth_ocean,
-            };
-            fmax(base + c, 0.0)
-        } else {
-            0.0
-        };
-        let one = |ch: Option<(f64, f64, f64)>| {
-            ch.map_or(0.0, |(k, p, hw)| {
-                let d_o = t_o
-                    * if s.width_ocean > 0.0 {
-                        profile_at(table, 0, hw / s.width_ocean)
-                    } else {
-                        1.0
-                    };
-                k * fmax(mix(land - s.sea_level + d_o, t_f * p, w), 0.0)
-            })
-        };
-        fmax(one(thin), one(line))
-    };
-    // Fresh water bank (§30): the band at least FRESH_BANK_MIN_PX samples wide, half of what is added on each side of the
-    // shoreline. `d`: distance (m) from the shoreline into the water, negative on land
-    let spread = if s.width_fresh > 0.0 {
-        0.5 * fmax(FRESH_BANK_MIN_PX * sp - s.width_fresh, 0.0)
-    } else {
-        0.0
-    };
-    let fresh_bank = |d: f64| {
-        if s.width_fresh > 0.0 {
-            profile_at(table, 2, (d + spread) / (s.width_fresh + 2.0 * spread))
-        } else {
-            1.0
-        }
-    };
-    // Lowering of the land beside fresh water, the part of the bank beyond the shoreline. Towards the estuary it goes with
-    // the water's own lowering, by the smallest d_m of the fresh water samples around; 0 without one
-    let bank_lowering = |i: usize, t_f: f64| {
-        let d = f.to_fresh[i] as f64;
-        if d >= spread {
-            return 0.0;
-        }
-        let (x, y) = (i % width, i / width);
-        let mut dm: Option<f64> = None;
-        for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
-            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
-                let n = ny * width + nx;
-                if f.mask[n] & 3 == 2 {
-                    let v = f.estuary[n] as f64;
-                    dm = Some(dm.map_or(v, |m| fmin(m, v)));
-                }
-            }
-        }
-        dm.map_or(0.0, |m| t_f * fresh_bank(-d) * estuary_weight(m))
-    };
-    // Lowering by the fresh water polygons and by the channels together: the deeper one, but in the thin water only the
-    // channels, near its centerline (withChannels in the shaders)
-    let with_channels = |i: usize, polygon: f64, channels: f64| {
-        let both = fmax(polygon, channels);
-        if !s.thin_water {
-            return both;
-        }
-        let dist = f.thin_dist[i] as f64;
-        if dist >= 1e5 {
-            return both;
-        }
-        let hw = f.thin_half[i] as f64;
-        let thin = (1.0 - smoothstep(THIN_FADE_START_PX, THIN_MAX_WIDTH_PX, 2.0 * hw / sp))
-            * (1.0 - smoothstep(hw + 0.25 * sp, hw + 1.25 * sp, dist));
-        mix(both, channels, thin)
+        fmin(band(2, half, s.width_fresh) / least, 1.0) * fmin(2.0 * half / sp, 1.0)
     };
     let mut out = vec![0f32; heights.len()];
     for i in 0..heights.len() {
         let h = heights[i] as f64;
         let m = f.mask[i];
-        let d = f.sdf[i] as f64;
-        let c = f.correction.map_or(0.0, |c| c[i] as f64);
-        let t_f = fmax(s.depth_fresh + c, 0.0);
-        if m & 3 != 0 {
-            let ocean = m & 1 != 0;
-            let base = match (s.use_bathymetry, f.bathymetry) {
-                (true, Some(b)) => fmax(s.sea_level - b[i] as f64, s.depth_ocean),
-                _ => s.depth_ocean,
-            };
-            let t_o = fmax(base + c, 0.0);
-            let d_o = t_o
-                * if s.width_ocean > 0.0 {
-                    profile_at(table, 0, -d / s.width_ocean)
-                } else {
-                    1.0
-                };
-            let d_f = t_f * fresh_bank(-d);
-            if ocean {
-                out[i] = (s.sea_level - d_o) as f32;
-                continue;
-            }
-            let w = estuary_weight(f.estuary[i] as f64);
-            // The channels move to the ocean profile towards the estuary with the polygon's own lowering (§28)
-            out[i] = (mix(s.sea_level, h, w)
-                - mix(d_o, with_channels(i, d_f, channels_in_water(i, t_f)), w))
-                as f32;
-            continue;
-        }
-        if m & 4 != 0 {
+        let ocean = m & 1 != 0;
+        if m & 7 == 4 {
             out[i] = h as f32;
             continue;
         }
-        let mut land = h;
-        if s.land_offset != 0.0 {
-            let so = if s.land_width_ocean > 0.0 {
-                profile_at(table, 1, f.to_ocean[i] as f64 / s.land_width_ocean)
-            } else {
-                1.0
-            };
-            let to_fresh = fmin(f.to_fresh[i] as f64, channel_bank(i));
+        let c = f.correction.map_or(0.0, |c| c[i] as f64);
+        let t_f = fmax(s.depth_fresh + c, 0.0);
+        let base = match (s.use_bathymetry, f.bathymetry) {
+            (true, Some(b)) => fmax(s.sea_level - b[i] as f64, s.depth_ocean),
+            _ => s.depth_ocean,
+        };
+        let t_o = fmax(base + c, 0.0);
+        let sdf = f.sdf[i] as f64;
+        let shape = f.shape[i] as f64;
+        // The ground without the fresh water: the seabed, or the land with its offset
+        let coast = if ocean {
+            s.sea_level - t_o * band(0, -sdf, s.width_ocean)
+        } else if s.land_offset != 0.0 {
+            let so = band(1, f.to_ocean[i] as f64, s.land_width_ocean);
             let sf = if s.land_width_fresh > 0.0 {
-                profile_at(table, 3, to_fresh / s.land_width_fresh)
-            } else if to_fresh <= 0.0 {
-                // No band: the offset stops at the shore, as for the polygons (inside the channel core, to_fresh = 0)
+                profile_at(table, 3, shape / s.land_width_fresh)
+            } else if shape <= 0.0 {
                 0.0
             } else {
                 1.0
             };
-            land += s.land_offset * fmin(so, sf);
+            h + s.land_offset * fmin(so, sf)
+        } else {
+            h
+        };
+        if shape >= NOWHERE {
+            out[i] = coast as f32;
+            continue;
         }
-        out[i] = (land - with_channels(i, bank_lowering(i, t_f), channels_on_land(i, land, t_f, c)))
-            as f32;
+        let half = f.half[i] as f64;
+        if ocean {
+            // A river runs on under the sea for some samples
+            let mut bed = coast;
+            if shape < SEA_REACH * sp {
+                let deep = t_f * band(2, fmax(half, sp), s.width_fresh) * narrow(half);
+                let run = deep * (1.0 - fmax(shape, 0.0) / (SEA_REACH * sp));
+                let edge = t_f * band(2, -fmin(shape, sdf), 2.0 * s.width_fresh);
+                bed = fmin(coast, s.sea_level - fmin(run, edge));
+            }
+            out[i] = bed as f32;
+            continue;
+        }
+        // The surface: down to the sea level over the ocean band; the ground where no level is known
+        let level = if (f.level[i] as f64) < NOWHERE {
+            f.level[i] as f64
+        } else {
+            h
+        };
+        let path = f.path[i] as f64;
+        let (salt, surface) = if path < NOWHERE {
+            let up = if s.width_ocean > 0.0 {
+                smoothstep(0.0, s.width_ocean, path)
+            } else {
+                1.0
+            };
+            (1.0 - up, s.sea_level + fmax(level - s.sea_level, 0.0) * up)
+        } else {
+            (0.0, level)
+        };
+        let top = fmax(coast, h) + RAISE_M;
+        let cliff = shape > -CLIFF * sp && coast - surface > CUT_M;
+        // The bank and the bed; at the shoreline from one to the other over a few hundredths of a sample, so that rounding does
+        // not decide about samples that lie on it
+        let wet = if cliff {
+            0.0
+        } else {
+            1.0 - fmin(fmax(0.5 + shape / (2.0 * EDGE * sp), 0.0), 1.0)
+        };
+        let mut g = 0.0;
+        if wet < 1.0 && s.land_width_fresh <= 0.0 {
+            g = coast;
+        } else if wet < 1.0 {
+            let bank = fmax(s.land_width_fresh, BANK_MIN * sp);
+            let d = fmax(shape, 0.0);
+            let cut = (coast - surface) * (1.0 - smoothstep(0.0, bank, d));
+            g = coast
+                - if cut > 0.0 {
+                    CUT_M * (1.0 - (-cut / CUT_M).exp())
+                } else {
+                    cut
+                };
+            if d < sp {
+                g = fmax(g, surface + FREEBOARD_M);
+            }
+        }
+        if wet > 0.0 {
+            // Water of a few samples has a level bottom, which does not change with the place of the samples in it
+            let (x, y) = (i % width, i / width);
+            let mut low = shape;
+            for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    low = fmin(low, f.shape[ny * width + nx] as f64);
+                }
+            }
+            let e = fmax(-shape - SHELF * sp, 0.0);
+            let flat = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
+            let slope = band(2, e, s.width_fresh);
+            let bottom = least * smoothstep(0.0, 0.5 * sp, e);
+            let fresh = fmax(t_f * narrow(half) * mix(slope, bottom, flat), SHELF_M);
+            let sea = t_o * band(0, -fmin(shape, sdf), s.width_ocean) * salt;
+            g = mix(g, surface - fmax(fresh, sea), wet);
+        }
+        out[i] = fmin(g, top) as f32;
     }
     out
 }
 
-/// Wasm entry: water stages on a grid of `width` samples a row (any height). Fields as WaterStageFields in stage.ts (correction and bathymetry
-/// optional), settings as WaterStageSettings, `table` = profileTable() (4 × 256)
+/// Wasm entry: water stages on a grid of `width` samples a row (any height). Fields as WaterStageFields in types/water.ts (correction and
+/// bathymetry optional), settings as WaterStageSettings, `table` = profileTable() (4 × 256)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn apply_water_stage(
@@ -320,12 +246,10 @@ pub fn apply_water_stage(
     mask: &[u8],
     sdf: &[f32],
     to_ocean: &[f32],
-    to_fresh: &[f32],
-    estuary: &[f32],
-    thin_dist: &[f32],
-    thin_half: &[f32],
-    line_dist: &[f32],
-    channel_estuary: &[f32],
+    shape: &[f32],
+    level: &[f32],
+    path: &[f32],
+    half: &[f32],
     correction: Option<Box<[f32]>>,
     bathymetry: Option<Box<[f32]>>,
     table: &[f32],
@@ -338,21 +262,16 @@ pub fn apply_water_stage(
     land_width_fresh: f64,
     land_offset: f64,
     use_bathymetry: bool,
-    thin_water: bool,
-    water_lines: bool,
-    line_width: f64,
     spacing: f64,
 ) -> Vec<f32> {
     let f = WaterStageFields {
         mask,
         sdf,
         to_ocean,
-        to_fresh,
-        estuary,
-        thin_dist,
-        thin_half,
-        line_dist,
-        channel_estuary,
+        shape,
+        level,
+        path,
+        half,
         correction: correction.as_deref(),
         bathymetry: bathymetry.as_deref(),
     };
@@ -366,10 +285,93 @@ pub fn apply_water_stage(
         land_width_fresh,
         land_offset,
         use_bathymetry,
-        thin_water,
-        water_lines,
-        line_width,
         spacing,
     };
     apply(heights, &f, &s, table, width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: usize = 9;
+    const SP: f64 = 10.0;
+
+    /// A straight profile
+    fn table() -> Vec<f32> {
+        (0..4 * PROFILE_LUT_SIZE)
+            .map(|k| (k % PROFILE_LUT_SIZE) as f32 / (PROFILE_LUT_SIZE - 1) as f32)
+            .collect()
+    }
+
+    /// A river of 3 samples in land of the height `land`, its surface at 20 m
+    fn river(land: f32) -> Vec<f32> {
+        river_with(land, 20.0)
+    }
+
+    fn river_with(land: f32, land_width: f64) -> Vec<f32> {
+        let n = W * W;
+        let shape: Vec<f32> = (0..n)
+            .map(|i| ((i % W) as f32 - 4.0).abs() * 10.0 - 15.0)
+            .collect();
+        let far = vec![1e6f32; n];
+        let mask: Vec<u8> = shape
+            .iter()
+            .map(|&d| if d < -5.0 { 2 } else { 0 })
+            .collect();
+        let f = WaterStageFields {
+            mask: &mask,
+            sdf: &shape,
+            to_ocean: &far,
+            shape: &shape,
+            level: &vec![20.0; n],
+            path: &far,
+            half: &vec![15.0; n],
+            correction: None,
+            bathymetry: None,
+        };
+        let s = WaterStageSettings {
+            sea_level: 0.0,
+            depth_ocean: 40.0,
+            depth_fresh: 5.0,
+            width_ocean: 160.0,
+            width_fresh: 10.0,
+            land_width_ocean: 50.0,
+            land_width_fresh: land_width,
+            land_offset: 0.0,
+            use_bathymetry: false,
+            spacing: SP,
+        };
+        let out = apply(&vec![land; n], &f, &s, &table(), W);
+        out[4 * W..5 * W].to_vec()
+    }
+
+    #[test]
+    fn bed_and_bank_meet_the_surface() {
+        let row = river(24.0);
+        assert!((row[4] - 15.0).abs() < 1e-4, "{row:?}");
+        assert!(row[3] < 20.0 && row[2] > 20.0 && row[1] > row[2], "{row:?}");
+        assert_eq!(row[0], 24.0);
+    }
+
+    #[test]
+    fn no_bank_leaves_the_land_alone() {
+        for land in [5.0, 24.0, 200.0] {
+            let row = river_with(land, 0.0);
+            assert!(row[2] == land && row[1] == land, "{row:?}");
+            assert!(row[4] < 20.0, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn low_land_is_not_raised_above_a_meter() {
+        let row = river(5.0);
+        assert!(row.iter().all(|&h| h <= 6.0), "{row:?}");
+    }
+
+    #[test]
+    fn a_cliff_is_cut_by_ten_meters_at_most() {
+        let row = river(200.0);
+        assert!(row[2] >= 190.0 && row[4] == 15.0, "{row:?}");
+    }
 }

@@ -3,9 +3,10 @@
  * amplifies tiny differences of its input (droplet paths branch, ADR 0021), so its cases are reported only.
  */
 import { profileTable, PROFILE_PRESETS } from '~/core/water/profile'
-import { EFFECT_DEFAULTS, type EffectParams } from '~/core/effects/params'
-import { EROSION_DEFAULTS, type ErosionParams } from '~/core/effects/erosion'
-import type { WaterStageParams, WaterStageSettings } from '~/core/water/stage'
+import { EFFECT_DEFAULTS } from '~/core/effects/params'
+import { EROSION_DEFAULTS } from '~/core/effects/erosion'
+import type { EffectParams, ErosionParams } from '~/types/effects'
+import type { WaterLevelOptions, WaterStageParams, WaterStageSettings } from '~/types/water'
 
 export interface Case {
   name: string
@@ -13,6 +14,8 @@ export interface Case {
   water?: (w: WaterStageParams) => void
   thinWater?: boolean
   waterLines?: boolean
+  /** m; LINE_WIDTH_M when absent */
+  lineWidth?: number
   bathymetry?: boolean
   correction?: boolean
   erosion?: Partial<ErosionParams>
@@ -20,6 +23,12 @@ export interface Case {
   seaLevel?: number
   /** Factor of the land heights: the world is steep, so the smoothing of the flat land needs a gentler one */
   relief?: number
+}
+
+/** The cases whose name contains `only`; `part` "k/n": every n-th of them from the k-th on, to run the parts at the same time */
+export const chosenCases = (only?: string | null, part?: string | null) => {
+  const [k, n] = (part ?? '1/1').split('/').map(Number) as [number, number]
+  return CASES.filter(c => !only || c.name.includes(only)).filter((_, i) => i % n === k - 1)
 }
 
 /** World heights of a case: its sea flat at the sea level, as the DEMs hold it, with the land and the seabed moved along */
@@ -91,8 +100,11 @@ export const CASES: Case[] = [
     },
   },
   { name: 'thin water + water lines', thinWater: true, waterLines: true },
+  { name: 'water lines, 60 m wide', waterLines: true, lineWidth: 60 },
+  { name: 'gentle land, wide sea band', thinWater: true, waterLines: true, relief: 0.05, water: w => w.ocean.waterWidth = 500 },
   { name: 'fresh bank, narrow band', thinWater: true, water: w => w.fresh.waterWidth = 1 },
   { name: 'fresh bank, no band', water: w => w.fresh.waterWidth = 0 },
+  { name: 'no fresh bank', thinWater: true, waterLines: true, water: w => w.fresh.landWidth = 0 },
   { name: 'bathymetry', bathymetry: true },
   { name: 'bathymetry, no least depth', bathymetry: true, water: w => w.depthOcean = 0 },
   { name: 'bathymetry, least depth 150 m', bathymetry: true, water: w => w.depthOcean = 150 },
@@ -129,6 +141,9 @@ export const caseParams = (c: Case) => {
   return { effects, water, erosion, table: profileTable(water.ocean, water.fresh) }
 }
 
+/** What of the narrow water the surface is made with */
+export const levelOptions = (c: Case): WaterLevelOptions => ({ thinWater: !!c.thinWater, waterLines: !!c.waterLines, lineWidth: c.lineWidth ?? LINE_WIDTH_M })
+
 /** Water stage settings of a DL chunk (renderOutput's waterSettings) */
 export const stageSettings = (c: Case, w: WaterStageParams, spacing: number): WaterStageSettings => ({
   seaLevel: c.seaLevel ?? 0,
@@ -140,9 +155,6 @@ export const stageSettings = (c: Case, w: WaterStageParams, spacing: number): Wa
   landWidthFresh: w.fresh.landWidth,
   landOffset: w.landOffset,
   useBathymetry: !!c.bathymetry,
-  thinWater: !!c.thinWater,
-  waterLines: !!c.waterLines,
-  lineWidth: LINE_WIDTH_M,
   spacing,
 })
 

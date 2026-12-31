@@ -2,7 +2,7 @@
 
 import type { Interpolation, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
-import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
+import type { CoarseNodes, PackedWaterLevel, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterLevelOptions, WaterwayClass } from './water'
 
 /** Requests at a time of a connection (core/fetch/connections.ts) */
 export interface ConnectionLimit {
@@ -205,23 +205,21 @@ export interface WaterRequest {
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
+  /** What the surface is made with */
+  level: WaterLevelOptions
 }
 
 export interface WaterResult extends WaterFields {
   grid: SampleGrid
   /** Water type mask (bit0 ocean, bit1 fresh water, bit2 unknown; ADR 0005 §20) */
   mask: Uint8Array
-  /** Water polygons as triangles for the semi-transparent water surface (display only) */
-  mesh: WaterMesh
   /** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
   thinDist: Float32Array
   thinHalf: Float32Array
-  /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
-  lineDist: Float32Array
-  /** Channel estuary distance d_c of thin water and line channels on land (m, ADR 0005 §28) */
-  channelEstuary: Float32Array
-  /** The water surface data with the preview DEM of the same Preview (waterSurface.ts); missing when that DEM did not come */
-  surface?: WaterSurfaceData
+  /** Water lines (ADR 0005 §26): x0, y0, x1, y1 per piece (grid coordinates) */
+  lines: Float32Array
+  /** The surface of the fresh water with the preview DEM of the same Preview (water/level.ts); missing when that DEM did not come */
+  level?: PackedWaterLevel
   stats: {
     zoom: number
     tiles: number
@@ -232,7 +230,7 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
-    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number, surface?: number }
+    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, level?: number }
   }
 }
 

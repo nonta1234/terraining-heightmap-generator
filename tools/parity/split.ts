@@ -11,8 +11,8 @@ import { axisWeight, blendSamples, planChunks, storedRange } from '~/core/dl/pla
 import { dlPaddingMeters } from '~/core/dl/padding'
 import { chunkGrid, createSampleGrid } from '~/core/grid/sampleGrid'
 import type { SampleGrid } from '~/types/grid'
-import { CASES, caseHeights, caseParams, diff, line, reportOnly, stageSettings, verdict, type Case } from './cases'
-import { makeWorld } from './world'
+import { caseHeights, caseParams, chosenCases, diff, levelOptions, line, reportOnly, stageSettings, verdict, type Case } from './cases'
+import { cropLevel, levelGridOf, makeWorld, previewLevel, stageFields } from './world'
 
 const args = Object.fromEntries(process.argv.slice(2).map(a => a.split('=') as [string, string]))
 const N = Number(args.n ?? 1024)
@@ -23,7 +23,6 @@ const ANGLE = Number(args.angle ?? 17)
 const COLS = Number(args.cols ?? 2)
 const SAMPLING = (args.sampling ?? 'vertex') as 'vertex' | 'cell-center'
 const TOLERANCE_M = Number(args.tolerance ?? 0.05)
-const ONLY = args.only
 
 /** The whole output of a plan with `cols` chunks along the longer side (nx × ny, outer ring 0) */
 const render = (whole: SampleGrid, cols: number, c: Case) => {
@@ -34,13 +33,17 @@ const render = (whole: SampleGrid, cols: number, c: Case) => {
   const eroding = !!erosion && (erosion.hydraulic || erosion.thermal)
   const blend = eroding ? blendSamples(plan, whole.spacing, P) : 0
   const world = makeWorld(whole)
+  // The surface comes from the Preview, here with the output's own grid
+  const sea = c.seaLevel ?? 0
+  const all = world.inputs(whole, -P, -P)
+  const level = levelGridOf(previewLevel(whole, all.fields, caseHeights(c, all.dem, all.bathymetry, all.fields.mask).dem, levelOptions(c), sea), whole)
   const out = new Float64Array(nx * ny)
   for (const ch of plan.chunks) {
     const g = chunkGrid(whole, ch.x.start, ch.y.start, plan.coreX, plan.coreY)
     const inp = world.inputs(g, ch.x.start - P, ch.y.start - P)
     const heights = caseHeights(c, inp.dem, inp.bathymetry, inp.fields.mask)
     const h = runChunkStages(heights.dem, g, effects, erosion, {
-      fields: { ...inp.fields, correction: c.correction ? inp.correction : null, bathymetry: c.bathymetry ? heights.bathymetry : null },
+      fields: { ...stageFields(g, inp.fields, heights.dem, levelOptions(c), sea, cropLevel(level, g)), correction: c.correction ? inp.correction : null, bathymetry: c.bathymetry ? heights.bathymetry : null },
       settings: stageSettings(c, water, g.spacing),
       table,
     })
@@ -92,7 +95,7 @@ const main = async () => {
   await init({ module_or_path: readFileSync(new URL('../../../wasm/pipeline_lib/pkg/pipeline_lib_bg.wasm', import.meta.url)) })
   console.log(`DL split parity: 1 × 1 vs ${COLS} along the longer side, ${N} × ${H}, ${KM} km, ${SAMPLING}, ${ANGLE}°, tolerance ${TOLERANCE_M} m`)
   let failed = 0
-  for (const c of CASES.filter(x => !ONLY || x.name.includes(ONLY))) {
+  for (const c of chosenCases(args.only, args.part)) {
     const { effects, water, erosion } = caseParams(c)
     const lengthM = KM * 1000
     const spacing = SAMPLING === 'vertex' ? lengthM / (N - 1) : lengthM / N

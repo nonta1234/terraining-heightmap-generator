@@ -2,7 +2,7 @@
 
 import type { BarPosition } from './progress'
 import type { GbsParams, Interpolation, Mosaic, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
-import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
+import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterLevelGrid, WaterLevelOptions, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
 import type { HeightConversion } from './area'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, WaterSource } from './sources'
@@ -31,6 +31,9 @@ export interface ChunkTask {
   bathymetry: Mosaic | null
   /** Rasterized water (WaterRasterizer.finish); the worker builds the distance fields from it */
   water: { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array }
+  /** The Preview's surface of the fresh water around the chunk (cropLevel); null: the chunk works one out from what it sees */
+  level: WaterLevelGrid | null
+  levelOptions: WaterLevelOptions
   /** coarseCorrection() of the depth points, or null */
   coarse: Float32Array | null
   /** Seabed detail fields over the output range (shared by the chunks) and their weights, or null when off */
@@ -67,6 +70,8 @@ export interface DownloadWater {
   thinWater: boolean
   waterLines: boolean
   lineWidth: number
+  /** Surface of the fresh water of the last Preview; null when its water did not come */
+  level: WaterLevelGrid | null
   /** Area depth correction points (ADR 0007), or null when off */
   depthPoints: DepthPoint[] | null
   /** Seabed detail: gully strength and noise amplitude (m); both 0 = off. Used with the bathymetry only */

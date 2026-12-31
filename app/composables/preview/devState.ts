@@ -8,6 +8,7 @@ import { projectValue, applyProjectValue } from '~/composables/project/lastProje
 import { erosionActive, erosionError, erosionRunning, erosionStale } from '~/composables/pipeline/erosionRunner'
 import { groundImages } from '~/composables/useGroundTextures'
 import { colorMode, contourStep, exaggeration, landShares, heightRange, pickedPoint, setColorMode, setExaggeration, setShowPlayArea, setShowSky, setShowWater, setViewMode, showPlayArea, showSky, showWater, viewMode } from './display'
+import { levelPending } from './level'
 import { demStatus, errorMessage, seabedError, seabedStatus, sessionSettings, shownSnapshot, waterError, waterStatus } from './state'
 import { start } from './run'
 import { getView } from './view'
@@ -110,7 +111,7 @@ const applyShown = (s: PreviewSnapshot) => {
 }
 
 const settled = () =>
-  demStatus.value !== 'fetching' && demStatus.value !== 'interim' && waterStatus.value !== 'fetching' && seabedStatus.value !== 'fetching'
+  demStatus.value !== 'fetching' && demStatus.value !== 'interim' && waterStatus.value !== 'fetching' && !levelPending.value && seabedStatus.value !== 'fetching'
   && !erosionRunning.value && (!erosionStale.value || !!erosionError.value)
 
 /** Replaces the project and the display settings of this browser, fetches the Preview (unless it is shown) and shows it as in the state */

@@ -20,6 +20,9 @@ const MAX_LEVEL = 5
 const ERROR_PX = 3
 /** Cells get at least this large on the screen (device pixels), whatever the shape: smaller ones cost far views a third of their speed */
 const MIN_CELL_PX = 8
+/** The same while the grid of the samples is shown (showSampleGrid): the mesh is there to be looked at */
+const GRID_ERROR_PX = 0.5
+const GRID_MIN_CELL_PX = 3
 /** Order in the scene, after the sky (-1) and before all that is tested against the depth: the colors, then the depth anew */
 const ORDER_COLOR = -0.75
 const ORDER_CLEAR = -0.5
@@ -27,10 +30,12 @@ const ORDER_DEPTH = -0.25
 /** Room (m) above and below the heights of a chunk before it counts as out of view: they are those of the last read-back */
 const CULL_MARGIN_M = 200
 
-/** Mesh segments of an area: cells about as square as whole chunks allow, and no finer than the samples */
-export const meshSegments = ({ nx, ny }: { nx: number, ny: number }): MeshSegments => {
+/** Mesh segments of an area: cells about as square as whole chunks allow, and no finer than the samples. everySample: a vertex on each of them, however many */
+export const meshSegments = ({ nx, ny }: { nx: number, ny: number }, everySample = false): MeshSegments => {
   const long = Math.max(nx, ny) - 1
-  const along = (n: number) => Math.max(1, Math.round(Math.min(long, MAX_SEGMENTS) * (n - 1) / long / CHUNK)) * CHUNK
+  const most = everySample ? long : Math.min(long, MAX_SEGMENTS)
+  const chunks = everySample ? Math.ceil : Math.round
+  const along = (n: number) => Math.max(1, chunks(most * (n - 1) / long / CHUNK)) * CHUNK
   return { x: along(nx), y: along(ny) }
 }
 
@@ -73,7 +78,7 @@ export class TerrainMesh {
    * depthMaterial: draws the depth again after the colors while it is visible (materials.ts terrainDepth).
    * wall: the strip along the area edges (createWallGeometry) with the same segments, which follows the levels of the edge
    */
-  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, clearMaterial: Material, private wall: BufferGeometry) {
+  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, clearMaterial: Material, private wall: BufferGeometry, private everySample = false) {
     this.across = segments.x / CHUNK
     this.down = segments.y / CHUNK
     this.group.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
@@ -199,13 +204,14 @@ export class TerrainMesh {
     const cell = Math.min(this.plane.width / this.segments.x, this.plane.height / this.segments.y)
     const halfX = this.plane.width / this.across / 2
     const halfY = this.plane.height / this.down / 2
+    const [errorPx, minCellPx] = this.everySample ? [GRID_ERROR_PX, GRID_MIN_CELL_PX] : [ERROR_PX, MIN_CELL_PX]
     for (const chunk of this.chunks) {
       const dx = Math.max(Math.abs(ex - chunk.x) - halfX, 0)
       const dy = Math.max(Math.abs(-ez - chunk.y) - halfY, 0)
       const dz = Math.max(chunk.min * scale - ey, ey - chunk.max * scale, 0)
       const pixels = focal / Math.max(Math.hypot(dx, dy, dz), 1e-6) // per scene unit
       let level = 0
-      while (level < MAX_LEVEL && (chunk.errors[level + 1]! * scale * pixels < ERROR_PX || cell * (1 << level) * pixels < MIN_CELL_PX)) level++
+      while (level < MAX_LEVEL && (chunk.errors[level + 1]! * scale * pixels < errorPx || cell * (1 << level) * pixels < minCellPx)) level++
       chunk.level = level
     }
     const { across, down, chunks } = this

@@ -19,9 +19,9 @@ const PREVIEW = { check: 0.1, tiles: 0.15, assembling: 0.7, end: 0.99 }
 /**
  * The steps of each layer of a Preview after its tiles, in their order, weighted by their usual time (measured with
  * made-up terrain in Node, 2026-12-30: at 2048 the distance fields took 0.9–1.7 s, the water surface 1.0–4.7 s, the
- * resampling 0.4 s). Terrain: holes filled, resampled, shown. Water: distance fields, thin water and lines, surface (these report their share on the way)
+ * resampling 0.4 s). Terrain: holes filled, resampled, shown. Water: distance fields, thin water and lines, the drawn surface and the level (these report on the way)
  */
-export const STEP_WEIGHTS = { terrain: [2, 10, 8], water: [30, 10, 38], seabed: [2] }
+export const STEP_WEIGHTS = { terrain: [2, 10, 8], water: [30, 10, 50], seabed: [2] }
 
 /** Reports within a step come about this far apart (share of the step) */
 const PART_OF_STEP = 0.1

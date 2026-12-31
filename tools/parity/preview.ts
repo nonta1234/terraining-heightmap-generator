@@ -7,8 +7,8 @@ import init, { DropletEroder, ThermalRelaxer } from '~~/wasm/pipeline_lib/pkg'
 import { TerrainView } from '~/core/preview/TerrainView'
 import { runChunkStages } from '~/core/dl/stages'
 import { createSampleGrid } from '~/core/grid/sampleGrid'
-import { CASES, caseHeights, caseParams, diff, LINE_WIDTH_M, stageSettings, verdict, type Diff } from './cases'
-import { makeWorld } from './world'
+import { caseHeights, caseParams, chosenCases, diff, levelOptions, stageSettings, verdict, type Diff } from './cases'
+import { levelGridOf, makeWorld, previewLevel, stageFields } from './world'
 import type { RasterSize } from '~/types/grid'
 
 const run = async () => {
@@ -17,7 +17,6 @@ const run = async () => {
   const n = Number(q.get('n') ?? 512)
   const h = Number(q.get('h') ?? n)
   const tolerance = Number(q.get('tolerance') ?? 0.05)
-  const only = q.get('only')
   const g = createSampleGrid({
     lng: 139.7,
     lat: 35.6,
@@ -33,9 +32,8 @@ const run = async () => {
   const inp = makeWorld(g).inputs(g, -g.padding, -g.padding)
   const view = new TerrainView(document.getElementById('stage')!)
   view.setMode('2d')
-  const noMesh = { positions: new Float32Array(0), types: new Uint8Array(0), indices: new Uint32Array(0) }
   const results: { name: string, verdict: string, diff: Diff }[] = []
-  for (const c of CASES.filter(x => !only || x.name.includes(only))) {
+  for (const c of chosenCases(q.get('only'), q.get('part'))) {
     const { effects, water, erosion, table } = caseParams(c)
     const correction = c.correction ? inp.correction : null
     const heights = caseHeights(c, inp.dem, inp.bathymetry, inp.fields.mask)
@@ -43,11 +41,10 @@ const run = async () => {
 
     // Preview
     view.setDem(g, heights.dem.slice())
-    view.setWater(g, { ...inp.fields, mesh: noMesh })
+    const level = previewLevel(g, inp.fields, heights.dem, levelOptions(c), c.seaLevel ?? 0)
+    view.setWater(g, { ...inp.fields, level })
     view.setEffects(structuredClone(effects))
     view.setWaterStage(structuredClone(water))
-    view.setThinWater(!!c.thinWater)
-    view.setWaterLines(!!c.waterLines, LINE_WIDTH_M)
     view.setBathymetry(g, bathymetry)
     view.setUseBathymetry(!!c.bathymetry)
     view.setDepthCorrection(g, correction)
@@ -78,7 +75,7 @@ const run = async () => {
 
     // DL (undivided)
     const dl = runChunkStages(heights.dem.slice(), g, effects, erosion, {
-      fields: { ...inp.fields, correction, bathymetry },
+      fields: { ...stageFields(g, inp.fields, heights.dem, levelOptions(c), c.seaLevel ?? 0, levelGridOf(level, g)), correction, bathymetry },
       settings: stageSettings(c, water, g.spacing),
       table,
     })
