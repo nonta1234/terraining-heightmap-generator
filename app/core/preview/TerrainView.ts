@@ -23,6 +23,7 @@ import { FOREST_UNIFORMS, type ForestTuning, type ForestTuningKey } from './fore
 import { CameraRig } from './cameraRig'
 import type { PickButton, Point } from './mouseGestures'
 import { WaterLayer } from './waterLayer'
+import { seaWarmth } from './seaColor'
 import { aridityWeight, treeLineAt, treeLineRise } from './treeLine'
 import { ContourLabels } from './contourLabels'
 import { PlayAreaLine } from './playAreaLine'
@@ -285,6 +286,7 @@ export class TerrainView {
       u.uSpacing.value = grid.spacing
       u.uMeshCell.value.set((grid.nx - 1) / segments.x, (grid.ny - 1) / segments.y)
       u.uTreeLine.value = treeLineAt(grid.lat) + this.treeLineRise
+      u.uSeaWarmth.value = seaWarmth(grid.lat)
       u.uMinHeight.value = min
       u.uMaxHeight.value = max
     }
@@ -656,12 +658,16 @@ export class TerrainView {
     }
   }
 
-  /** Water color (#rrggbb) and opacity (0..1), the same for ocean and fresh water */
-  public setWaterColor(color: string, opacity: number) {
+  /**
+   * Water color (#rrggbb) and opacity (0..1), the same for ocean and fresh water. auto: the shallows of the realistic
+   * colors get a color of their own, by the latitude at the sea
+   */
+  public setWaterColor(color: string, opacity: number, auto: boolean) {
     const m = this.materials
     for (const wm of [m.water2d, m.water3d, m.sea2d, m.sea3d, m.shore2d, m.shore3d, m.line2d, m.line3d, m.wall]) {
       ;(wm.uniforms.uWaterColor.value as Vector3).set(...hexToUnit(color))
       wm.uniforms.uOpacity.value = opacity
+      if ('uWaterAuto' in wm.uniforms) wm.uniforms.uWaterAuto.value = auto
     }
     this.requestRender()
   }

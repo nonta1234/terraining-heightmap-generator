@@ -400,13 +400,14 @@ float shoreHeightAt(vec2 g) {
 
 /**
  * Height of the ground that ends the fresh water beyond its mapped shoreline: smoothed (shoreHeightAt), but at least the
- * ground itself along thin water. The mean takes in its channel, deep beside land that is raised or level with the water,
+ * ground itself along thin water and water lines. The mean takes in the channel, deep beside land that is raised or level with the water,
  * and would put a second edge outside that of the water in the channel (LINE), which ends at the ground
  */
 float freshShoreAt(vec2 g) {
   float h = shoreHeightAt(g);
-  if (!uThinWater) return h;
-  float along = 1.0 - smoothstep(${glsl(THIN_SLOPE_PX)} * uSpacing, ${glsl(THIN_SLOPE_PX + LINE_MARGIN_PX)} * uSpacing, channelEdges(g).y);
+  if (!uThinWater && !uWaterLines) return h;
+  vec2 beyond = channelEdges(g) / uSpacing - vec2(${glsl(LINE_FALLOFF_PX)}, ${glsl(THIN_SLOPE_PX)});
+  float along = 1.0 - smoothstep(0.0, ${glsl(LINE_MARGIN_PX)}, min(beyond.x, beyond.y));
   return along > 0.0 ? mix(h, max(h, finalHeightAt(g)), along) : h;
 }
 `
@@ -958,6 +959,8 @@ const vec3 REAL_ROCK_LIGHT = vec3(0.55, 0.52, 0.46);
 const vec3 REAL_ROCK_HIGH = vec3(0.52, 0.51, 0.50);
 const vec3 REAL_SNOW = vec3(0.94, 0.95, 0.97);
 const vec3 REAL_SAND = vec3(0.80, 0.74, 0.57);
+/** Sand by a warm sea (uSeaWarmth) */
+const vec3 REAL_SAND_WARM = vec3(0.92, 0.88, 0.76);
 const vec3 REAL_SEDIMENT_SHALLOW = vec3(0.50, 0.46, 0.35);
 const vec3 REAL_SEDIMENT_DEEP = vec3(0.14, 0.17, 0.19);
 /** Land cover (ESA WorldCover, fetch/landCover.ts): desert on bare or sparsely grown ground, dry scrub on shrubland */
@@ -982,6 +985,8 @@ const float REAL_SKY_OCCLUSION = 0.85;
 const float REAL_SHOULDER = 0.8;
 /** Height (m) of the tree line at the latitude of the area (treeLine.ts) */
 uniform float uTreeLine;
+/** 1 toward the tropics to 0 toward the poles (seaColor.ts) */
+uniform float uSeaWarmth;
 /** The snow line above the tree line (m) */
 const float REAL_SNOW_ABOVE_TREES = 1000.0;
 /** Share of the ground the trees take in a forest; below the noise level REAL_CLEARING there are none */
@@ -1519,7 +1524,11 @@ const float CONTOUR_INDEX_M = 100.0;
 ${realisticCommon}
 ${riverMouths}
 /** How far (m, at least a sample) the sand goes on under the water from the shoreline */
-const float REAL_SAND_UNDER_M = 15.0;
+/** Depth (m) at which the sand under the sea ends: by a cold and by a warm sea */
+const vec2 REAL_SAND_UNDER = vec2(9.0, 24.0);
+/** Sand wet by the waves: about how far from the sea (m), and its brightness */
+const float REAL_WET_SAND_M = 7.0;
+const float REAL_WET_SAND = 0.84;
 /** Widest spacing (m) of the samples that still holds the finest waves of the mid noise (an eighth of it) */
 const float BAKED_NOISE_SPACING = 20.0;
 
@@ -2011,9 +2020,8 @@ void main() {
       if (sand > 0.0) {
         // Ragged where it fades out; full sand and bare ground stay as they are
         sand = clamp(sand + 5.0 * (fbm(pm + 3000.0, fw, 70.0) - 0.5) * sand * (1.0 - sand), 0.0, 1.0);
-        // Under the water the sand ends soon after the shoreline, where the shallow water would show it as a light halo,
-        // and there is none in fresh water and at river mouths
-        float sandUnder = awayFromMouths(g) * (1.0 - smoothstep(0.0, max(REAL_SAND_UNDER_M, uSpacing), -shore));
+        // Under the water the sand goes on down to a depth, under the clear shallows, and a little up the rivers
+        float sandUnder = (1.0 - smoothstep(0.0, REAL_MOUTH_M, toOcean)) * (1.0 - smoothstep(0.5, mix(REAL_SAND_UNDER.x, REAL_SAND_UNDER.y, uSeaWarmth), uSeaLevel - shown));
         sand *= mix(1.0, sandUnder, under);
         // No beach in the marsh and the mangroves: their mud goes down to the water
         vec2 wet = wetAt(g);
@@ -2028,10 +2036,14 @@ void main() {
       + REAL_SKY * (mix(1.0, light.g, REAL_SKY_OCCLUSION) * (0.55 + 0.45 * normal.z));
     lit *= 1.0 - treeShadowAt(pm, fw) * (1.0 - under);
     if (uHasWater) {
-      vec3 sandColor = REAL_SAND;
+      vec3 sandColor = mix(REAL_SAND, REAL_SAND_WARM, uSeaWarmth);
       if (hasGroundImage(GROUND_SAND)) {
         vec3 q = vec3(pm, h * uExaggeration);
         sandColor = groundImage(q, dFdx(q), dFdy(q), normal, GROUND_SAND, groundNear(GROUND_SAND));
+      }
+      if (sand > 0.0 && toOcean < 2.0 * REAL_WET_SAND_M) {
+        float wetTo = REAL_WET_SAND_M * mix(0.6, 1.4, fbm(pm + 1200.0, fw, 40.0));
+        sandColor *= mix(1.0, REAL_WET_SAND, (1.0 - smoothstep(0.4 * wetTo, wetTo, toOcean)) * (1.0 - smoothstep(1.0, 3.0, h - uSeaLevel)));
       }
       ground = mix(ground, sandColor, sand);
       ground = mix(ground, REAL_SEDIMENT_SHALLOW, under * (1.0 - bySea) * flatness);
@@ -3025,12 +3037,29 @@ uniform sampler2D uLight;
  * Realistic water (display only, user decisions 2026-12-19): the deep water in the set color at the set opacity, as in
  * the other color modes; turquoise and more see-through only in a narrow band of shallows, by the depth or, where the
  * bottom is not carved, by the distance from the shore. Darker in the terrain's shadow; in 3D a little of the sky
- * reflects toward the horizon (Fresnel) and the sun glints on fine ripples. Thin foam along the shores
+ * reflects toward the horizon (Fresnel) and the sun glints on fine ripples. Thin foam along the shores.
+ * The sea (user decision 2026-12-30): clear at the shore, so that the beach goes on under it, then the color of the
+ * shallows by the latitude, then the set color. A set color of the user's own (uWaterAuto off) stays the same in the
+ * shallows. The set opacity scales all of it
  */
+/** Water color Auto: the shallows have a color of their own */
+uniform bool uWaterAuto;
 const vec3 REAL_WATER_TURQUOISE = vec3(0.20, 0.45, 0.45);
 /** Share of the turquoise in the shallows, and their opacity as a share of the set opacity */
 const float REAL_WATER_SHALLOW_TINT = 0.5;
 const float REAL_WATER_SHALLOW_ALPHA = 0.8;
+/** Shallows of a cold and of a warm sea (uSeaWarmth) */
+const vec3 REAL_SEA_COLD = vec3(0.15, 0.33, 0.37);
+const vec3 REAL_SEA_WARM = vec3(0.09, 0.56, 0.54);
+/** Depth (m) over which they turn 63 % of the way to the deep sea, and over which the water at the shore gets its opacity */
+const float REAL_SEA_DEPTH_M = 15.0;
+const float REAL_SEA_CLEAR_M = 1.8;
+/** Opacity at the very shore, as a share of the set opacity */
+const float REAL_SEA_SHORE_ALPHA = 0.1;
+/** How far from a river mouth (m), on both sides, the water of the sea turns into fresh water */
+const float REAL_ESTUARY_M = 400.0;
+/** The same for the opacity on the side of the sea (m): short, so that the coast beside a mouth keeps its clear edge */
+const float REAL_ESTUARY_CLEAR_M = 60.0;
 const vec3 REAL_WATER_SKY = vec3(0.60, 0.70, 0.82);
 /** Most of the sky reflection, at grazing views */
 const float REAL_WATER_SKY_MAX = 0.35;
@@ -3052,9 +3081,13 @@ const float REAL_GLINT_STRENGTH = 0.8;
  */
 const float REAL_FOAM_M = 12.0;
 const float REAL_FOAM_PX = 3.0;
-const float REAL_FOAM_STRENGTH = 0.3;
+const float REAL_FOAM_STRENGTH = 0.18;
 const float REAL_FOAM_GRAIN_M = 4.0;
 const float REAL_FOAM_BREAKUP = 0.3;
+/** Short wave crests in the shallows of the sea (user decision 2026-12-30): distance (m) between their rows, how far out they go, strength */
+const float REAL_CREST_M = 24.0;
+const float REAL_CREST_REACH_M = 90.0;
+const float REAL_CREST_STRENGTH = 0.75;
 /**
  * Foam along the banks of fresh water (user decision 2026-12-27): a narrower band than at the sea and more uneven
  */
@@ -3066,12 +3099,36 @@ const float REAL_FRESH_FOAM_BREAKUP = 0.6;
 uniform int uFoamSteps;
 ${riverMouths}
 
+/** 1 where the water at continuous sample index g looks like the sea, 0 like fresh water: half of each where a river runs into the sea, all of the one from REAL_ESTUARY_M on */
+float likeSea(vec2 g, bool sea) {
+  if (sea) return 0.5 + 0.5 * smoothstep(0.0, REAL_ESTUARY_M, bilinear(uToFresh, g));
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
+  ivec2 i0 = ivec2(c);
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
+  vec2 t = fract(c);
+  vec4 d = min(vec4(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r, texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r), REAL_ESTUARY_M);
+  return 0.5 - 0.5 * smoothstep(0.0, REAL_ESTUARY_M, mix(mix(d.x, d.y, t.x), mix(d.z, d.w, t.x), t.y));
+}
+
 /** Color and opacity of realistic water at continuous sample index g, depth (m) under the surface */
-vec4 realisticWater(vec2 g, float depth) {
+vec4 realisticWater(vec2 g, float depth, bool sea) {
   float off = max(-bilinear(uSdf, g), 0.0);
-  float deep = max(1.0 - exp(-max(depth, 0.0) / REAL_WATER_DEPTH_M), 0.85 * smoothstep(0.0, REAL_WATER_SHORE_M, off));
-  vec3 c = mix(mix(uWaterColor, REAL_WATER_TURQUOISE, REAL_WATER_SHALLOW_TINT), uWaterColor, deep);
-  float a = uOpacity * mix(REAL_WATER_SHALLOW_ALPHA, 1.0, deep);
+  float d = max(depth, 0.0);
+  // The sea. Far out by the distance as well, where the bottom is not carved or deep: a shallow sea keeps its color
+  float deepSea = max(1.0 - exp(-d / REAL_SEA_DEPTH_M), 0.9 * smoothstep(40.0, 300.0, off) * max(smoothstep(6.0, 20.0, d), 1.0 - smoothstep(0.5, 2.0, d)));
+  vec3 c = mix(mix(REAL_SEA_COLD, REAL_SEA_WARM, uSeaWarmth), uWaterColor, deepSea);
+  float a = mix(REAL_SEA_SHORE_ALPHA, 1.0, 1.0 - exp(-d / REAL_SEA_CLEAR_M));
+  float salt = likeSea(g, sea);
+  if (salt < 1.0) {
+    float deep = max(1.0 - exp(-d / REAL_WATER_DEPTH_M), 0.85 * smoothstep(0.0, REAL_WATER_SHORE_M, off));
+    c = mix(mix(mix(uWaterColor, REAL_WATER_TURQUOISE, REAL_WATER_SHALLOW_TINT), uWaterColor, deep), c, salt);
+    float clear = sea ? 0.5 + 0.5 * smoothstep(0.0, max(REAL_ESTUARY_CLEAR_M, 3.0 * uSpacing), bilinear(uToFresh, g)) : salt;
+    a = mix(mix(REAL_WATER_SHALLOW_ALPHA, 1.0, deep), a, clear);
+  }
+  // No turquoise at the mouths (user decision 2026-12-30): the shallows there show by the opacity alone
+  c = mix(c, uWaterColor, 1.0 - abs(2.0 * salt - 1.0));
+  if (!uWaterAuto) c = uWaterColor;
+  a *= uOpacity;
   float sun = texture(uLight, (g + 0.5) / uSide).r;
   c *= mix(0.7, 1.05, sun);
 
@@ -3188,6 +3245,20 @@ float bankDistance(vec2 g, bool sea, float wide) {
 #endif
 }
 
+/** Wave crests 0..1 at this depth (m): along the shore, in pieces, gone where they would be thinner than the pixels */
+float seaCrests(vec2 g, float depth) {
+  float off = -bilinear(uSdf, g);
+  if (off <= 3.0 || off >= REAL_CREST_REACH_M) return 0.0;
+  vec2 p = (g - uPadding) * uSpacing;
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  float share = smoothstep(3.0, 10.0, off) * (1.0 - smoothstep(30.0, REAL_CREST_REACH_M, off)) * (1.0 - smoothstep(5.0, 14.0, depth)) * (1.0 - smoothstep(2.0, 6.0, fw));
+  if (share <= 0.0) return 0.0;
+  float t = fract(off / REAL_CREST_M + 2.0 * fbm(p + 500.0, fw, 110.0));
+  float crest = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.06, 0.3, t));
+  float pieces = smoothstep(0.55, 0.68, fbm(p + 7000.0, fw, 60.0));
+  return crest * pieces * share * mix(0.4, 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, 5.0))) * REAL_CREST_STRENGTH * awayFromMouths(g);
+}
+
 /** Foam 0..1 along the shore of the sea or the banks of fresh water */
 float shoreFoam(vec2 g, bool sea) {
   vec2 p = (g - uPadding) * uSpacing;
@@ -3253,17 +3324,23 @@ void main() {
     if (uDisplace < 0.5) alpha = mix(alpha, 0.85, k);
   } else if (uRealistic) {
 #ifdef SHORE
-    float waterDepth = depth;
+    // From the depth of the polygons at the mapped shoreline, so that no line shows there, to that over the smoothed ground
+    float waterDepth = mix(vSurface - bottom, depth, smoothstep(0.0, uSpacing, bilinear(uSdf, vGrid)));
 #else
     float waterDepth = vSurface - finalHeightAt(vGrid);
 #endif
-    vec4 r = realisticWater(vGrid, waterDepth);
+#ifdef LINE
+    vec4 r = realisticWater(vGrid, waterDepth, false);
+#else
+    vec4 r = realisticWater(vGrid, waterDepth, vType < 1.5);
+#endif
     color = r.rgb;
     alpha = r.a;
 #ifdef LINE
     foam = lineFoam(vGrid, waterDepth);
 #else
     foam = shoreFoam(vGrid, vType < 1.5);
+    if (vType < 1.5) foam = max(foam, seaCrests(vGrid, waterDepth));
 #endif
   }
 #ifdef SHORE

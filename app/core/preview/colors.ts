@@ -3,7 +3,7 @@
 import type { ColorStops } from '~/types/preview'
 
 /** Water display defaults: deep water color and opacity, as on satellite images (user decision 2026-12-09) */
-export const WATER_DEFAULT = { color: '#0b2545', opacity: 0.5 } as const
+export const WATER_DEFAULT = { color: '#0b2545', opacity: 0.5, realisticOpacity: 1 } as const
 
 export const COLOR_PRESETS = {
   grayscale: [[0, '#000000'], [1, '#ffffff']],

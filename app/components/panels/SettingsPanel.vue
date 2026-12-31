@@ -93,6 +93,10 @@ const compressionOptions = [
 const cacheOptions = MAPTERHORN_CACHE_SIZES.map(v => ({ value: v, label: v ? `${v} MB` : 'Off' }))
 watch(app.mapterhornCacheMb, mb => void limitArchiveCache(mb * 1024 ** 2))
 
+const waterColorOptions = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'fixed', label: 'Fixed' },
+]
 const setWaterColor = (e: Event) => {
   const input = e.target as HTMLInputElement
   const v = input.value.trim().toLowerCase()
@@ -255,14 +259,18 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
     <!-- Water (ADR 0008): the same color for ocean and fresh water -->
     <div class="section">
       <div class="section-head">
-        <h2 class="section-title"><SectionIcon name="water" />Water<HelpTip label="Water">The color and opacity of the water on the preview, the same for the ocean and fresh water. Display only: nothing here changes the output.</HelpTip></h2>
+        <h2 class="section-title"><SectionIcon name="water" />Water<HelpTip label="Water">The color and opacity of the water on the preview, for the ocean and fresh water. Auto is a deep blue; with the realistic colors the shallows turn lighter, and the sea turquoise toward the tropics. Fixed is the color you pick, everywhere. The realistic colors have an opacity of their own, and their shallow water is more see-through than that. A lower opacity shows more of the ground under the water. Display only: nothing here changes the output.</HelpTip></h2>
         <button type="button" class="icon-button" title="Reset the water color and opacity" aria-label="Reset water" @click="app.resetWater()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
       </div>
       <div class="rows">
         <div class="row">
-          <label class="label" for="water-color">Color</label>
+          <label class="label" for="water-color-mode">Color</label>
+          <SelectMenu id="water-color-mode" v-model="app.display.waterColorMode" class="control" :options="waterColorOptions" />
+        </div>
+        <div v-if="app.display.waterColorMode === 'fixed'" class="row">
+          <label class="label" for="water-color">Fixed color</label>
           <div class="control field color-field">
             <input class="swatch" type="color" :value="app.display.waterColor" aria-label="Pick the water color" @input="setWaterColor">
             <input id="water-color" class="input hex" :value="app.display.waterColor" spellcheck="false" maxlength="7" @change="setWaterColor">
@@ -271,6 +279,10 @@ const EYE = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'
         <div class="row">
           <label class="label" for="water-opacity">Opacity</label>
           <NumberInput v-model="app.display.waterOpacity" input-id="water-opacity" class="control field" :min="0" :max="100" unit="%" />
+        </div>
+        <div class="row">
+          <label class="label" for="water-opacity-realistic">Opacity (realistic)</label>
+          <NumberInput v-model="app.display.waterOpacityRealistic" input-id="water-opacity-realistic" class="control field" :min="0" :max="100" unit="%" />
         </div>
       </div>
     </div>
