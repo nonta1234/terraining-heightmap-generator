@@ -41,6 +41,7 @@ onBeforeUnmount(() => {
     <!-- Until the first terrain makes the viewer, the viewport says what is going on -->
     <p v-if="viewportNotice" class="notice" role="status">{{ viewportNotice }}</p>
     <SavePictureButton v-if="session.hasView.value" class="save-picture" />
+    <PreviewDevPanel />
     <ViewControls v-if="session.hasView.value" class="controls" />
   </div>
 </template>

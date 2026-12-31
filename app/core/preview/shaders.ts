@@ -398,17 +398,25 @@ float shoreHeightAt(vec2 g) {
   return 0.25 * (finalHeightAt(g + vec2(R, R)) + finalHeightAt(g + vec2(-R, R)) + finalHeightAt(g + vec2(R, -R)) + finalHeightAt(g - vec2(R, R)));
 }
 
+/** 0..1: the land is raised out of the water, so that the water of a channel ends at its steep sides */
+float landRaised() {
+  return smoothstep(0.0, 1.0, uLandOffset);
+}
+
 /**
  * Height of the ground that ends the fresh water beyond its mapped shoreline: smoothed (shoreHeightAt), but at least the
  * ground itself along thin water and water lines. The mean takes in the channel, deep beside land that is raised or level with the water,
- * and would put a second edge outside that of the water in the channel (LINE), which ends at the ground
+ * and would put a second edge outside that of the water in the channel (LINE). On land that is not raised, the ground as it
+ * would be without the channel, by the smooth distance to the shoreline: the samples would show their steps
  */
 float freshShoreAt(vec2 g) {
   float h = shoreHeightAt(g);
   if (!uThinWater && !uWaterLines) return h;
   vec2 beyond = channelEdges(g) / uSpacing - vec2(${glsl(LINE_FALLOFF_PX)}, ${glsl(THIN_SLOPE_PX)});
   float along = 1.0 - smoothstep(0.0, ${glsl(LINE_MARGIN_PX)}, min(beyond.x, beyond.y));
-  return along > 0.0 ? mix(h, max(h, finalHeightAt(g)), along) : h;
+  if (along <= 0.0) return h;
+  float bank = heightAt(g) - uDepthFresh * freshBank(-bilinear(uSdf, g));
+  return mix(h, max(h, mix(bank, finalHeightAt(g), landRaised())), along);
 }
 `
 
@@ -3012,9 +3020,22 @@ varying vec3 vWorld;
 const float SHORE_FADE = 1.5;
 /** Depth (m) from which on the water is full whatever the distance from the mapped shoreline */
 const float FULL_DEPTH_M = 0.5;
+/** Where the water of a water line and of thin water ends up the sides of the channel (samples beyond the flat bottom) */
+const vec2 CHANNEL_END = vec2(1.25, 0.85);
+/** Width of the soft edge there (samples), at least a pixel */
+const float CHANNEL_END_SOFT = 0.12;
+/** Foam there against that on raised land, whose shallows widen it: band and strength */
+const float LEVEL_FOAM_WIDE = 2.0;
+const float LEVEL_FOAM_MORE = 2.0;
 
 ${shoreHeight}
 ${meshHeight}
+/** Distance (m) from the end of the water of a channel (CHANNEL_END), positive inside. edges: channelEdges */
+float insideChannel(vec2 edges) {
+  vec2 inside = CHANNEL_END * uSpacing - edges;
+  return max(inside.x, inside.y);
+}
+
 /**
  * Cover of the sea 0..1 beyond its polygons: up to where the ground passes the sea level, so that the coast follows the slope settings,
  * and in 3D on into the dips of the mesh beside it, which would show as a gap
@@ -3055,7 +3076,7 @@ const vec3 REAL_SEA_WARM = vec3(0.09, 0.56, 0.54);
 const float REAL_SEA_DEPTH_M = 15.0;
 const float REAL_SEA_CLEAR_M = 1.8;
 /** Opacity at the very shore, as a share of the set opacity */
-const float REAL_SEA_SHORE_ALPHA = 0.1;
+const float REAL_SEA_SHORE_ALPHA = 0.25;
 /** How far from a river mouth (m), on both sides, the water of the sea turns into fresh water */
 const float REAL_ESTUARY_M = 400.0;
 /** The same for the opacity on the side of the sea (m): short, so that the coast beside a mouth keeps its clear edge */
@@ -3102,12 +3123,9 @@ ${riverMouths}
 /** 1 where the water at continuous sample index g looks like the sea, 0 like fresh water: half of each where a river runs into the sea, all of the one from REAL_ESTUARY_M on */
 float likeSea(vec2 g, bool sea) {
   if (sea) return 0.5 + 0.5 * smoothstep(0.0, REAL_ESTUARY_M, bilinear(uToFresh, g));
-  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
-  ivec2 i0 = ivec2(c);
-  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
-  vec2 t = fract(c);
-  vec4 d = min(vec4(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r, texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r), REAL_ESTUARY_M);
-  return 0.5 - 0.5 * smoothstep(0.0, REAL_ESTUARY_M, mix(mix(d.x, d.y, t.x), mix(d.z, d.w, t.x), t.y));
+  // Straight, as for the sea, not along the water: not every sample of a channel or of its banks has that distance, and it
+  // would show steps where polygons, channels and banks meet
+  return 0.5 - 0.5 * smoothstep(0.0, REAL_ESTUARY_M, bilinear(uToOcean, g));
 }
 
 /** Color and opacity of realistic water at continuous sample index g, depth (m) under the surface */
@@ -3279,25 +3297,37 @@ float carvedAt(vec2 g) {
 }
 
 /**
- * Foam 0..1 along the sides of a channel, at this depth (m) of its water: strongest where the sides reach the surface.
- * None where the channel is only a few pixels wide, which would turn white, and where a water line runs into other water
+ * Foam 0..1 along the sides of a channel, at this depth (m) of its water: strongest where the water ends. On land that is
+ * not raised by the smooth distance, as the edge itself; on raised land where the sides reach the surface.
+ * None where the channel is only a few pixels wide, which would turn white, and where it runs into other water
  */
 float lineFoam(vec2 g, float depth) {
   vec2 p = (g - uPadding) * uSpacing;
   float fw = max(fwidth(p.x), fwidth(p.y));
   vec2 edges = channelEdges(g);
   bool thin = edges.y < edges.x;
-  float edge = min(edges.x, edges.y);
   float wide = (thin ? ${glsl(LINE_CORE_PX)} * uSpacing : lineCore()) + 0.55 * uSpacing;
-  float share = (1.0 - smoothstep(0.12, 0.35, fw / wide)) * (thin ? 1.0 : smoothstep(1.5, 2.5, bilinear(uSdf, g) / uSpacing)) * channelCoverOf(edge, CHANNEL_RISE);
-  if (share <= 0.0) return 0.0;
-  // Up the side from here: by what the channel took away, not by the ground, which also falls along the river
-  vec2 rise = vec2(carvedAt(g + vec2(0.5, 0.0)) - carvedAt(g - vec2(0.5, 0.0)), carvedAt(g + vec2(0.0, 0.5)) - carvedAt(g - vec2(0.0, 0.5)));
-  float slope = length(rise) / uSpacing;
-  // Not all over a shallow, level place
-  share *= smoothstep(0.03, 0.15, slope);
-  float foam = 1.0 - clamp(max(depth, 0.0) / max(slope, 0.01) / max(REAL_FRESH_FOAM_M, REAL_FRESH_FOAM_PX * fw), 0.0, 1.0);
-  foam *= foam * share * REAL_FRESH_FOAM_STRENGTH;
+  float share = 1.0 - smoothstep(0.12, 0.35, fw / wide);
+  if (share <= 0.0 || min(edges.x, edges.y) > 2.0 * uSpacing) return 0.0;
+  float beyond = bilinear(uSdf, g) / uSpacing;
+  float band = max(REAL_FRESH_FOAM_M, REAL_FRESH_FOAM_PX * fw);
+  float raised = landRaised();
+  float foam = 0.0;
+  if (raised < 1.0) {
+    foam = 1.0 - clamp(insideChannel(edges) / (LEVEL_FOAM_WIDE * band), 0.0, 1.0);
+    foam *= foam * LEVEL_FOAM_MORE * smoothstep(0.5, 1.0, beyond);
+  }
+  if (raised > 0.0) {
+    // Up the side from here: by what the channel took away, not by the ground, which also falls along the river
+    vec2 rise = vec2(carvedAt(g + vec2(0.5, 0.0)) - carvedAt(g - vec2(0.5, 0.0)), carvedAt(g + vec2(0.0, 0.5)) - carvedAt(g - vec2(0.0, 0.5)));
+    // Not on a level shelf beside the channel, where the ground itself is flatter than what was carved
+    vec2 lie = vec2(finalHeightAt(g + vec2(0.5, 0.0)) - finalHeightAt(g - vec2(0.5, 0.0)), finalHeightAt(g + vec2(0.0, 0.5)) - finalHeightAt(g - vec2(0.0, 0.5)));
+    float slope = min(length(rise), length(lie)) / uSpacing;
+    float steep = 1.0 - clamp(max(depth, 0.0) / max(slope, 0.01) / band, 0.0, 1.0);
+    steep *= steep * smoothstep(0.03, 0.15, slope) * (thin ? 1.0 : smoothstep(1.5, 2.5, beyond)) * channelCoverOf(min(edges.x, edges.y), CHANNEL_RISE);
+    foam = mix(foam, steep, raised);
+  }
+  foam *= share * REAL_FRESH_FOAM_STRENGTH;
   if (foam <= 0.0) return 0.0;
   return foam * mix(1.0 - REAL_FRESH_FOAM_BREAKUP, 1.0, smoothstep(0.35, 0.65, fbm(p + 9000.0, fw, REAL_FOAM_GRAIN_M)));
 }
@@ -3346,18 +3376,39 @@ void main() {
 #ifdef SHORE
   // Full at the mapped shoreline and over a steep bank, gone where the surface meets the ground
   alpha *= max(smoothstep(0.0, FULL_DEPTH_M, depth), smoothstep(0.0, 1.0, depth / (depth + SHORE_FADE * max(bilinear(uSdf, vGrid), 0.0))));
+  // Not beyond the end of the water of a channel, where the samples would leave specks
+  if (uThinWater || uWaterLines) {
+    float past = -insideChannel(channelEdges(vGrid)) / uSpacing;
+    float specks = (1.0 - smoothstep(0.5, 1.5, past)) * (1.0 - landRaised()) * smoothstep(1.0, 1.3, bilinear(uSdf, vGrid) / uSpacing);
+    if (specks >= 1.0) discard;
+    alpha *= 1.0 - specks;
+    foam *= 1.0 - specks;
+  }
 #endif
 #ifdef LINE
   vec2 edges = channelEdges(vGrid);
   // As far as the ground is below the surface: up the sides of the channel, and over what the wider water beside it was
   // carved. From a little depth on, as level ground has the height of the water
-  float reach = max(channelCoverOf(min(edges.x, edges.y), CHANNEL_RISE), 1.0 - smoothstep(1.0, 1.5, bilinear(uSdf, vGrid) / uSpacing));
+  // It ends by the smooth distance to the channel: the carving runs out sample by sample, and its edge would show their steps
+  float side = smoothstep(0.0, max(CHANNEL_END_SOFT * uSpacing, fwidth(vGrid.x) * uSpacing + fwidth(vGrid.y) * uSpacing), insideChannel(edges));
+  // Beside wider fresh water, not beside the sea
+  float beside = (1.0 - smoothstep(0.5, 1.0, bilinear(uSdf, vGrid) / uSpacing)) * (1.0 - smoothstep(1.0, 2.0, bilinear(uToFresh, vGrid) / uSpacing));
   float ground = finalHeightAt(vGrid);
+  float unmeshed = ground;
   // In 3D also where the triangles of the mesh lie lower than the heights, in the corners of a steep bank
-  if (uDisplace > 0.5 && reach > 0.0) ground = min(ground, meshHeightAt(vGrid, false));
-  float filled = reach * smoothstep(0.05, FULL_DEPTH_M, vSurface - ground);
-  // A water line all over its channel, but not on land raised out of it (2D has no depth test to hide that)
-  float cover = max(channelCoverOf(edges.x, 0.0) * (1.0 - smoothstep(0.0, FULL_DEPTH_M, ground - vSurface)), filled);
+  if (uDisplace > 0.5 && max(side, beside) > 0.0) ground = min(ground, meshHeightAt(vGrid, false));
+  float filled = max(side, beside) * smoothstep(0.05, FULL_DEPTH_M, vSurface - ground);
+  float level = 1.0 - landRaised();
+  if (level > 0.0) {
+    // On land that is not raised the sides reach the surface only at their very end: up to there, and beside wider water
+    // to the smoothed ground. Near the sea to the ground itself, or it would run over the beach
+    float smoothed = shoreHeightAt(vGrid);
+    float shore = max(smoothed, mix(unmeshed, smoothed, smoothstep(1.5, 3.0, bilinear(uToOcean, vGrid) / uSpacing)));
+    float even = max(side * (1.0 - smoothstep(0.0, FULL_DEPTH_M, min(smoothed, ground) - vSurface)), beside * smoothstep(0.05, FULL_DEPTH_M, vSurface - shore));
+    filled = mix(filled, even, level);
+  }
+  // All over the bottom of the channel, but not on land raised out of it (2D has no depth test to hide that)
+  float cover = max(channelCoverOf(min(edges.x, edges.y), 0.0) * (1.0 - smoothstep(0.0, FULL_DEPTH_M, ground - vSurface)), filled);
   // The faint edge of a water line leaves its place to the strip along the other fresh water
   if (cover < 0.5 && filled < cover && bilinear(uSdf, vGrid) < 2.0 * uSpacing) discard;
   if (seaReaches(vGrid)) {
@@ -3369,6 +3420,8 @@ void main() {
   }
   if (cover <= 0.0) discard;
   alpha *= cover;
+  // The foam of raised land lies where the water runs out to nothing, the other one only on the water
+  foam *= mix(cover, 1.0, landRaised());
 #endif
 #ifdef SEA
   float cover = seaCover(vGrid);

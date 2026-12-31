@@ -116,6 +116,43 @@ export interface PointReading {
 
 export type ViewMode = '2d' | '3d'
 
+/**
+ * Both cameras of the preview, enough to put them back (?preview_dev=true). Centers in km from the center of the area
+ * (x right, y up as the area is turned), bearings in degrees clockwise from the top of the area
+ */
+export interface CameraState {
+  mode: ViewMode
+  camera2d: { x: number, y: number, zoom: number, bearing: number }
+  /** height: of the point looked at (km). tilt: degrees from straight down. distance: from that point (km) */
+  camera3d: { x: number, y: number, height: number, distance: number, bearing: number, tilt: number }
+}
+
+/** A place of the area: normalized (x right, y down, 0..1) and on the map */
+export interface AreaPlace {
+  x: number
+  y: number
+  lng: number
+  lat: number
+}
+
+/** What the viewer knows of itself (?preview_dev=true) */
+export interface ViewState {
+  cameras: CameraState
+  /** Size of the view (CSS pixels) and pixels per CSS pixel at rest */
+  stage: RasterSize & { pixelRatio: number }
+  /** Meters per CSS pixel at the center of the view (3D: at the distance of the point looked at) */
+  metersPerPixel: number
+  /** The point the camera is turned to, whatever stands before it */
+  target: AreaPlace
+  /** What is seen in the middle and in the corners of the view (left to right, top to bottom); null beside the area */
+  center: (AreaPlace & { reading?: PointReading }) | null
+  corners: (AreaPlace | null)[]
+  grid: { nx: number, ny: number, padding: number, spacing: number }
+  forestTuning: Record<string, number>
+  gpu: string
+  maxTextureSize: number
+}
+
 /** Color ramp stops: position 0..1 of the color range and #rrggbb */
 export type ColorStops = readonly (readonly [number, string])[]
 
