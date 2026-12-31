@@ -29,12 +29,13 @@ import { ContourLabels } from './contourLabels'
 import { PlayAreaLine } from './playAreaLine'
 import { groundSampler, landShares } from './landShares'
 import { innerRange } from '~/core/grid/range'
+import { gridToWorld, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { WATER_FRESH, WATER_OCEAN } from '~/core/water/rasterize'
 import { sameSize } from '~/utils/areaShape'
 import { labelCandidates, meshHeights } from '~/core/contours/labels'
 import type { EffectParams } from '~/types/effects'
 import type { RasterSize, SampleGrid } from '~/types/grid'
-import type { ColorStops, FinalHeights, GroundImages, PointReading, ViewMode, WaterFieldsInput } from '~/types/preview'
+import type { AreaPlace, CameraState, ColorStops, FinalHeights, GroundImages, PointReading, ViewMode, ViewState, WaterFieldsInput } from '~/types/preview'
 import type { WaterStageParams } from '~/types/water'
 
 /** Height between the four samples around a position, as the shaders read it */
@@ -638,6 +639,45 @@ export class TerrainView {
     ;(this.waterLevelMaterial.uniforms.uPoint!.value as Vector2).set(sx, sy)
     const level = this.effects.renderAndRead(this.waterLevelMaterial, { width: 1, height: 1 })[0]!
     return level > NO_WATER / 2 ? level : undefined
+  }
+
+  /** The camera and what is seen (?preview_dev=true); undefined before a preview DEM is shown */
+  public get viewState(): ViewState | undefined {
+    const g = this.grid
+    if (!g) return undefined
+    const { clientWidth: width, clientHeight: height } = this.container
+    const world = gridToWorld(g, 0)
+    const placeOf = (p: Point | undefined): AreaPlace | null => {
+      if (!p) return null
+      const w = world.map(normalizedToSample(g, p.x, 'x'), normalizedToSample(g, p.y, 'y'))
+      return {
+        ...p,
+        lng: w.x / WORLD_TILE_SIZE * 360 - 180,
+        lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * w.y / WORLD_TILE_SIZE))) * 180 / Math.PI,
+      }
+    }
+    const cameras = this.rig.state
+    const seen = this.pointAt(width / 2, height / 2)
+    const u = this.materials.terrain3d.uniforms as Record<string, { value: unknown }>
+    const gl = this.renderer.getContext()
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    return {
+      cameras,
+      stage: { width, height, pixelRatio: this.fullRatio },
+      metersPerPixel: this.rig.kmPerPixel * 1000,
+      target: placeOf(this.planeToNormalized(cameras.mode === '2d' ? cameras.camera2d : cameras.camera3d))!,
+      center: seen ? { ...placeOf(seen)!, reading: this.readPoint(seen.x, seen.y) } : null,
+      corners: [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => placeOf(this.pointAt(x!, y!))),
+      grid: { nx: g.nx, ny: g.ny, padding: g.padding, spacing: g.spacing },
+      forestTuning: Object.fromEntries(Object.entries(FOREST_UNIFORMS).map(([key, name]) => [key, u[name]!.value as number])),
+      gpu: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+      maxTextureSize: this.renderer.capabilities.maxTextureSize,
+    }
+  }
+
+  /** Put the cameras back to a state of viewState, at once */
+  public restoreCameras(state: CameraState) {
+    this.rig.restore(state)
   }
 
   private normalizedToPlane(g: SampleGrid, x: number, y: number): Point {

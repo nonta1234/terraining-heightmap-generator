@@ -8,7 +8,7 @@ import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
 import { MouseGestures, type PickButton, type Point } from './mouseGestures'
 import { TouchGestures, type TouchTransform } from './touchGestures'
 import type { RasterSize } from '~/types/grid'
-import type { ViewMode } from '~/types/preview'
+import type { CameraState, ViewMode } from '~/types/preview'
 
 /** Duration of the eased camera reset (ms) */
 const CAMERA_EASE_MS = 600
@@ -151,6 +151,45 @@ export class CameraRig {
   /** The camera of the mode shown */
   get camera() {
     return this.mode === '2d' ? this.camera2d : this.camera3d
+  }
+
+  /** Both cameras as they are now (?preview_dev=true) */
+  get state(): CameraState {
+    const deg = 180 / Math.PI
+    const { position, zoom } = this.camera2d
+    const { target } = this.controls3d
+    const orbit = this.orbit3d()
+    return {
+      mode: this.mode,
+      camera2d: { x: position.x, y: position.y, zoom, bearing: this.bearing2d() * deg },
+      camera3d: { x: target.x, y: -target.z, height: target.y, distance: orbit.radius, bearing: wrapAngle(-orbit.theta) * deg, tilt: orbit.phi * deg },
+    }
+  }
+
+  /** Put both cameras back to a state, at once */
+  restore({ mode, camera2d: c2, camera3d: c3 }: CameraState) {
+    this.stopCameraAnimation()
+    const rad = Math.PI / 180
+    this.mode = mode
+    this.controls2d.enabled = mode === '2d'
+    this.controls3d.enabled = mode === '3d'
+    this.hooks.setDisplace(1)
+    this.camera2d.position.set(c2.x, c2.y, 10)
+    this.controls2d.target.set(c2.x, c2.y, 0)
+    this.setBearing2d(c2.bearing * rad)
+    this.camera2d.zoom = c2.zoom
+    this.controls3d.target.set(c3.x, c3.height, -c3.y)
+    this.camera3d.position.setFromSpherical(new Spherical(c3.distance, c3.tilt * rad, -c3.bearing * rad)).add(this.controls3d.target)
+    this.resize()
+    this.controls2d.update()
+    this.controls3d.update()
+  }
+
+  /** Length on the plane (km) of a CSS pixel at the center of the view */
+  get kmPerPixel() {
+    const c = this.camera2d
+    const height = this.mode === '2d' ? (c.top - c.bottom) / c.zoom : 2 * this.orbit3d().radius * Math.tan(this.camera3d.fov * Math.PI / 360)
+    return height / Math.max(this.container.clientHeight, 1)
   }
 
   /** Projections for the container size (CSS pixels) */
