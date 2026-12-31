@@ -14,7 +14,6 @@ import { assembleDem, prefetchDem } from '~/core/fetch/dem'
 import { planTiles } from '~/core/fetch/plan'
 import { demPlanMargin } from '~/core/grid/heightStep'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
-import { prepareWaterSurface } from '~/core/preview/waterSurface'
 import { buildPackedWaterLevel } from '~/core/water/level'
 import { findSeaLevel } from '~/core/water/seaLevel'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
@@ -26,9 +25,6 @@ import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, TileCount, WaterRequest, WaterResult } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { FetchCoordinatorWorkerApi } from '~/types/workers'
-
-/** Part of the drawn surface in the last step of the water, by its usual time; the level of the fresh water takes the rest */
-const SURFACE_SHARE = 0.5
 
 class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private ctx = new FetchContext()
@@ -135,20 +131,8 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (this.demCopy === copy) this.demCopy = undefined
     if (heights?.length === result.mask.length) {
       const t0 = performance.now()
-      // Reported at every triangle: one report in 100 ms is enough
-      let reported = t0
-      result.surface = prepareWaterSurface(grid, result, heights, onTiles && ((share) => {
-        const now = performance.now()
-        if (now - reported < 100) return
-        reported = now
-        onTiles({ done: result.stats.tiles, total: result.stats.tiles, steps: 2 + SURFACE_SHARE * share })
-      }))
-      const t1 = performance.now()
-      result.stats.ms.surface = t1 - t0
-      check()
-      onTiles?.({ done: result.stats.tiles, total: result.stats.tiles, steps: 2 + SURFACE_SHARE })
       result.level = buildPackedWaterLevel({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, grid.spacing)
-      result.stats.ms.level = performance.now() - t1
+      result.stats.ms.level = performance.now() - t0
     }
     return Comlink.transfer(result, waterBuffers(result))
   }

@@ -23,11 +23,25 @@ const MIN_HALF: f32 = 1.0;
 const SHELF: f32 = 0.5;
 /// Lines nearer than this (samples) to mapped water are that water, not a river of their own
 const LINE_CLEAR: f32 = 0.75;
+/// but only where the grid holds that water, at least so deep inside (samples) beside the line. A narrow polygon without
+/// Thin water is not carved by itself: a line that stopped there would leave a bar across the river
+const LINE_HELD: f32 = 0.95;
+/// Up to how far (samples) inside the water its distance is measured again to the shore it has in the end, and how far
+/// around the dry samples for that are looked for: enough that one lies about square to the shore
+const INNER: f32 = 3.0;
+const INNER_SEEN: isize = 4;
+/// By how much (samples) the distance has to grow for that: less is only the raster
+const INNER_GAIN: (f32, f32) = (0.5, 1.0);
 /// A line that ends within so many m, or so many samples, of the sea runs on into it: the tiles simplify lines and coast apart
 const OUTLET_M: f32 = 50.0;
 const OUTLET_SAMPLES: f32 = 3.0;
 /// But not from land higher than this above the sea (m)
 const OUTLET_HEIGHT: f32 = 5.0;
+/// A line that ends so near (samples) to mapped fresh water touches it, both being as wide as the grid holds: its bed goes on
+/// into that water, or a bar would lie under the surface between them
+const TOUCH: f32 = 2.0;
+/// But not to water so much (m) higher or lower
+const TOUCH_HEIGHT: f32 = 3.0;
 /// Where a line meets the sea it goes on away from the shore, until it is so many samples out
 const SEAWARD: f32 = 2.5;
 /// Water connects as far out as this (samples)
@@ -234,12 +248,14 @@ impl WaterLevel {
             } else {
                 to_fresh[k]
             };
-            let mut half = FAR;
-            if thin_dist[k] < 1e5 {
-                half = thin_half[k];
-                if half < min_half {
-                    shape = shape.min(thin_dist[k] - min_half);
-                }
+            // The real width (0: none) counts for the depth also where narrow water is not widened (no thin_dist: Thin water is off)
+            let half = if thin_half[k] > 0.0 && thin_half[k] < 1e5 {
+                thin_half[k]
+            } else {
+                FAR
+            };
+            if thin_dist[k] < 1e5 && half < min_half {
+                shape = shape.min(thin_dist[k] - min_half);
             }
             let line = self.beside_line[i / 64] >> (i % 64) & 1 != 0;
             // Of the sea only what lies at a mouth
@@ -374,6 +390,8 @@ impl WaterLevel {
         self.fill_holes();
         self.smooth_shore();
         self.join_sea();
+        self.deepen_joined();
+        self.widen_corners();
         let limit = CONNECT * self.spacing;
         let mut river = Vec::new();
         for k in 0..self.band.at.len() {
@@ -391,7 +409,11 @@ impl WaterLevel {
         let mapped = self.band.shape.clone();
         let reach = self.reach / sp + self.line_samples;
         let mut lines = std::mem::take(&mut self.lines);
-        lines.extend(self.outlets(&lines));
+        let ends = Self::free_ends(&lines);
+        lines.extend(self.outlets(&ends));
+        for &[_, _, x, y] in &ends {
+            self.run_in(&mapped, (x, y), reach);
+        }
         for s in &lines {
             let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
             let steps = (dx.hypot(dy) / 0.25).ceil().max(1.0) as usize;
@@ -407,6 +429,7 @@ impl WaterLevel {
                 let open = k <= steps && {
                     let (x, y) = point(k);
                     self.value_at(&self.band.sdf, x, y) >= LINE_CLEAR * sp
+                        || !self.is_held(&mapped, x, y)
                 };
                 if let Some(f) = from {
                     if !open || k - f >= longest {
@@ -427,6 +450,26 @@ impl WaterLevel {
             }
         }
         self.open_dams(&mapped);
+    }
+
+    /// Whether the water at a point is more than a polygon too narrow for the grid. The sea always is
+    fn is_held(&self, mapped: &[f32], x: f32, y: f32) -> bool {
+        let (i, j) = (x.round() as isize, y.round() as isize);
+        for ny in j - 1..=j + 1 {
+            for nx in i - 1..=i + 1 {
+                if nx < 0 || ny < 0 || nx >= self.width as isize || ny >= self.height as isize {
+                    return true;
+                }
+                let p = self.place[ny as usize * self.width + nx as usize];
+                if p != NONE
+                    && (self.is_ocean(p as usize)
+                        || mapped[p as usize] <= -LINE_HELD * self.spacing)
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The way (samples) that leads towards the sea at a point; its length is not 1
@@ -461,41 +504,80 @@ impl WaterLevel {
         }
     }
 
-    /// The missing last pieces of lines that end just before the sea
-    fn outlets(&self, lines: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    /// The same into mapped fresh water that a line ends just before (TOUCH)
+    fn run_in(&mut self, mapped: &[f32], (mut x, mut y): (f32, f32), reach: f32) {
         let sp = self.spacing;
-        let limit = OUTLET_M.max(OUTLET_SAMPLES * sp);
+        let ground = self.value_at(&self.band.dem, x, y);
+        let mut to = self.value_at(mapped, x, y);
+        if to <= 0.0 || to > TOUCH * sp {
+            return;
+        }
+        let mut way = Vec::new();
+        for _ in 0..8 {
+            let gx = self.value_at(mapped, x - 0.5, y) - self.value_at(mapped, x + 0.5, y);
+            let gy = self.value_at(mapped, x, y - 0.5) - self.value_at(mapped, x, y + 0.5);
+            let g = gx.hypot(gy);
+            if !(g > 0.0 && g < 10.0 * sp) {
+                break;
+            }
+            let (ex, ey) = (x + 0.5 * gx / g, y + 0.5 * gy / g);
+            let next = self.value_at(mapped, ex, ey);
+            // The middle of a narrow piece of water
+            if next >= to {
+                break;
+            }
+            way.push([x, y, ex, ey]);
+            (x, y, to) = (ex, ey, next);
+            if to <= -sp {
+                break;
+            }
+        }
+        if to < 0.0 && (self.value_at(&self.band.dem, x, y) - ground).abs() <= TOUCH_HEIGHT {
+            for s in way {
+                self.add_line(s, reach);
+            }
+        }
+    }
+
+    /// Ends of lines where no other one goes on, each as the piece that leads to it
+    fn free_ends(lines: &[[f32; 4]]) -> Vec<[f32; 4]> {
         let key = |x: f32, y: f32| ((x * 64.0).round() as i32, (y * 64.0).round() as i32);
         let mut ends: HashMap<(i32, i32), u32> = HashMap::new();
         for s in lines {
             *ends.entry(key(s[0], s[1])).or_default() += 1;
             *ends.entry(key(s[2], s[3])).or_default() += 1;
         }
+        lines
+            .iter()
+            .flat_map(|s| [*s, [s[2], s[3], s[0], s[1]]])
+            .filter(|s| ends[&key(s[2], s[3])] == 1)
+            .collect()
+    }
+
+    /// The missing last pieces of lines that end just before the sea
+    fn outlets(&self, ends: &[[f32; 4]]) -> Vec<[f32; 4]> {
+        let sp = self.spacing;
+        let limit = OUTLET_M.max(OUTLET_SAMPLES * sp);
         let mut found = Vec::new();
-        for s in lines {
-            for [fx, fy, x, y] in [*s, [s[2], s[3], s[0], s[1]]] {
-                if ends[&key(x, y)] > 1 {
-                    continue;
-                }
-                let to_sea = |x: f32, y: f32| self.value_at(&self.band.ocean, x, y);
-                let d = to_sea(x, y);
-                if d <= 0.0
-                    || d > limit
-                    || self.value_at(&self.band.dem, x, y) > self.sea + OUTLET_HEIGHT
-                {
-                    continue;
-                }
-                // Straight to the shore, if that is about where the line was going
-                let (gx, gy) = self.seaward(x, y);
-                let (dx, dy) = (x - fx, y - fy);
-                let (g, l) = (gx.hypot(gy), dx.hypot(dy));
-                if g == 0.0 || l == 0.0 || gx * dx + gy * dy < 0.5 * g * l {
-                    continue;
-                }
-                let (ex, ey) = (x + gx / g * d / sp, y + gy / g * d / sp);
-                if to_sea(ex, ey) < 0.5 * sp {
-                    found.push([x, y, ex, ey]);
-                }
+        for &[fx, fy, x, y] in ends {
+            let to_sea = |x: f32, y: f32| self.value_at(&self.band.ocean, x, y);
+            let d = to_sea(x, y);
+            if d <= 0.0
+                || d > limit
+                || self.value_at(&self.band.dem, x, y) > self.sea + OUTLET_HEIGHT
+            {
+                continue;
+            }
+            // Straight to the shore, if that is about where the line was going
+            let (gx, gy) = self.seaward(x, y);
+            let (dx, dy) = (x - fx, y - fy);
+            let (g, l) = (gx.hypot(gy), dx.hypot(dy));
+            if g == 0.0 || l == 0.0 || gx * dx + gy * dy < 0.5 * g * l {
+                continue;
+            }
+            let (ex, ey) = (x + gx / g * d / sp, y + gy / g * d / sp);
+            if to_sea(ex, ey) < 0.5 * sp {
+                found.push([x, y, ex, ey]);
             }
         }
         found
@@ -536,7 +618,10 @@ impl WaterLevel {
                 // Every sample that may count as its water (CONNECT + SHELF): one left out would count as wide, and a line
                 // across the grid would be deeper than one along it
                 if d < sp && line_half < MIN_HALF * sp {
-                    band.half[k] = band.half[k].min(line_half);
+                    // The width of a mapped river is known better
+                    if band.half[k] >= FAR {
+                        band.half[k] = line_half;
+                    }
                 }
             }
         });
@@ -669,6 +754,77 @@ impl WaterLevel {
             let m = (k - (v - o).abs()).max(0.0) / k;
             if m > 0.0 && !self.is_ocean(i) {
                 self.band.shape[i] = v.min(v.min(o) - m * m * k / 4.0);
+            }
+        }
+    }
+
+    /// Two waters side by side, such as the lines of the two sides of a canal, are one: between them the distance to
+    /// the nearer one leaves a ridge up to the surface. Inside, the distance to the shore of both together counts
+    fn deepen_joined(&mut self) {
+        let sp = self.spacing;
+        let old = self.band.shape.clone();
+        for k in 0..old.len() {
+            if old[k] >= 0.0 || old[k] <= -INNER * sp || self.is_ocean(k) {
+                continue;
+            }
+            let mut inner = INNER * sp;
+            for dy in -INNER_SEEN..=INNER_SEEN {
+                for dx in -INNER_SEEN..=INNER_SEEN {
+                    if let Some(j) = self.beside(k, dx, dy) {
+                        if old[j] >= 0.0 && !self.is_ocean(j) {
+                            let way = ((dx * dx + dy * dy) as f32).sqrt() * sp;
+                            inner = inner.min((way - old[j]).max(0.0));
+                        }
+                    }
+                }
+            }
+            let gain = inner + old[k];
+            if gain > 0.0 {
+                self.band.shape[k] -= gain * smoothstep(INNER_GAIN.0 * sp, INNER_GAIN.1 * sp, gain);
+            }
+        }
+    }
+
+    /// Water that goes on only over the corner of a cell is a bar or an opening, as the game cuts the cell into triangles:
+    /// of the two samples beside the corner, the one nearer to the water becomes water too
+    fn widen_corners(&mut self) {
+        let bed = -SHELF * self.spacing;
+        // A sample made water may meet other water at its own corner
+        for _ in 0..2 {
+            let old = self.band.shape.clone();
+            for k in 0..old.len() {
+                if old[k] >= bed || self.is_ocean(k) {
+                    continue;
+                }
+                // Each corner once, from its upper sample
+                for dx in [-1, 1] {
+                    let (Some(j), Some(a), Some(b)) = (
+                        self.beside(k, dx, 1),
+                        self.beside(k, dx, 0),
+                        self.beside(k, 0, 1),
+                    ) else {
+                        continue;
+                    };
+                    if old[j] >= bed
+                        || old[a] < bed
+                        || old[b] < bed
+                        || [j, a, b].iter().any(|&c| self.is_ocean(c))
+                        || (self.band.dem[k] - self.band.dem[j]).abs() > TOUCH_HEIGHT
+                    {
+                        continue;
+                    }
+                    // On a tie the lower ground
+                    let c = match old[a].total_cmp(&old[b]) {
+                        Ordering::Less => a,
+                        Ordering::Greater => b,
+                        Ordering::Equal if self.band.dem[a] <= self.band.dem[b] => a,
+                        Ordering::Equal => b,
+                    };
+                    self.band.shape[c] = self.band.shape[c].min(old[k].max(old[j]));
+                    if self.band.half[c] >= FAR {
+                        self.band.half[c] = self.band.half[k].min(self.band.half[j]);
+                    }
+                }
             }
         }
     }
@@ -1085,6 +1241,77 @@ mod tests {
         for x in 15..45 {
             assert!((row(&level, x) - ground(x, H / 2)).abs() < 1.0);
         }
+    }
+
+    /// Fields of flat land with the lines, and a shoreline distance (samples) of fresh water
+    fn flat(lines: &[f32], fresh: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+        let mut l = WaterLevel::new(W, H, 10.0, 0.0, 100.0, lines, 10.0);
+        let sdf: Vec<f32> = (0..W * H)
+            .map(|i| (fresh(i % W, i / W) * 10.0).min(FAR))
+            .collect();
+        let mask: Vec<u8> = sdf
+            .iter()
+            .map(|&d| if d < 0.0 { FRESH } else { 0 })
+            .collect();
+        let far = vec![FAR; W * H];
+        let near: Vec<f32> = sdf.iter().map(|&d| d.max(0.0)).collect();
+        l.add_rows(
+            &mask,
+            &far.iter().map(|_| 5.0).collect::<Vec<_>>(),
+            &sdf,
+            &far,
+            &near,
+            &far,
+            &far,
+        );
+        l.finish();
+        l.shape()
+    }
+
+    #[test]
+    fn two_lines_side_by_side_are_one_river() {
+        let (a, b) = (H as f32 / 2.0 - 1.0, H as f32 / 2.0 + 1.0);
+        let shape = flat(&[5.0, a, 55.0, a, 5.0, b, 55.0, b], |_, _| 1e6);
+        for x in 10..50 {
+            assert!(row(&shape, x) < -20.0, "{} at {x}", row(&shape, x));
+        }
+    }
+
+    #[test]
+    fn a_line_runs_on_through_water_the_grid_does_not_hold() {
+        // A polygon of 0.8 samples along the line from column 20 to 40
+        let y = H as f32 / 2.0 + 0.5;
+        let shape = flat(&[5.0, y, 55.0, y], |x, v| {
+            let along = (20.0 - x as f32).max(x as f32 - 40.0);
+            along.max((v as f32 - y).abs() - 0.4)
+        });
+        for x in 10..50 {
+            assert!(row(&shape, x) < -5.0, "{} at {x}", row(&shape, x));
+        }
+    }
+
+    #[test]
+    fn a_line_that_touches_a_river_runs_into_it() {
+        // A river up to column 19.5; the line ends 1.8 samples before it, or 3
+        let deepest = |from: f32| {
+            let y = H as f32 / 2.0;
+            let shape = flat(&[from, y, 55.0, y], |x, _| x as f32 - 19.5);
+            (18..30).map(|x| row(&shape, x)).fold(-FAR, f32::max)
+        };
+        assert!(deepest(21.3) < -9.0, "{}", deepest(21.3));
+        assert!(deepest(22.5) >= 0.0, "{}", deepest(22.5));
+    }
+
+    #[test]
+    fn water_does_not_go_on_over_a_corner() {
+        // Two ponds that meet at a corner of the samples
+        let shape = flat(&[], |x, y| {
+            let pond = |x0: f32, y0: f32| (x as f32 - x0).abs().max((y as f32 - y0).abs()) - 2.5;
+            pond(20.0, 20.0).min(pond(25.0, 25.0))
+        });
+        let wet = |x: usize, y: usize| shape[y * W + x] < -5.0;
+        assert!(wet(22, 22) && wet(23, 23));
+        assert!(wet(23, 22) || wet(22, 23));
     }
 
     #[test]

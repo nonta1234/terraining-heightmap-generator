@@ -1,12 +1,12 @@
 /**
  * Synthetic world for the parity tools: heights, an ocean left of a wavy coast, a lake, a river narrower than the
- * grid (thin water), a waterway line, one that ends just before the coast, one over a dam between two ponds, a seabed and depth correction points. Everything is defined in whole-grid
+ * grid (thin water), a waterway line, two side by side, one that ends just before the coast, one over a dam between two ponds, a seabed and depth correction points. Everything is defined in whole-grid
  * sample coordinates (0 … nx − 1, 0 … ny − 1 is the core), so any part of the grid (the whole grid or a DL chunk) can be built
  * with the same values. Polygon edges are handed over like WaterRasterizer.finish() does.
  */
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildPackedWaterLevel, buildWaterShape, sampleLevel } from '~/core/water/level'
-import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
+import { buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { coarseCorrection, correctionFromCoarse, defaultDepthPoints } from '~/core/water/depthCorrection'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterFields, WaterLevelGrid, WaterLevelInput, WaterLevelOptions, WaterStageFields } from '~/types/water'
@@ -17,7 +17,6 @@ export interface WorldFields extends WaterFields {
   mask: Uint8Array
   thinDist: Float32Array
   thinHalf: Float32Array
-  lineDist: Float32Array
   lines: Float32Array
 }
 
@@ -84,6 +83,9 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
   }
   for (let x = start; x < endX; x += 2) lines.push(x, lineY(x), x + 2, lineY(x + 2))
   lines.push(ponds[0]!.x, ponds[0]!.y, ponds[1]!.x, ponds[1]!.y)
+  // Two lines side by side, as the two sides of a canal are mapped, across the grid
+  const canalY = (x: number) => 0.86 * ny + 0.12 * x
+  for (const side of [0, 2.3]) for (let x = start; x < endX; x += 8) lines.push(x, canalY(x) + side, x + 8, canalY(x + 8) + side)
   const outletY = 0.2 * ny
   const outletX = coastX(outletY) + 1.5
   lines.push(outletX + 40, outletY, outletX, outletY)
@@ -132,7 +134,6 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
       ...distance,
       thinDist: thin.thinDist,
       thinHalf: thin.thinHalf,
-      lineDist: buildLineDistance(waterways, g, g.spacing),
       lines: waterways,
     }
     return { dem, bathymetry, correction: correctionFromCoarse(coarse, g), fields }

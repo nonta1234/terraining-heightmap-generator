@@ -12,7 +12,7 @@ import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
 import { correctionOnGrid } from '~/core/water/depthCorrection'
 import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M } from '~/core/water/seabedDetail'
-import { correction, correctionBlocked, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, shownWaterOptions, view, water, waterStage } from './pipeline/state'
+import { correction, correctionBlocked, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, view, water, waterStage } from './pipeline/state'
 import { erosionActive, erosionError, erosionOnDem, erosionOnSettled, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
 import { addPoint, movePoints, pointsNotice, removePoints, resetCorrection, selectedDepth, selectPoints } from './pipeline/depthPoints'
 import { applyPipeline, pipelineState, resetPipeline } from './pipeline/snapshot'
@@ -33,9 +33,6 @@ const pushWater = () => {
   const v = view()
   if (!v) return
   v.setShowCorrection(correction.contours)
-  const { thinWater, waterLines, lineWidth } = shownWaterOptions.value ?? water
-  v.setThinWater(thinWater)
-  v.setWaterLines(waterLines, lineWidth)
   v.setWaterStage(clone(waterStage))
 }
 /** The correction is used: on, and the Preview in the viewer is without Bathymetry */
@@ -61,7 +58,7 @@ const pushCorrection = () => {
 }
 
 watch(effects, pushEffects, { deep: true })
-watch([waterStage, water, shownWaterOptions], pushWater, { deep: true })
+watch(waterStage, pushWater, { deep: true })
 watch(() => [correctionActive.value, correction.points], pushCorrection, { deep: true })
 watch(() => correction.contours, v => view()?.setShowCorrection(v))
 

@@ -4,7 +4,7 @@
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { WaterLevelBuild } from '~/core/water/level'
+import { packedLevelBuffers, WaterLevelBuild } from '~/core/water/level'
 import type { PackedWaterLevel, WaterLevelRows, WaterLevelSetup } from '~/types/water'
 import type { WaterLevelWorkerApi } from '~/types/workers'
 
@@ -22,7 +22,7 @@ class WaterLevelWorker implements WaterLevelWorkerApi {
 
   public finish(): PackedWaterLevel {
     const packed = this.build!.finishPacked()
-    return Comlink.transfer(packed, [packed.data.buffer])
+    return Comlink.transfer(packed, packedLevelBuffers(packed))
   }
 }
 

@@ -206,7 +206,7 @@ export const renderOutput = async (
         demTiles = p
         reportTiles()
       } }),
-      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, false, (n) => {
+      rasterizeWater(ctx, g, waterTiles, job.lineClasses, check, (n) => {
         waterCount = n
         reportTiles()
       }),

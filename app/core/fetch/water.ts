@@ -1,17 +1,16 @@
 /**
  * Water of a sample grid (ADR 0005 §17): the water vector tiles rasterized (type mask, shoreline segments, fresh shores,
- * waterway lines), and for the preview the distance fields, thin water, water lines and the water surface mesh. A DL
+ * waterway lines), and for the preview the distance fields and the thin water. A DL
  * chunk takes the raster only: its chunk worker builds the fields
  */
 import { VectorTile } from '@flyxc/vector-tile'
 import { getSourceKey, getWaterSource } from '~/core/sources/definitions'
 import type { WaterSource, SourceKeys } from '~/types/sources'
 import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
-import { acceptWaterway, classifyWater, WaterRasterizer } from '~/core/water/rasterize'
-import { WaterMeshBuilder } from '~/core/water/polygons'
+import { acceptWaterway, WaterRasterizer } from '~/core/water/rasterize'
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
-import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
-import { waterSurfaceBuffers } from '~/core/preview/waterSurface'
+import { buildThinWater, tightenThinShore } from '~/core/water/thin'
+import { packedLevelBuffers } from '~/core/water/level'
 import { planTiles } from './plan'
 import { AuthError } from './scheduler'
 import type { FetchContext } from './context'
@@ -85,18 +84,17 @@ export const prefetchWater = async (ctx: FetchContext, grids: SampleGrid[], read
 }
 
 /**
- * Water vector tiles of a sample grid rasterized (mask, shoreline segments, fresh shores, waterway lines), and the
- * water surface mesh when `mesh` (preview only). The distance fields are built from this by the caller: on this
+ * Water vector tiles of a sample grid rasterized (mask, shoreline segments, fresh shores, waterway lines).
+ * The distance fields are built from this by the caller: on this
  * thread for the preview (assembleWater), in the chunk workers for a DL (they are the heavy part).
  * `onTiles`: the count at the start, then at every tile that is in or given up
  */
-export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles: WaterTiles, lineClasses: WaterwayClass[], check: () => void, mesh: boolean, onTiles?: (c: TileCount) => void) => {
+export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles: WaterTiles, lineClasses: WaterwayClass[], check: () => void, onTiles?: (c: TileCount) => void) => {
   const { source } = tiles
   const { zoom, plan } = planWater(grid, tiles)
   const count: TileCount = { done: 0, total: plan.tiles.length }
   onTiles?.({ ...count })
   const rasterizer = new WaterRasterizer(grid, zoom)
-  const meshBuilder = mesh ? new WaterMeshBuilder(rasterizer.toGrid) : null
   let fromCache = 0
   let missingTiles = 0
   let rasterizeMs = 0
@@ -129,10 +127,6 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
           if (f.type !== 3) continue // polygons only
           const properties = f.properties as Record<string, unknown>
           features.push({ properties, rings: f.loadGeometry() })
-          const bit = classifyWater(properties)
-          if (bit && meshBuilder) {
-            for (const polygon of f.asPolygons() ?? []) meshBuilder?.addPolygon(plan.tileX0 + t.col, t.y, layer.extent, polygon, bit)
-          }
         }
         // Unwrapped tile x so that geometry lands on the right side of the antimeridian
         rasterizer.addTile(plan.tileX0 + t.col, t.y, layer.extent, features)
@@ -157,7 +151,6 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
     const raster = rasterizer.finish()
     return {
       raster,
-      meshBuilder,
       stats: { lineSegments: raster.lines.length / 4, zoom, tiles: plan.tiles.length, fromCache, missingTiles, rasterizeMs },
     }
   } catch (error) {
@@ -181,7 +174,7 @@ export const assembleWater = async (
   await ctx.initWasm()
   const t0 = performance.now()
   const tiles = await resolveWaterTiles(ctx, choice, keys, check)
-  const r = await rasterizeWater(ctx, grid, tiles, lineClasses, check, true, onTiles)
+  const r = await rasterizeWater(ctx, grid, tiles, lineClasses, check, onTiles)
   const stepDone = (steps: number) => onTiles?.({ done: r.stats.tiles, total: r.stats.tiles, steps })
   const tFields = performance.now()
   const { mask, segments, freshShore, lines } = r.raster
@@ -191,45 +184,34 @@ export const assembleWater = async (
   stepDone(1)
   const tDistance = performance.now()
   const thin = buildThinWater(freshShore, grid, grid.spacing)
-  stepDone(1.7)
-  tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
-  const lineDist = buildLineDistance(lines, grid, grid.spacing)
   stepDone(1.9)
+  tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
   check()
-  const tMesh = performance.now()
-  const mesh = r.meshBuilder!.finish()
   stepDone(2)
   const now = performance.now()
   return {
     grid,
     mask,
-    mesh,
     ...fields,
     thinDist: thin.thinDist,
     thinHalf: thin.thinHalf,
-    lineDist,
     lines,
     stats: {
       ...counts,
       thinPoints: thin.points,
-      ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tDistance - tFields, thin: tMesh - tDistance, mesh: now - tMesh },
+      ms: { total: now - t0, fetch: tFields - t0 - rasterizeMs, rasterize: rasterizeMs, distance: tDistance - tFields, thin: now - tDistance },
     },
   }
 }
 
-/** The buffers of a water result, to transfer it (each once: the surface may share the polygons' mesh) */
-export const waterBuffers = (w: WaterResult): ArrayBuffer[] => [...new Set([
+/** The buffers of a water result, to transfer it */
+export const waterBuffers = (w: WaterResult) => [
   w.mask.buffer,
   w.sdf.buffer,
   w.toOcean.buffer,
   w.toFresh.buffer,
   w.thinDist.buffer,
   w.thinHalf.buffer,
-  w.lineDist.buffer,
   w.lines.buffer,
-  w.mesh.positions.buffer,
-  w.mesh.types.buffer,
-  w.mesh.indices.buffer,
-  ...(w.level ? [w.level.data.buffer] : []),
-  ...(w.surface ? waterSurfaceBuffers(w.surface) : []),
-] as ArrayBuffer[])]
+  ...(w.level ? packedLevelBuffers(w.level) : []),
+] as ArrayBuffer[]

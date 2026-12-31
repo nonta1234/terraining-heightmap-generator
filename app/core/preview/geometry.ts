@@ -4,21 +4,15 @@
  */
 import { BufferAttribute, BufferGeometry } from 'three'
 import { meshSample } from './meshLimits'
-import type { RasterSize, SampleGrid } from '~/types/grid'
+import type { SampleGrid } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
-import type { ShoreStrip, WaterMesh } from '~/types/water'
+import type { FreshMesh } from '~/types/water'
 
-/** Water polygons as triangles (x, y = grid coordinates, z = 0; the vertex shader lifts them to the surface) */
-export const createWaterGeometry = (mesh: WaterMesh) => {
-  const count = mesh.positions.length / 2
-  const positions = new Float32Array(count * 3)
-  for (let i = 0; i < count; i++) {
-    positions[i * 3] = mesh.positions[i * 2]!
-    positions[i * 3 + 1] = mesh.positions[i * 2 + 1]!
-  }
+/** The surface of the fresh water (x, y = grid coordinates; the vertex shader lifts them to its level) */
+export const createFreshGeometry = (mesh: FreshMesh) => {
+  if (!mesh.indices.length) return undefined
   const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new BufferAttribute(positions, 3))
-  geometry.setAttribute('aType', new BufferAttribute(Float32Array.from(mesh.types), 1))
+  geometry.setAttribute('position', new BufferAttribute(mesh.positions, 2))
   geometry.setIndex(new BufferAttribute(mesh.indices, 1))
   return geometry
 }
@@ -28,49 +22,7 @@ export const createSeaGeometry = ({ padding, nx, ny }: SampleGrid) => {
   const [x0, y0, x1, y1] = [padding, padding, padding + nx - 1, padding + ny - 1]
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(new Float32Array([x0, y0, 0, x1, y0, 0, x0, y1, 0, x1, y1, 0]), 3))
-  geometry.setAttribute('aType', new BufferAttribute(new Float32Array(4).fill(1), 1))
   geometry.setIndex([0, 2, 1, 1, 2, 3])
-  return geometry
-}
-
-/** The strip along the fresh water as a geometry (shoreStrip.ts) */
-export const createShoreGeometry = ({ positions, banks, types, indices }: ShoreStrip) => {
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new BufferAttribute(positions, 3))
-  geometry.setAttribute('aBank', new BufferAttribute(banks, 2))
-  geometry.setAttribute('aType', new BufferAttribute(types, 1))
-  geometry.setIndex(new BufferAttribute(indices, 1))
-  return geometry
-}
-
-/**
- * The surface in the channels of the water lines and the thin water: the cells of the samples near one, with a vertex per
- * sample; the shader cuts it to the channel. undefined without channels
- */
-export const createLineGeometry = ({ width, height }: RasterSize, near: (i: number) => boolean) => {
-  const positions: number[] = []
-  const indices: number[] = []
-  // Vertices of the sample rows above and below the cells, + 1 (0: none yet)
-  let above = new Uint32Array(width)
-  let below = new Uint32Array(width)
-  const vertex = (row: Uint32Array, x: number, y: number) => {
-    if (!row[x]) row[x] = positions.push(x, y, 0) / 3
-    return row[x] - 1
-  }
-  for (let y = 0; y < height - 1; y++) {
-    for (let x = 0; x < width - 1; x++) {
-      const i = y * width + x
-      if (!near(i) && !near(i + 1) && !near(i + width) && !near(i + width + 1)) continue
-      const [a, b, c, d] = [vertex(above, x, y), vertex(above, x + 1, y), vertex(below, x, y + 1), vertex(below, x + 1, y + 1)]
-      indices.push(a, c, b, b, c, d)
-    }
-    ;[above, below] = [below, above]
-    below.fill(0)
-  }
-  if (!indices.length) return undefined
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new BufferAttribute(new Uint16Array(positions), 3))
-  geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
   return geometry
 }
 

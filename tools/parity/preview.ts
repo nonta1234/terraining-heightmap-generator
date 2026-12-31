@@ -32,7 +32,6 @@ const run = async () => {
   const inp = makeWorld(g).inputs(g, -g.padding, -g.padding)
   const view = new TerrainView(document.getElementById('stage')!)
   view.setMode('2d')
-  const noMesh = { positions: new Float32Array(0), types: new Uint8Array(0), indices: new Uint32Array(0) }
   const results: { name: string, verdict: string, diff: Diff }[] = []
   for (const c of chosenCases(q.get('only'), q.get('part'))) {
     const { effects, water, erosion, table } = caseParams(c)
@@ -43,11 +42,9 @@ const run = async () => {
     // Preview
     view.setDem(g, heights.dem.slice())
     const level = previewLevel(g, inp.fields, heights.dem, levelOptions(c), c.seaLevel ?? 0)
-    view.setWater(g, { ...inp.fields, mesh: noMesh, level })
+    view.setWater(g, { ...inp.fields, level })
     view.setEffects(structuredClone(effects))
     view.setWaterStage(structuredClone(water))
-    view.setThinWater(!!c.thinWater)
-    view.setWaterLines(!!c.waterLines, levelOptions(c).lineWidth)
     view.setBathymetry(g, bathymetry)
     view.setUseBathymetry(!!c.bathymetry)
     view.setDepthCorrection(g, correction)

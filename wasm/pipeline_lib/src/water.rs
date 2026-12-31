@@ -17,7 +17,7 @@ const SHELF_M: f64 = 0.3;
 const CLIFF: f64 = 0.499;
 /// Half of the way (samples) over which the bed goes over into the bank at the shoreline
 const EDGE: f64 = 0.02;
-/// Narrowest bank (samples)
+/// Narrowest bank (samples), unless its width is set to 0: then the land stays as it is
 const BANK_MIN: f64 = 2.0;
 /// A bank is cut into the land by about this much at most (m): a cliff stays a cliff
 const CUT_M: f64 = 10.0;
@@ -198,7 +198,9 @@ pub fn apply(
             1.0 - fmin(fmax(0.5 + shape / (2.0 * EDGE * sp), 0.0), 1.0)
         };
         let mut g = 0.0;
-        if wet < 1.0 {
+        if wet < 1.0 && s.land_width_fresh <= 0.0 {
+            g = coast;
+        } else if wet < 1.0 {
             let bank = fmax(s.land_width_fresh, BANK_MIN * sp);
             let d = fmax(shape, 0.0);
             let cut = (coast - surface) * (1.0 - smoothstep(0.0, bank, d));
@@ -304,6 +306,10 @@ mod tests {
 
     /// A river of 3 samples in land of the height `land`, its surface at 20 m
     fn river(land: f32) -> Vec<f32> {
+        river_with(land, 20.0)
+    }
+
+    fn river_with(land: f32, land_width: f64) -> Vec<f32> {
         let n = W * W;
         let shape: Vec<f32> = (0..n)
             .map(|i| ((i % W) as f32 - 4.0).abs() * 10.0 - 15.0)
@@ -331,7 +337,7 @@ mod tests {
             width_ocean: 160.0,
             width_fresh: 10.0,
             land_width_ocean: 50.0,
-            land_width_fresh: 20.0,
+            land_width_fresh: land_width,
             land_offset: 0.0,
             use_bathymetry: false,
             spacing: SP,
@@ -346,6 +352,15 @@ mod tests {
         assert!((row[4] - 15.0).abs() < 1e-4, "{row:?}");
         assert!(row[3] < 20.0 && row[2] > 20.0 && row[1] > row[2], "{row:?}");
         assert_eq!(row[0], 24.0);
+    }
+
+    #[test]
+    fn no_bank_leaves_the_land_alone() {
+        for land in [5.0, 24.0, 200.0] {
+            let row = river_with(land, 0.0);
+            assert!(row[2] == land && row[1] == land, "{row:?}");
+            assert!(row[4] < 20.0, "{row:?}");
+        }
     }
 
     #[test]

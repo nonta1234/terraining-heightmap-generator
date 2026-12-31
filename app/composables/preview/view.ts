@@ -37,7 +37,7 @@ export const ensureView = async (wanted: () => boolean, setup: (v: TerrainView) 
   if (view || !container) return view
   const mod = await import('~/core/preview/TerrainView')
   if (view || !container || !wanted()) return view
-  view = new mod.TerrainView(container)
+  view = new mod.TerrainView(container, new URLSearchParams(window.location.search).get('grid') === 'true')
   hasView.value = true
   setup(view)
   return view

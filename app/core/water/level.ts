@@ -7,7 +7,10 @@
  * Call `await init()` of pipeline_lib before use.
  */
 import { WaterLevel } from '~~/wasm/pipeline_lib/pkg'
+import { buildFreshMesh } from './freshMesh'
+import { buildWaterLook, SEA_PARTS } from './look'
 import { PROFILE_LIMITS } from './profile'
+import { WATER_OCEAN } from './rasterize'
 import { globalIndex, globalN } from '~/core/grid/sampleGrid'
 import type { RasterSize, SampleGrid } from '~/types/grid'
 import type { PackedWaterLevel, WaterLevelFields, WaterLevelGrid, WaterLevelInput, WaterLevelRows, WaterLevelSetup } from '~/types/water'
@@ -23,6 +26,9 @@ const FAR = 1e6
 /** The computation in parts: rows in order, then one of the ends. free() when done */
 export class WaterLevelBuild {
   private readonly builder: WaterLevel
+  /** The sea and the distance to it (SEA_PARTS), kept for the drawn surface */
+  private sea?: Uint8Array
+  private added = 0
 
   constructor(private readonly setup: WaterLevelSetup) {
     const { size, spacing, lines, options } = setup
@@ -32,21 +38,26 @@ export class WaterLevelBuild {
   }
 
   add(r: WaterLevelRows) {
+    const { size, spacing } = this.setup
+    this.sea ??= new Uint8Array(size.width * size.height)
+    for (let i = 0; i < r.mask.length; i++) this.sea[this.added + i] = (r.mask[i]! & WATER_OCEAN) !== 0 ? 0 : Math.min(Math.max(Math.ceil(r.toOcean[i]! / spacing * SEA_PARTS), 1), 255)
+    this.added += r.mask.length
     const none = this.setup.options.thinWater ? undefined : new Float32Array(r.mask.length).fill(FAR)
-    this.builder.add_rows(r.mask, r.heights, r.sdf, r.toOcean, r.toFresh, none ?? r.thinDist, none ?? r.thinHalf)
+    this.builder.add_rows(r.mask, r.heights, r.sdf, r.toOcean, r.toFresh, none ?? r.thinDist, r.thinHalf)
   }
 
-  /** Everything; for the shader's texture in one array */
+  /** Everything the preview draws the water from: the fields for the shader's texture in one array, the surface and its look */
   finishPacked(): PackedWaterLevel {
     this.builder.finish()
-    const { size, options } = this.setup
+    const { size, spacing, seaLevel, options } = this.setup
     const data = new Float32Array(4 * size.width * size.height)
     // One at a time: each is a copy as large as the grid
     for (const [k, get] of (['shape', 'level', 'path', 'half'] as const).entries()) {
       const v = this.builder[get]()
       for (let i = 0; i < v.length; i++) data[4 * i + k] = v[i]!
     }
-    return { options, data }
+    const sea = this.sea ?? new Uint8Array(size.width * size.height).fill(255)
+    return { options, data, mesh: buildFreshMesh(data, sea, size, spacing, seaLevel), look: buildWaterLook(data, sea, size, spacing) }
   }
 
   finish(): WaterLevelFields {
@@ -99,6 +110,10 @@ const build = <T>(input: WaterLevelInput, size: RasterSize, spacing: number, end
 export const buildPackedWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishPacked())
 export const buildWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finish())
 export const buildWaterShape = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishShape())
+
+/** Its buffers, to transfer it */
+export const packedLevelBuffers = ({ data, mesh, look }: PackedWaterLevel) =>
+  [data.buffer, mesh.positions.buffer, mesh.indices.buffer, look.data.buffer] as ArrayBuffer[]
 
 /** The surface of a Preview for its DL */
 export const levelGridOf = ({ data }: PackedWaterLevel, g: SampleGrid): WaterLevelGrid => {

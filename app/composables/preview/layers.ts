@@ -89,7 +89,7 @@ export const levelInput = (options: WaterLevelOptions): (WaterLevelInput & { gri
 export const replaceLevel = (of: WaterResult, level: PackedWaterLevel) => {
   if (of !== waterOfDem()) return
   water = { ...of, level }
-  getView()?.setWaterLevel(of.grid, level.data)
+  getView()?.setWaterLevel(of.grid, level)
   shownWaterOptions.value = level.options
 }
 

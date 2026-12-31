@@ -5,7 +5,6 @@
  */
 import { SEA_REACH } from './seaReach'
 import { findSeaLevel } from '~/core/water/seaLevel'
-import { LINE_CORE_PX, LINE_FALLOFF_PX } from '~/core/water/thin'
 import { WATER_FRESH, WATER_OCEAN, WATER_UNKNOWN } from '~/core/water/rasterize'
 import type { SampleGrid } from '~/types/grid'
 import type { LandShares } from '~/types/preview'
@@ -20,25 +19,23 @@ const MAX_COUNTED = 1_000_000
 
 const WATER = WATER_OCEAN | WATER_FRESH
 
-/** The water lines while they are on: distance (m) of each sample to the nearest one, and their width (m) */
-export interface ShownLines {
-  dist: Float32Array
-  width: number
-}
+/** The shape of the fresh water while its bed is carved, narrow water included (PackedWaterLevel's data) */
+export type ShownFresh = Float32Array
 
 /**
  * The ground as the shares count it: what is water and how steep the land is. heights: the final heights; types: the
  * water types with SEA_REACH (markSeaReach) on the same grid, undefined without water
  */
-export const groundSampler = ({ width, height, spacing }: SampleGrid, heights: Float32Array, types: Uint8Array | undefined, seaLevel: number, lines?: ShownLines) => {
+export const groundSampler = ({ width, height, spacing }: SampleGrid, heights: Float32Array, types: Uint8Array | undefined, seaLevel: number, fresh?: ShownFresh) => {
   const isWater = (i: number) => {
     if (!types) return false
     const t = types[i]!
     return (t & WATER) !== 0 || (t === SEA_REACH && heights[i]! < seaLevel)
   }
-  // The channel dug for a line, with its sides
-  const dug = lines ? Math.max(LINE_CORE_PX * spacing, lines.width / 2) + LINE_FALLOFF_PX * spacing : 0
-  const isDug = (i: number) => !!lines && lines.dist[i]! < dug
+  // The water with the first sample of its banks
+  const isDug = (i: number) => !!fresh && fresh[4 * i]! < spacing
+  // Water narrower than the grid is at least a sample to each side in the shape: it counts in its real width
+  const isNarrow = (i: number) => !!fresh && fresh[4 * i]! <= Math.min(fresh[4 * i + 3]! - spacing, 0)
   const noGround = (i: number) => isWater(i) || isDug(i)
   const reach = Math.max(REACH_M / spacing, 1)
   const near = Math.floor(reach)
@@ -66,7 +63,7 @@ export const groundSampler = ({ width, height, spacing }: SampleGrid, heights: F
   }
 
   return {
-    isWater: (i: number) => isWater(i) || (!!lines && lines.dist[i]! <= lines.width / 2),
+    isWater: (i: number) => isWater(i) || isNarrow(i),
     /** Slope (m per m) of the land at sample (x, y) */
     slopeAt: (x: number, y: number) => {
       const i = y * width + x
@@ -81,12 +78,12 @@ export const groundSampler = ({ width, height, spacing }: SampleGrid, heights: F
 
 /**
  * heights: the final heights; types: the water types with SEA_REACH (markSeaReach) on the same grid; part: share of the
- * side that counts, centered (the playable area). The lines count as water in their set width, also where the preview has
- * to draw them wider. undefined when nothing can be counted
+ * side that counts, centered (the playable area). Narrow water counts in its real width, also where the preview has
+ * to draw it wider. undefined when nothing can be counted
  */
-export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8Array, seaLevel: number, part = 1, lines?: ShownLines): LandShares | undefined => {
+export const landShares = (grid: SampleGrid, heights: Float32Array, types: Uint8Array, seaLevel: number, part = 1, fresh?: ShownFresh): LandShares | undefined => {
   const { width, nx, ny, padding } = grid
-  const { isWater, slopeAt } = groundSampler(grid, heights, types, seaLevel, lines)
+  const { isWater, slopeAt } = groundSampler(grid, heights, types, seaLevel, fresh)
   const x0 = padding + Math.round(nx * (1 - part) / 2)
   const y0 = padding + Math.round(ny * (1 - part) / 2)
   const x1 = 2 * padding + nx - x0

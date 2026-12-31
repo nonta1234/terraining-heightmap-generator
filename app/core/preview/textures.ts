@@ -22,19 +22,6 @@ export const createDataTexture = (data: Float32Array | Uint8Array, size: RasterS
   return texture
 }
 
-/** Two values per sample (r, g) as RG32F, read with texelFetch */
-export const createPairTexture = (r: Float32Array, g: Float32Array, size: RasterSize) => {
-  const data = new Float32Array(r.length * 2)
-  for (let i = 0; i < r.length; i++) {
-    data[i * 2] = r[i]!
-    data[i * 2 + 1] = g[i]!
-  }
-  const texture = createDataTexture(data, size, FloatType)
-  texture.format = RGFormat
-  texture.internalFormat = 'RG32F'
-  return texture
-}
-
 /** Four values per sample (row-major, one after the other) as RGBA32F, read with texelFetch */
 export const createQuadTexture = (data: Float32Array, size: RasterSize) => {
   const texture = createDataTexture(data, size, FloatType)
@@ -121,8 +108,8 @@ export const createFullLightTexture = () => {
   return texture
 }
 
-/** Land cover (desert, scrub, dryness, snow) of the realistic colors: 8-bit values filtered between the points */
-export const createLandCoverTexture = (data: Uint8Array, { width, height }: RasterSize) => {
+/** Four 8-bit values per point, filtered between the points (land cover, look of the water) */
+export const createFilteredTexture = (data: Uint8Array, { width, height }: RasterSize) => {
   const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType)
   texture.minFilter = LinearFilter
   texture.magFilter = LinearFilter
@@ -136,7 +123,7 @@ export const createLandCoverTexture = (data: Uint8Array, { width, height }: Rast
 }
 
 /** No land cover: grass everywhere, as before */
-export const createNoLandCoverTexture = () => createLandCoverTexture(new Uint8Array(8), { width: 1, height: 2 })
+export const createNoLandCoverTexture = () => createFilteredTexture(new Uint8Array(8), { width: 1, height: 2 })
 
 /**
  * Ground texture until the rock pattern is loaded: one mid-gray texel (no pattern). Layer 0: the rock, its pattern in the
