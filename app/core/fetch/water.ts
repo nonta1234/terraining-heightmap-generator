@@ -9,7 +9,7 @@ import type { WaterSource, SourceKeys } from '~/types/sources'
 import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { acceptWaterway, classifyWater, WaterRasterizer } from '~/core/water/rasterize'
 import { WaterMeshBuilder } from '~/core/water/polygons'
-import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
+import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { waterSurfaceBuffers } from '~/core/preview/waterSurface'
 import { planTiles } from './plan'
@@ -195,7 +195,6 @@ export const assembleWater = async (
   tightenThinShore(fields.sdf, mask, thin.banks, grid, grid.spacing)
   const lineDist = buildLineDistance(lines, grid, grid.spacing)
   stepDone(1.9)
-  const channelEstuary = buildChannelEstuaryWasm(mask, grid, grid.spacing, { ...thin, lineDist })
   check()
   const tMesh = performance.now()
   const mesh = r.meshBuilder!.finish()
@@ -209,7 +208,7 @@ export const assembleWater = async (
     thinDist: thin.thinDist,
     thinHalf: thin.thinHalf,
     lineDist,
-    channelEstuary,
+    lines,
     stats: {
       ...counts,
       thinPoints: thin.points,
@@ -224,13 +223,13 @@ export const waterBuffers = (w: WaterResult): ArrayBuffer[] => [...new Set([
   w.sdf.buffer,
   w.toOcean.buffer,
   w.toFresh.buffer,
-  w.estuary.buffer,
   w.thinDist.buffer,
   w.thinHalf.buffer,
   w.lineDist.buffer,
-  w.channelEstuary.buffer,
+  w.lines.buffer,
   w.mesh.positions.buffer,
   w.mesh.types.buffer,
   w.mesh.indices.buffer,
+  ...(w.level ? [w.level.data.buffer] : []),
   ...(w.surface ? waterSurfaceBuffers(w.surface) : []),
 ] as ArrayBuffer[])]

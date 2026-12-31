@@ -46,6 +46,8 @@ const FALL_STEPS: usize = 8;
 const LEVEL_ROUNDS: usize = 6;
 const FOLLOW_ROUNDS: usize = 12;
 const HALF_ROUNDS: usize = 4;
+/// How far (samples) into the sea a river keeps some of its depth: SEA_REACH in water.rs, and a little more
+const SEA_SAMPLES: f32 = 6.0;
 
 #[inline]
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -156,7 +158,9 @@ pub struct WaterLevel {
     /// How far from the water (m) the fields reach
     reach: f32,
     lines: Vec<[f32; 4]>,
+    /// Half of the width of the lines (m), and as the grid holds it (samples)
     line_half: f32,
+    line_samples: f32,
     /// Bits of the samples within reach of a line
     beside_line: Vec<u64>,
     band: Band,
@@ -181,9 +185,11 @@ impl WaterLevel {
     ) -> WaterLevel {
         let reach = reach.max(4.0 * spacing) + SHELF * spacing;
         let lines: Vec<[f32; 4]> = lines.as_chunks::<4>().0.to_vec();
+        let line_half = line_width / 2.0;
+        let line_samples = (line_half / spacing).max(MIN_HALF);
         let mut beside_line = vec![0u64; (width * height).div_ceil(64)];
         for s in &lines {
-            near_segment(s, reach / spacing + MIN_HALF, width, height, |i, _| {
+            near_segment(s, reach / spacing + line_samples, width, height, |i, _| {
                 beside_line[i / 64] |= 1 << (i % 64)
             });
         }
@@ -194,7 +200,8 @@ impl WaterLevel {
             sea,
             reach,
             lines,
-            line_half: line_width / 2.0,
+            line_half,
+            line_samples,
             beside_line,
             band: Band::default(),
             place: Vec::new(),
@@ -237,7 +244,7 @@ impl WaterLevel {
             let line = self.beside_line[i / 64] >> (i % 64) & 1 != 0;
             // Of the sea only what lies at a mouth
             let limit = if kind & OCEAN != 0 {
-                3.0 * self.spacing
+                SEA_SAMPLES * self.spacing
             } else {
                 self.reach
             };
@@ -264,12 +271,16 @@ impl WaterLevel {
 
     /// After the last row
     pub fn finish(&mut self) {
-        self.beside_line = Vec::new();
-        self.add_lines();
-        self.fill_holes();
-        self.smooth_shore();
-        self.join_sea();
-        self.make_level();
+        let river = self.make_shape();
+        self.make_level(&river);
+        self.band.half = self.half_widths(&river);
+    }
+
+    /// The same without the level and the way to the sea: for a chunk of a download, which takes them from the Preview,
+    /// since they depend on water far away
+    pub fn finish_shape(&mut self) {
+        let river = self.make_shape();
+        self.band.half = self.half_widths(&river);
     }
 
     /// Samples kept (for the memory in tests)
@@ -282,9 +293,9 @@ impl WaterLevel {
         self.spread(&self.band.shape, FAR)
     }
 
-    /// Height of the surface (m), also beside the water; the sea level away from it. Before it is pulled to the sea level at the mouths
+    /// Height of the surface (m), also beside the water; 1e6 away from it. Before it is pulled to the sea level at the mouths
     pub fn level(&self) -> Vec<f32> {
-        self.spread(&self.level, self.sea)
+        self.spread(&self.level, FAR)
     }
 
     /// Way through the water to the sea (m), NO_SHORE_M without one
@@ -356,11 +367,29 @@ impl WaterLevel {
         self.band.kind[k] & RIVER != 0
     }
 
+    /// The one shape; the samples of the fresh water
+    fn make_shape(&mut self) -> Vec<u32> {
+        self.beside_line = Vec::new();
+        self.add_lines();
+        self.fill_holes();
+        self.smooth_shore();
+        self.join_sea();
+        let limit = CONNECT * self.spacing;
+        let mut river = Vec::new();
+        for k in 0..self.band.at.len() {
+            if !self.is_ocean(k) && self.band.shape[k] < limit {
+                self.band.kind[k] |= RIVER;
+                river.push(k as u32);
+            }
+        }
+        river
+    }
+
     /// Waterway lines as rivers of the smallest width, where no mapped water is the river already
     fn add_lines(&mut self) {
         let sp = self.spacing;
         let mapped = self.band.shape.clone();
-        let reach = self.reach / sp + MIN_HALF;
+        let reach = self.reach / sp + self.line_samples;
         let mut lines = std::mem::take(&mut self.lines);
         lines.extend(self.outlets(&lines));
         for s in &lines {
@@ -493,7 +522,7 @@ impl WaterLevel {
     }
 
     fn add_line(&mut self, s: [f32; 4], reach: f32) {
-        let (sp, line_half) = (self.spacing, self.line_half);
+        let (sp, line_half, samples) = (self.spacing, self.line_half, self.line_samples);
         let (place, band) = (&self.place, &mut self.band);
         near_segment(&s, reach, self.width, self.height, |i, d| {
             let p = place[i];
@@ -501,10 +530,12 @@ impl WaterLevel {
                 return;
             }
             let k = p as usize;
-            let d = (d - MIN_HALF) * sp;
+            let d = (d - samples) * sp;
             if d < band.shape[k] {
                 band.shape[k] = d;
-                if d < 0.5 * sp {
+                // Every sample that may count as its water (CONNECT + SHELF): one left out would count as wide, and a line
+                // across the grid would be deeper than one along it
+                if d < sp && line_half < MIN_HALF * sp {
                     band.half[k] = band.half[k].min(line_half);
                 }
             }
@@ -526,8 +557,13 @@ impl WaterLevel {
             part.clear();
             part.push(start);
             let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+            // A line that leaves the grid may be longer than what is seen of it
+            let mut leaves = false;
             let mut k = 0;
             while k < part.len() {
+                let at = self.band.at[part[k]] as usize;
+                let (x, y) = (at % self.width, at / self.width);
+                leaves |= x == 0 || y == 0 || x + 1 == self.width || y + 1 == self.height;
                 for (j, _) in self.around(part[k]) {
                     if is_line(j) {
                         if !seen[j] {
@@ -541,7 +577,7 @@ impl WaterLevel {
                 }
                 k += 1;
             }
-            if part.len() > DAM_SAMPLES || high - low <= WALL_M {
+            if leaves || part.len() > DAM_SAMPLES || high - low <= WALL_M {
                 continue;
             }
             for &k in &part {
@@ -669,17 +705,10 @@ impl WaterLevel {
         }
     }
 
-    fn make_level(&mut self) {
+    fn make_level(&mut self, river: &[u32]) {
         let n = self.band.at.len();
         let sp = self.spacing;
-        let mut river: Vec<u32> = Vec::new();
-        for k in 0..n {
-            if !self.is_ocean(k) && self.band.shape[k] < CONNECT * sp {
-                self.band.kind[k] |= RIVER;
-                river.push(k as u32);
-            }
-        }
-        let across = self.level_across(&river);
+        let across = self.level_across(river);
 
         // Flood from the sea, then from the lowest place of what is left: the way every sample drains
         let mut filled = vec![f32::NAN; n];
@@ -749,11 +778,11 @@ impl WaterLevel {
             })
             .collect();
         drop((filled, cut));
-        self.smooth_along(&mut level, &river, &across, LEVEL_ROUNDS, 2.0);
+        self.smooth_along(&mut level, river, &across, LEVEL_ROUNDS, 2.0);
 
         // Steep narrow water follows the ground
         let mut follow = vec![0f32; n];
-        for &k in &river {
+        for &k in river {
             let k = k as usize;
             let (mut c, mut way) = (k, 0.0);
             for _ in 0..FALL_STEPS {
@@ -787,10 +816,9 @@ impl WaterLevel {
                     steep * (1.0 - smoothstep(FOLLOW_HALF.0 * sp, FOLLOW_HALF.1 * sp, -deepest));
             }
         }
-        self.smooth_along(&mut follow, &river, &across, FOLLOW_ROUNDS, 1.0);
+        self.smooth_along(&mut follow, river, &across, FOLLOW_ROUNDS, 1.0);
 
         // On beyond the water, from its edge outward
-        let mut half = self.half_widths(&river);
         let outward = sorted_by(
             (0..n as u32).filter(|&k| self.band.kind[k as usize] & (RIVER | OCEAN) == 0),
             &self.band.shape,
@@ -800,18 +828,18 @@ impl WaterLevel {
             .collect();
         for &k in &outward {
             let k = k as usize;
-            let mut sum = [0f32; 4];
+            let mut sum = [0f32; 3];
             let mut count = 0.0;
             for (j, _) in self.around(k) {
                 if known[j] {
-                    for (s, v) in sum.iter_mut().zip([level[j], path[j], follow[j], half[j]]) {
+                    for (s, v) in sum.iter_mut().zip([level[j], path[j], follow[j]]) {
                         *s += v;
                     }
                     count += 1.0;
                 }
             }
             if count > 0.0 {
-                [level[k], path[k], follow[k], half[k]] = sum.map(|s| s / count);
+                [level[k], path[k], follow[k]] = sum.map(|s| s / count);
                 known[k] = true;
             } else {
                 level[k] = self.sea;
@@ -831,7 +859,6 @@ impl WaterLevel {
         }
         self.level = level;
         self.path = path;
-        self.band.half = half;
     }
 
     /// Lowest ground beside the middle of the water, for every sample across it
@@ -916,6 +943,31 @@ impl WaterLevel {
                 next[k] = sum / count;
             }
             std::mem::swap(&mut half, &mut next);
+        }
+        drop(next);
+        // On beyond the water, from its edge outward, also into the sea: there the channel of a line has its own
+        let mut known: Vec<bool> = (0..half.len()).map(|k| self.is_river(k)).collect();
+        let outward = sorted_by(
+            (0..half.len() as u32).filter(|&k| !self.is_river(k as usize)),
+            &self.band.shape,
+        );
+        for &k in &outward {
+            let k = k as usize;
+            let (mut sum, mut count) = (0.0, 0.0);
+            if self.is_ocean(k) && self.band.half[k] < least {
+                (sum, count) = (self.band.half[k], 1.0);
+            } else {
+                for (j, _) in self.around(k) {
+                    if known[j] {
+                        sum += half[j];
+                        count += 1.0;
+                    }
+                }
+            }
+            if count > 0.0 {
+                half[k] = sum / count;
+                known[k] = true;
+            }
         }
         half
     }
@@ -1038,7 +1090,7 @@ mod tests {
     #[test]
     fn nothing_away_from_the_water() {
         let (l, shape, level) = line(|_, _| 7.0, 0);
-        assert!(shape[W] == FAR && level[W] == 0.0);
+        assert!(shape[W] == FAR && level[W] == FAR);
         assert!(l.band_size() < W * H);
         // The surface goes on beside the water
         assert!((level[(H / 2 + 6) * W + 30] - 7.0).abs() < 1e-3);

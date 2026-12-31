@@ -1,6 +1,6 @@
 /**
  * Water state of the preview (ADR 0005 / 0006 / 0007): the water fields of the last Preview as textures (type mask,
- * signed distance, distances to the ocean / fresh water, estuary, thin water, water lines), the seabed, the area depth
+ * signed distance, distances to the ocean / fresh water, the surface of the fresh water, thin water, water lines), the seabed, the area depth
  * correction, the water stage settings with their profile table, the water surface geometry and the display switches.
  * It writes the water uniforms of the terrain materials; the scene meshes stay with the view
  */
@@ -8,7 +8,7 @@ import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } fr
 import { LINE_CORE_PX, LINE_FALLOFF_PX, MAX_LINE_WIDTH_M, THIN_SLOPE_PX } from '~/core/water/thin'
 import { findSeaLevel } from '~/core/water/seaLevel'
 import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
-import { createDataTexture, createPairTexture, createProfileTexture } from './textures'
+import { createDataTexture, createPairTexture, createProfileTexture, createQuadTexture } from './textures'
 import { createLineGeometry, createShoreGeometry, createWaterGeometry } from './geometry'
 import { markSeaReach } from './seaReach'
 import { thinWaterEdge } from './thinEdge'
@@ -25,7 +25,6 @@ export class WaterLayer {
   /** Stand-ins while there is no water: no water anywhere, every distance far */
   readonly emptyMask = createDataTexture(new Uint8Array(1), ONE_PX, UnsignedByteType)
   readonly emptySdf = createDataTexture(new Float32Array([1e9]), ONE_PX, FloatType)
-  readonly emptyZero = createDataTexture(new Float32Array([0]), ONE_PX, FloatType)
   readonly profileData = new Float32Array(PROFILE_LUT_SIZE * 4)
   readonly profileTexture = createProfileTexture(this.profileData)
   /** The type mask on the CPU (for the lowest land height) */
@@ -43,6 +42,7 @@ export class WaterLayer {
   /** Distances to the water lines (m) and, once the thin water is on, its edge (thinEdge.ts), both in lineDist */
   private lineData?: Float32Array
   private thinEdge?: Float32Array
+  private thinHalf?: Float32Array
   private spacing = 1
   stage: WaterStageParams | null = null
   showWater = true
@@ -55,11 +55,9 @@ export class WaterLayer {
   private sdf?: DataTexture
   private toOcean?: DataTexture
   private toFresh?: DataTexture
-  private estuary?: DataTexture
   private thinDist?: DataTexture
-  private thinHalf?: DataTexture
   private lineDist?: DataTexture
-  private levelDrop?: DataTexture
+  private level?: DataTexture
   private bathymetry?: DataTexture
   private bathymetryMin = 0
   private correction?: DataTexture
@@ -67,7 +65,7 @@ export class WaterLayer {
 
   /** heights: the preview DEM on the same grid, which the surface of the fresh water follows; spacing of the samples (m) */
   setFields(size: RasterSize, water: WaterFieldsInput, heights: Float32Array | undefined, spacing: number) {
-    const { mask, sdf, toOcean, toFresh, estuary, thinDist, thinHalf, lineDist, channelEstuary, mesh } = water
+    const { mask, sdf, toOcean, toFresh, thinDist, thinHalf, lineDist, mesh } = water
     this.maskData = mask
     this.hasOcean = mask.some(m => (m & 1) !== 0)
     this.seaLevel = heights?.length === mask.length ? findSeaLevel(mask, heights) : 0
@@ -78,22 +76,25 @@ export class WaterLayer {
     this.sdf = createDataTexture(sdf, size, FloatType)
     this.toOcean = createDataTexture(toOcean, size, FloatType)
     this.toFresh = createDataTexture(toFresh, size, FloatType)
-    // d_m on water samples and d_c on land samples in one texture (each field holds NO_SHORE_M on the other kind;
-    // the fragment shaders are at the limit of 16 textures)
-    this.estuary = createDataTexture(estuary.map((v, i) => Math.min(v, channelEstuary[i]!)), size, FloatType)
     this.thinDist = createDataTexture(thinDist, size, FloatType)
-    this.thinHalf = createDataTexture(thinHalf, size, FloatType)
+    this.thinHalf = thinHalf
     this.lineData = lineDist
     this.spacing = spacing
     this.lineDist = createDataTexture(lineDist, size, FloatType)
     this.addThinEdge()
     // Made by the fetch worker with the same preview DEM; here only when the fields come without it
-    const surface = water.surface ?? prepareWaterSurface(size, { mask, sdf, mesh }, heights, spacing)
-    this.levelDrop = surface.levelDrop && createDataTexture(surface.levelDrop, size, FloatType)
+    const surface = water.surface ?? prepareWaterSurface(size, { mask, sdf, mesh }, heights)
+    if (water.level) this.setLevel(size, water.level.data)
     this.geometry?.dispose()
     this.geometry = createWaterGeometry(surface.mesh)
     this.shoreGeometry?.dispose()
     this.shoreGeometry = surface.shore && createShoreGeometry(surface.shore)
+  }
+
+  /** The shape and the surface of the fresh water (PackedWaterLevel); kept by reference */
+  setLevel(size: RasterSize, data: Float32Array) {
+    this.level?.dispose()
+    this.level = createQuadTexture(data, size)
   }
 
   /** The channels of the water lines are cut */
@@ -111,7 +112,7 @@ export class WaterLayer {
     const { thinDist, thinHalf, lineDist, lineData } = this
     if (!this.thinWater || this.thinEdge || !thinDist || !thinHalf || !lineDist || !lineData) return
     const size = { width: thinDist.image.width, height: thinDist.image.height }
-    this.thinEdge = thinWaterEdge(size, thinDist.image.data as Float32Array, thinHalf.image.data as Float32Array, this.spacing)
+    this.thinEdge = thinWaterEdge(size, thinDist.image.data as Float32Array, thinHalf, this.spacing)
     lineDist.dispose()
     this.lineDist = createPairTexture(lineData, this.thinEdge, size)
   }
@@ -166,11 +167,11 @@ export class WaterLayer {
   }
 
   private disposeFields() {
-    for (const t of [this.mask, this.sdf, this.toOcean, this.toFresh, this.estuary, this.thinDist, this.thinHalf, this.lineDist, this.levelDrop]) t?.dispose()
+    for (const t of [this.mask, this.sdf, this.toOcean, this.toFresh, this.level, this.thinDist, this.lineDist]) t?.dispose()
     this.channels?.geometry?.dispose()
     this.channels = undefined
-    this.lineData = this.thinEdge = undefined
-    this.mask = this.sdf = this.toOcean = this.toFresh = this.estuary = this.thinDist = this.thinHalf = this.lineDist = this.levelDrop = undefined
+    this.lineData = this.thinEdge = this.thinHalf = undefined
+    this.mask = this.sdf = this.toOcean = this.toFresh = this.level = this.thinDist = this.lineDist = undefined
   }
 
   /** Seabed on the sample grid (ADR 0006); null removes it */
@@ -258,16 +259,15 @@ export class WaterLayer {
     u.uShowDistance.value = has && this.showDistance
     u.uToOcean.value = this.toOcean ?? this.emptySdf
     u.uToFresh.value = this.toFresh ?? this.emptySdf
-    u.uEstuary.value = this.estuary ?? this.emptySdf
-    u.uLevelDrop.value = this.levelDrop ?? this.emptyZero
+    u.uLevel.value = this.level ?? this.emptySdf
     u.uThinDist.value = this.thinDist ?? this.emptySdf
-    u.uThinHalf.value = this.thinHalf ?? this.emptySdf
     u.uThinWater.value = this.thinWaterOn
     u.uLineDist.value = this.lineDist ?? this.emptySdf
     u.uWaterLines.value = this.waterLinesOn
     u.uLineWidth.value = this.waterLines.width
     const st = this.stage
-    u.uWaterStage.value = has && !!st
+    // Without the surface of the fresh water there is nothing to make the ground from
+    u.uWaterStage.value = has && !!st && !!this.level
     const bathy = !!this.bathymetry && this.useBathymetry
     u.uBathymetry.value = this.bathymetry ?? this.emptySdf
     u.uUseBathymetry.value = bathy
@@ -299,6 +299,5 @@ export class WaterLayer {
     this.profileTexture.dispose()
     this.emptyMask.dispose()
     this.emptySdf.dispose()
-    this.emptyZero.dispose()
   }
 }

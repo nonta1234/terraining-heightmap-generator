@@ -42,12 +42,6 @@ export const profilePreset = (side: ProfileSide, name: ProfilePreset): ProfilePo
   return PROFILE_PRESETS[name]
 }
 
-/**
- * Narrowest bank of fresh water (samples, ADR 0005 §30): a narrower one is a cliff between two samples, which shows as
- * steps along the grid. The water side band is widened to this, evenly to both sides of the shoreline. A band of 0 stays a cliff
- */
-export const FRESH_BANK_MIN_PX = 2
-
 /** Smallest gap between control points in x, so that no interval has zero width */
 export const MIN_GAP = 0.001
 

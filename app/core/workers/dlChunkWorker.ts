@@ -8,12 +8,14 @@ import init from '~~/wasm/pipeline_lib/pkg'
 import { seabedOnGrid, upsampleToGridWasm } from '~/core/grid/resampleWasm'
 import { applySeabedDetail, seabedDetailOnGrid } from '~/core/water/seabedDetail'
 import { correctionFromCoarse } from '~/core/water/depthCorrection'
-import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
-import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
+import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
+import { buildWaterLevel, buildWaterShape, sampleLevel } from '~/core/water/level'
+import { buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { storedRange } from '~/core/dl/plan'
 import { openDlDir, writeChunk } from '~/core/dl/opfs'
 import { runChunkStages } from '~/core/dl/stages'
 import type { ChunkTask } from '~/types/dl'
+import type { WaterLevelFields } from '~/types/water'
 import type { DlChunkWorkerApi } from '~/types/workers'
 
 class DlChunkWorker implements DlChunkWorkerApi {
@@ -35,18 +37,20 @@ class DlChunkWorker implements DlChunkWorkerApi {
     const fields = buildWaterFieldsWasm(mask, g, g.spacing, segments)
     const thin = buildThinWater(freshShore, g, g.spacing)
     tightenThinShore(fields.sdf, mask, thin.banks, g, g.spacing)
-    const lineDist = buildLineDistance(lines, g, g.spacing)
+    const input = { mask, heights: dem, fields, thin, lines, options: task.levelOptions, seaLevel: task.settings?.seaLevel ?? 0 }
+    let fresh: WaterLevelFields
+    if (task.level) {
+      const shape = buildWaterShape(input, g, g.spacing)
+      fresh = { ...shape, ...sampleLevel(task.level, g, shape.shape) }
+    } else {
+      fresh = buildWaterLevel(input, g, g.spacing)
+    }
     const h = runChunkStages(dem, g, task.effects, task.erosion, {
       fields: {
         mask,
         sdf: fields.sdf,
         toOcean: fields.toOcean,
-        toFresh: fields.toFresh,
-        estuary: fields.estuary,
-        thinDist: thin.thinDist,
-        thinHalf: thin.thinHalf,
-        lineDist,
-        channelEstuary: buildChannelEstuaryWasm(mask, g, g.spacing, { ...thin, lineDist }),
+        ...fresh,
         correction: task.coarse ? correctionFromCoarse(task.coarse, g) : null,
         bathymetry,
       },

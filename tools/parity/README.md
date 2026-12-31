@@ -26,7 +26,7 @@ npm run parity:preview -- n=257 h=513                   # a rectangle
 ```
 
 Options (`key=value`): `n` (width, px), `h` (height, px; default `n`), `km` (width), `angle`, `sampling` (`vertex` / `cell-center`), `tolerance` (m, default 0.05),
-`only` (cases whose name contains the text); `cols` (chunks along the longer side) for the split check; `pad` (padding in m) for the preview
+`only` (cases whose name contains the text), `part` (`k/n`: every n-th case from the k-th on, to run the parts at the same time); `cols` (chunks along the longer side) for the split check; `pad` (padding in m) for the preview
 check. `CHROME=<path>` sets the browser for the preview check (default: Google Chrome on macOS).
 
 The exit code is 1 when a checked case is over the tolerance.

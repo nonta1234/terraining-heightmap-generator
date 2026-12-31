@@ -21,10 +21,8 @@ import type { RasterSize } from '~/types/grid'
 /** Widths below this (px) are thin; the carving fades out from FADE_START_PX to here (shader) */
 export const THIN_MAX_WIDTH_PX = 2.5
 export const THIN_FADE_START_PX = 1.5
-/** Width (px) of the sides of the thin water channel, half of it on each side of the bank (as wide as those of wider fresh water, FRESH_BANK_MIN_PX) */
+/** Width (px) of the sides of the thin water channel, half of it on each side of the bank */
 export const THIN_SLOPE_PX = 2
-/** Water narrower than this (px) gets a shallower channel, in proportion: the channel is wider than the water */
-export const THIN_FULL_WIDTH_PX = 1
 /** Flat radius (px) of the thin water channel around the centerline, by the half width (px) of the water */
 export const thinCorePx = (halfPx: number) => Math.max(halfPx - THIN_SLOPE_PX / 2, 0)
 /** Water lines: flat core radius (px) at least, and the falloff (px) outside the core */

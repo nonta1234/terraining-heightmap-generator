@@ -1,23 +1,51 @@
 /**
  * Synthetic world for the parity tools: heights, an ocean left of a wavy coast, a lake, a river narrower than the
- * grid (thin water), a waterway line, a seabed and depth correction points. Everything is defined in whole-grid
+ * grid (thin water), a waterway line, one that ends just before the coast, one over a dam between two ponds, a seabed and depth correction points. Everything is defined in whole-grid
  * sample coordinates (0 … nx − 1, 0 … ny − 1 is the core), so any part of the grid (the whole grid or a DL chunk) can be built
  * with the same values. Polygon edges are handed over like WaterRasterizer.finish() does.
  */
-import { buildChannelEstuaryWasm, buildWaterFieldsWasm } from '~/core/water/distanceWasm'
+import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
+import { buildPackedWaterLevel, buildWaterShape, sampleLevel } from '~/core/water/level'
 import { buildLineDistance, buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { coarseCorrection, correctionFromCoarse, defaultDepthPoints } from '~/core/water/depthCorrection'
 import type { SampleGrid } from '~/types/grid'
-import type { WaterStageFields } from '~/core/water/stage'
+import type { WaterFields, WaterLevelGrid, WaterLevelInput, WaterLevelOptions, WaterStageFields } from '~/types/water'
 
 const RIVER_HALF_PX = 0.6
+
+export interface WorldFields extends WaterFields {
+  mask: Uint8Array
+  thinDist: Float32Array
+  thinHalf: Float32Array
+  lineDist: Float32Array
+  lines: Float32Array
+}
+
+const levelInput = (f: WorldFields, heights: Float32Array, options: WaterLevelOptions, seaLevel: number): WaterLevelInput =>
+  ({ mask: f.mask, heights, fields: f, thin: f, lines: f.lines, options, seaLevel })
+
+/** The surface of the fresh water on the preview's grid, as the shader takes it (fetchCoordinatorWorker) */
+export const previewLevel = (g: SampleGrid, f: WorldFields, heights: Float32Array, options: WaterLevelOptions, seaLevel: number) =>
+  buildPackedWaterLevel(levelInput(f, heights, options, seaLevel), g, g.spacing)
+
+/** Fields of the water stage on a DL grid (dlChunkWorker): its own shape, the surface from the preview's */
+export const stageFields = (g: SampleGrid, f: WorldFields, heights: Float32Array, options: WaterLevelOptions, seaLevel: number, level: WaterLevelGrid): Omit<WaterStageFields, 'correction' | 'bathymetry'> => {
+  const shape = buildWaterShape(levelInput(f, heights, options, seaLevel), g, g.spacing)
+  return { mask: f.mask, sdf: f.sdf, toOcean: f.toOcean, ...shape, ...sampleLevel(level, g, shape.shape) }
+}
+export { cropLevel, levelGridOf } from '~/core/water/level'
 
 export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid, 'nx' | 'ny' | 'padding' | 'sizeKm' | 'heightKm'>) => {
   const coastX = (y: number) => 0.3 * nx + 0.05 * nx * Math.sin(y / 37)
   const riverX = (y: number) => 0.55 * nx + 0.04 * nx * Math.sin(y / 29)
   const lineY = (x: number) => 0.7 * ny + 0.03 * ny * Math.sin(x / 43)
   const lake = { x: 0.75 * nx, y: 0.3 * ny, r: 0.08 * Math.min(nx, ny) }
+  // Two ponds with a dam between them, the lower one 50 m down
+  const ponds = [{ x: 0.42 * nx, y: 0.45 * ny, r: 6, z: 300 }, { x: 0.42 * nx + 20, y: 0.45 * ny, r: 6, z: 250 }]
+  const pondAt = (x: number, y: number, grow = 0) => ponds.find(p => (x - p.x) ** 2 + (y - p.y) ** 2 < (p.r + grow) ** 2)
   const demAt = (x: number, y: number) => {
+    const pond = pondAt(x, y, 1)
+    if (pond) return pond.z
     const inland = Math.max(0, (x - coastX(y)) / nx)
     return 30 + 1400 * inland * (0.6 + 0.4 * Math.sin(x / 41) * Math.cos(y / 57))
       + 60 * Math.sin((x + 2 * y) / 9) + 25 * Math.cos((3 * x - y) / 5)
@@ -27,6 +55,7 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
     if (x < coastX(y)) return 1
     if ((x - lake.x) ** 2 + (y - lake.y) ** 2 < lake.r ** 2) return 2
     if (Math.abs(x - riverX(y)) < RIVER_HALF_PX) return 2
+    if (pondAt(x, y)) return 2
     return 0
   }
   const seabedAt = (x: number, y: number) => -Math.min(400, 3 * (coastX(y) - x) + 10)
@@ -40,17 +69,24 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
   const river: number[] = []
   const lines: number[] = []
   for (let y = start; y < endY; y += 2) coast.push(coastX(y), y, coastX(y + 2), y + 2)
-  for (let k = 0; k < 256; k++) {
-    // Counterclockwise in y-down coordinates: the water on the left
-    const a = -(k / 256) * 2 * Math.PI
-    const b = -((k + 1) / 256) * 2 * Math.PI
-    lakeEdges.push(lake.x + lake.r * Math.cos(a), lake.y + lake.r * Math.sin(a), lake.x + lake.r * Math.cos(b), lake.y + lake.r * Math.sin(b))
+  // Outline by outline, as the tiles have them
+  for (const l of [lake, ...ponds]) {
+    for (let k = 0; k < 256; k++) {
+      // Counterclockwise in y-down coordinates: the water on the left
+      const a = -(k / 256) * 2 * Math.PI
+      const b = -((k + 1) / 256) * 2 * Math.PI
+      lakeEdges.push(l.x + l.r * Math.cos(a), l.y + l.r * Math.sin(a), l.x + l.r * Math.cos(b), l.y + l.r * Math.sin(b))
+    }
   }
   for (let y = start; y < endY; y += 2) {
     river.push(riverX(y) + RIVER_HALF_PX, y, riverX(y + 2) + RIVER_HALF_PX, y + 2) // right bank, going down
     river.push(riverX(y + 2) - RIVER_HALF_PX, y + 2, riverX(y) - RIVER_HALF_PX, y) // left bank, going up
   }
   for (let x = start; x < endX; x += 2) lines.push(x, lineY(x), x + 2, lineY(x + 2))
+  lines.push(ponds[0]!.x, ponds[0]!.y, ponds[1]!.x, ponds[1]!.y)
+  const outletY = 0.2 * ny
+  const outletX = coastX(outletY) + 1.5
+  lines.push(outletX + 40, outletY, outletX, outletY)
   const segments = [...coast, ...lakeEdges, ...river]
   const freshShore = [...lakeEdges, ...river]
 
@@ -90,14 +126,14 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
     const distance = buildWaterFieldsWasm(mask, g, g.spacing, local(segments))
     const thin = buildThinWater(local(freshShore), g, g.spacing)
     tightenThinShore(distance.sdf, mask, thin.banks, g, g.spacing)
-    const lineDist = buildLineDistance(local(lines), g, g.spacing)
-    const fields: Omit<WaterStageFields, 'correction' | 'bathymetry'> = {
+    const waterways = local(lines)
+    const fields: WorldFields = {
       mask,
       ...distance,
       thinDist: thin.thinDist,
       thinHalf: thin.thinHalf,
-      lineDist,
-      channelEstuary: buildChannelEstuaryWasm(mask, g, g.spacing, { ...thin, lineDist }),
+      lineDist: buildLineDistance(waterways, g, g.spacing),
+      lines: waterways,
     }
     return { dem, bathymetry, correction: correctionFromCoarse(coarse, g), fields }
   }

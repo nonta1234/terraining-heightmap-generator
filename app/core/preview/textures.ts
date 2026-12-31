@@ -35,6 +35,14 @@ export const createPairTexture = (r: Float32Array, g: Float32Array, size: Raster
   return texture
 }
 
+/** Four values per sample (row-major, one after the other) as RGBA32F, read with texelFetch */
+export const createQuadTexture = (data: Float32Array, size: RasterSize) => {
+  const texture = createDataTexture(data, size, FloatType)
+  texture.format = RGBAFormat
+  texture.internalFormat = 'RGBA32F'
+  return texture
+}
+
 /** Profile table: PROFILE_LUT_SIZE x 4 R32F, read with texelFetch */
 export const createProfileTexture = (data: Float32Array) => {
   const texture = new DataTexture(data, PROFILE_LUT_SIZE, 4, RedFormat, FloatType)

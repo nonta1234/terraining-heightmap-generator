@@ -1,6 +1,7 @@
 // Water: the water mask and its distance fields, the shore profiles, the depth correction and the seabed detail
 
 import type { Pt } from './geometry'
+import type { RasterSize } from './grid'
 
 /** Seabed detail, one choice per item, None included (user decision 2026-12-09: no separate on / off switch) */
 export const SEABED_DETAIL_LEVELS = ['none', 'low', 'medium', 'high'] as const
@@ -32,7 +33,7 @@ export interface PointRange {
 }
 
 /**
- * Distance fields from the water type mask and the polygon edges (ADR 0005 §16 / §18 / §19 / §21 / §22).
+ * Distance fields from the water type mask and the polygon edges (ADR 0005 §16 / §18 / §22).
  *
  * Exact version (§18):
  * 1. Shoreline segments: polygon edges with water on one side and land on the other (shared edges,
@@ -49,29 +50,87 @@ export interface WaterFields {
   sdf: Float32Array
   /**
    * Distance to ocean (m); 0 on ocean samples, 1e6 m without ocean.
-   * Exact on land (land side of ocean slopes); binary on fresh water (estuary distance, §19)
+   * Exact on land (land side of ocean slopes); binary on fresh water
    */
   toOcean: Float32Array
   /** Distance to fresh water (m); same as toOcean with the classes swapped */
   toFresh: Float32Array
-  /**
-   * Estuary distance d_m (m, §19): distance within water to the boundary between ocean and fresh water samples,
-   * up to the ocean water-side profile width (PROFILE_LIMITS.ocean.water); 1e6 m elsewhere (land, unreachable water, or farther).
-   * Measured through water only, so a lake behind a strip of land does not blend into the sea.
-   */
-  estuary: Float32Array
 }
 
 /** One shape and one surface for all fresh water (core/water/level.ts) */
 export interface WaterLevelFields {
   /** Signed distance (m) to the edge of the fresh water, negative inside, half a sample beyond the mapped shoreline; 1e6 m away from it */
   shape: Float32Array
-  /** Height (m) of the surface, also beside the water, before it is pulled to the sea level at a mouth; the sea level away from it */
+  /** Height (m) of the surface, also beside the water, before it is pulled to the sea level at a mouth; 1e6 m where none is known */
   level: Float32Array
   /** Way through the water to the sea (m); 1e6 m without one */
   path: Float32Array
   /** Half width (m) of the water; less than a sample only where it is narrower than the grid */
   half: Float32Array
+}
+
+/** What of the narrow water counts as fresh water: the settings the shape and the surface are made with */
+export interface WaterLevelOptions {
+  /** Water narrower than the grid */
+  thinWater: boolean
+  waterLines: boolean
+  /** Of the water lines (m) */
+  lineWidth: number
+}
+
+/** WaterLevelFields as the preview's texture holds them: shape, level, path and half of a sample one after the other */
+export interface PackedWaterLevel {
+  options: WaterLevelOptions
+  data: Float32Array
+}
+
+/** The surface and the way to the sea of the last Preview, for its DL: water far away decides them, which a chunk does not see */
+export interface WaterLevelGrid {
+  level: Float32Array
+  path: Float32Array
+  width: number
+  height: number
+  /** m */
+  spacing: number
+  /** The middle of the area in samples of this grid */
+  centerX: number
+  centerY: number
+}
+
+/** Rows of the fields the surface is worked out from (m) */
+export interface WaterLevelRows {
+  mask: Uint8Array
+  /** The DEM before the effects */
+  heights: Float32Array
+  sdf: Float32Array
+  toOcean: Float32Array
+  toFresh: Float32Array
+  thinDist: Float32Array
+  thinHalf: Float32Array
+}
+
+/** All of what the surface is worked out from */
+export interface WaterLevelInput {
+  mask: Uint8Array
+  /** The DEM before the effects */
+  heights: Float32Array
+  fields: Pick<WaterFields, 'sdf' | 'toOcean' | 'toFresh'>
+  thin: { thinDist: Float32Array, thinHalf: Float32Array }
+  /** Waterway lines, x0, y0, x1, y1 per piece (grid coordinates) */
+  lines: Float32Array
+  options: WaterLevelOptions
+  /** m */
+  seaLevel: number
+}
+
+/** The same without the fields, when these are handed over in parts */
+export interface WaterLevelSetup {
+  size: RasterSize
+  /** m */
+  spacing: number
+  lines: Float32Array
+  options: WaterLevelOptions
+  seaLevel: number
 }
 
 export interface WaterMesh {
@@ -100,8 +159,6 @@ export interface ShoreStrip {
 export interface WaterSurfaceData {
   /** The water polygons, cut where the terrain under them is not level */
   mesh: WaterMesh
-  /** How far the fresh water surface lies below the DEM (m) per sample; undefined without fresh water */
-  levelDrop?: Float32Array
   shore?: ShoreStrip
 }
 
@@ -155,19 +212,16 @@ export interface SeabedDetailNeed {
 }
 
 /*
- * Water stages per sample (ADR 0005 §22–§26, ADR 0006, ADR 0007; pipeline stages "Seabed & Depth" and
+ * Water stages per sample (ADR 0005 §22–§32, ADR 0006, ADR 0007; pipeline stages "Seabed & Depth" and
  * "Water Area Slope"): parameters, fields and settings. The stages run in `stagedSample` of
  * app/core/preview/shaders.ts and in wasm/pipeline_lib/src/water.rs, operation by operation the same. Keep the two
  * in step.
  *
  * Stage "Seabed & Depth": target depths T_fresh = max(depthFresh + C, 0) and
  * T_ocean = max((bathymetry ? max(L − B, depthOcean) : depthOcean) + C, 0), C = area depth correction, L = sea level.
- * Stage "Water Area Slope": ocean h = L − T_o × P_ow(−d / W_o); fresh water (estuary blend, §24)
- * h = mix(L, DEM, s) − max(mix(Δ_o, Δ_f, s), thin, line), s = smoothstep(d_m / W_o); land
- * h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(toFresh' / Wl_f)) − max(thin, line), where toFresh' also counts the
- * distance from the bank of the thin water and waterway line channels (they stay at the DEM like fresh water
- * polygons); unknown water keeps the DEM. The fresh band W_f is at least FRESH_BANK_MIN_PX samples wide, half of what is
- * added on the land, which is lowered there too (§30).
+ * Stage "Water Area Slope" (ADR 0005 §32): ocean h = L − T_o × P_ow(−d / W_o); fresh water has one surface W
+ * (WaterLevelFields), pulled to L over W_o on its way to the sea: the bed is W − T_f × P_fw, the bank goes from W to the land;
+ * land h = DEM + F × min(P_ol(toOcean / Wl_o), P_fl(shape / Wl_f)); unknown water keeps the DEM.
  */
 
 /** Parameters of the two water stages as edited on the Modify tab and kept in the project (ADR 0005 §22). Lengths in m */
@@ -181,20 +235,12 @@ export interface WaterStageParams {
   landOffset: number
 }
 
-export interface WaterStageFields {
+export interface WaterStageFields extends WaterLevelFields {
   /** Water mask: bit 0 ocean, bit 1 fresh water, bit 2 unknown */
   mask: Uint8Array
   /** Signed distance to the shoreline (m, land +) */
   sdf: Float32Array
   toOcean: Float32Array
-  toFresh: Float32Array
-  /** Estuary distance d_m (m) */
-  estuary: Float32Array
-  thinDist: Float32Array
-  thinHalf: Float32Array
-  lineDist: Float32Array
-  /** Channel estuary distance d_c (m, ADR 0005 §28) */
-  channelEstuary: Float32Array
   /** Area depth correction C (m) on the grid, or null */
   correction: Float32Array | null
   /** Seabed B (m, ≤ 0) on the grid, or null */
@@ -213,9 +259,6 @@ export interface WaterStageSettings {
   landWidthFresh: number
   landOffset: number
   useBathymetry: boolean
-  thinWater: boolean
-  waterLines: boolean
-  lineWidth: number
   /** Sample spacing (m) */
   spacing: number
 }

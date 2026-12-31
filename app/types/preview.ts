@@ -1,7 +1,7 @@
 // The preview: its state, the view and the display colors
 
 import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
-import type { SeabedDetailFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
+import type { PackedWaterLevel, SeabedDetailFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
 import type { Interpolation, RasterSize, SamplingMode, TerrainZoom, Upsampling } from './grid'
 import type { MapType } from './area'
@@ -162,11 +162,11 @@ export interface WaterFieldsInput {
   sdf: Float32Array
   toOcean: Float32Array
   toFresh: Float32Array
-  estuary: Float32Array
   thinDist: Float32Array
   thinHalf: Float32Array
   lineDist: Float32Array
-  channelEstuary: Float32Array
+  /** The surface of the fresh water; the water stages wait for it when missing */
+  level?: PackedWaterLevel
   mesh: WaterMesh
   /** The surface data, made with the same preview DEM; worked out in the viewer when missing */
   surface?: WaterSurfaceData

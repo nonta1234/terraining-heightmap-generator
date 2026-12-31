@@ -19,6 +19,7 @@ import type {
 import type { MapImageJob, MapImageProgress, MapImageResult, TileRequest } from './mapImage'
 import type { OsmJob, OsmProgress, OsmResult } from './osm'
 import type { DemEncoding, ImageFormat } from './sources'
+import type { PackedWaterLevel, WaterLevelRows, WaterLevelSetup } from './water'
 
 /** Tile decoding (one of the coordinator's decode workers) */
 export interface DecodeWorkerApi {
@@ -62,6 +63,14 @@ export interface ErosionWorkerApi {
     onProgress?: (phase: ErosionPhase, done: number, total: number) => void,
   ): Promise<{ delta: Float32Array, ms: number }>
   cancel(): void
+}
+
+/** The surface of the fresh water for changed settings (core/water/level.ts): begin, the rows in order, finish */
+export interface WaterLevelWorkerApi {
+  begin(setup: WaterLevelSetup): Promise<void>
+  add(rows: WaterLevelRows): void
+  /** Transferred */
+  finish(): PackedWaterLevel
 }
 
 /** Map images (ADR 0016). `render`: the sections drawn on the main thread (OpenFreeMap) */

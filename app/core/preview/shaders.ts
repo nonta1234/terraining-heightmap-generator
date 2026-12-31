@@ -12,8 +12,7 @@ import { COVER_LEVELS } from './coverThresholds'
 import { REACH_HEIGHT_SHARE } from './forestTuning'
 import { CHUNK } from './terrainMesh'
 import { GROUND_MATERIALS } from '~/types/preview'
-import { FRESH_BANK_MIN_PX } from '~/core/water/profile'
-import { LINE_CORE_PX, LINE_FALLOFF_PX, LINE_MARGIN_PX, THIN_FADE_START_PX, THIN_FULL_WIDTH_PX, THIN_MAX_WIDTH_PX, THIN_SLOPE_PX } from '~/core/water/thin'
+import { LINE_CORE_PX, LINE_FALLOFF_PX, LINE_MARGIN_PX, THIN_SLOPE_PX } from '~/core/water/thin'
 
 /** Color of the sky at the horizon and of the haze */
 const SKY_HORIZON = 'vec3(0.66, 0.73, 0.82)'
@@ -123,14 +122,13 @@ float channelCover(vec2 g, float grow) {
 `
 
 /**
- * Water stages for the test (ADR 0005 §22, ADR 0015 stages 6 and 7), evaluated at each sample and then
- * interpolated, like the game interpolates the output samples.
- * Stage 6 (simplified): target depth T = ocean / fresh water depth, or −B of the bathymetry for the ocean where it is deeper
- * (ADR 0005 §22, ADR 0006), plus the area correction C (ADR 0007), clamped to T ≥ 0.
- * Stage 7: water side h = base − T × P(|d| / W) (base: the sea level for the ocean, DEM for fresh water); land side h = DEM + F × min(P_ocean(toOcean / Wl), P_fresh(toFresh / Wl)).
- * P: profiles with free control points (ADR 0005 §14), sampled from a table.
- * The fresh water band is at least FRESH_BANK_MIN_PX samples wide, then half of what is added lies on the land (§30).
- * Estuary (§24): on fresh water h = mix(sea level, DEM, s) − mix(Δ_ocean, Δ_fresh, s), s = smoothstep(d_m / W_ocean).
+ * Water stages (ADR 0005 §22 / §32, ADR 0015 stages 6 and 7), evaluated at each sample and then interpolated, like the
+ * game interpolates the output samples. The same formula as wasm/pipeline_lib/src/water.rs (the DL), operation by operation.
+ * Target depths T: ocean / fresh water depth, or −B of the bathymetry for the ocean where it is deeper (ADR 0006), plus the
+ * area correction C (ADR 0007), at least 0. Sea: sea level − T × P(|d| / W). All fresh water has one shape and one surface
+ * (uLevel): the bed lies below that surface, and the bank goes from it to the land, so that the water and the ground
+ * meet at the shoreline. Land: DEM + F × min(P_ocean, P_fresh).
+ * P: profiles with free control points (ADR 0005 §14), sampled from a table
  */
 const waterStage = /* glsl */ `
 uniform sampler2D uWaterMask;
@@ -154,11 +152,13 @@ uniform float uLandOffset;
 /** Area depth correction C (m, positive = deeper) on the sample grid (ADR 0007) */
 uniform sampler2D uCorrection;
 uniform bool uUseCorrection;
-/** Estuary distance d_m (m; ADR 0005 §19 / §24) on water samples, channel estuary distance d_c (m; §28) on land samples */
-uniform sampler2D uEstuary;
-/** Water narrower than the grid (ADR 0005 §25): distance to the centerline point and its half width (m) */
+/**
+ * The fresh water (m; water/level.ts): signed distance to its edge, height of its surface before it goes down to the sea,
+ * way through the water to the sea, half width. 1e6 where there is none
+ */
+uniform sampler2D uLevel;
+/** Water narrower than the grid (ADR 0005 §25): distance to the centerline point (m) */
 uniform sampler2D uThinDist;
-uniform sampler2D uThinHalf;
 /** Sample spacing (m) */
 uniform float uSpacing;
 ${channels}
@@ -181,187 +181,108 @@ float profile(int row, float t) {
   return mix(texelFetch(uProfile, ivec2(k, row), 0).r, texelFetch(uProfile, ivec2(k + 1, row), 0).r, x - float(k));
 }
 
-/** 0 at the estuary boundary, 1 from d_m = W_ocean upstream (fresh water only); 1 without an ocean band */
-float estuaryWeight(float dm) {
-  return uWidthOcean > 0.0 ? smoothstep(0.0, 1.0, dm / uWidthOcean) : 1.0;
+/** Profile over a band of the width w (m) at the distance d; without a band all of it at once */
+float band(int row, float d, float w) {
+  return w > 0.0 ? profile(row, d / w) : 1.0;
 }
 
-/**
- * Channel through fresh water narrower than the grid (ADR 0005 §25) at a sample: (weight k, fresh profile at the half
- * width, half width). The channel is as deep as the fresh profile at the half width, i.e. the depth the river centre
- * would get on a fine enough grid, and shallower in proportion where the water is narrower than ${THIN_FULL_WIDTH_PX} px. The weight k falls off
- * over ${THIN_SLOPE_PX} px around the bank (from the centerline on, where the water is narrower), wide enough not to break between samples or to show
- * their steps; fades out for widths from ${THIN_FADE_START_PX} to ${THIN_MAX_WIDTH_PX} px, where the mask resolves the water. k = 0 where there is none
- */
-vec3 thinChannel(ivec2 i) {
-  if (!uThinWater) return vec3(0.0);
-  float dist = texelFetch(uThinDist, i, 0).r;
-  if (dist >= 1e5) return vec3(0.0);
-  float hw = texelFetch(uThinHalf, i, 0).r;
-  float core = max(hw - ${glsl(THIN_SLOPE_PX / 2)} * uSpacing, 0.0);
-  float k = 1.0 - smoothstep(core, core + ${glsl(THIN_SLOPE_PX)} * uSpacing, dist);
-  float fade = 1.0 - smoothstep(${glsl(THIN_FADE_START_PX)}, ${glsl(THIN_MAX_WIDTH_PX)}, 2.0 * hw / uSpacing);
-  float p = uWidthFresh > 0.0 ? profile(2, hw / uWidthFresh) : 1.0;
-  return vec3(k * fade, p * min(2.0 * hw / (${glsl(THIN_FULL_WIDTH_PX)} * uSpacing), 1.0), hw);
+/** Fields of uLevel at or over this: no water near, no way to the sea, no level */
+const float NOWHERE = 1e5;
+const float SHELF = 0.5;
+const float SHELF_M = 0.3;
+const float CLIFF = 0.499;
+const float EDGE = 0.02;
+const float BANK_MIN = 2.0;
+const float CUT_M = 10.0;
+const float RAISE_M = 1.0;
+const float FREEBOARD_M = 0.1;
+const float SEA_REACH = 5.0;
+
+/** Ground beside or under the fresh water as if it were not there: the seabed, or the land with its offset */
+float coastHeight(ivec2 i, float h, bool ocean, float tO, float shape) {
+  if (ocean) return uSeaLevel - tO * band(0, -texelFetch(uSdf, i, 0).r, uWidthOcean);
+  if (uLandOffset == 0.0) return h;
+  float so = band(1, texelFetch(uToOcean, i, 0).r, uLandWidthOcean);
+  float sf = uLandWidthFresh > 0.0 ? profile(3, shape / uLandWidthFresh) : (shape <= 0.0 ? 0.0 : 1.0);
+  return h + uLandOffset * min(so, sf);
 }
 
-/**
- * Channel along waterway lines (ADR 0005 §26), with the half width from the line width setting: k = 1 inside the core (at
- * least ${LINE_CORE_PX} px, or the half width), falling off over ${LINE_FALLOFF_PX} px
- */
-vec3 lineChannel(ivec2 i) {
-  if (!uWaterLines) return vec3(0.0);
-  float dist = texelFetch(uLineDist, i, 0).r;
-  if (dist >= 1e5) return vec3(0.0);
-  float core = lineCore();
-  float k = 1.0 - smoothstep(core, core + ${glsl(LINE_FALLOFF_PX)} * uSpacing, dist);
-  float hw = 0.5 * uLineWidth;
-  float p = uWidthFresh > 0.0 ? profile(2, hw / uWidthFresh) : 1.0;
-  return vec3(k, p, hw);
+/** Share of the way (0..1) from the sea up the river after which its surface has left the sea level: 1 away from the sea */
+float upRiver(float path) {
+  return path < NOWHERE && uWidthOcean > 0.0 ? smoothstep(0.0, uWidthOcean, path) : 1.0;
 }
 
-/** How far (m) the fresh water bank reaches beyond the shoreline to either side of its band (ADR 0005 §30), 0 where the band is wide enough */
-float bankSpread() {
-  return uWidthFresh > 0.0 ? 0.5 * max(${glsl(FRESH_BANK_MIN_PX)} * uSpacing - uWidthFresh, 0.0) : 0.0;
+/** Height (m) of the fresh water surface at a sample beside or in it; h: the ground before the water stages, where no level is known */
+float freshLevel(vec4 w, float h) {
+  float level = w.y < NOWHERE ? w.y : h;
+  return w.z < NOWHERE ? uSeaLevel + max(level - uSeaLevel, 0.0) * upRiver(w.z) : level;
 }
 
-/** Fresh profile at the distance d (m) from the shoreline into the water, negative on land */
-float freshBank(float d) {
-  float e = bankSpread();
-  return uWidthFresh > 0.0 ? profile(2, (d + e) / (uWidthFresh + 2.0 * e)) : 1.0;
+/** Depth share of water narrower than two samples, by its real half width; least: share in the middle of such water */
+float narrowDepth(float hw, float least) {
+  if (hw >= uSpacing || least < 1e-6) return 1.0;
+  return min(band(2, hw, uWidthFresh) / least, 1.0) * min(2.0 * hw / uSpacing, 1.0);
 }
 
-/**
- * Lowering of the land beside fresh water: the part of the bank beyond the shoreline (ADR 0005 §30). Towards the estuary
- * it goes with the water's own lowering, by the smallest d_m of the fresh water samples around; 0 without one
- */
-float bankLowering(ivec2 i, float tF) {
-  float d = texelFetch(uToFresh, i, 0).r;
-  if (d >= bankSpread()) return 0.0;
-  float dm = -1.0;
-  for (int k = 0; k < 9; k++) {
-    ivec2 n = clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1);
-    if ((maskAtSample(n) & 3) != 2) continue;
-    float v = texelFetch(uEstuary, n, 0).r;
-    dm = dm < 0.0 ? v : min(dm, v);
-  }
-  return dm < 0.0 ? 0.0 : tF * freshBank(-d) * estuaryWeight(dm);
-}
-
-/** Lowering of the channels in fresh water: Δ = T_f × P_f(half width / W_f) × k */
-float channelsInWater(ivec2 i, float tF) {
-  vec3 t = thinChannel(i);
-  vec3 l = lineChannel(i);
-  return max(tF * t.y * t.x, tF * l.y * l.x);
-}
-
-/**
- * Lowering of the channels on land (ADR 0005 §28), and how far their water surface comes down towards the sea (the
- * share of the height of the land given up). Towards the sea, through channels that reach it (channel estuary
- * distance d_c), the channel centre moves from DEM − Δ_f to the ocean profile at the half width, as fresh water
- * polygons do (§24): centre = mix(sea level, land, s) − mix(Δ_o, Δ_f, s), s = smoothstep(d_c / W_o). The walls follow with the weight
- * k and never rise above the ground: Δ = k × max(mix(land − sea level + Δ_o, Δ_f, s), 0)
- */
-vec2 channelsOnLand(ivec2 i, float land, float tF, float c) {
-  vec3 t = thinChannel(i);
-  vec3 l = lineChannel(i);
-  if (t.x <= 0.0 && l.x <= 0.0) return vec2(0.0);
-  float s = estuaryWeight(texelFetch(uEstuary, i, 0).r); // d_c on land
-  float tO = 0.0;
-  if (s < 1.0) tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
-  float pT = uWidthOcean > 0.0 ? profile(0, t.z / uWidthOcean) : 1.0;
-  float pL = uWidthOcean > 0.0 ? profile(0, l.z / uWidthOcean) : 1.0;
-  float dT = t.x * max(mix(land - uSeaLevel + tO * pT, tF * t.y, s), 0.0);
-  float dL = l.x * max(mix(land - uSeaLevel + tO * pL, tF * l.y, s), 0.0);
-  return dT >= dL ? vec2(dT, t.x * (1.0 - s)) : vec2(dL, l.x * (1.0 - s));
-}
-
-/**
- * Distance (m) from the bank of the thin water and the waterway line channels (their core), for the taper of the land
- * offset: like fresh water polygons, the channels stay at the DEM and only the land beside them is raised
- */
-float channelBank(ivec2 i) {
-  float b = 1e30;
-  if (uThinWater) {
-    float dist = texelFetch(uThinDist, i, 0).r;
-    if (dist < 1e5) b = max(dist - max(${glsl(LINE_CORE_PX)} * uSpacing, texelFetch(uThinHalf, i, 0).r), 0.0);
-  }
-  if (uWaterLines) {
-    float dist = texelFetch(uLineDist, i, 0).r;
-    if (dist < 1e5) b = min(b, max(dist - lineCore(), 0.0));
-  }
-  return b;
-}
-
-/** Land after the land offset (ADR 0005 §22, §27) */
-float landHeight(ivec2 i, float h) {
-  float land = h;
-  if (uLandOffset != 0.0) {
-    float so = uLandWidthOcean > 0.0 ? profile(1, texelFetch(uToOcean, i, 0).r / uLandWidthOcean) : 1.0;
-    float toFresh = min(texelFetch(uToFresh, i, 0).r, channelBank(i));
-    // No band: the offset stops at the shore, as for the polygons (inside the channel core, toFresh = 0)
-    float sf = uLandWidthFresh > 0.0 ? profile(3, toFresh / uLandWidthFresh) : (toFresh <= 0.0 ? 0.0 : 1.0);
-    land += uLandOffset * min(so, sf);
-  }
-  return land;
-}
-
-/**
- * Lowering by the fresh water polygons and by the channels together: the deeper one, but in the thin water only the
- * channels. The polygon would dig pits there, at the few samples that happen to lie in it. Only this near the
- * centerline, to keep the banks of wider water that the thin water runs into
- */
-float withChannels(ivec2 i, float polygon, float channels) {
-  float both = max(polygon, channels);
-  if (!uThinWater) return both;
-  float dist = texelFetch(uThinDist, i, 0).r;
-  if (dist >= 1e5) return both;
-  float hw = texelFetch(uThinHalf, i, 0).r;
-  float thin = 1.0 - smoothstep(${glsl(THIN_FADE_START_PX)}, ${glsl(THIN_MAX_WIDTH_PX)}, 2.0 * hw / uSpacing);
-  thin *= 1.0 - smoothstep(hw + 0.25 * uSpacing, hw + 1.25 * uSpacing, dist);
-  return mix(both, channels, thin);
-}
-
-/** Height of one sample after the water stages */
+/** Height of one sample after the water stages; the constants are explained in water.rs */
 float stagedSample(ivec2 i) {
   float h = texelFetch(uHeight, i, 0).r;
   if (!uWaterStage) return h;
   int m = maskAtSample(i);
-  float d = texelFetch(uSdf, i, 0).r;
-  // Stage 6 (simplified): target depths of both types at this sample (the other one is needed at estuaries).
-  // Ocean T = −B with bathymetry (reaches the seabed at the band end), at least the depth: the coarse seabed comes up to
-  // 0 m near the shore; else the depth; plus the area correction C
+  if ((m & 7) == 4) return h;
+  bool ocean = (m & 1) != 0;
   float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
   float tF = max(uDepthFresh + c, 0.0);
-  if ((m & 3) != 0) {
-    bool ocean = (m & 1) != 0;
-    float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
-    // Stage 7: lowering of each type, Δ = T × P(|d| / W) on the union distance d
-    float dO = tO * (uWidthOcean > 0.0 ? profile(0, -d / uWidthOcean) : 1.0);
-    float dF = tF * freshBank(-d);
-    if (ocean) return uSeaLevel - dO; // ocean: from the sea level (user decisions 2026-12-04, 2026-12-19)
-    // Fresh water: carved down from the DEM at the same place (user decision 2026-12-04). Towards the estuary,
-    // over the ocean water-side band width, both the base and the lowering move to the ocean ones
-    // (smoothstep of d_m / W_ocean), so that rivers join the sea without a step and do not dig into the sea
-    // (user decisions 2026-12-05). d_m is measured through water from the ocean / fresh water boundary
-    float s = estuaryWeight(texelFetch(uEstuary, i, 0).r);
-    // The channels move to the ocean profile with the polygon's own lowering (ADR 0005 §28)
-    return mix(uSeaLevel, h, s) - mix(dO, withChannels(i, dF, channelsInWater(i, tF)), s);
+  float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
+  vec4 w = texelFetch(uLevel, i, 0);
+  float shape = w.x;
+  float coast = coastHeight(i, h, ocean, tO, shape);
+  if (shape >= NOWHERE) return coast;
+  float sp = uSpacing;
+  float sdf = texelFetch(uSdf, i, 0).r;
+  float least = band(2, sp, uWidthFresh);
+  if (ocean) {
+    // A river runs on under the sea for some samples
+    if (shape >= SEA_REACH * sp) return coast;
+    float deep = tF * band(2, max(w.w, sp), uWidthFresh) * narrowDepth(w.w, least);
+    float run = deep * (1.0 - max(shape, 0.0) / (SEA_REACH * sp));
+    float edge = tF * band(2, -min(shape, sdf), 2.0 * uWidthFresh);
+    return min(coast, uSeaLevel - min(run, edge));
   }
-  if ((m & 4) != 0) return h;
-  float land = landHeight(i, h);
-  return land - withChannels(i, bankLowering(i, tF), channelsOnLand(i, land, tF, c).x);
+  float surface = freshLevel(w, h);
+  float top = max(coast, h) + RAISE_M;
+  bool cliff = shape > -CLIFF * sp && coast - surface > CUT_M;
+  float wet = cliff ? 0.0 : 1.0 - clamp(0.5 + shape / (2.0 * EDGE * sp), 0.0, 1.0);
+  float ground = 0.0;
+  if (wet < 1.0) {
+    float bank = max(uLandWidthFresh, BANK_MIN * sp);
+    float d = max(shape, 0.0);
+    float cut = (coast - surface) * (1.0 - smoothstep(0.0, bank, d));
+    ground = coast - (cut > 0.0 ? CUT_M * (1.0 - exp(-cut / CUT_M)) : cut);
+    if (d < sp) ground = max(ground, surface + FREEBOARD_M);
+  }
+  if (wet > 0.0) {
+    // Water of a few samples has a level bottom, which does not change with the place of the samples in it
+    float low = shape;
+    for (int k = 0; k < 9; k++) low = min(low, texelFetch(uLevel, clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1), 0).r);
+    float e = max(-shape - SHELF * sp, 0.0);
+    float flatness = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
+    float bed = mix(band(2, e, uWidthFresh), least * smoothstep(0.0, 0.5 * sp, e), flatness);
+    float fresh = max(tF * narrowDepth(w.w, least) * bed, SHELF_M);
+    float salt = tO * band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z));
+    ground = mix(ground, surface - max(fresh, salt), wet);
+  }
+  return min(ground, top);
 }
 
 /**
- * The ground that ends the fresh water surface at a land sample of this final height: where the bank was carved out of the
- * land (bankLowering), the ground before that, so that the surface stays level over the carved part. As lineSurfaceAt, without
- * a positive land offset
+ * The ground that ends the fresh water surface at a land sample of this final height: where the water reaches beyond the
+ * mapped shoreline (uLevel), its surface, so that it stays level there
  */
 float bankTop(ivec2 i, float final) {
-  if (!uWaterStage || maskAtSample(i) != 0 || texelFetch(uToFresh, i, 0).r >= bankSpread()) return final;
-  float h = texelFetch(uHeight, i, 0).r;
-  return max(min(h, landHeight(i, h)), final);
+  if (!uWaterStage || maskAtSample(i) != 0) return final;
+  vec4 w = texelFetch(uLevel, i, 0);
+  return w.x < 0.0 ? max(freshLevel(w, texelFetch(uHeight, i, 0).r), final) : final;
 }
 
 #ifdef STAGED_HEIGHTS
@@ -406,8 +327,7 @@ float landRaised() {
 /**
  * Height of the ground that ends the fresh water beyond its mapped shoreline: smoothed (shoreHeightAt), but at least the
  * ground itself along thin water and water lines. The mean takes in the channel, deep beside land that is raised or level with the water,
- * and would put a second edge outside that of the water in the channel (LINE). On land that is not raised, the ground as it
- * would be without the channel, by the smooth distance to the shoreline: the samples would show their steps
+ * and would put a second edge outside that of the water in the channel (LINE)
  */
 float freshShoreAt(vec2 g) {
   float h = shoreHeightAt(g);
@@ -415,8 +335,7 @@ float freshShoreAt(vec2 g) {
   vec2 beyond = channelEdges(g) / uSpacing - vec2(${glsl(LINE_FALLOFF_PX)}, ${glsl(THIN_SLOPE_PX)});
   float along = 1.0 - smoothstep(0.0, ${glsl(LINE_MARGIN_PX)}, min(beyond.x, beyond.y));
   if (along <= 0.0) return h;
-  float bank = heightAt(g) - uDepthFresh * freshBank(-bilinear(uSdf, g));
-  return mix(h, max(h, mix(bank, finalHeightAt(g), landRaised())), along);
+  return mix(h, max(h, finalHeightAt(g)), along);
 }
 `
 
@@ -454,8 +373,7 @@ void main() {
 
 /**
  * Water surface height (m) at continuous sample index g: the sea at uSeaLevel (ocean base, user decision 2026-12-04); fresh
- * water at the preview DEM height before the water stages (ADR 0005 §21), down to the water beside a bank the polygon reaches onto (waterLevel.ts), pulled to the sea level towards the estuary over the ocean
- * band width like the carving base (user decision 2026-12-05)
+ * water at its one surface (uLevel), pulled to the sea level over the ocean band width
  */
 /**
  * River mouths for the realistic colors: no sand under the water and no foam within this distance (m, at least 6 samples)
@@ -476,56 +394,35 @@ float awayFromMouths(vec2 g) {
 `
 
 const waterSurface = /* glsl */ `
-/**
- * Smallest d_m of the 4 surrounding samples (d_c on land samples, ADR 0005 §28: thin water polygons over land samples
- * follow their channel; land samples away from channels hold NO_SHORE_M, so this picks the water ones)
- */
-float estuaryAt(vec2 g) {
-  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
-  ivec2 i0 = ivec2(floor(c));
-  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
-  return min(min(texelFetch(uEstuary, i0, 0).r, texelFetch(uEstuary, ivec2(i1.x, i0.y), 0).r),
-    min(texelFetch(uEstuary, ivec2(i0.x, i1.y), 0).r, texelFetch(uEstuary, i1, 0).r));
+/** Height of the fresh water surface at a sample; the ground where there is no fresh water near */
+float freshSurfaceSample(ivec2 i) {
+  float h = texelFetch(uHeight, i, 0).r;
+  vec4 w = texelFetch(uLevel, i, 0);
+  if (w.x >= NOWHERE) return h;
+  return uWaterStage ? freshLevel(w, h) : (w.y < NOWHERE ? w.y : h);
 }
-
-/** How far the fresh water surface lies below the DEM (m; waterLevel.ts) */
-uniform sampler2D uLevelDrop;
 
 float surfaceAt(vec2 g, bool fresh) {
   if (!fresh) return uSeaLevel;
-  float s = heightAt(g) - bilinear(uLevelDrop, g);
-  if (uWaterStage && uWidthOcean > 0.0) s = mix(uSeaLevel, s, smoothstep(0.0, 1.0, estuaryAt(g) / uWidthOcean));
-  return s;
+  vec2 c = clamp(g, vec2(0.0), uSide - 1.0);
+  ivec2 i0 = ivec2(floor(c));
+  ivec2 i1 = min(i0 + 1, ivec2(uSide) - 1);
+  vec2 t = c - vec2(i0);
+  return mix(mix(freshSurfaceSample(i0), freshSurfaceSample(ivec2(i1.x, i0.y)), t.x), mix(freshSurfaceSample(ivec2(i0.x, i1.y)), freshSurfaceSample(i1), t.x), t.y);
 }
 
-/**
- * Surface in a channel (water line, thin water) at a sample: the ground before the channel was cut, so that it follows the valley and fills
- * the channel, down to the water beside it on a steep bank (waterLevel.ts), as the other fresh water. Without a positive land
- * offset, which raises only the land: the surface stays level and ends below its edge.
- * Towards the sea, through channels that reach it, pulled to the sea level like the channel centre (ADR 0005 §28)
- */
+/** Surface in a channel (water line, thin water) at a sample: that of the fresh water, or the ground where there is none */
 float lineSurfaceAt(ivec2 i) {
   int m = maskAtSample(i);
   if ((m & 3) != 0) return surfaceAt(vec2(i), (m & 1) == 0);
-  float ground = finalHeightAt(vec2(i));
-  if ((m & 4) != 0 || !uWaterStage) return ground;
-  float c = uUseCorrection ? texelFetch(uCorrection, i, 0).r : 0.0;
-  float h = texelFetch(uHeight, i, 0).r;
-  float land = landHeight(i, h);
-  vec2 ch = channelsOnLand(i, land, max(uDepthFresh + c, 0.0), c);
-  return mix(min(h, land) - texelFetch(uLevelDrop, i, 0).r, uSeaLevel, ch.y);
+  if ((m & 4) != 0 || !uWaterStage || texelFetch(uLevel, i, 0).r >= NOWHERE) return finalHeightAt(vec2(i));
+  return freshSurfaceSample(i);
 }
 
-/** Whether the water stands over a land sample carved for the bank, and its level there: that of the highest fresh water beside it, up to the ground before the carving */
+/** Whether the water stands over a land sample, beyond its mapped shoreline, and its level there */
 bool bankWaterAt(ivec2 i, out float level) {
-  level = finalHeightAt(vec2(i));
-  float ground = level;
-  float top = bankTop(i, ground);
-  if (top <= ground + 0.05) return false;
-  for (int k = 0; k < 9; k++) {
-    ivec2 n = clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1);
-    if ((maskAtSample(n) & 3) == 2) level = max(level, min(surfaceAt(vec2(n), true), top));
-  }
+  float ground = finalHeightAt(vec2(i));
+  level = bankTop(i, ground);
   return level > ground + 0.05;
 }
 `

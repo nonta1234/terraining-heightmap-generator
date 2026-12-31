@@ -10,15 +10,16 @@ import type { TerrainView } from '~/core/preview/TerrainView'
 import { isCancelled } from '~/core/fetch/scheduler'
 import { bathymetrySourceOf } from '~/core/sources/definitions'
 import { bindStages, seabedDetailWeights, stagesOnDem, stagesOnWater } from '../usePipelineStages'
-import { correctionBlocked } from '../pipeline/state'
+import { correctionBlocked, shownWaterOptions } from '../pipeline/state'
 import { seabedError, shownSnapshot } from './state'
 import { getView } from './view'
 import { showWater } from './display'
 import { describe } from './describe'
+import { levelGridOf } from '~/core/water/level'
 import { sameSize } from '~/utils/areaShape'
 import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult } from '~/types/fetch'
 import type { SavedLayers } from '~/types/preview'
-import type { SeabedDetailFields, SeabedDetailNeed } from '~/types/water'
+import type { PackedWaterLevel, SeabedDetailFields, SeabedDetailNeed, WaterLevelInput, WaterLevelOptions } from '~/types/water'
 
 // Large arrays stay out of Vue's reactivity
 let dem: PreviewDemResult | undefined
@@ -63,6 +64,7 @@ effectScope(true).run(() => watch(() => (shownSnapshot.value?.bathymetry ?? 'non
 const clearLayers = () => {
   const view = getView()
   view?.clearWater()
+  shownWaterOptions.value = undefined
   view?.setBathymetry({ width: 1, height: 1 }, null)
   view?.setUseBathymetry(false)
   view?.setLandCover({ width: 1, height: 1 }, null)
@@ -70,6 +72,26 @@ const clearLayers = () => {
 
 /** Height of the sea (m) in the Preview shown, for its DL */
 export const shownSeaLevel = () => getView()?.seaLevel ?? 0
+
+/** Surface of the fresh water in the Preview shown, for its DL; null when its water did not come */
+export const shownLevel = () => {
+  const w = waterOfDem()
+  return w?.level ? levelGridOf(w.level, w.grid) : null
+}
+
+/** What the surface of the water shown is worked out from; undefined without water. `of`: that water, for replaceLevel */
+export const levelInput = (options: WaterLevelOptions): (WaterLevelInput & { grid: WaterResult['grid'], of: WaterResult }) | undefined => {
+  const w = waterOfDem()
+  return w && dem && { mask: w.mask, heights: dem.data, fields: w, thin: w, lines: w.lines, options, seaLevel: shownSeaLevel(), grid: w.grid, of: w }
+}
+
+/** Another surface for the water it was worked out from (preview/level.ts); dropped when that is not shown any more */
+export const replaceLevel = (of: WaterResult, level: PackedWaterLevel) => {
+  if (of !== waterOfDem()) return
+  water = { ...of, level }
+  getView()?.setWaterLevel(of.grid, level.data)
+  shownWaterOptions.value = level.options
+}
 
 /** Lowest and highest height (m) of the fetched terrain, before the stages; undefined without one */
 export const fetchedRange = () => {
@@ -89,6 +111,7 @@ export const applyWater = () => {
   const w = waterOfDem()
   if (!view || !w) return
   view.setWater(w.grid, w)
+  shownWaterOptions.value = w.level?.options
   view.setWaterDisplay(showWater.value, false)
   stagesOnWater()
 }

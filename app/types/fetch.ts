@@ -2,7 +2,7 @@
 
 import type { Interpolation, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
-import type { CoarseNodes, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
+import type { CoarseNodes, PackedWaterLevel, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterLevelOptions, WaterMesh, WaterSurfaceData, WaterwayClass } from './water'
 
 /** Requests at a time of a connection (core/fetch/connections.ts) */
 export interface ConnectionLimit {
@@ -205,6 +205,8 @@ export interface WaterRequest {
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
+  /** What the surface is made with */
+  level: WaterLevelOptions
 }
 
 export interface WaterResult extends WaterFields {
@@ -218,8 +220,10 @@ export interface WaterResult extends WaterFields {
   thinHalf: Float32Array
   /** Water lines (ADR 0005 §26): distance to the nearest waterway segment (m) */
   lineDist: Float32Array
-  /** Channel estuary distance d_c of thin water and line channels on land (m, ADR 0005 §28) */
-  channelEstuary: Float32Array
+  /** The water lines themselves: x0, y0, x1, y1 per piece (grid coordinates) */
+  lines: Float32Array
+  /** The surface of the fresh water with the preview DEM of the same Preview (water/level.ts); missing when that DEM did not come */
+  level?: PackedWaterLevel
   /** The water surface data with the preview DEM of the same Preview (waterSurface.ts); missing when that DEM did not come */
   surface?: WaterSurfaceData
   stats: {
@@ -232,7 +236,7 @@ export interface WaterResult extends WaterFields {
     thinPoints: number
     /** Waterway line segments */
     lineSegments: number
-    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number, surface?: number }
+    ms: { total: number, fetch: number, rasterize: number, distance: number, thin: number, mesh: number, level?: number, surface?: number }
   }
 }
 

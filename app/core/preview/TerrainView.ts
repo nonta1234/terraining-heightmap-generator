@@ -530,6 +530,12 @@ export class TerrainView {
     this.applyWaterUniforms()
   }
 
+  /** Another shape and surface of the fresh water, for the same water (PackedWaterLevel) */
+  public setWaterLevel(size: RasterSize, data: Float32Array) {
+    this.water.setLevel(size, data)
+    this.applyWaterUniforms()
+  }
+
   /** Height of the sea (m) the water stages start from (seaLevel.ts); 0 without water */
   public get seaLevel() {
     return this.water.seaLevel

@@ -10,7 +10,7 @@ import type { TerrainView } from '~/core/preview/TerrainView'
 import type { EffectParams, ErosionParams } from '~/types/effects'
 import type { SampleGrid } from '~/types/grid'
 import type { ProjectPipeline } from '~/types/project'
-import type { DepthPoint, PointRange, WaterStageParams } from '~/types/water'
+import type { DepthPoint, PointRange, WaterLevelOptions, WaterStageParams } from '~/types/water'
 
 /** Water stage defaults from Ver2: depth 40 m, littoral 160 m, riparian 10 m, sine */
 export const defaultWaterStage = (): WaterStageParams => ({
@@ -33,6 +33,11 @@ export const erosion = reactive<ErosionParams>({ ...EROSION_DEFAULTS })
 // Stages 6–7: Seabed & Depth and Water Area Slope (always run; thin water channels and water lines can be turned off)
 export const waterStage = reactive<WaterStageParams>(defaultWaterStage())
 export const water = reactive<ProjectPipeline['water']>(defaultWaterOptions())
+/**
+ * Settings of the narrow water that the surface in the viewer was made with (preview/level.ts); undefined without one. The
+ * drawing goes by these, so that the water changes with its ground
+ */
+export const shownWaterOptions = shallowRef<WaterLevelOptions>()
 /** Area depth correction (ADR 0007); the points are edited on the 2D preview (DepthPoints.vue) */
 export const correction = reactive(defaultCorrection())
 /** Indices of the selected points in the order they were selected (the last one is shown in the depth field); empty for none */
