@@ -8,7 +8,6 @@ import { getSource, getSourceKey } from '~/core/sources/definitions'
 import type { RasterDemSource, RasterDemSourceId, SourceKeys } from '~/types/sources'
 import { effectiveZoom } from '~/core/grid/sampleGrid'
 import { blendParentEdges, fillMissing, writeFromAncestor, writeTile } from '~/core/grid/resample'
-import { upsampleToGridWasm } from '~/core/grid/resampleWasm'
 import { GBS_DEFAULTS } from '~/core/grid/gbs'
 import { demPlanMargin } from '~/core/grid/heightStep'
 import { planTiles } from './plan'
@@ -68,6 +67,8 @@ export const assembleDem = async (
   const key = getSourceKey(source, keys)
   const { fetched: zoom, reached: reachedZoom } = zooms
   const plan = planTiles(grid, zoom, source.tileSize, demPlanMargin(source, zooms), interpolation)
+  // Opened before the tiles are in, so that the workers are ready by then
+  const terrain = keepMosaic ? undefined : ctx.parts.openTerrain()
   const ts = source.tileSize
   const mosaic: Mosaic = { ...emptyMosaic(plan, ts, zoom, source.levelShift?.(zoom) ?? 0), heightStep: source.heightStep?.(zoom) }
 
@@ -137,8 +138,8 @@ export const assembleDem = async (
   try {
     await Promise.all(plan.tiles.map(loadOne))
 
-    const finish = (interim: boolean): PreviewDemResult & { mosaic?: Mosaic } => {
-      const work = new Float32Array(mosaic.data) // keep the mosaic intact for later refetch
+    const finish = async (interim: boolean): Promise<PreviewDemResult & { mosaic?: Mosaic }> => {
+      const work = interim ? new Float32Array(mosaic.data) : mosaic.data // keep the mosaic intact for the refetch
       blendParentEdges({ ...mosaic, data: work }, parentFilled, ts)
       const filledPixels = fillMissing(work, mosaic.width, mosaic.height)
       const step = () => {
@@ -149,15 +150,14 @@ export const assembleDem = async (
       step()
       const tResample = performance.now()
       const filled = { ...mosaic, data: work }
-      const data = keepMosaic && !interim
-        ? new Float32Array(0)
-        : upsampleToGridWasm(filled, grid, { ...GBS_DEFAULTS, ...gbs, steps: reachedZoom - zoom }, interpolation)
+      const data = await terrain?.upsample(filled, grid, { ...GBS_DEFAULTS, ...gbs, steps: reachedZoom - zoom }, interpolation) ?? new Float32Array(0)
+      check()
       step()
       const now = performance.now()
       return {
         grid,
         data,
-        ...(keepMosaic && !interim ? { mosaic: filled } : {}),
+        ...(keepMosaic ? { mosaic: filled } : {}),
         interim,
         stats: {
           zoom,
@@ -179,7 +179,7 @@ export const assembleDem = async (
       if (transient.length === 0) break
       report('refetching')
       if (onInterim) {
-        const interim = finish(true)
+        const interim = await finish(true)
         onInterim(Comlink.transfer(interim, [interim.data.buffer]))
       }
       // Ends at once on a cancel (the scheduler's signal), not after the delay
@@ -190,7 +190,7 @@ export const assembleDem = async (
     }
 
     report('assembling')
-    const result = finish(false)
+    const result = await finish(false)
     report('done')
     return result
   } catch (error) {
@@ -198,5 +198,7 @@ export const assembleDem = async (
     // stop the requests of the build that replaced this one
     if (error instanceof AuthError) ctx.scheduler.cancel()
     throw error
+  } finally {
+    terrain?.end()
   }
 }

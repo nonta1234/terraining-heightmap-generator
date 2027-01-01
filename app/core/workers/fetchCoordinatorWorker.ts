@@ -14,11 +14,10 @@ import { assembleDem, prefetchDem } from '~/core/fetch/dem'
 import { planTiles } from '~/core/fetch/plan'
 import { demPlanMargin } from '~/core/grid/heightStep'
 import { assembleWater, prefetchWater, resolveWaterTiles, waterBuffers } from '~/core/fetch/water'
-import { buildPackedWaterLevelBeside } from '~/core/water/level'
 import { findSeaLevel } from '~/core/water/seaLevel'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
 import { assembleLandCover } from '~/core/fetch/landCover'
-import { lookIn } from '~/core/fetch/previewParts'
+import { buildLevelIn, openLevel } from '~/core/fetch/levelPart'
 import { ArchiveCache } from '~/core/dl/archiveCache'
 import { ChunkWorkerPool } from '~/core/dl/chunkPool'
 import { runDownload } from '~/core/dl/download'
@@ -26,7 +25,7 @@ import type { PreviewPart } from '~/core/fetch/previewParts'
 import type { DownloadJob, DownloadProgress, DownloadResult } from '~/types/dl'
 import type { BathymetryRequest, BathymetryResult, LandCoverRequest, LandCoverResult, PreviewDemProgress, PreviewDemRequest, PreviewDemResult, SeabedDetailRequest, SeabedDetailResult, TileCount, WaterRequest, WaterResult } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
-import type { FetchCoordinatorWorkerApi } from '~/types/workers'
+import type { FetchCoordinatorWorkerApi, WaterLevelWorkerApi } from '~/types/workers'
 
 class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private ctx = new FetchContext()
@@ -124,16 +123,16 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
    * Call right after buildPreviewDem; it does not cancel the running build, and buildPreviewDem / cancel cancel it.
    */
   public async buildWater(request: WaterRequest, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
-    const look = this.ctx.parts.open()
+    const part = openLevel(this.ctx.parts)
     try {
-      const result = await this.assembleWaterWithLevel(request, look, onTiles)
+      const result = await this.assembleWaterWithLevel(request, part, onTiles)
       return Comlink.transfer(result, waterBuffers(result))
     } finally {
-      look.end()
+      part.end()
     }
   }
 
-  private async assembleWaterWithLevel(request: WaterRequest, look: PreviewPart, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
+  private async assembleWaterWithLevel(request: WaterRequest, part: PreviewPart<WaterLevelWorkerApi>, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
     const result = await assembleWater(this.ctx, grid, request.source, request.detail, request.keys, request.lineClasses, check, onTiles)
@@ -144,8 +143,10 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (this.demCopy === copy) this.demCopy = undefined
     if (heights?.length === result.mask.length) {
       const t0 = performance.now()
-      result.level = await buildPackedWaterLevelBeside({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, lookIn(look))
+      const { mask, sdf, toOcean, toFresh, thinDist, thinHalf, lines } = result
+      const { level, input } = await buildLevelIn(part, { mask, heights, fields: { sdf, toOcean, toFresh }, thin: { thinDist, thinHalf }, lines, options: request.level, seaLevel: findSeaLevel(mask, heights) }, grid)
       check()
+      Object.assign(result, { level, mask: input.mask, lines: input.lines, ...input.fields, ...input.thin })
       result.stats.ms.level = performance.now() - t0
     }
     return result

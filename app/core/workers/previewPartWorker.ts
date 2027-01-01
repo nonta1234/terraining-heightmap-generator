@@ -4,12 +4,24 @@ import init from '~~/wasm/pipeline_lib/pkg'
 import { buildWaterFieldWasm } from '~/core/water/distanceWasm'
 import { buildWaterLook } from '~/core/water/look'
 import { blendLandCover } from '~/core/fetch/landCoverBlend'
+import { upsampleBlock } from '~/core/grid/resampleWasm'
+import type { UpsampleBlock } from '~/core/grid/resampleWasm'
 import type { LandCoverMosaic } from '~/types/fetch'
 import type { RasterSize, SampleGrid } from '~/types/grid'
 import type { WaterFields } from '~/types/water'
 import type { PreviewPartWorkerApi } from '~/types/workers'
 
 class PreviewPartWorker implements PreviewPartWorkerApi {
+  public async warm() {
+    await init()
+  }
+
+  public async terrain(block: UpsampleBlock) {
+    await init()
+    const heights = upsampleBlock(block)
+    return Comlink.transfer(heights, [heights.buffer])
+  }
+
   public async field(name: keyof WaterFields, mask: Uint8Array, size: RasterSize, spacing: number, segments: Float32Array) {
     await init()
     const field = buildWaterFieldWasm(name, mask, size, spacing, segments)

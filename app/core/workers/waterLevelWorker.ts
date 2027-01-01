@@ -1,21 +1,22 @@
 /**
- * Works out the surface of the fresh water again (core/water/level.ts) when the settings of the narrow water change after
- * the Preview; for a new Preview the fetch coordinator does it. One computation, then the client ends the worker
+ * Works out the surface of the fresh water (core/water/level.ts): for a new Preview, asked by the fetch coordinator
+ * (whole), and again when the settings of the narrow water change after it (begin, add, finish). One computation, then
+ * the client ends the worker
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { packedLevelBuffers, WaterLevelBuild, withLook } from '~/core/water/level'
+import { buildPackedWaterLevelBeside, levelInputBuffers, packedLevelBuffers, WaterLevelBuild, withLook } from '~/core/water/level'
 import { lookIn, PreviewParts } from '~/core/fetch/previewParts'
-import type { PreviewPart } from '~/core/fetch/previewParts'
-import type { PackedWaterLevel, WaterLevelRows, WaterLevelSetup } from '~/types/water'
+import type { SampleGrid } from '~/types/grid'
+import type { PackedWaterLevel, WaterLevelInput, WaterLevelRows, WaterLevelSetup } from '~/types/water'
 import type { WaterLevelWorkerApi } from '~/types/workers'
 
 class WaterLevelWorker implements WaterLevelWorkerApi {
   private build?: WaterLevelBuild
-  private look?: PreviewPart
+  /** Opened at once: a worker does not start while this thread is busy */
+  private look = new PreviewParts().open()
 
   public async begin(setup: WaterLevelSetup) {
-    this.look = new PreviewParts().open()
     await init()
     this.build = new WaterLevelBuild(setup)
   }
@@ -25,8 +26,14 @@ class WaterLevelWorker implements WaterLevelWorkerApi {
   }
 
   public async finish(): Promise<PackedWaterLevel> {
-    const packed = await withLook(this.build!.finishPacked(lookIn(this.look!)))
+    const packed = await withLook(this.build!.finishPacked(lookIn(this.look)))
     return Comlink.transfer(packed, packedLevelBuffers(packed))
+  }
+
+  public async whole({ heights, ...input }: WaterLevelInput, grid: SampleGrid) {
+    await init()
+    const level = await buildPackedWaterLevelBeside({ ...input, heights }, grid, lookIn(this.look))
+    return Comlink.transfer({ level, input }, [...packedLevelBuffers(level), ...levelInputBuffers(input)])
   }
 }
 

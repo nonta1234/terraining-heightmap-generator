@@ -21,7 +21,8 @@ import type { MapImageJob, MapImageProgress, MapImageResult, TileRequest } from 
 import type { OsmJob, OsmProgress, OsmResult } from './osm'
 import type { DemEncoding, ImageFormat } from './sources'
 import type { RasterSize, SampleGrid } from './grid'
-import type { PackedWaterLevel, WaterFields, WaterLevelRows, WaterLevelSetup, WaterLook } from './water'
+import type { UpsampleBlock } from '~/core/grid/resampleWasm'
+import type { PackedWaterLevel, WaterFields, WaterLevelInput, WaterLevelRows, WaterLevelSetup, WaterLook } from './water'
 
 /** Tile decoding (one of the coordinator's decode workers) */
 export interface DecodeWorkerApi {
@@ -73,10 +74,16 @@ export interface WaterLevelWorkerApi {
   add(rows: WaterLevelRows): void
   /** Transferred */
   finish(): Promise<PackedWaterLevel>
+  /** All of it at once, for a new Preview. The input comes back transferred, but for the heights */
+  whole(input: WaterLevelInput, grid: SampleGrid): Promise<{ level: PackedWaterLevel, input: Omit<WaterLevelInput, 'heights'> }>
 }
 
 /** One part of a Preview beside the others (core/fetch/previewParts.ts). The results are transferred */
 export interface PreviewPartWorkerApi {
+  /** Starts the Wasm module ahead of the first block */
+  warm(): Promise<void>
+  /** One block of the terrain (upsampleBlock) */
+  terrain(block: UpsampleBlock): Float32Array | Promise<Float32Array>
   field(name: keyof WaterFields, mask: Uint8Array, size: RasterSize, spacing: number, segments: Float32Array): Promise<Float32Array>
   look(shape: Float32Array, half: Float32Array, sea: Uint8Array, size: RasterSize, spacing: number): WaterLook
   landCover(mosaic: LandCoverMosaic, grid: SampleGrid, heights?: Float32Array): Pick<LandCoverResult, 'data' | 'wet' | 'aridity'>

@@ -45,6 +45,23 @@ export const mosaicAffine = (mosaic: Mosaic, grid: SampleGrid) => {
 
 const clamp = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v)
 
+/** NaN pixels from `from` on, before `to`. A short function of its own: the browser makes it fast after a few calls, one long loop not */
+const missingIn = (data: Float32Array, from: number, to: number) => {
+  let sum = 0
+  for (let i = from; i < to; i++) sum += data[i]!
+  // A NaN stays in the sum
+  if (!Number.isNaN(sum)) return 0
+  let missing = 0
+  for (let i = from; i < to; i++) if (Number.isNaN(data[i]!)) missing++
+  return missing
+}
+const PART = 4096
+const countMissing = (data: Float32Array) => {
+  let missing = 0
+  for (let i = 0; i < data.length; i += PART) missing += missingIn(data, i, Math.min(i + PART, data.length))
+  return missing
+}
+
 /**
  * Fill NaN pixels from their surroundings with a push-pull pyramid
  * (averages of valid pixels pushed up, then pulled back down into the holes, bilinear from the coarser level so that
@@ -52,10 +69,7 @@ const clamp = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v)
  * Returns the number of filled pixels. Throws if there is no valid pixel at all.
  */
 export const fillMissing = (data: Float32Array, width: number, height: number): number => {
-  let missing = 0
-  for (let i = 0; i < data.length; i++) {
-    if (Number.isNaN(data[i])) missing++
-  }
+  const missing = countMissing(data)
   if (missing === 0) return 0
   if (missing === data.length) throw new Error('No elevation data was received for this range.')
 

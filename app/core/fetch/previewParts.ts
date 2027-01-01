@@ -1,23 +1,29 @@
 /**
- * The parts of a Preview that do not need each other, each in a worker of its own (2026-12-31): the distance fields of the
- * water while the terrain is assembled, the look of the rivers beside their level, and the land cover, which held up the
- * water before. A worker ends with its part, since its Wasm memory never shrinks. The surface of the water itself is
- * worked out in one piece: it goes from the sea up the rivers
+ * The parts of a Preview that do not need each other, each in a worker of its own (2026-12-31): the blocks of the terrain
+ * (2027-01-01), the distance fields of the water meanwhile, the surface of the water with the look of the rivers beside it
+ * (levelPart.ts), and the land cover. So the coordinator stays free to take what is done and hand it on. A worker ends
+ * with its part, since its Wasm memory never shrinks
  */
 import * as Comlink from 'comlink'
 import PreviewPartWorker from '~/core/workers/previewPartWorker.ts?worker'
 import { WATER_FIELD_NAMES } from '~/core/water/distanceWasm'
-import type { RasterSize } from '~/types/grid'
+import { putBlock, upsampleBlocks } from '~/core/grid/resampleWasm'
+import type { GbsParams, Interpolation, Mosaic, RasterSize, SampleGrid } from '~/types/grid'
 import type { WaterFields, WaterLook } from '~/types/water'
 import type { PreviewPartWorkerApi } from '~/types/workers'
 
 /** Shares of the time of the fields */
 const FIELD_SHARES = { sdf: 0.5, toOcean: 0.25, toFresh: 0.25 }
 
+/** Workers for the blocks of the terrain at most: two more gained little (0.22 -> 0.17 s in Node), and the distance fields run beside them */
+const TERRAIN_WORKERS = 4
+
 /** A worker for one part. Opened before its input is there: a worker does not start while the thread that opens it is busy */
-export interface PreviewPart {
+export interface PreviewPart<Api = PreviewPartWorkerApi> {
   /** One call; a terminated worker never answers, so stop() and a crash reject the wait. Then the worker ends */
-  run<T>(call: (remote: Comlink.Remote<PreviewPartWorkerApi>) => Promise<T>): Promise<T>
+  run<T>(call: (remote: Comlink.Remote<Api>) => Promise<T>): Promise<T>
+  /** The same for a worker with more to come: it goes on until end() */
+  keep<T>(call: (remote: Comlink.Remote<Api>) => Promise<T>): Promise<T>
   /** When the input does not come */
   end(): void
 }
@@ -25,9 +31,8 @@ export interface PreviewPart {
 export class PreviewParts {
   private running = new Set<(error: Error) => void>()
 
-  open(): PreviewPart {
-    const worker = new PreviewPartWorker()
-    const remote = Comlink.wrap<PreviewPartWorkerApi>(worker)
+  open<Api = PreviewPartWorkerApi>(worker: Worker = new PreviewPartWorker()): PreviewPart<Api> {
+    const remote = Comlink.wrap<Api>(worker)
     let fail!: (error: Error) => void
     const failed = new Promise<never>((_, reject) => { fail = reject })
     failed.catch(() => undefined)
@@ -43,7 +48,8 @@ export class PreviewParts {
       end()
     }
     this.running.add(stop)
-    return { run: call => Promise.race([call(remote), failed]).finally(end), end }
+    const keep = <T>(call: (remote: Comlink.Remote<Api>) => Promise<T>) => Promise.race([call(remote), failed])
+    return { run: call => keep(call).finally(end), keep, end }
   }
 
   /** The workers of the distance fields */
@@ -62,6 +68,33 @@ export class PreviewParts {
       },
       end: () => {
         for (const { part } of parts) part.end()
+      },
+    }
+  }
+
+  /** The workers of the terrain; to be ended */
+  openTerrain() {
+    const count = Math.min(Math.max((navigator.hardwareConcurrency || 4) - 2, 1), TERRAIN_WORKERS)
+    const parts = Array.from({ length: count }, () => this.open())
+    // A failure shows at the first block
+    for (const part of parts) part.keep(w => w.warm()).catch(() => undefined)
+    return {
+      /** As upsampleToGridWasm. A mosaic without steps to smooth and Upsampling is transferred */
+      upsample: async (mosaic: Mosaic, grid: SampleGrid, gbs: GbsParams, interpolation: Interpolation): Promise<Float32Array> => {
+        const blocks = upsampleBlocks(mosaic, grid, gbs, interpolation)
+        let out: Float32Array | undefined
+        await Promise.all(parts.map(part => part.keep(async (w) => {
+          for (let next = blocks.next(); !next.done; next = blocks.next()) {
+            const { part: source, ...block } = next.value
+            const heights = await w.terrain(Comlink.transfer({ ...block, part: source }, [source.data.buffer as ArrayBuffer]))
+            if (heights.length === grid.width * grid.height) out = heights
+            else putBlock(out ??= new Float32Array(grid.width * grid.height), block, heights)
+          }
+        })))
+        return out!
+      },
+      end: () => {
+        for (const part of parts) part.end()
       },
     }
   }
