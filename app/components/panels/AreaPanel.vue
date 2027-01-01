@@ -2,16 +2,16 @@
 import { areaHeightKm, areaResolutionH, CUSTOM_RESOLUTION, WORLD_PARTITION_CELLS } from '~/utils/const'
 import { aspectText, resolutionText } from '~/utils/areaShape'
 import { TF3_RATIOS, TF3_SIZES, type Tf3Ratio, type Tf3Size } from '~/utils/tf3'
-import { downloadZooms } from '~/core/dl/zoom'
+import { downloadWaterZooms, downloadZooms } from '~/core/dl/zoom'
 import { indexedZoomCaps } from '~/core/fetch/regionIndex'
 import { stepsAllowed } from '~/core/grid/zoom'
-import { fetchZoomText, INTERPOLATION_TEXT, upsamplingText, zoomsText } from '~/utils/zoomText'
-import type { Bathymetry, DemSource, WaterSource } from '~/types/sources'
+import { fetchZoomText, INTERPOLATION_TEXT, upsamplingText, WATER_DETAIL_TEXT, waterZoomsText, zoomsText } from '~/utils/zoomText'
+import { WATER_DETAILS, type Bathymetry, type DemSource, type WaterSource } from '~/types/sources'
 import { getSource, usableBathymetry, usableDemSource, usableWaterSource } from '~/core/sources/definitions'
 import type { ZoomCaps } from '~/types/fetch'
 import { FETCH_ZOOM_OFFSET_MIN, INTERPOLATIONS, UPSAMPLING_STEPS_MAX } from '~/types/grid'
 // Map tab panel: Area (preset, world size, resolution, UE World Partition), Land (terrain source, Fetch zoom,
-// Upsampling, Interpolation) and Water (water source, Bathymetry), then Preview. Values apply on Enter / pick (the grid on the map follows); no map data is fetched until Preview
+// Upsampling, Interpolation) and Water (water source, Water detail, Bathymetry), then Preview. Values apply on Enter / pick (the grid on the map follows); no map data is fetched until Preview
 // (only Mapterhorn's list of regional zooms, once, when it matters: useRegionIndex).
 // The center, rotation and zoom are in the header
 const session = usePreviewSession()
@@ -140,6 +140,9 @@ const waterSource = computed({
     area.waterSource = v
   },
 })
+
+const waterDetailOptions = WATER_DETAILS.map(value => ({ value, label: WATER_DETAIL_TEXT[value] }))
+const waterZooms = computed(() => downloadWaterZooms({ grid: gridInput.value, waterSource: waterSource.value, waterDetail: area.waterDetail, cs2: area.preset === 'cs2' }))
 
 /** Seabed of the ocean: None takes the fixed depth of the water stage; Mapzen needs no key, MapTiler the user's (ADR 0023) */
 const bathymetryOptions = computed(() => [
@@ -327,13 +330,18 @@ const onPreview = () => {
       </div>
       <div class="section">
         <div class="section-head">
-          <h2 class="section-title"><SectionIcon name="water" />Water<HelpTip label="Water">Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler needs its key in Settings.</HelpTip></h2>
+          <h2 class="section-title"><SectionIcon name="water" />Water<HelpTip label="Water">Water source: where the oceans, lakes and rivers come from (the same OpenStreetMap data from either). Water detail: how fine the water tiles are. Higher keeps more small water and narrow channels and follows the shorelines more closely, but fetches more tiles; the line below shows the zoom of the download. Mid is one zoom above Low, High goes as far up as it can (zoom 14 at most). Both stop at about 250 tiles per map, so a large area may get the same zoom from two settings. Bathymetry: the measured seafloor for the ocean instead of a fixed depth (None). Mapzen needs no key; MapTiler is finer in places. MapTiler needs its key in Settings.</HelpTip></h2>
         </div>
         <div class="rows">
           <div class="row">
             <label class="label" for="water-source">Water source</label>
             <SelectMenu id="water-source" v-model="waterSource" class="control" :options="waterSourceOptions" />
           </div>
+          <div class="row">
+            <label class="label" for="water-detail">Water detail</label>
+            <SelectMenu id="water-detail" v-model="area.waterDetail" class="control" :options="waterDetailOptions" />
+          </div>
+          <p class="zooms">{{ waterZoomsText(waterZooms) }}</p>
           <div class="row">
             <label class="label" for="bathymetry">Bathymetry</label>
             <SelectMenu id="bathymetry" v-model="bathymetry" class="control" :options="bathymetryOptions" />

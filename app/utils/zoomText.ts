@@ -1,6 +1,7 @@
-// Texts of Fetch zoom, Upsampling and Interpolation (Map and Download tabs)
+// Texts of Fetch zoom, Upsampling, Interpolation and Water detail (Map and Download tabs)
 import type { DownloadZoom } from '~/types/dl'
 import type { Interpolation } from '~/types/grid'
+import type { WaterDetail } from '~/types/sources'
 
 /** Auto, −1, −2, −3 (zooms below Auto) */
 export const fetchZoomText = (offset: number) => (offset < 0 ? `−${-offset}` : 'Auto')
@@ -18,3 +19,9 @@ export const zoomsText = ({ effective, target, fetched, reached }: Omit<Download
   const note = reached < target ? ', interpolated' : reached > target ? ', oversampled' : ''
   return `Download: z${fetched}${reached > fetched ? ` → z${reached}` : ''} (Target ${effective.toFixed(2)}${note})`
 }
+
+export const WATER_DETAIL_TEXT: Record<WaterDetail, string> = { low: 'Low', mid: 'Mid', high: 'High' }
+
+/** `Download: z14`; CS2: `Download: z14 (playable), z13 (world)`: the water tiles of the download */
+export const waterZoomsText = ({ world, playable }: { world: number, playable?: number }) =>
+  playable === undefined ? `Download: z${world}` : `Download: z${playable} (playable), z${world} (world)`

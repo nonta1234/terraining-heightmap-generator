@@ -1,6 +1,6 @@
 // The area of a project and its height conversion (ADR 0022), and the game presets they come from
 import { z } from 'zod'
-import { BATHYMETRY_CHOICES, DEM_SOURCES, WATER_SOURCES } from './sources'
+import { BATHYMETRY_CHOICES, DEM_SOURCES, WATER_DETAILS, WATER_SOURCES } from './sources'
 import { FETCH_ZOOM_OFFSET_MIN, INTERPOLATIONS, SAMPLING_MODES, UPSAMPLING_STEPS_MAX, type SamplingMode } from './grid'
 
 export const MAP_TYPES = ['cs1', 'cs2', 'csm', 'tf3', 'unity', 'ue', 'custom'] as const
@@ -65,6 +65,8 @@ export const areaSchema = z.object({
   /** Interpolation onto the output grid (ADR 0031); the default as above */
   interpolation: z.enum(INTERPOLATIONS).default('mitchell'),
   waterSource: z.enum(WATER_SOURCES),
+  /** Zoom of the water tiles; the default as above */
+  waterDetail: z.enum(WATER_DETAILS).default('mid'),
   bathymetry: z.enum(BATHYMETRY_CHOICES),
 })
 export type Area = z.infer<typeof areaSchema>

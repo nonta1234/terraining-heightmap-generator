@@ -109,6 +109,7 @@ Without a rotation it is 0. Whatever is not in the URL stays as you last had it,
 ### Water
 
 - **Water source**&#8202;: Where the oceans, lakes and rivers come from&#8202;: **OpenFreeMap** (no key) or **MapTiler**. Both use the same OpenStreetMap data.
+- **Water detail**&#8202;: How fine the water tiles are&#8202;: **Low**, **Mid** (default) or **High**. Higher keeps more small water and narrow channels and follows the shorelines more closely, but fetches more tiles. **Mid** is one zoom above **Low**; **High** goes as far up as it can (zoom 14 at most). Both stop at about 250 tiles per map, so a large area may get the same zoom from two settings. The line below shows the zoom of the download.
 - **Bathymetry**&#8202;: The measured seafloor for the ocean instead of a fixed depth&#8202;: **None**, **Mapzen** (no key) or **MapTiler** (finer in places). The data is coarse near the shore, so the **Ocean** depth on the Modify tab sets a minimum (Seabed & Depth).
 
 ### Map controls

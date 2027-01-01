@@ -5,7 +5,7 @@ import type { GbsParams, Interpolation, Mosaic, SampleGrid, SampleGridInput, Ter
 import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, WaterLevelGrid, WaterLevelOptions, WaterProfile, WaterStageSettings, WaterwayClass } from './water'
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
 import type { HeightConversion } from './area'
-import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, WaterSource } from './sources'
+import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, WaterDetail, WaterSource } from './sources'
 import type { SourceTally, ZoomCaps } from './fetch'
 
 export interface ChunkTask {
@@ -90,6 +90,7 @@ export interface DownloadJob {
   keys: SourceKeys
   /** Water polygons and lines (ADR 0023); resolved once for the whole DL */
   waterSource: WaterSource
+  waterDetail: WaterDetail
   lineClasses: WaterwayClass[]
   /** Longest chunk core side (samples) */
   maxChunk: number

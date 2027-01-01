@@ -28,6 +28,9 @@ export type DemSource = typeof DEM_SOURCES[number]
 /** Water polygons and lines: OpenFreeMap (no key) or MapTiler, the same OpenMapTiles data */
 export const WATER_SOURCES = ['openfreemap', 'maptiler'] as const
 export type WaterSource = typeof WATER_SOURCES[number]
+/** How fine the water tiles are (core/grid/waterZoom.ts) */
+export const WATER_DETAILS = ['low', 'mid', 'high'] as const
+export type WaterDetail = typeof WATER_DETAILS[number]
 /** Seabed of the ocean: none (a fixed depth), Mapzen (no key) or MapTiler Ocean */
 export const BATHYMETRY_CHOICES = ['none', 'mapzen', 'maptiler'] as const
 export type Bathymetry = typeof BATHYMETRY_CHOICES[number]

@@ -64,6 +64,7 @@ const takeSnapshot = (): PreviewSnapshot => {
     // A source whose key is missing gives way, as the Map tab shows (usableDemSource)
     sourceId: usableDemSource(s.demSource, keys),
     waterSource: usableWaterSource(s.waterSource, keys),
+    waterDetail: s.waterDetail,
     bathymetry: usableBathymetry(s.bathymetry, keys),
     upsampling: upsamplingOf(s, sessionSettings.app!.gbs),
     interpolation: s.interpolation,
@@ -168,7 +169,7 @@ export const start = async () => {
   // The DEM first: buildPreviewDem cancels every request already in flight (a new area), so the water and the seabed
   // must be asked after it, or they are cancelled
   const demPromise = buildPreviewDem(
-    { grid, sourceId: p.sourceId, waterSource: p.waterSource, keys, upsampling: p.upsampling, interpolation: p.interpolation, cs2: p.gridType === 'cs2' },
+    { grid, sourceId: p.sourceId, water: { source: p.waterSource, detail: p.waterDetail }, keys, upsampling: p.upsampling, interpolation: p.interpolation, cs2: p.gridType === 'cs2' },
     (pr) => {
       if (id === runIds.run) progress.value = pr
     },
@@ -181,7 +182,7 @@ export const start = async () => {
   // Water polygons from their own source, whatever the terrain source (ADR 0005, ADR 0023). Before this run's terrain is
   // shown they wait for it (receiveWater)
   const waterLabel = getWaterSource(p.waterSource).label
-  buildWater({ grid, source: p.waterSource, keys, lineClasses: p.lineClasses, level: { thinWater: waterOptions.thinWater, waterLines: waterOptions.waterLines, lineWidth: waterOptions.lineWidth } }, (c) => {
+  buildWater({ grid, source: p.waterSource, detail: p.waterDetail, keys, lineClasses: p.lineClasses, level: { thinWater: waterOptions.thinWater, waterLines: waterOptions.waterLines, lineWidth: waterOptions.lineWidth } }, (c) => {
     if (id === runIds.run) layerTiles.value.water = c
   })
     .then((w) => {

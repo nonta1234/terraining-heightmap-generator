@@ -99,6 +99,8 @@ const applyShown = (s: PreviewSnapshot) => {
     resolutionH: s.outputResolutionH,
     demSource: s.sourceId,
     waterSource: s.waterSource,
+    // A state copied before Water detail was made with what is Low now
+    waterDetail: s.waterDetail ?? 'low',
     bathymetry: s.bathymetry,
     interpolation: s.interpolation,
     fetchZoomOffset: s.upsampling.fetchZoomOffset,

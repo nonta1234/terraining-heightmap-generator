@@ -45,7 +45,7 @@ export const runDownload = async (
   ctx.scheduler.startTally()
   // The water before everything else: few requests at a time (OpenFreeMap), so it runs through the whole DL, the world
   // map's tiles after the playable map's. One version of the tiles for every output and chunk of this DL
-  const waterReady = resolveWaterTiles(ctx, job.waterSource, job.keys, check)
+  const waterReady = resolveWaterTiles(ctx, job.waterSource, job.waterDetail, job.keys, check)
   void prefetchWater(ctx, playable ? [playable, world] : [world], waterReady)
   await ctx.initWasm()
   await clearDlDir(job.storage)

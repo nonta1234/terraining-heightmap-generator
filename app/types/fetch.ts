@@ -1,7 +1,7 @@
 // Tile fetching (ADR 0012): the scheduler's outcomes and the requests and results of the fetch coordinator worker
 
 import type { Interpolation, RasterSize, SampleGrid, SampleGridInput, TerrainZoom, Upsampling } from './grid'
-import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterSource } from './sources'
+import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, VectorWaterSource, WaterDetail, WaterSource } from './sources'
 import type { CoarseNodes, PackedWaterLevel, SeabedDetailFields, SeabedDetailNeed, WaterFields, WaterLevelOptions, WaterwayClass } from './water'
 
 /** Requests at a time of a connection (core/fetch/connections.ts) */
@@ -57,7 +57,7 @@ export interface PreviewDemRequest {
   sourceId: RasterDemSourceId
   keys: SourceKeys
   /** Water of the same Preview (buildWater follows): its tiles are asked for before the terrain */
-  waterSource?: WaterSource
+  water?: { source: WaterSource, detail: WaterDetail }
   /** Fetch zoom and Upsampling (ADR 0029) */
   upsampling: Upsampling
   /** Interpolation onto the grid (ADR 0031) */
@@ -211,6 +211,7 @@ export interface LandCoverResult {
 export interface WaterRequest {
   grid: SampleGridInput
   source: WaterSource
+  detail: WaterDetail
   keys: SourceKeys
   /** Waterway classes collected as water lines (ADR 0005 §26) */
   lineClasses: WaterwayClass[]
@@ -247,6 +248,8 @@ export interface WaterResult extends WaterFields {
 /** Where the tiles of a water source come from for one Preview or DL: the source, its tile URL and the cache id */
 export interface WaterTiles {
   source: VectorWaterSource
+  /** Sets the zoom (core/grid/waterZoom.ts) */
+  detail: WaterDetail
   url: (z: number, x: number, y: number) => string
   /** Id of the tiles in the vector cache: the source, and the version of a TileJSON source (no key) */
   cacheId: string
