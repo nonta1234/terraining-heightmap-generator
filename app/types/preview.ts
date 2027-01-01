@@ -2,7 +2,7 @@
 
 import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult, ZoomCaps } from './fetch'
 import type { PackedWaterLevel, SeabedDetailFields, WaterwayClass } from './water'
-import type { Bathymetry, RasterDemSourceId, WaterSource } from './sources'
+import type { Bathymetry, RasterDemSourceId, WaterDetail, WaterSource } from './sources'
 import type { Interpolation, RasterSize, SamplingMode, TerrainZoom, Upsampling } from './grid'
 import type { MapType } from './area'
 
@@ -35,6 +35,7 @@ export interface PreviewSnapshot {
   sourceId: RasterDemSourceId
   /** Water polygons and lines */
   waterSource: WaterSource
+  waterDetail: WaterDetail
   /** Seabed source; none skips the request */
   bathymetry: Bathymetry
   /** Fetch zoom and Upsampling (ADR 0029) */

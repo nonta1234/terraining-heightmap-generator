@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { resolutionText } from '~/utils/areaShape'
-import { fetchZoomText, INTERPOLATION_TEXT, upsamplingText } from '~/utils/zoomText'
+import { fetchZoomText, INTERPOLATION_TEXT, upsamplingText, WATER_DETAIL_TEXT } from '~/utils/zoomText'
 // Download tab: what the downloads are made from, the last Preview (ADR 0013)
 const session = usePreviewSession()
 const snap = computed(() => session.snapshot.value)
@@ -22,6 +22,7 @@ const presetName = computed(() => snap.value ? mapSpec[snap.value.gridType].name
 const fetchZoomLabel = computed(() => fetchZoomText(snap.value?.upsampling.fetchZoomOffset ?? 0))
 const upsamplingLabel = computed(() => upsamplingText(snap.value?.upsampling.steps ?? 0))
 const interpolationLabel = computed(() => INTERPOLATION_TEXT[snap.value?.interpolation ?? 'mitchell'])
+const waterDetailLabel = computed(() => WATER_DETAIL_TEXT[snap.value?.waterDetail ?? 'mid'])
 </script>
 
 <template>
@@ -53,6 +54,10 @@ const interpolationLabel = computed(() => INTERPOLATION_TEXT[snap.value?.interpo
       <div class="row">
         <span class="label">Interpolation</span>
         <span class="control readout">{{ interpolationLabel }}</span>
+      </div>
+      <div class="row">
+        <span class="label">Water detail</span>
+        <span class="control readout">{{ waterDetailLabel }}</span>
       </div>
     </div>
     <p v-else class="hint notice-card">Press Preview on the Map tab first.</p>

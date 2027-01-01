@@ -5,8 +5,9 @@
  */
 import { VectorTile } from '@flyxc/vector-tile'
 import { getSourceKey, getWaterSource } from '~/core/sources/definitions'
-import type { WaterSource, SourceKeys } from '~/types/sources'
-import { requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
+import type { SourceKeys, WaterDetail, WaterSource } from '~/types/sources'
+import { WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
+import { waterZoom } from '~/core/grid/waterZoom'
 import { acceptWaterway, WaterRasterizer } from '~/core/water/rasterize'
 import { buildThinWater, tightenThinShore } from '~/core/water/thin'
 import { packedLevelBuffers } from '~/core/water/level'
@@ -17,29 +18,17 @@ import type { TileCount, WaterResult, WaterTiles } from '~/types/fetch'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterFeature, WaterwayClass } from '~/types/water'
 
-/** A vector tile holds 4096 positions a side where a raster tile has 512 pixels: as fine as 3 zooms further in */
-const VECTOR_TILE_ZOOMS = Math.log2(4096 / WORLD_TILE_SIZE)
-/**
- * Zooms above what the positions need (Ver2's `waterside` High; user decision 2026-12-15): lower tiles leave out small
- * water and merge narrow channels, so that land between them turns into water
- */
-const WATER_ZOOM_OFFSET = 2
-
-/** Zoom of the water tiles for a grid (as Ver2: from the 4096 positions of a tile, not from 512 px) */
-export const waterZoom = (grid: SampleGrid, source: { minZoom: number, maxZoom: number }) =>
-  Math.min(Math.max(requiredZoom(grid, Number.POSITIVE_INFINITY) - VECTOR_TILE_ZOOMS + WATER_ZOOM_OFFSET, source.minZoom), source.maxZoom)
-
 /**
  * The tile URLs of a water source. A TileJSON source (OpenFreeMap) is read once here, through the scheduler like its
  * tiles; the caller keeps the result for the whole operation (a DL resolves it once for all its chunks), so one
  * operation never mixes two versions of the planet
  */
-export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, keys: SourceKeys, check: () => void): Promise<WaterTiles> => {
+export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, detail: WaterDetail, keys: SourceKeys, check: () => void): Promise<WaterTiles> => {
   const source = getWaterSource(choice)
   const key = getSourceKey(source, keys)
   if ('url' in source.tiles) {
     const url = source.tiles.url
-    return { source, url: (z, x, y) => url(z, x, y, key), cacheId: source.id }
+    return { source, detail, url: (z, x, y) => url(z, x, y, key), cacheId: source.id }
   }
   const tileJsonUrl = source.tiles.tileJson
   const outcome = await ctx.scheduler.fetch(source.id, `${source.id}/tilejson`, tileJsonUrl)
@@ -50,14 +39,15 @@ export const resolveWaterTiles = async (ctx: FetchContext, choice: WaterSource, 
   if (!first.includes('{z}') || !first.includes('{x}') || !first.includes('{y}')) throw new Error(`${source.label}: the tile index has no tile URL`)
   return {
     source,
+    detail,
     url: (z, x, y) => first.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)),
     cacheId: `${source.id}@${first}`,
   }
 }
 
 /** The water tiles of a sample grid */
-const planWater = (grid: SampleGrid, { source }: Pick<WaterTiles, 'source'>) => {
-  const zoom = waterZoom(grid, source)
+const planWater = (grid: SampleGrid, { source, detail }: Pick<WaterTiles, 'source' | 'detail'>) => {
+  const zoom = waterZoom(grid, source, detail)
   return { zoom, plan: planTiles(grid, zoom, WORLD_TILE_SIZE) }
 }
 
@@ -163,18 +153,19 @@ export const assembleWater = async (
   ctx: FetchContext,
   grid: SampleGrid,
   choice: WaterSource,
+  detail: WaterDetail,
   keys: SourceKeys,
   lineClasses: WaterwayClass[],
   check: () => void,
   onTiles?: (c: TileCount) => void,
 ): Promise<WaterResult> => {
   // The number of tiles is known before the tile index is read
-  onTiles?.({ done: 0, total: planWater(grid, { source: getWaterSource(choice) }).plan.tiles.length })
+  onTiles?.({ done: 0, total: planWater(grid, { source: getWaterSource(choice), detail }).plan.tiles.length })
   await ctx.initWasm()
   const t0 = performance.now()
   check()
   const workers = ctx.parts.openFields()
-  const r = await resolveWaterTiles(ctx, choice, keys, check)
+  const r = await resolveWaterTiles(ctx, choice, detail, keys, check)
     .then(tiles => rasterizeWater(ctx, grid, tiles, lineClasses, check, onTiles))
     .catch((error: unknown) => {
       workers.end()

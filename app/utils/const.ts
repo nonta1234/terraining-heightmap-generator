@@ -183,6 +183,7 @@ export const defaultArea = (): Area => ({
   upsamplingSteps: 0,
   interpolation: 'mitchell',
   waterSource: 'openfreemap',
+  waterDetail: 'mid',
   bathymetry: 'none',
 })
 

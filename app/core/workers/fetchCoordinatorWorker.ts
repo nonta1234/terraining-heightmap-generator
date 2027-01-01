@@ -83,7 +83,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     onProgress?: (p: PreviewDemProgress) => void,
     onInterim?: (r: PreviewDemResult) => void,
   ): Promise<PreviewDemResult> {
-    if (request.waterSource) void prefetchWater(this.ctx, [grid], resolveWaterTiles(this.ctx, request.waterSource, request.keys, check))
+    if (request.water) void prefetchWater(this.ctx, [grid], resolveWaterTiles(this.ctx, request.water.source, request.water.detail, request.keys, check))
     const source = getSource(request.sourceId)
     // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
     // the zoom the preview fetches; the DL gets the ceilings through the snapshot
@@ -136,7 +136,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private async assembleWaterWithLevel(request: WaterRequest, look: PreviewPart, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
-    const result = await assembleWater(this.ctx, grid, request.source, request.keys, request.lineClasses, check, onTiles)
+    const result = await assembleWater(this.ctx, grid, request.source, request.detail, request.keys, request.lineClasses, check, onTiles)
     // The surface needs the preview DEM of the same Preview: the viewer shows the water with that terrain anyway
     const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
     const heights = await copy?.heights

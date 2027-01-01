@@ -9,14 +9,14 @@ import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sam
 import { demPlanMargin } from '~/core/grid/heightStep'
 import { outputZoom } from '~/core/grid/zoom'
 import { planTiles } from '~/core/fetch/plan'
-import { waterZoom } from '~/core/fetch/water'
+import { waterZoom } from '~/core/grid/waterZoom'
 import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { CS2_RING_M, playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
 import type { DownloadJob, TileEstimate } from '~/types/dl'
 import type { Interpolation, SampleGrid } from '~/types/grid'
 
-type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'upsampling' | 'interpolation' | 'effects' | 'erosion' | 'water' | 'cs2'>
+type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'waterDetail' | 'upsampling' | 'interpolation' | 'effects' | 'erosion' | 'water' | 'cs2'>
 
 export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   const worldInput = { ...job.grid, previewResolution: Number.POSITIVE_INFINITY }
@@ -37,7 +37,7 @@ export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
     const { fetched, reached } = outputZoom(grid, cap ?? dem.maxZoom, dem, job.upsampling)
     add(sets.dem, grid, fetched, dem.tileSize, demPlanMargin(dem, { fetched, reached }), job.interpolation)
     // rasterizeWater
-    add(sets.water, grid, waterZoom(grid, water), WORLD_TILE_SIZE)
+    add(sets.water, grid, waterZoom(grid, water, job.waterDetail), WORLD_TILE_SIZE)
     // assembleBathymetry (the seabed detail field reads a coarser grid of the same area)
     if (bathymetry) add(sets.bathymetry, grid, requiredZoom(grid, bathymetry.maxZoom, bathymetry.minZoom), bathymetry.tileSize)
   }

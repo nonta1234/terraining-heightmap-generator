@@ -3,7 +3,8 @@
  */
 import { createSampleGrid, effectiveZoom } from '~/core/grid/sampleGrid'
 import { outputZoom } from '~/core/grid/zoom'
-import { getSource } from '~/core/sources/definitions'
+import { waterZoom } from '~/core/grid/waterZoom'
+import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { playableGrid } from './cs2'
 import type { DownloadJob, DownloadZoom } from '~/types/dl'
 import type { SampleGrid, Upsampling } from '~/types/grid'
@@ -21,4 +22,11 @@ export const downloadZooms = (job: Pick<DownloadJob, 'grid' | 'sourceId' | 'zoom
   return job.cs2
     ? [of('playable map', playableGrid(world, 0), job.zoomCaps?.playable), of('world map', world, job.zoomCaps?.world)]
     : [of('heightmap', world, job.zoomCaps?.world)]
+}
+
+/** Zooms of the water tiles of a DL's outputs (CS2: the playable map's too) */
+export const downloadWaterZooms = (job: Pick<DownloadJob, 'grid' | 'waterSource' | 'waterDetail' | 'cs2'>): { world: number, playable?: number } => {
+  const world = createSampleGrid({ ...job.grid, previewResolution: Number.POSITIVE_INFINITY, paddingMeters: 0 })
+  const of = (grid: SampleGrid) => waterZoom(grid, getWaterSource(job.waterSource), job.waterDetail)
+  return { world: of(world), ...(job.cs2 ? { playable: of(playableGrid(world, 0)) } : {}) }
 }
