@@ -306,7 +306,8 @@ impl WaterLevel {
             } else {
                 FAR
             };
-            if thin_dist[k] < 1e5 && half < min_half {
+            // Without a width: beside the narrow water
+            if thin_dist[k] < 1e5 && thin_half[k] < min_half {
                 shape = shape.min(thin_dist[k] - min_half);
             }
             let line = self.beside_line[i / 64] >> (i % 64) & 1 != 0;
@@ -972,17 +973,14 @@ impl WaterLevel {
         }
     }
 
-    /// Land of a few samples enclosed by water is not a shape the grid can hold
+    /// Land of a few samples enclosed by water is not a shape the grid can hold. Where it lies far from every shoreline it is
+    /// no land at all, but a slit between two mapped polygons that a sample fell into
     fn fill_holes(&mut self) {
         let n = self.band.at.len();
         let mut seen = vec![false; n];
         let mut part: Vec<usize> = Vec::new();
         for start in 0..n {
-            if seen[start]
-                || self.band.shape[start] < 0.0
-                || self.band.shape[start] > 2.0 * self.spacing
-                || self.is_ocean(start)
-            {
+            if seen[start] || self.band.shape[start] < 0.0 || self.is_ocean(start) {
                 continue;
             }
             seen[start] = true;
@@ -1006,7 +1004,12 @@ impl WaterLevel {
             }
             if !open && part.len() <= HOLE_SAMPLES {
                 for &k in &part {
-                    self.band.shape[k] = -0.5 * self.spacing;
+                    let d = self.band.shape[k];
+                    self.band.shape[k] = if d > 2.0 * self.spacing {
+                        -d
+                    } else {
+                        -0.5 * self.spacing
+                    };
                 }
             }
         }
@@ -1636,6 +1639,57 @@ mod tests {
         let wet = |x: usize, y: usize| shape[y * W + x] < -5.0;
         assert!(wet(22, 22) && wet(23, 23));
         assert!(wet(23, 22) || wet(22, 23));
+    }
+
+    #[test]
+    fn a_slit_between_polygons_is_water() {
+        // Water of 20 rows; one sample in its middle is dry, as far from the shore as it is
+        let shape = flat(&[], |x, y| {
+            let d = (y as f32 - 19.5).abs() - 10.0;
+            if (x, y) == (30, 19) {
+                -d
+            } else {
+                d
+            }
+        });
+        let at = |x: usize| shape[19 * W + x];
+        assert!((at(30) - at(20)).abs() < 5.0, "{} {}", at(30), at(20));
+    }
+
+    #[test]
+    fn narrow_water_the_mask_misses_has_both_banks() {
+        // A river of half a sample between two rows: only its distance is known, up to 2.5 samples with the width, then alone
+        let y = H as f32 / 2.0 + 0.5;
+        let mut l = WaterLevel::new(W, H, 10.0, 0.0, 100.0, &[], 10.0);
+        let away: Vec<f32> = (0..W * H)
+            .map(|i| ((i / W) as f32 - y).abs() * 10.0)
+            .collect();
+        let half: Vec<f32> = away
+            .iter()
+            .map(|&d| if d < 20.0 { 2.5 } else { 0.0 })
+            .collect();
+        let far = vec![FAR; W * H];
+        l.add_rows(
+            &vec![0; W * H],
+            &vec![5.0; W * H],
+            &far,
+            &far,
+            &far,
+            &away,
+            &half,
+        );
+        l.finish();
+        let shape = l.shape();
+        for d in 0..6 {
+            let (up, down) = (shape[(H / 2 - d) * W + 30], shape[(H / 2 + 1 + d) * W + 30]);
+            // The water ends 1.5 samples from its middle
+            let real = (d as f32 - 1.0) * 10.0;
+            assert!(
+                (up - real).abs() < 0.1 && (down - real).abs() < 0.1,
+                "{up} {down} {d}"
+            );
+        }
+        assert!(l.half()[(H / 2) * W + 30] < 5.0);
     }
 
     /// levee_code read back: by, share

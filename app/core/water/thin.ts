@@ -13,8 +13,10 @@
  * 3. The widths are evened out along the water (evenHalves)
  * 4. Each centerline point is splatted onto the grid: every sample keeps the point with the largest weight
  *    k = 1 − smoothstep(core, core + 2 px, r), core = max(w / 2 − 1 px, 0), times its fade (the same weight as the shader)
+ * 5. The samples beside them get the distance alone (beside): a river the samples miss is not in the water fields at all
  */
 import { smoothstep } from '~/utils/math'
+import { PROFILE_LIMITS } from './profile'
 import { WATER_FRESH, WATER_OCEAN } from './rasterize'
 import type { RasterSize } from '~/types/grid'
 
@@ -40,11 +42,16 @@ const SAMPLE_STEP = 0.25
 /** The widths are averaged with those this near (px) */
 const EVEN_PX = 3
 const NONE = 1e6
+/** How far (m) beside the thin water its distance is known, and at least so many px: as far as the widest bank */
+const BESIDE_M = PROFILE_LIMITS.fresh.land
+const BESIDE_PX = 4
+/** As far (px) from its points each sample beside the thin water knows the nearest one from the start: a whole sample past the sides of the channel */
+const NEXT_PX = 3
 
 export interface ThinWaterFields {
-  /** Distance (m) from each sample to its centerline point; NONE (1e6) where there is none */
+  /** Distance (m) from each sample to its centerline point; NONE (1e6) where there is none within BESIDE_M */
   thinDist: Float32Array
-  /** Half width (m) of the water at that centerline point */
+  /** Half width (m) of the water at that centerline point; 0 beside the water */
   thinHalf: Float32Array
   /** Number of centerline points (stats) */
   points: number
@@ -100,6 +107,7 @@ export const buildThinWater = (shore: Float32Array, size: RasterSize, spacing: n
   }
   const halves = evenHalves(centers, size)
   for (let p = 0; p < halves.length; p++) splat(centers[p * 3]!, centers[p * 3 + 1]!, halves[p]!, size, spacing, thinDist, thinHalf, weight)
+  beside(centers, halves, size, spacing, thinDist, thinHalf)
   return { thinDist, thinHalf, points: halves.length, banks: new Float32Array(banks) }
 }
 
@@ -197,7 +205,9 @@ const splat = (
   thinHalf: Float32Array,
   weight: Float32Array,
 ) => {
-  const reach = thinCorePx(half) + THIN_SLOPE_PX
+  // Wider water is held by the samples
+  const next = half < 1 ? NEXT_PX : 0
+  const reach = Math.max(thinCorePx(half) + THIN_SLOPE_PX, next)
   const i0 = Math.max(0, Math.ceil(cx - reach))
   const i1 = Math.min(size.width - 1, Math.floor(cx + reach))
   const j0 = Math.max(0, Math.ceil(cy - reach))
@@ -206,12 +216,72 @@ const splat = (
     for (let i = i0; i <= i1; i++) {
       const r = Math.sqrt((i - cx) ** 2 + (j - cy) ** 2)
       const k = thinWeight(r, half)
-      if (k <= 0) continue
       const idx = j * size.width + i
+      if (k <= 0) {
+        if (r <= next && !(weight[idx]! > 0) && r * spacing < thinDist[idx]!) thinDist[idx] = r * spacing
+        continue
+      }
       if (k > weight[idx]! || (k === weight[idx] && half * spacing > thinHalf[idx]!)) {
         weight[idx] = k
         thinDist[idx] = r * spacing
         thinHalf[idx] = half * spacing
+      }
+    }
+  }
+}
+
+/**
+ * The distance to the nearest centerline point for the samples farther from the thin water than splat goes. It spreads from
+ * sample to sample, each with its point, so that the cost goes with the land beside the water
+ */
+const beside = (centers: number[], halves: Float32Array, { width, height }: RasterSize, spacing: number, thinDist: Float32Array, thinHalf: Float32Array) => {
+  const reach = Math.max(BESIDE_M, BESIDE_PX * spacing) + spacing
+  /** As thinDist holds it, or a sample would come again and again. Math.hypot is many times slower */
+  const away = (dx: number, dy: number) => Math.fround(Math.sqrt(dx * dx + dy * dy) * spacing)
+  /** Samples just reached, each with its point and the distance to it */
+  let reached: number[] = []
+  // From the outer ones of splat: there are far more points than samples to go on from
+  const isOuter = (k: number) =>
+    thinDist[k - 1] === NONE || thinDist[k + 1] === NONE || thinDist[k - width] === NONE || thinDist[k + width] === NONE
+    || thinDist[k - width - 1] === NONE || thinDist[k - width + 1] === NONE || thinDist[k + width - 1] === NONE || thinDist[k + width + 1] === NONE
+  for (let p = 0; p < halves.length; p++) {
+    if (halves[p]! >= 1) continue
+    const x = centers[p * 3]!
+    const y = centers[p * 3 + 1]!
+    const i1 = Math.min(Math.floor(x + NEXT_PX), width - 1)
+    const j1 = Math.min(Math.floor(y + NEXT_PX), height - 1)
+    for (let j = Math.max(Math.ceil(y - NEXT_PX), 0); j <= j1; j++) {
+      for (let i = Math.max(Math.ceil(x - NEXT_PX), 0); i <= i1; i++) {
+        const k = j * width + i
+        if (thinHalf[k]! > 0) continue
+        const d = away(i - x, j - y)
+        if (d === thinDist[k] && isOuter(k)) reached.push(k, p, d)
+      }
+    }
+  }
+  while (reached.length > 0) {
+    const from = reached
+    reached = []
+    for (let n = 0; n < from.length; n += 3) {
+      const o = from[n]!
+      const p = from[n + 1]!
+      // A nearer point came after this one
+      if (from[n + 2]! > thinDist[o]!) continue
+      const x = centers[p * 3]!
+      const y = centers[p * 3 + 1]!
+      const ci = o % width
+      const cj = (o - ci) / width
+      const i1 = Math.min(ci + 1, width - 1)
+      const j1 = Math.min(cj + 1, height - 1)
+      for (let j = Math.max(cj - 1, 0); j <= j1; j++) {
+        for (let i = Math.max(ci - 1, 0); i <= i1; i++) {
+          const k = j * width + i
+          if (thinHalf[k]! > 0) continue
+          const d = away(i - x, j - y)
+          if (d > reach || d >= thinDist[k]!) continue
+          thinDist[k] = d
+          reached.push(k, p, d)
+        }
       }
     }
   }
