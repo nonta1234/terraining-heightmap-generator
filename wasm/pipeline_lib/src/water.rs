@@ -27,6 +27,11 @@ const RAISE_M: f64 = 1.0;
 const FREEBOARD_M: f64 = 0.1;
 /// How far (samples) into the sea a river keeps some of its depth, so that it does not end at a beach under water
 const SEA_REACH: f64 = 5.0;
+/// From here on (samples off the shoreline) the land holds a levee instead of the half width of the water (water_level.rs)
+const LEVEE_LAND: f64 = 0.04;
+/// Levees are kept only where the grid makes the banks wider than asked for: less and less from a land width of so many
+/// samples on. A wider bank is meant to cut them
+const LEVEE_BANK: (f64, f64) = (2.0, 4.0);
 
 #[inline]
 fn mix(a: f64, b: f64, t: f64) -> f64 {
@@ -74,6 +79,7 @@ pub struct WaterStageFields<'a> {
     pub shape: &'a [f32],
     pub level: &'a [f32],
     pub path: &'a [f32],
+    /// On the land the levees: WaterLevel::half_and_levees
     pub half: &'a [f32],
     pub correction: Option<&'a [f32]>,
     pub bathymetry: Option<&'a [f32]>,
@@ -119,6 +125,11 @@ pub fn apply(
             return 1.0;
         }
         fmin(band(2, half, s.width_fresh) / least, 1.0) * fmin(2.0 * half / sp, 1.0)
+    };
+    let levees = if s.land_width_fresh > 0.0 {
+        1.0 - smoothstep(LEVEE_BANK.0, LEVEE_BANK.1, s.land_width_fresh / sp)
+    } else {
+        0.0
     };
     let mut out = vec![0f32; heights.len()];
     for i in 0..heights.len() {
@@ -231,7 +242,14 @@ pub fn apply(
             let sea = t_o * band(0, -fmin(shape, sdf), s.width_ocean) * salt;
             g = mix(g, surface - fmax(fresh, sea), wet);
         }
-        out[i] = fmin(g, top) as f32;
+        g = fmin(g, top);
+        // A levee stands on beside the water that the grid has widened. half is levee_code here
+        if levees > 0.0 && shape > LEVEE_LAND * sp && half > 0.0 {
+            let q = (half / 2048.0).floor();
+            let share = (half - 2048.0 * q) / 2047.0;
+            g += fmax(coast + (q - 4096.0) / 64.0 - g, 0.0) * share * levees;
+        }
+        out[i] = g as f32;
     }
     out
 }
@@ -310,6 +328,11 @@ mod tests {
     }
 
     fn river_with(land: f32, land_width: f64) -> Vec<f32> {
+        river_beside(land, land_width, 0.0)
+    }
+
+    /// `levee`: levee_code on all of the land
+    fn river_beside(land: f32, land_width: f64, levee: f32) -> Vec<f32> {
         let n = W * W;
         let shape: Vec<f32> = (0..n)
             .map(|i| ((i % W) as f32 - 4.0).abs() * 10.0 - 15.0)
@@ -326,7 +349,10 @@ mod tests {
             shape: &shape,
             level: &vec![20.0; n],
             path: &far,
-            half: &vec![15.0; n],
+            half: &shape
+                .iter()
+                .map(|&d| if d > 0.0 { levee } else { 15.0 })
+                .collect::<Vec<_>>(),
             correction: None,
             bathymetry: None,
         };
@@ -361,6 +387,15 @@ mod tests {
             assert!(row[2] == land && row[1] == land, "{row:?}");
             assert!(row[4] < 20.0, "{row:?}");
         }
+    }
+
+    #[test]
+    fn a_levee_is_kept_unless_the_bank_is_wide() {
+        // 3 m over the land, all of it
+        let levee = (3.0 * 64.0 + 4096.0) * 2048.0 + 2047.0;
+        assert_eq!(river_beside(24.0, 20.0, levee)[2], 27.0);
+        assert_eq!(river_beside(24.0, 0.0, levee), river_with(24.0, 0.0));
+        assert_eq!(river_beside(24.0, 40.0, levee), river_with(24.0, 40.0));
     }
 
     #[test]

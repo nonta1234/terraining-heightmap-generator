@@ -167,6 +167,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
 - **Shore profile**&#8202;: The shape of the slope at the shoreline, for the ocean and fresh water separately.
   * Slope width&#8202;: Down into the water over the **Water** width, and up onto the land over the **Land** width.
   * Along rivers and lakes, the land may be adjusted over 2 pixels or more, even with a smaller **Land** width, so that the shoreline looks natural. A **Land** width of 0 turns this off.
+  * Where the heightmap has to make a river wider than it is, a levee right beside it is moved just outside the water, so that it is not lost. A **Land** width of 0, or of more than 4 pixels, turns this off.
   * Drag the curve's points, or pick a preset (Linear, Sine, Cubic, Quint, Concave, Convex).
 - **Thin water channels**&#8202;: Rivers narrower than about two samples break up or vanish at the resolution. This carves a channel along them, shallower where the river is narrower than a pixel. On by default.
 - **Water lines**&#8202;: Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the **Line width**.

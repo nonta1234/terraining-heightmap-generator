@@ -60,6 +60,30 @@ const FALL_STEPS: usize = 8;
 const LEVEL_ROUNDS: usize = 6;
 const FOLLOW_ROUNDS: usize = 12;
 const HALF_ROUNDS: usize = 4;
+/// A levee: a crest from LEVEE_FROM to LEVEE_TO samples off the shoreline with lower land within LEVEE_LOOK samples behind it
+/// (less where the band ends before). The water, widened to what the grid holds, cuts it; so its section is moved outward until
+/// the crest stands LEVEE_AT samples from the shoreline
+const LEVEE_FROM: f32 = -1.5;
+const LEVEE_TO: f32 = 3.0;
+const LEVEE_LOOK: f32 = 6.0;
+const LEVEE_AT: f32 = 1.0;
+const LEVEE_STEP: f32 = 0.5;
+const LEVEE_PLACES: usize = ((LEVEE_TO + LEVEE_LOOK - LEVEE_FROM) / LEVEE_STEP) as usize + 1;
+/// Places less than this (m) lower than the crest are its top
+const LEVEE_TOP: f32 = 0.5;
+/// Height (m) of the crest over the land behind from which it counts, and from which it is a dam or a hill instead
+const LEVEE_LOW: (f32, f32) = (0.3, 1.0);
+const LEVEE_HIGH: (f32, f32) = (7.0, 10.0);
+/// So much of that height the land may rise again behind: more is the side of a valley
+const LEVEE_RISE: (f32, f32) = (0.6, 0.9);
+/// The levee is looked for from the samples up to so many off the shoreline
+const LEVEE_SEED: f32 = 1.2;
+/// Around the foot of a sample on the shore, those of so many samples along it are taken together
+const LEVEE_ALONG: f32 = 4.0;
+/// The section moves less from here on, and not at all from there (samples)
+const LEVEE_END: (f32, f32) = (2.5, 5.0);
+/// Land from here on (samples off the shoreline) holds the levee in place of the half width
+const LEVEE_LAND: f32 = 0.03;
 /// How far (samples) into the sea a river keeps some of its depth: SEA_REACH in water.rs, and a little more
 const SEA_SAMPLES: f32 = 6.0;
 
@@ -67,6 +91,16 @@ const SEA_SAMPLES: f32 = 6.0;
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// A height (m, in steps of 1/64) and a share (0..1, in steps of 1/2047) in one number that a f32 holds exactly; 0: a share
+/// of 0. Read by water.rs and the preview's shader
+fn levee_code(by: f32, share: f32) -> f32 {
+    let part = (share * 2047.0).round();
+    if part <= 0.0 {
+        return 0.0;
+    }
+    ((by * 64.0).round().clamp(-4000.0, 4000.0) + 4096.0) * 2048.0 + part
 }
 
 /// Distance from (x, y) to a segment
@@ -145,6 +179,21 @@ impl Ord for Entry {
             .then(o.1.total_cmp(&self.1))
             .then(o.2.cmp(&self.2))
     }
+}
+
+/// Side (samples) of the blocks in which levees are marked, so that the land away from them is passed over
+const LEVEE_BLOCK: usize = 10;
+
+/// What a sample beside the water sees straight off it
+struct Levee {
+    /// How much of a levee (0..1)
+    share: f32,
+    /// By how many samples it has to move
+    by: f32,
+    /// The way off the water
+    off: (f32, f32),
+    /// Of this sample among the others
+    weight: f32,
 }
 
 /// Samples in and beside the water, in the order of the grid
@@ -330,6 +379,13 @@ impl WaterLevel {
     pub fn half(&self) -> Vec<f32> {
         self.spread(&self.band.half, FAR)
     }
+
+    /// half() for the water stage: on the land beside the water, which needs no width, the levee instead. How much (m) the
+    /// ground there has to be higher for the levee to stand off the water, and the share of it, in one number (levee_code);
+    /// 0 without a levee
+    pub fn half_and_levees(&self) -> Vec<f32> {
+        self.spread(&self.with_levees(), FAR)
+    }
 }
 
 impl WaterLevel {
@@ -377,6 +433,238 @@ impl WaterLevel {
             let p = if inside { self.place[j] } else { NONE };
             (p != NONE).then_some((p as usize, way))
         })
+    }
+
+    /// Shape (m), ground (m) and the share of the sea (0..1) between the samples; None out of the band
+    #[inline]
+    fn section_at(&self, x: f32, y: f32) -> Option<(f32, f32, f32)> {
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let (i, j) = (x as usize, y as usize);
+        if i + 1 >= self.width || j + 1 >= self.height {
+            return None;
+        }
+        let (a, b) = (x - i as f32, y - j as f32);
+        let k = j * self.width + i;
+        let (mut shape, mut dem, mut sea, mut all) = (0.0, 0.0, 0.0, 0.0);
+        for (at, share) in [
+            (k, (1.0 - a) * (1.0 - b)),
+            (k + 1, a * (1.0 - b)),
+            (k + self.width, (1.0 - a) * b),
+            (k + self.width + 1, a * b),
+        ] {
+            // On a line of samples rounding decides which cell it is
+            if share < 1e-3 {
+                continue;
+            }
+            let p = self.place[at];
+            if p == NONE {
+                return None;
+            }
+            let p = p as usize;
+            all += share;
+            shape += share * self.band.shape[p];
+            dem += share * self.band.dem[p];
+            if self.is_ocean(p) {
+                sea += share;
+            }
+        }
+        Some((shape / all, dem / all, sea / all))
+    }
+
+    /// The way straight off the water at a sample, of the length 1, and how sure it is (0..1): not where two shores meet
+    #[inline]
+    fn off_water(&self, k: usize) -> Option<(f32, f32, f32)> {
+        let shape = |dx, dy| self.beside(k, dx, dy).map(|p| self.band.shape[p]);
+        let x = shape(1, 0)? - shape(-1, 0)?;
+        let y = shape(0, 1)? - shape(0, -1)?;
+        let l = (x * x + y * y).sqrt();
+        let sure = smoothstep(0.6, 1.0, l / self.spacing);
+        (sure > 0.0).then(|| (x / l, y / l, sure))
+    }
+
+    /// The levee straight off the water from a sample beside it. Nothing here switches at a limit: the chunks of a download
+    /// round differently, and their levees have to meet
+    fn levee_from(&self, k: usize) -> Option<Levee> {
+        let (dx, dy, sure) = self.off_water(k)?;
+        let i = self.band.at[k] as usize;
+        let (x, y) = ((i % self.width) as f32, (i / self.width) as f32);
+        let sp = self.spacing;
+        let t0 = self.band.shape[k] / sp;
+        // From no further than the middle of the water
+        let from = LEVEE_FROM.max(-self.band.half[k] / sp);
+        let place = |n: usize| from + n as f32 * LEVEE_STEP;
+        // Ground on the way out, and whether the land still belongs to this shore (1 to 0)
+        let mut seen = [(0f32, 0f32); LEVEE_PLACES];
+        let mut own = 1f32;
+        let mut count = 0;
+        while count < LEVEE_PLACES {
+            let t = place(count);
+            let Some((shape, h, sea)) = self.section_at(x + (t - t0) * dx, y + (t - t0) * dy)
+            else {
+                break;
+            };
+            if t > t0 {
+                own = own.min(smoothstep(0.0, 0.5, shape / sp - t + 1.0));
+            }
+            // Not into the sea
+            own = own.min(1.0 - smoothstep(0.0, 0.5, sea));
+            // Nor up to the end of the band, a corner of a cell away
+            own = own.min(1.0 - smoothstep(self.reach - 2.5 * sp, self.reach - 1.5 * sp, shape));
+            if own <= 0.0 {
+                break;
+            }
+            seen[count] = (h, own);
+            count += 1;
+        }
+        let seen = &seen[..count];
+        // The crest, in the middle of all places about as high
+        let front = || {
+            seen.iter()
+                .enumerate()
+                .map(|(n, &(h, _))| (place(n), h))
+                .take_while(|&(t, _)| t < LEVEE_TO + 0.5)
+                // Less and less a crest up to there
+                .map(|(t, h)| (t, h - 100.0 * smoothstep(LEVEE_TO, LEVEE_TO + 0.5, t)))
+        };
+        let crest = front().fold(f32::MIN, |top, (_, h)| top.max(h));
+        let (mut at, mut all) = (0.0, 0.0);
+        for (t, h) in front() {
+            let w = smoothstep(crest - LEVEE_TOP, crest, h);
+            at += w * t;
+            all += w;
+        }
+        if all <= 0.0 {
+            return None;
+        }
+        let at = at / all;
+        // Land that belongs to it less and less, or lies too far behind, counts as if it were as high as the crest
+        let (mut low, mut rise, mut behind) = (crest, 0f32, 0f32);
+        for (n, &(h, own)) in seen.iter().enumerate() {
+            let t = place(n) - at;
+            let part =
+                own * smoothstep(0.0, 1.0, t) * (1.0 - smoothstep(LEVEE_LOOK - 1.0, LEVEE_LOOK, t));
+            behind = behind.max(part * smoothstep(1.0, 2.0, t));
+            rise = rise.max((h - low) * part);
+            low = low.min(crest + (h.min(crest) - crest) * part);
+        }
+        let high = crest - low;
+        let share = sure
+            * behind
+            // Still rising at the last place for a crest: no crest
+            * (1.0 - smoothstep(LEVEE_TO - 1.0, LEVEE_TO - LEVEE_STEP, at))
+            * smoothstep(LEVEE_LOW.0, LEVEE_LOW.1, high)
+            * (1.0 - smoothstep(LEVEE_HIGH.0, LEVEE_HIGH.1, high))
+            * (1.0 - smoothstep(LEVEE_RISE.0, LEVEE_RISE.1, rise / high.max(0.01)));
+        Some(Levee {
+            share,
+            by: (LEVEE_AT - at).max(0.0),
+            off: (dx, dy),
+            weight: sure
+                * smoothstep(0.0, 0.2, t0)
+                * (1.0 - smoothstep(LEVEE_SEED - 0.2, LEVEE_SEED + 0.2, t0)),
+        })
+    }
+
+    fn with_levees(&self) -> Vec<f32> {
+        let sp = self.spacing;
+        let n = self.band.at.len();
+        let land = |k: usize, to: f32| {
+            let t = self.band.shape[k] / sp;
+            !self.is_ocean(k) && t > 0.0 && t < to
+        };
+        let mut seeds: Vec<Levee> = Vec::new();
+        // Blocks with a levee in them, and those around: further than any sample looks for its foot
+        let across = self.width.div_ceil(LEVEE_BLOCK);
+        let mut marked = vec![false; across * self.height.div_ceil(LEVEE_BLOCK)];
+        let block = |k: usize| {
+            let i = self.band.at[k] as usize;
+            (i % self.width / LEVEE_BLOCK, i / self.width / LEVEE_BLOCK)
+        };
+        let seed: Vec<u32> = (0..n)
+            .map(|k| {
+                if !land(k, LEVEE_SEED + 0.2) {
+                    return NONE;
+                }
+                self.levee_from(k).map_or(NONE, |l| {
+                    if l.share > 0.0 {
+                        let (x, y) = block(k);
+                        for v in y.saturating_sub(1)..(y + 2).min(marked.len() / across) {
+                            for u in x.saturating_sub(1)..(x + 2).min(across) {
+                                marked[v * across + u] = true;
+                            }
+                        }
+                    }
+                    seeds.push(l);
+                    seeds.len() as u32 - 1
+                })
+            })
+            .collect();
+        (0..n)
+            .map(|k| {
+                if self.is_ocean(k) || self.band.shape[k] <= LEVEE_LAND * sp {
+                    self.band.half[k]
+                } else if land(k, LEVEE_END.1) && {
+                    let (x, y) = block(k);
+                    marked[y * across + x]
+                } {
+                    self.levee_at(k, &seed, &seeds)
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// levee_code of a sample: the mean of the levees around its foot on the shore, so that the crest runs evenly along the river
+    fn levee_at(&self, k: usize, seed: &[u32], seeds: &[Levee]) -> f32 {
+        let Some((dx, dy, sure)) = self.off_water(k) else {
+            return 0.0;
+        };
+        let i = self.band.at[k] as usize;
+        let (x, y) = ((i % self.width) as f32, (i / self.width) as f32);
+        let t = self.band.shape[k] / self.spacing;
+        // To the middle of the samples the levees were looked for from
+        let way = LEVEE_SEED / 2.0 - t;
+        let (u, v) = (way * dx, way * dy);
+        let (cx, cy) = ((u + 0.5).floor() as isize, (v + 0.5).floor() as isize);
+        // Wide enough whichever way the foot is rounded
+        let wide = LEVEE_ALONG.ceil() as isize;
+        let (mut all, mut share, mut by) = (0.0, 0.0, 0.0);
+        for oy in cy - wide..=cy + wide {
+            for ox in cx - wide..=cx + wide {
+                let (a, b) = (ox as f32 - u, oy as f32 - v);
+                let near = 1.0 - (a * a + b * b).sqrt() / LEVEE_ALONG;
+                if near <= 0.0 {
+                    continue;
+                }
+                let Some(p) = self.beside(k, ox, oy).filter(|&p| seed[p] != NONE) else {
+                    continue;
+                };
+                let l = &seeds[seed[p] as usize];
+                // Not of the other shore
+                let w = near * l.weight * (l.off.0 * dx + l.off.1 * dy).max(0.0);
+                all += w;
+                share += w * l.share;
+                by += w * l.share * l.by;
+            }
+        }
+        if share <= 1e-3 * all {
+            return 0.0;
+        }
+        let back = by / share * (1.0 - smoothstep(LEVEE_END.0, LEVEE_END.1, t));
+        let Some((_, ground, _)) = self.section_at(x - back * dx, y - back * dy) else {
+            return 0.0;
+        };
+        // Ground that differs by more than the height of a levee is a mountain side
+        let by = ground - self.band.dem[k];
+        levee_code(
+            by,
+            sure * smoothstep(0.0, 0.6, t)
+                * smoothstep(0.0, 0.6, share / all)
+                * (1.0 - smoothstep(LEVEE_HIGH.0, LEVEE_HIGH.1, by.abs())),
+        )
     }
 
     #[inline]
@@ -1348,6 +1636,46 @@ mod tests {
         let wet = |x: usize, y: usize| shape[y * W + x] < -5.0;
         assert!(wet(22, 22) && wet(23, 23));
         assert!(wet(23, 22) || wet(22, 23));
+    }
+
+    /// levee_code read back: by, share
+    fn levee(code: f32) -> (f32, f32) {
+        let q = (code / 2048.0).floor();
+        ((q - 4096.0) / 64.0, (code - 2048.0 * q) / 2047.0)
+    }
+
+    #[test]
+    fn a_levee_moves_off_the_water() {
+        // A line in the middle row: its water ends 1.5 samples from it; a crest of 4 m stands 2 samples from it on one side
+        let mid = H / 2;
+        let (l, shape, _) = line(|_, y| if y == mid + 2 { 9.0 } else { 5.0 }, 0);
+        let codes = l.half_and_levees();
+        let ground = |y: usize| if y == mid + 2 { 9.0 } else { 5.0 };
+        let raised = |y: usize| {
+            let (by, share) = levee(codes[y * W + 30]);
+            ground(y) + by * share
+        };
+        assert!(shape[(mid + 2) * W + 30] > 0.0);
+        assert!(raised(mid + 2) > 6.5, "{}", raised(mid + 2));
+        assert!(raised(mid + 3) > 6.5, "{}", raised(mid + 3));
+        assert!((raised(mid + 6) - 5.0).abs() < 0.1);
+        // The other shore has none
+        assert!((mid - 5..mid - 1).all(|y| codes[y * W + 30] == 0.0));
+    }
+
+    #[test]
+    fn a_slope_or_a_dam_is_no_levee() {
+        let mid = H / 2;
+        for ground in [
+            (|_, y| 5.0 + 2.0 * y as f32) as fn(usize, usize) -> f32,
+            |_, y| if y == H / 2 + 2 { 45.0 } else { 5.0 },
+        ] {
+            let (l, shape, _) = line(ground, 0);
+            let codes = l.half_and_levees();
+            assert!(
+                (mid - 6..mid + 7).all(|y| shape[y * W + 30] <= 0.3 || codes[y * W + 30] == 0.0)
+            );
+        }
     }
 
     #[test]

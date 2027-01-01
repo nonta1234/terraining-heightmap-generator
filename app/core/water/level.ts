@@ -63,7 +63,8 @@ export class WaterLevelBuild {
       return v
     }
     const sea = this.sea ?? new Uint8Array(size.width * size.height).fill(255)
-    const look = lookOf(put(0, this.builder.shape()), put(3, this.builder.half()), sea, size, spacing)
+    const look = lookOf(put(0, this.builder.shape()), this.builder.half(), sea, size, spacing)
+    put(3, this.builder.half_and_levees())
     this.builder.finish_level()
     put(1, this.builder.level())
     put(2, this.builder.path())
@@ -82,7 +83,7 @@ export class WaterLevelBuild {
   }
 
   private shape() {
-    return { shape: this.builder.shape(), half: this.builder.half() }
+    return { shape: this.builder.shape(), half: this.builder.half_and_levees() }
   }
 
   free() {
