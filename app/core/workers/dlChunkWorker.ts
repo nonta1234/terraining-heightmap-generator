@@ -25,7 +25,7 @@ class DlChunkWorker implements DlChunkWorkerApi {
     this.ready ??= init()
     await this.ready
     const t0 = performance.now()
-    const { grid: g, chunk: c, nx, ny, blend, outer } = task
+    const { grid: g, chunk: c, nx, ny, blend } = task
     onStep?.(task.gbs.steps > 0 ? 'upsampling' : 'resample')
     const dem = upsampleToGridWasm(task.dem, g, task.gbs, task.interpolation)
     const bathymetry = task.bathymetry ? seabedOnGrid(task.bathymetry, g) : null
@@ -57,9 +57,9 @@ class DlChunkWorker implements DlChunkWorkerApi {
       settings: task.settings,
       table: task.table,
     }, onStep)
-    // Stored part: within the padding since blend and outer ≤ padding
-    const rx = storedRange(c.x, blend, nx, outer)
-    const ry = storedRange(c.y, blend, ny, outer)
+    // Stored part: within the padding since blend ≤ padding
+    const rx = storedRange(c.x, blend, nx)
+    const ry = storedRange(c.y, blend, ny)
     const ox = g.padding + rx.ext0 - c.x.start
     const oy = g.padding + ry.ext0 - c.y.start
     const sw = rx.ext1 - rx.ext0

@@ -7,7 +7,7 @@ import type { FetchContext } from '~/core/fetch/context'
 import { seabedDetailActive } from '~/core/water/seabedDetail'
 import { encodeRow, encodeTransform } from './encode'
 import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from './opfs'
-import { CS2_RING_M, composeWorldRow, playableGrid, playableMeans, ringWorldPixels } from './cs2'
+import { playableEdge, playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
 import { BAND_SAMPLES, prefetchTerrain, prepareTerrain, renderOutput } from './renderOutput'
 import type { OutputTerrain } from './renderOutput'
@@ -24,9 +24,9 @@ const WORK_BYTES_PER_SAMPLE = 12
 
 /**
  * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled
- * band by band into an f32 image file in OPFS; CS2 makes the playable map first and puts its 4 × 4 means into the
- * world map rows. All outputs share one 16-bit scale, so the files are encoded (RAW or streamed PNG) after all
- * images are assembled. Memory stays at the chunks in flight plus one band. Cancelled by cancel() or a new buildPreviewDem
+ * band by band into an f32 image file in OPFS; CS2 makes the world map first, as the edges of the playable map are led
+ * over to it. All outputs share one 16-bit scale, so the files are encoded (RAW or streamed PNG) after all images are
+ * assembled. Memory stays at the chunks in flight plus one band. Cancelled by cancel() or a new buildPreviewDem
  */
 export const runDownload = async (
   ctx: FetchContext,
@@ -40,13 +40,12 @@ export const runDownload = async (
   const worldInput = { ...job.grid, previewResolution: Number.POSITIVE_INFINITY }
   const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
   const world = createSampleGrid({ ...worldInput, paddingMeters })
-  // The ring beyond the playable edge must be complete as well: it is inside the padding, so add its width
-  const playable = job.cs2 ? playableGrid(world, paddingMeters + CS2_RING_M) : null
+  const playable = job.cs2 ? playableGrid(world, paddingMeters) : null
   ctx.scheduler.startTally()
-  // The water before everything else: few requests at a time (OpenFreeMap), so it runs through the whole DL, the world
-  // map's tiles after the playable map's. One version of the tiles for every output and chunk of this DL
+  // The water before everything else: few requests at a time (OpenFreeMap), so it runs through the whole DL, the playable
+  // map's tiles after the world map's. One version of the tiles for every output and chunk of this DL
   const waterReady = resolveWaterTiles(ctx, job.waterSource, job.waterDetail, job.keys, check)
-  void prefetchWater(ctx, playable ? [playable, world] : [world], waterReady)
+  void prefetchWater(ctx, playable ? [world, playable] : [world], waterReady)
   await ctx.initWasm()
   await clearDlDir(job.storage)
   const outDir = await openOutDir(job.storage)
@@ -68,15 +67,13 @@ export const runDownload = async (
         if (v > max) max = v
       }
     }
-    /** Output rows 0 … ny − 1 go to the image file (after `edit`), with the elevation range */
-    const imageSink = async (name: string, { nx, ny }: SampleGrid, edit?: (row: Float32Array, y: number) => void) => {
+    /** The output rows go to the image file, with the elevation range */
+    const imageSink = async (name: string, { nx, ny }: SampleGrid) => {
       const file = `${name}.image.f32`
       images.push({ name, file, nx, ny })
       const out = await openAppender(dir, file)
       return {
-        row(y: number, row: Float32Array) {
-          if (y < 0 || y >= ny) return
-          edit?.(row, y)
+        row(row: Float32Array) {
           range(row)
           out.append(row)
         },
@@ -88,52 +85,52 @@ export const runDownload = async (
     // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
     const worldCap = job.zoomCaps?.world ?? demSource.maxZoom
     const playableCap = job.zoomCaps?.playable ?? demSource.maxZoom
-    /** CS2: the world map's terrain, fetched while the playable map is processed */
-    let worldTerrain: Promise<OutputTerrain> | undefined
-    const fetchWorldAhead = () => {
-      worldTerrain = prepareTerrain(ctx, world, worldCap, job, archive, check)
-      // A failure is reported by the world map's own run, which waits for the same promise
-      worldTerrain.then(t => prefetchTerrain(ctx, t.tiles, job, archive)).catch(() => undefined)
+    /** CS2: the playable map's terrain, fetched while the world map is processed */
+    let playableTerrain: Promise<OutputTerrain> | undefined
+    const fetchPlayableAhead = (grid: SampleGrid) => {
+      playableTerrain = prepareTerrain(ctx, grid, playableCap, job, archive, check)
+      // A failure is reported by the playable map's own run, which waits for the same promise
+      playableTerrain.then(t => prefetchTerrain(ctx, t.tiles, job, archive)).catch(() => undefined)
     }
     // The line of the whole DL: the outputs have equal parts of it (CS2: two of the same size)
     const outputCount = playable ? 2 : 1
-    const render = async (output: string, grid: SampleGrid, outer: number, sink: (y: number, row: Float32Array) => void) => {
+    const render = async (output: string, grid: SampleGrid, sink: (y: number, row: Float32Array) => void) => {
       const isPlayable = grid === playable
-      const ahead = isPlayable ? { onFetched: fetchWorldAhead } : { terrain: () => worldTerrain }
+      const ahead = isPlayable ? { terrain: () => playableTerrain } : playable ? { onFetched: () => fetchPlayableAhead(playable) } : {}
       const part = (DL_BAR.encoding - DL_BAR.outputs) / outputCount
       const from = DL_BAR.outputs + part * outputs.length
       const onOutput = onProgress && ((p: DownloadProgress) => onProgress({ ...p, bar: within(p.bar, from, from + part) }))
-      const o = await renderOutput(ctx, pool, output, grid, outer, isPlayable ? playableCap : worldCap, job, waterTiles, archive, check, aborted, sink, onOutput, ahead)
+      const o = await renderOutput(ctx, pool, output, grid, isPlayable ? playableCap : worldCap, job, waterTiles, archive, check, aborted, sink, onOutput, ahead)
       outputs.push(o.stats)
       retries += o.retries
     }
 
-    let cs2Ring: number | undefined
     if (playable) {
-      const ring = ringWorldPixels(world, playable)
-      cs2Ring = ring
-      const outer = 4 * ring
-      const means = playableMeans(world.nx, ring)
+      const edge = playableEdge(world.nx)
+      const ws = await imageSink('worldmap', world)
+      try {
+        await render('world map', world, (y, row) => {
+          edge.addWorldRow(y, row)
+          ws.row(row)
+        })
+      } finally {
+        ws.close()
+      }
       const ps = await imageSink('heightmap', playable)
       try {
-        // The ring rows feed the means only; the core rows also go to the image (outer samples cut off)
-        await render('playable map', playable, outer, (y, row) => {
-          means.addRow(y + outer, row)
-          ps.row(y, row.subarray(outer, outer + playable.nx))
+        await render('playable map', playable, (y, row) => {
+          edge.blendRow(y, row)
+          ps.row(row)
         })
       } finally {
         ps.close()
       }
-      const ws = await imageSink('worldmap', world, (row, y) => composeWorldRow(row, y, world.nx, means, ring))
-      try {
-        await render('world map', world, 0, ws.row)
-      } finally {
-        ws.close()
-      }
+      // The playable map is the first of the files
+      images.reverse()
     } else {
       const hs = await imageSink('heightmap', world)
       try {
-        await render('heightmap', world, 0, hs.row)
+        await render('heightmap', world, (_y, row) => hs.row(row))
       } finally {
         hs.close()
       }
@@ -171,14 +168,13 @@ export const runDownload = async (
     const now = performance.now()
     onProgress?.({ phase: 'done', output: '', cols: 1, chunks: [], step: '', bar: { at: DL_BAR.cleanup, upTo: DL_BAR.end } })
     const w = job.water
-    const z = outputs[0]!.zoom
+    const z = outputs.at(-1)!.zoom
     return {
       files,
       sourceId: job.sourceId,
       min,
       max,
       outputs,
-      cs2Ring,
       retries,
       paddingMeters,
       requests: ctx.scheduler.takeTally(),
