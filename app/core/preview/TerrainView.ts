@@ -810,7 +810,7 @@ export class TerrainView {
       this.waterMeshes.push(...meshes)
     }
     add(this.wallGeometry, undefined, m.wall, 1)
-    add(this.water.geometry, m.fresh2d, m.fresh3d, 1)
+    add(this.water.geometry, m.fresh2d, m.fresh3d, 1.1) // after the sides
     // After the fresh water, which may lie over ground below the sea level
     if (this.water.hasOcean) add(this.seaGeometry, m.sea2d, m.sea3d, 2)
   }
