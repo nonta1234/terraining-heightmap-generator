@@ -144,7 +144,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (this.demCopy === copy) this.demCopy = undefined
     if (heights?.length === result.mask.length) {
       const t0 = performance.now()
-      result.level = await buildPackedWaterLevelBeside({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, grid.spacing, lookIn(look))
+      result.level = await buildPackedWaterLevelBeside({ mask: result.mask, heights, fields: result, thin: result, lines: result.lines, options: request.level, seaLevel: findSeaLevel(result.mask, heights) }, grid, lookIn(look))
       check()
       result.stats.ms.level = performance.now() - t0
     }

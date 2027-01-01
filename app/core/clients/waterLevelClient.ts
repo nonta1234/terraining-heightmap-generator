@@ -1,7 +1,7 @@
 import * as Comlink from 'comlink'
-import { levelRows } from '~/core/water/level'
+import { levelRows, oddStart } from '~/core/water/level'
 import WaterLevelWorker from '~/core/workers/waterLevelWorker.ts?worker'
-import type { RasterSize } from '~/types/grid'
+import type { SampleGrid } from '~/types/grid'
 import type { PackedWaterLevel, WaterLevelInput } from '~/types/water'
 import type { WaterLevelWorkerApi } from '~/types/workers'
 
@@ -10,12 +10,12 @@ import type { WaterLevelWorkerApi } from '~/types/workers'
  * grid, would stay otherwise. The input is copied part by part, so that neither the page stops nor a second copy of all
  * of it is made. cancel: stops it; the promise then never settles
  */
-export const buildLevelInWorker = (input: WaterLevelInput, size: RasterSize, spacing: number): { result: Promise<PackedWaterLevel>, cancel: () => void } => {
+export const buildLevelInWorker = (input: WaterLevelInput, g: SampleGrid): { result: Promise<PackedWaterLevel>, cancel: () => void } => {
   const worker = new WaterLevelWorker()
   const remote = Comlink.wrap<WaterLevelWorkerApi>(worker)
   const run = async () => {
-    await remote.begin({ size: { width: size.width, height: size.height }, spacing, lines: input.lines, options: { ...input.options }, seaLevel: input.seaLevel })
-    for (const part of levelRows(input, size.width)) {
+    await remote.begin({ size: { width: g.width, height: g.height }, odd: oddStart(g), spacing: g.spacing, lines: input.lines, options: { ...input.options }, seaLevel: input.seaLevel })
+    for (const part of levelRows(input, g.width)) {
       const rows = { ...part }
       for (const k of Object.keys(rows) as (keyof typeof rows)[]) Object.assign(rows, { [k]: rows[k].slice() })
       await remote.add(Comlink.transfer(rows, Object.values(rows).map(v => v.buffer as ArrayBuffer)))

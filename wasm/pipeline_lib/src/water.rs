@@ -79,7 +79,7 @@ pub struct WaterStageFields<'a> {
     pub shape: &'a [f32],
     pub level: &'a [f32],
     pub path: &'a [f32],
-    /// On the land the levees: WaterLevel::half_and_levees
+    /// On the land the levees, and negative in the water on the shelf beside it: WaterLevel::half_for_stage
     pub half: &'a [f32],
     pub correction: Option<&'a [f32]>,
     pub bathymetry: Option<&'a [f32]>,
@@ -169,7 +169,9 @@ pub fn apply(
             out[i] = coast as f32;
             continue;
         }
-        let half = f.half[i] as f64;
+        // Water right beside the land stays shallow, so that the ground does not go under the surface before the shoreline
+        let is_shelf = (f.half[i] as f64) < 0.0;
+        let half = (f.half[i] as f64).abs();
         if ocean {
             // A river runs on under the sea for some samples
             let mut bed = coast;
@@ -234,12 +236,20 @@ pub fn apply(
                     low = fmin(low, f.shape[ny * width + nx] as f64);
                 }
             }
-            let e = fmax(-shape - SHELF * sp, 0.0);
+            let e = if is_shelf {
+                0.0
+            } else {
+                fmax(-shape - SHELF * sp, 0.0)
+            };
             let flat = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
             let slope = band(2, e, s.width_fresh);
             let bottom = least * smoothstep(0.0, 0.5 * sp, e);
             let fresh = fmax(t_f * narrow(half) * mix(slope, bottom, flat), SHELF_M);
-            let sea = t_o * band(0, -fmin(shape, sdf), s.width_ocean) * salt;
+            let sea = if is_shelf {
+                0.0
+            } else {
+                t_o * band(0, -fmin(shape, sdf), s.width_ocean) * salt
+            };
             g = mix(g, surface - fmax(fresh, sea), wet);
         }
         g = fmin(g, top);
