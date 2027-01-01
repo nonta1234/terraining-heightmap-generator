@@ -9,9 +9,6 @@ import { Box3, BufferAttribute, DynamicDrawUsage, Frustum, Group, InstancedBuffe
 import type { RasterSize } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
 
-import { MAX_SEGMENTS } from './meshLimits'
-
-export { MAX_SEGMENTS }
 /** Segments along the side of a chunk */
 export const CHUNK = 64
 /** Coarsest level; level l takes every 2^l-th vertex. Half a chunk, so that an edge can still be joined to the next level */
@@ -30,13 +27,44 @@ const ORDER_DEPTH = -0.25
 /** Room (m) above and below the heights of a chunk before it counts as out of view: they are those of the last read-back */
 const CULL_MARGIN_M = 200
 
-/** Mesh segments of an area: cells about as square as whole chunks allow, and no finer than the samples. everySample: a vertex on each of them, however many */
-export const meshSegments = ({ nx, ny }: { nx: number, ny: number }, everySample = false): MeshSegments => {
-  const long = Math.max(nx, ny) - 1
-  const most = everySample ? long : Math.min(long, MAX_SEGMENTS)
-  const chunks = everySample ? Math.ceil : Math.round
-  const along = (n: number) => Math.max(1, chunks(most * (n - 1) / long / CHUNK)) * CHUNK
+/**
+ * Mesh segments of an area: whole chunks with a vertex on every sample. Banks and shores are a sample or two wide, and a mesh
+ * that leaves samples out opens gaps beside the water. The levels keep the far part cheap
+ */
+export const meshSegments = ({ nx, ny }: { nx: number, ny: number }): MeshSegments => {
+  const along = (n: number) => Math.max(1, Math.ceil((n - 1) / CHUNK)) * CHUNK
   return { x: along(nx), y: along(ny) }
+}
+
+/**
+ * Largest height (m) a chunk is off by when it takes every step-th vertex; origin: its first vertex in the heights.
+ * A function of its own, called chunk by chunk: it runs over every sample after each change of the heights, and the
+ * browser makes a short function fast sooner than one long loop
+ */
+const shapeError = (heights: Float32Array, origin: number, stride: number, step: number) => {
+  const part = 1 / step
+  let error = 0
+  for (let cy = 0; cy < CHUNK; cy += step) {
+    for (let cx = 0; cx < CHUNK; cx += step) {
+      const i = origin + cy * stride + cx
+      const a = heights[i]!
+      const b = heights[i + step * stride]!
+      const c = heights[i + step * stride + step]!
+      const d = heights[i + step]!
+      const top = (d - a) * part
+      const bottom = (c - b) * part
+      // Row by row along the two triangles: a-b-d, then b-c-d
+      for (let y = 0; y <= step; y++) {
+        const row = i + y * stride
+        const turn = step - y
+        const first = a + (b - a) * part * y
+        const second = b + (d - b) * part * turn - bottom * turn
+        for (let x = 0; x < turn; x++) error = Math.max(error, Math.abs(heights[row + x]! - first - top * x))
+        for (let x = turn; x <= step; x++) error = Math.max(error, Math.abs(heights[row + x]! - second - bottom * x))
+      }
+    }
+  }
+  return error
 }
 
 interface Chunk {
@@ -76,9 +104,10 @@ export class TerrainMesh {
 
   /**
    * depthMaterial: draws the depth again after the colors while it is visible (materials.ts terrainDepth).
-   * wall: the strip along the area edges (createWallGeometry) with the same segments, which follows the levels of the edge
+   * wall: the strip along the area edges (createWallGeometry) with the same segments, which follows the levels of the edge.
+   * sampleGrid: the grid of the samples is shown, so the levels stay finer
    */
-  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, clearMaterial: Material, private wall: BufferGeometry, private everySample = false) {
+  constructor(private plane: RasterSize, readonly segments: MeshSegments, private material: Material, private depthMaterial: Material, clearMaterial: Material, private wall: BufferGeometry, private sampleGrid = false) {
     this.across = segments.x / CHUNK
     this.down = segments.y / CHUNK
     this.group.rotation.x = -Math.PI / 2 // plane z (height) -> world y; uv v = 1 at the far side (north)
@@ -171,29 +200,7 @@ export class TerrainMesh {
       }
       chunk.min = min
       chunk.max = max
-      for (let level = 1; level <= MAX_LEVEL; level++) {
-        const step = 1 << level
-        let error = chunk.errors[level - 1]!
-        for (let cy = 0; cy < CHUNK; cy += step) {
-          for (let cx = 0; cx < CHUNK; cx += step) {
-            const i = origin + cy * stride + cx
-            const a = heights[i]!
-            const b = heights[i + step * stride]!
-            const c = heights[i + step * stride + step]!
-            const d = heights[i + step]!
-            for (let y = 0; y <= step; y++) {
-              for (let x = 0; x <= step; x++) {
-                const u = x / step
-                const v = y / step
-                const flat = u + v < 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v)
-                const e = Math.abs(heights[i + y * stride + x]! - flat)
-                if (e > error) error = e
-              }
-            }
-          }
-        }
-        chunk.errors[level] = error
-      }
+      for (let level = 1; level <= MAX_LEVEL; level++) chunk.errors[level] = Math.max(chunk.errors[level - 1]!, shapeError(heights, origin, stride, 1 << level))
     }
   }
 
@@ -204,7 +211,7 @@ export class TerrainMesh {
     const cell = Math.min(this.plane.width / this.segments.x, this.plane.height / this.segments.y)
     const halfX = this.plane.width / this.across / 2
     const halfY = this.plane.height / this.down / 2
-    const [errorPx, minCellPx] = this.everySample ? [GRID_ERROR_PX, GRID_MIN_CELL_PX] : [ERROR_PX, MIN_CELL_PX]
+    const [errorPx, minCellPx] = this.sampleGrid ? [GRID_ERROR_PX, GRID_MIN_CELL_PX] : [ERROR_PX, MIN_CELL_PX]
     for (const chunk of this.chunks) {
       const dx = Math.max(Math.abs(ex - chunk.x) - halfX, 0)
       const dy = Math.max(Math.abs(-ez - chunk.y) - halfY, 0)

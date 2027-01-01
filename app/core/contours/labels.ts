@@ -91,22 +91,12 @@ export const labelCandidates = (grid: LabelGrid, data: Float32Array): LabelCandi
  * samples: meshSample): the surface the labels can be hidden behind
  */
 export const meshHeights = (grid: LabelGrid, data: Float32Array, segments: MeshSegments): Float32Array => {
-  const { width, height, padding: p, nx, ny } = grid
+  const { width, padding: p, nx, ny } = grid
   const out = new Float32Array((segments.x + 1) * (segments.y + 1))
-  const bilinear = (x: number, y: number) => {
-    const x0 = Math.min(Math.floor(x), width - 1)
-    const y0 = Math.min(Math.floor(y), height - 1)
-    const x1 = Math.min(x0 + 1, width - 1)
-    const y1 = Math.min(y0 + 1, height - 1)
-    const tx = x - x0
-    const ty = y - y0
-    const top = data[y0 * width + x0]! * (1 - tx) + data[y0 * width + x1]! * tx
-    const bottom = data[y1 * width + x0]! * (1 - tx) + data[y1 * width + x1]! * tx
-    return top * (1 - ty) + bottom * ty
-  }
-  for (let j = 0; j <= segments.y; j++) {
-    const y = p + meshSample(j, segments.y, ny)
-    for (let i = 0; i <= segments.x; i++) out[j * (segments.x + 1) + i] = bilinear(p + meshSample(i, segments.x, nx), y)
+  const columns = Int32Array.from({ length: segments.x + 1 }, (_, i) => p + meshSample(i, segments.x, nx))
+  for (let j = 0, k = 0; j <= segments.y; j++) {
+    const row = (p + meshSample(j, segments.y, ny)) * width
+    for (let i = 0; i <= segments.x; i++) out[k++] = data[row + columns[i]!]!
   }
   return out
 }

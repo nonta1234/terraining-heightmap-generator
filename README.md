@@ -172,6 +172,7 @@ Computed in the background. After changing an earlier stage, press **Update**.
   * Drag the curve's points, or pick a preset (Linear, Sine, Cubic, Quint, Concave, Convex).
 - **Thin water channels**&#8202;: Rivers narrower than about two samples break up or vanish at the resolution. This carves a channel along them, shallower where the river is narrower than a pixel. On by default.
 - **Water lines**&#8202;: Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the **Line width**.
+  * Their slope is a quarter of the **Water** width of the fresh water, but at least 10&#8202;m (or that width, if it is narrower). So a wide slope for lakes does not leave the streams without depth.
 
 > [!TIP]
 > #### Narrow rivers (advanced)

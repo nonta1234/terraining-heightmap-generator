@@ -184,7 +184,7 @@ export class TerrainView {
   /** Camera of the last frame, to see whether it has moved */
   private lastView = new Matrix4()
 
-  /** sampleGrid: show the grid of the samples, on a mesh with a vertex on each of them (?grid=true) */
+  /** sampleGrid: show the grid of the samples (?grid=true) */
   constructor(container: HTMLElement, private readonly sampleGrid = false) {
     this.container = container
     this.renderer = new WebGLRenderer({ antialias: true, stencil: true })
@@ -264,7 +264,7 @@ export class TerrainView {
     this.demData = data
     this.updateLandMin()
     const m = this.materials
-    const segments = meshSegments(grid, this.sampleGrid)
+    const segments = meshSegments(grid)
     // The plane spans the inner samples: (n - 1) * spacing on each axis
     const plane: RasterSize = {
       width: (grid.nx - 1) * grid.spacing * UNITS_PER_METER,

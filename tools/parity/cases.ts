@@ -101,6 +101,8 @@ export const CASES: Case[] = [
   },
   { name: 'thin water + water lines', thinWater: true, waterLines: true },
   { name: 'water lines, 60 m wide', waterLines: true, lineWidth: 60 },
+  { name: 'water lines, wide fresh band', thinWater: true, waterLines: true, water: w => w.fresh.waterWidth = 100 },
+  { name: 'water lines alone, wide fresh band', waterLines: true, lineWidth: 60, water: w => w.fresh.waterWidth = 100 },
   { name: 'gentle land, wide sea band', thinWater: true, waterLines: true, relief: 0.05, water: w => w.ocean.waterWidth = 500 },
   { name: 'fresh bank, narrow band', thinWater: true, water: w => w.fresh.waterWidth = 1 },
   { name: 'fresh bank, no band', water: w => w.fresh.waterWidth = 0 },

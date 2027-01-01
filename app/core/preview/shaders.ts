@@ -150,6 +150,9 @@ const float BANK_MIN = 2.0;
 const float CUT_M = 10.0;
 const float RAISE_M = 1.0;
 const float FREEBOARD_M = 0.1;
+const float LINE_SLOPE = 0.25;
+const float LINE_SLOPE_M = 10.0;
+const float HALF_MOST = 255.0;
 const float SEA_REACH = 5.0;
 const float LEVEE_LAND = 0.04;
 const vec2 LEVEE_BANK = vec2(2.0, 4.0);
@@ -175,9 +178,17 @@ float freshLevel(vec4 w, float h) {
 }
 
 /** Depth share of water narrower than two samples, by its real half width; least: share in the middle of such water */
-float narrowDepth(float hw, float least) {
-  if (hw >= uSpacing || least < 1e-6) return 1.0;
-  return min(band(2, hw, uWidthFresh) / least, 1.0) * min(2.0 * hw / uSpacing, 1.0);
+float narrowDepth(float hw, float width, float least) {
+  if (hw >= min(uSpacing, HALF_MOST) || least < 1e-6) return 1.0;
+  return min(band(2, hw, width) / least, 1.0) * min(2.0 * hw / uSpacing, 1.0);
+}
+
+/** Half width (m) and share of a water line in a number of line_code (water_level.rs) */
+vec2 lineParts(float code) {
+  if (code < 512.0) return vec2(code, 0.0);
+  uint bits = floatBitsToUint(code) - 0x44000000u;
+  float root = float(bits & 0xffffu) / 65535.0;
+  return vec2(HALF_MOST * root * root, min(float(bits >> 16) / 8191.0, 1.0));
 }
 
 /** Height of one sample after the water stages; the constants are explained in water.rs */
@@ -198,13 +209,17 @@ float stagedSample(ivec2 i) {
   if (shape >= NOWHERE) return coast;
   float sp = uSpacing;
   float sdf = texelFetch(uSdf, i, 0).r;
-  float least = band(2, sp, uWidthFresh);
+  // The slope into a water line is narrower. On land with a levee neither is used
+  vec2 parts = lineParts(w.w);
+  float halfWidth = parts.x;
+  float widthFresh = mix(uWidthFresh, min(uWidthFresh, max(LINE_SLOPE * uWidthFresh, LINE_SLOPE_M)), parts.y);
+  float least = band(2, sp, widthFresh);
   if (ocean) {
     // A river runs on under the sea for some samples
     if (shape >= SEA_REACH * sp) return coast;
-    float deep = tF * band(2, max(w.w, sp), uWidthFresh) * narrowDepth(w.w, least);
+    float deep = tF * band(2, max(halfWidth, sp), widthFresh) * narrowDepth(halfWidth, widthFresh, least);
     float run = deep * (1.0 - max(shape, 0.0) / (SEA_REACH * sp));
-    float edge = tF * band(2, -min(shape, sdf), 2.0 * uWidthFresh);
+    float edge = tF * band(2, -min(shape, sdf), 2.0 * widthFresh);
     return min(coast, uSeaLevel - min(run, edge));
   }
   float surface = freshLevel(w, h);
@@ -227,8 +242,8 @@ float stagedSample(ivec2 i) {
     for (int k = 0; k < 9; k++) low = min(low, texelFetch(uLevel, clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1), 0).r);
     float e = isShelf ? 0.0 : max(-shape - SHELF * sp, 0.0);
     float flatness = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
-    float bed = mix(band(2, e, uWidthFresh), least * smoothstep(0.0, 0.5 * sp, e), flatness);
-    float fresh = max(tF * narrowDepth(w.w, least) * bed, SHELF_M);
+    float bed = mix(band(2, e, widthFresh), least * smoothstep(0.0, 0.5 * sp, e), flatness);
+    float fresh = max(tF * narrowDepth(halfWidth, widthFresh, least) * bed, SHELF_M);
     float salt = isShelf ? 0.0 : tO * band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z));
     ground = mix(ground, surface - max(fresh, salt), wet);
   }

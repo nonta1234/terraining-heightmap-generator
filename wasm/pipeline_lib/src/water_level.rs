@@ -91,6 +91,9 @@ const BED_FROM: f32 = 0.547;
 /// Samples less than this (samples) inside the shoreline count as land there
 const SHELF_WET: f32 = 0.013;
 const SHELF_STEPS: [f32; 3] = [0.503, 0.197, -0.013];
+/// Half widths in line_code end here (m)
+pub const HALF_MOST: f32 = 255.0;
+pub const LINE_CODE: u32 = 0x4400_0000;
 /// How far (samples) into the sea a river keeps some of its depth: SEA_REACH in water.rs, and a little more
 const SEA_SAMPLES: f32 = 6.0;
 
@@ -108,6 +111,19 @@ fn levee_code(by: f32, share: f32) -> f32 {
         return 0.0;
     }
     ((by * 64.0).round().clamp(-4000.0, 4000.0) + 4096.0) * 2048.0 + part
+}
+
+/// A half width (m) and the share of a water line (0..1) in one number: the bits of a float from LINE_CODE (512) on, 13 for the
+/// share and 16 for the root of the half width, so that one step more or less (the chunks of a download round differently)
+/// changes the depth by a centimeter or two. Without a line the half width stays as it is, 255 m at most: nothing in the water
+/// stage reaches further. Read by line_parts in water.rs and the preview's shader
+pub fn line_code(half: f32, line: f32) -> f32 {
+    let half = half.min(HALF_MOST);
+    let part = (line * 8191.0).round() as u32;
+    if part == 0 {
+        return half;
+    }
+    f32::from_bits(LINE_CODE + (part << 16) + ((half / HALF_MOST).sqrt() * 65535.0).round() as u32)
 }
 
 /// Distance from (x, y) to a segment
@@ -217,6 +233,8 @@ struct Band {
     ocean: Vec<f32>,
     /// Real half width (m) of water narrower than the grid, FAR elsewhere
     half: Vec<f32>,
+    /// How much (0..1) the water is a waterway line, which has a slope of its own (water.rs LINE_SLOPE)
+    line: Vec<f32>,
 }
 
 #[wasm_bindgen]
@@ -342,6 +360,7 @@ impl WaterLevel {
                 },
             );
             b.half.push(half);
+            b.line.push(0.0);
         }
     }
 
@@ -350,6 +369,7 @@ impl WaterLevel {
     pub fn finish_shape(&mut self) {
         self.river = self.make_shape();
         self.band.half = self.half_widths(&self.river);
+        self.band.line = self.line_shares(&self.river);
     }
 
     /// Then the level and the way to the sea
@@ -390,7 +410,7 @@ impl WaterLevel {
 
     /// half() for the water stage: on the land beside the water, which needs no width, the levee instead. How much (m) the
     /// ground there has to be higher for the levee to stand off the water, and the share of it, in one number (levee_code);
-    /// 0 without a levee. In the water it is negative on the samples of the shelf beside the land (shelf()). odd_x, odd_y: whether
+    /// 0 without a levee. In the water it holds the share of a line too (line_code), and is negative on the samples of the shelf beside the land (shelf()). odd_x, odd_y: whether
     /// the first column and row have an odd place in the whole output, which a chunk of a download is a part of
     pub fn half_for_stage(&self, odd_x: bool, odd_y: bool) -> Vec<f32> {
         let mut half = self.with_levees();
@@ -704,7 +724,7 @@ impl WaterLevel {
         (0..n)
             .map(|k| {
                 if self.is_ocean(k) || self.band.shape[k] <= LEVEE_LAND * sp {
-                    self.band.half[k]
+                    line_code(self.band.half[k], self.band.line[k])
                 } else if land(k, LEVEE_END.1) && {
                     let (x, y) = block(k);
                     marked[y * across + x]
@@ -1008,6 +1028,9 @@ impl WaterLevel {
             }
             let k = p as usize;
             let d = (d - samples) * sp;
+            // Also where the line runs in a mapped river that the grid does not hold. Whole on every sample that may count as
+            // its water (CONNECT + SHELF): which of them do differs by rounding
+            band.line[k] = band.line[k].max(1.0 - smoothstep(0.8 * sp, 1.3 * sp, d));
             if d < band.shape[k] {
                 band.shape[k] = d;
                 // Every sample that may count as its water (CONNECT + SHELF): one left out would count as wide, and a line
@@ -1065,6 +1088,7 @@ impl WaterLevel {
                     for dx in -2..=2 {
                         if let Some(j) = self.beside(k, dx, dy) {
                             self.band.shape[j] = mapped[j];
+                            self.band.line[j] = 0.0;
                         }
                     }
                 }
@@ -1221,6 +1245,8 @@ impl WaterLevel {
                     if self.band.half[c] >= FAR {
                         self.band.half[c] = self.band.half[k].min(self.band.half[j]);
                     }
+                    self.band.line[c] =
+                        self.band.line[c].max(self.band.line[k].max(self.band.line[j]));
                 }
             }
         }
@@ -1513,45 +1539,63 @@ impl WaterLevel {
                 }
             })
             .collect();
-        let mut next = half.clone();
+        // In the sea the channel of a line has its own
+        let own = |k: usize| (self.band.half[k] < least).then_some(self.band.half[k]);
+        self.even_out(river, &mut half, own);
+        half
+    }
+
+    /// How much the water is a line, changing over a few samples where lines and mapped water meet
+    fn line_shares(&self, river: &[u32]) -> Vec<f32> {
+        let mut line = self.band.line.clone();
+        if line.iter().all(|&l| l == 0.0) {
+            return line;
+        }
+        let own = |k: usize| (self.band.line[k] > 0.0).then_some(self.band.line[k]);
+        self.even_out(river, &mut line, own);
+        line
+    }
+
+    /// Averages a value along the water, and takes it on beyond the water from its edge outward, also into the sea: there the
+    /// samples with a value of their own (`own`) keep it
+    fn even_out(&self, river: &[u32], v: &mut Vec<f32>, own: impl Fn(usize) -> Option<f32>) {
+        let mut next = v.clone();
         for _ in 0..HALF_ROUNDS {
             for &k in river {
                 let k = k as usize;
-                let (mut sum, mut count) = (half[k], 1.0);
+                let (mut sum, mut count) = (v[k], 1.0);
                 for (j, _) in self.around(k) {
                     if self.is_river(j) {
-                        sum += half[j];
+                        sum += v[j];
                         count += 1.0;
                     }
                 }
                 next[k] = sum / count;
             }
-            std::mem::swap(&mut half, &mut next);
+            std::mem::swap(v, &mut next);
         }
         drop(next);
-        // On beyond the water, from its edge outward, also into the sea: there the channel of a line has its own
-        let mut known: Vec<bool> = (0..half.len()).map(|k| self.is_river(k)).collect();
+        let mut known: Vec<bool> = (0..v.len()).map(|k| self.is_river(k)).collect();
         self.outward(
             |k| self.is_river(k),
             |k| {
                 let (mut sum, mut count) = (0.0, 0.0);
-                if self.is_ocean(k) && self.band.half[k] < least {
-                    (sum, count) = (self.band.half[k], 1.0);
+                if let Some(x) = own(k).filter(|_| self.is_ocean(k)) {
+                    (sum, count) = (x, 1.0);
                 } else {
                     for (j, _) in self.around(k) {
                         if known[j] {
-                            sum += half[j];
+                            sum += v[j];
                             count += 1.0;
                         }
                     }
                 }
                 if count > 0.0 {
-                    half[k] = sum / count;
+                    v[k] = sum / count;
                     known[k] = true;
                 }
             },
         );
-        half
     }
 }
 
@@ -1851,6 +1895,17 @@ mod tests {
             .map(|i| shape[i] < 0.0 && half[i] < 0.0)
             .collect();
         (shape, shelf)
+    }
+
+    #[test]
+    fn a_line_tells_the_water_stage_so() {
+        let (l, shape, _) = line(|_, _| 20.0, 0);
+        let code = row(&l.half_for_stage(false, false), 30).abs();
+        assert!(row(&shape, 30) < 0.0);
+        let (half, share) = crate::water::line_parts(code);
+        assert_eq!(share, 1.0);
+        assert!((half - row(&l.half(), 30) as f64).abs() < 2e-3);
+        assert_eq!(line_code(1e6, 0.0), HALF_MOST);
     }
 
     #[test]
