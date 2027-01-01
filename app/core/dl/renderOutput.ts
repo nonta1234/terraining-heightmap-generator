@@ -103,14 +103,13 @@ export const prefetchTerrain = async (ctx: FetchContext, tiles: TileCoord[], job
  * limits) and a chunk worker resamples, runs stages 2–6 and writes its stored part to OPFS. A failed chunk is run
  * again on a new worker (MAX_CHUNK_RETRIES; not after an auth error or a cancel); the other chunks keep their files.
  * Pass 2: weighted sum of the chunks (crossfade at the seams; weight 1 on owned samples without it), band by band;
- * each row (y from −outer to ny + outer − 1, nx + 2 × outer samples) is handed to `sink` in order, then reused
+ * each row is handed to `sink` in order, then reused
  */
 export const renderOutput = async (
   ctx: FetchContext,
   pool: ChunkWorkerPool,
   output: string,
   whole: SampleGrid,
-  outer: number,
   /** Zoom ceiling of this output (the Preview's ZoomCaps; the source's maxZoom without them) */
   maxZoom: number,
   job: DownloadJob,
@@ -234,7 +233,6 @@ export const renderOutput = async (
       nx,
       ny,
       blend,
-      outer,
       storage: job.storage,
       fileName: name(c),
       dem: dem.mosaic!,
@@ -304,24 +302,22 @@ export const renderOutput = async (
   }))
   pool.stop()
 
-  // Pass 2, band by band: rows [b0, b1) of the image (−outer … ny + outer), each chunk adds its weighted rows
+  // Pass 2, band by band: rows [b0, b1) of the image, each chunk adds its weighted rows
   const ta = performance.now()
-  const width = nx + 2 * outer
-  const height = ny + 2 * outer
-  const rows = Math.max(1, Math.floor(BAND_SAMPLES / width))
-  const band = new Float32Array(rows * width)
+  const rows = Math.max(1, Math.floor(BAND_SAMPLES / nx))
+  const band = new Float32Array(rows * nx)
   const ranges = plan.chunks.map((c) => {
-    const rx = storedRange(c.x, blend, nx, outer)
-    const ry = storedRange(c.y, blend, ny, outer)
+    const rx = storedRange(c.x, blend, nx)
+    const ry = storedRange(c.y, blend, ny)
     const sw = rx.ext1 - rx.ext0
     const wx = new Float64Array(sw)
     for (let x = 0; x < sw; x++) wx[x] = axisWeight(c.x, blend, nx, rx.ext0 + x)
     return { c, rx, ry, sw, wx }
   })
-  for (let b0 = -outer; b0 < ny + outer; b0 += rows) {
+  for (let b0 = 0; b0 < ny; b0 += rows) {
     check()
-    report('assembling', within({ at: (b0 + outer) / height, upTo: Math.min(1, (b0 + outer + rows) / height) }, OUTPUT_BAR.assembling, 1), `${Math.round(100 * (b0 + outer) / height)}%`)
-    const b1 = Math.min(b0 + rows, ny + outer)
+    report('assembling', within({ at: b0 / ny, upTo: Math.min(1, (b0 + rows) / ny) }, OUTPUT_BAR.assembling, 1), `${Math.round(100 * b0 / ny)}%`)
+    const b1 = Math.min(b0 + rows, ny)
     band.fill(0)
     for (const { c, rx, ry, sw, wx } of ranges) {
       const y0 = Math.max(b0, ry.ext0)
@@ -332,14 +328,14 @@ export const renderOutput = async (
         const wy = axisWeight(c.y, blend, ny, y)
         if (wy === 0) continue
         const src = (y - y0) * sw
-        const dst = (y - b0) * width + rx.ext0 + outer
+        const dst = (y - b0) * nx + rx.ext0
         for (let x = 0; x < sw; x++) {
           const wt = wy * wx[x]!
           if (wt !== 0) band[dst + x]! += wt * stored[src + x]!
         }
       }
     }
-    for (let y = b0; y < b1; y++) sink(y, band.subarray((y - b0) * width, (y - b0 + 1) * width))
+    for (let y = b0; y < b1; y++) sink(y, band.subarray((y - b0) * nx, (y - b0 + 1) * nx))
   }
   check()
   return {

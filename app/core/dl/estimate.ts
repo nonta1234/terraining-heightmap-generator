@@ -11,7 +11,7 @@ import { outputZoom } from '~/core/grid/zoom'
 import { planTiles } from '~/core/fetch/plan'
 import { waterZoom } from '~/core/grid/waterZoom'
 import { getSource, getWaterSource } from '~/core/sources/definitions'
-import { CS2_RING_M, playableGrid } from './cs2'
+import { playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
 import type { DownloadJob, TileEstimate } from '~/types/dl'
 import type { Interpolation, SampleGrid } from '~/types/grid'
@@ -23,7 +23,7 @@ export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   const paddingMeters = dlPaddingMeters(job, createSampleGrid({ ...worldInput, paddingMeters: 0 }).spacing)
   const world = createSampleGrid({ ...worldInput, paddingMeters })
   const outputs: { grid: SampleGrid, cap: number | undefined }[] = job.cs2
-    ? [{ grid: playableGrid(world, paddingMeters + CS2_RING_M), cap: job.zoomCaps?.playable }, { grid: world, cap: job.zoomCaps?.world }]
+    ? [{ grid: playableGrid(world, paddingMeters), cap: job.zoomCaps?.playable }, { grid: world, cap: job.zoomCaps?.world }]
     : [{ grid: world, cap: job.zoomCaps?.world }]
 
   const dem = getSource(job.sourceId)

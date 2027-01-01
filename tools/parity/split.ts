@@ -24,7 +24,7 @@ const COLS = Number(args.cols ?? 2)
 const SAMPLING = (args.sampling ?? 'vertex') as 'vertex' | 'cell-center'
 const TOLERANCE_M = Number(args.tolerance ?? 0.05)
 
-/** The whole output of a plan with `cols` chunks along the longer side (nx × ny, outer ring 0) */
+/** The whole output of a plan with `cols` chunks along the longer side (nx × ny) */
 const render = (whole: SampleGrid, cols: number, c: Case) => {
   const { effects, water, erosion, table } = caseParams(c)
   const { nx, ny, padding: P } = whole
@@ -47,8 +47,8 @@ const render = (whole: SampleGrid, cols: number, c: Case) => {
       settings: stageSettings(c, water, g.spacing),
       table,
     })
-    const rx = storedRange(ch.x, blend, nx, 0)
-    const ry = storedRange(ch.y, blend, ny, 0)
+    const rx = storedRange(ch.x, blend, nx)
+    const ry = storedRange(ch.y, blend, ny)
     for (let y = ry.ext0; y < ry.ext1; y++) {
       const wy = axisWeight(ch.y, blend, ny, y)
       if (wy === 0) continue

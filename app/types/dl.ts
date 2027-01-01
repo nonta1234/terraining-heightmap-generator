@@ -16,8 +16,6 @@ export interface ChunkTask {
   ny: number
   /** Half width of the seam crossfade (samples) */
   blend: number
-  /** Samples kept beyond the whole grid's edge (storedRange) */
-  outer: number
   /** The page's DL folder (opfs.ts) */
   storage: string
   fileName: string
@@ -182,8 +180,6 @@ export interface DownloadResult {
   min: number
   max: number
   outputs: DownloadOutputStats[]
-  /** CS2: width of the crossfade outside the playable area (world pixels) */
-  cs2Ring?: number
   /** Chunk attempts that failed and were run again */
   retries: number
   /** Padding from the stages that are on (m; the CS2 playable map adds its ring) */
