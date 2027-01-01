@@ -109,7 +109,7 @@ uniform sampler2D uCorrection;
 uniform bool uUseCorrection;
 /**
  * The fresh water (m; water/level.ts): signed distance to its edge, height of its surface before it goes down to the sea,
- * way through the water to the sea, half width. 1e6 where there is none
+ * way through the water to the sea, half width (on the land beside it the levees). 1e6 where there is none
  */
 uniform sampler2D uLevel;
 /** uLevel holds fields, not the 1 x 1 placeholder */
@@ -151,6 +151,8 @@ const float CUT_M = 10.0;
 const float RAISE_M = 1.0;
 const float FREEBOARD_M = 0.1;
 const float SEA_REACH = 5.0;
+const float LEVEE_LAND = 0.04;
+const vec2 LEVEE_BANK = vec2(2.0, 4.0);
 
 /** Ground beside or under the fresh water as if it were not there: the seabed, or the land with its offset */
 float coastHeight(ivec2 i, float h, bool ocean, float tO, float shape) {
@@ -228,7 +230,14 @@ float stagedSample(ivec2 i) {
     float salt = tO * band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z));
     ground = mix(ground, surface - max(fresh, salt), wet);
   }
-  return min(ground, top);
+  ground = min(ground, top);
+  // A levee stands on beside the water that the grid has widened
+  if (uLandWidthFresh > 0.0 && shape > LEVEE_LAND * sp && w.w > 0.0) {
+    float q = floor(w.w / 2048.0);
+    float share = (w.w - 2048.0 * q) / 2047.0 * (1.0 - smoothstep(LEVEE_BANK.x, LEVEE_BANK.y, uLandWidthFresh / sp));
+    ground += max(coast + (q - 4096.0) / 64.0 - ground, 0.0) * share;
+  }
+  return ground;
 }
 
 #ifdef STAGED_HEIGHTS

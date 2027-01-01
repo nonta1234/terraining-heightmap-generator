@@ -1,6 +1,6 @@
 /**
  * Synthetic world for the parity tools: heights, an ocean left of a wavy coast, a lake, a river narrower than the
- * grid (thin water), a waterway line, two side by side, one that ends just before the coast, one over a dam between two ponds, a seabed and depth correction points. Everything is defined in whole-grid
+ * grid (thin water), a waterway line, two side by side, one that ends just before the coast, one over a dam between two ponds, levees along a piece of the river, a seabed and depth correction points. Everything is defined in whole-grid
  * sample coordinates (0 … nx − 1, 0 … ny − 1 is the core), so any part of the grid (the whole grid or a DL chunk) can be built
  * with the same values. Polygon edges are handed over like WaterRasterizer.finish() does.
  */
@@ -45,6 +45,9 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
   const demAt = (x: number, y: number) => {
     const pond = pondAt(x, y, 1)
     if (pond) return pond.z
+    // A plain along a piece of the river, with a levee on both sides
+    const off = Math.abs(x - riverX(y))
+    if (off < 12 && Math.abs(y - 0.5 * ny) < 0.06 * ny) return 100 + 4 * Math.exp(-(((off - 2) / 0.8) ** 2))
     const inland = Math.max(0, (x - coastX(y)) / nx)
     return 30 + 1400 * inland * (0.6 + 0.4 * Math.sin(x / 41) * Math.cos(y / 57))
       + 60 * Math.sin((x + 2 * y) / 9) + 25 * Math.cos((3 * x - y) / 5)
