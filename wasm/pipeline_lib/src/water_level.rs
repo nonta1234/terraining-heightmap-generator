@@ -1904,7 +1904,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bed_runs_on_into_the_sea() {
+    fn the_sea_goes_down_from_the_bed() {
         // 30 samples of sea (300 m) with a slope of 200 m; a river 10 m wide
         let (l, shape, level) = line(|_, _| 2.0, 30);
         let (path, half) = (l.path(), l.half_for_stage(false, false));
@@ -1941,7 +1941,10 @@ mod tests {
             .collect();
         let out = crate::water::apply(&vec![2.0; W * H], &fields, &settings, &table, W);
         let bed: Vec<f32> = (0..45).map(|x| row(&out, x)).collect();
-        // Nowhere a bar before the mouth, and no pit deeper than the river and the sea
+        // From the mouth on it only goes down, without a bar, and no deeper than the sea
+        assert!((1..30).all(|x| bed[x - 1] <= bed[x] + 1e-3), "{bed:?}");
+        // It leaves the bed of the river at once: no level stretch
+        assert!(bed[20] < bed[29] - 5.0, "{bed:?}");
         assert!(bed.iter().all(|&h| h < -18.0), "{bed:?}");
         assert!(bed.iter().all(|&h| h >= -40.0), "{bed:?}");
         // The sea away from the mouth keeps its slope
