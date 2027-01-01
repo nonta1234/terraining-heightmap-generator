@@ -141,3 +141,10 @@ export const profileTable = (ocean: WaterProfile, fresh: WaterProfile): Float32A
   rows.forEach((lut, r) => out.set(lut, r * PROFILE_LUT_SIZE))
   return out
 }
+
+/** Where (0..1 of the width) the slope into the fresh water reaches half of the depth first; half_depth_at in water.rs does the same */
+export const halfDepthAt = (table: Float32Array): number => {
+  const row = table.subarray(2 * PROFILE_LUT_SIZE, 3 * PROFILE_LUT_SIZE)
+  const k = Math.max(row.findIndex(p => p >= 0.5), 1)
+  return (k - 1 + Math.min((0.5 - row[k - 1]!) / (row[k]! - row[k - 1]!), 1)) / (PROFILE_LUT_SIZE - 1)
+}

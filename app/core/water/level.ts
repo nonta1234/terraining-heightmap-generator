@@ -19,6 +19,8 @@ import type { PackedWaterLevel, WaterLevelFields, WaterLevelGrid, WaterLevelInpu
 const PART_SAMPLES = 1 << 20
 /** Samples around a DL chunk that the shape of its water depends on: DAM_SAMPLES in water_level.rs and a little more */
 export const LEVEL_REACH_PX = 64
+/** And so many m, for the middle of the water (MIDDLE_MOST in water_level.rs): its way there, and from there to the edges */
+export const LEVEL_REACH_M = 225
 /** Fields hold more than this (m) where there is no water near, no way to the sea or no level */
 const NOWHERE = 1e5
 const FAR = 1e6
@@ -67,6 +69,7 @@ export class WaterLevelBuild {
     }
     const sea = this.sea ?? new Uint8Array(size.width * size.height).fill(255)
     const look = lookOf(put(0, this.builder.shape()), this.builder.half(), sea, size, spacing)
+    this.builder.finish_mouths()
     put(3, this.halfForStage())
     this.builder.finish_level()
     put(1, this.builder.level())
@@ -145,11 +148,13 @@ export const levelGridOf = ({ data }: PackedWaterLevel, g: SampleGrid): WaterLev
   const n = data.length / 4
   const level = new Float32Array(n)
   const path = new Float32Array(n)
+  const half = new Float32Array(n)
   for (let i = 0; i < n; i++) {
     level[i] = data[4 * i + 1]!
     path[i] = data[4 * i + 2]!
+    half[i] = data[4 * i + 3]!
   }
-  return { level, path, width: g.width, height: g.height, spacing: g.spacing, centerX: g.padding + (g.nx - 1) / 2, centerY: g.padding + (g.ny - 1) / 2 }
+  return { level, path, half, width: g.width, height: g.height, spacing: g.spacing, centerX: g.padding + (g.nx - 1) / 2, centerY: g.padding + (g.ny - 1) / 2 }
 }
 
 /** Where sample i of a grid (or a chunk of it) lies on a level grid of the same area, along one axis */
@@ -170,26 +175,28 @@ export const cropLevel = (l: WaterLevelGrid, g: SampleGrid): WaterLevelGrid => {
     for (let y = 0; y < height; y++) out.set(v.subarray((y0 + y) * l.width + x0, (y0 + y) * l.width + x0 + width), y * width)
     return out
   }
-  return { level: cut(l.level), path: cut(l.path), width, height, spacing: l.spacing, centerX: l.centerX - x0, centerY: l.centerY - y0 }
+  return { level: cut(l.level), path: cut(l.path), half: cut(l.half), width, height, spacing: l.spacing, centerX: l.centerX - x0, centerY: l.centerY - y0 }
 }
 
 /**
  * Level and way to the sea at the samples of a grid near its water (`shape`): linear between the samples of the level grid
- * that hold one; exactly theirs when the two grids are the same
+ * that hold one; exactly theirs when the two grids are the same. In the sea (`mask`) the path is the distance to the
+ * beds of the rivers, which is negative (WaterLevel::path), and the two do not mix
  */
-export const sampleLevel = (l: WaterLevelGrid, g: SampleGrid, shape: Float32Array): Pick<WaterLevelFields, 'level' | 'path'> => {
+export const sampleLevel = (l: WaterLevelGrid, g: SampleGrid, { shape, half }: Pick<WaterLevelFields, 'shape' | 'half'>, mask: Uint8Array): WaterLevelFields => {
   const { width, height } = g
   const level = new Float32Array(width * height).fill(FAR)
   const path = new Float32Array(width * height).fill(FAR)
   const at = new Int32Array(4)
   const share = new Float64Array(4)
-  const mean = (v: Float32Array) => {
+  // inSea: only of the samples in the sea; false: those count as 0
+  const mean = (v: Float32Array, inSea: boolean | null) => {
     let sum = 0
     let weight = 0
     for (let k = 0; k < 4; k++) {
       const c = v[at[k]!]!
-      if (share[k]! <= 0 || c >= NOWHERE) continue
-      sum += share[k]! * c
+      if (share[k]! <= 0 || c >= NOWHERE || (inSea && l.path[at[k]!]! >= 0)) continue
+      sum += share[k]! * (inSea === false ? Math.max(c, 0) : c)
       weight += share[k]!
     }
     return weight > 0 ? sum / weight : FAR
@@ -202,7 +209,8 @@ export const sampleLevel = (l: WaterLevelGrid, g: SampleGrid, shape: Float32Arra
     const down = l.height > 1 ? l.width : 0
     for (let x = 0; x < width; x++) {
       const i = y * width + x
-      if (shape[i]! >= NOWHERE) continue
+      const sea = (mask[i]! & WATER_OCEAN) !== 0
+      if (shape[i]! >= NOWHERE && !sea) continue
       const u = onLevel(l, g, x, 'x')
       if (u < 0 || u > l.width - 1) continue
       const x0 = Math.min(Math.floor(u), Math.max(l.width - 2, 0))
@@ -217,9 +225,10 @@ export const sampleLevel = (l: WaterLevelGrid, g: SampleGrid, shape: Float32Arra
       share[1] = tx * (1 - ty)
       share[2] = (1 - tx) * ty
       share[3] = tx * ty
-      level[i] = mean(l.level)
-      path[i] = mean(l.path)
+      if (sea) half[i] = mean(l.half, true)
+      level[i] = mean(l.level, null)
+      path[i] = mean(l.path, sea)
     }
   }
-  return { level, path }
+  return { shape, half, level, path }
 }

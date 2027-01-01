@@ -6,7 +6,7 @@
  */
 import { FloatType, UnsignedByteType, type BufferGeometry, type DataTexture } from 'three'
 import { findSeaLevel } from '~/core/water/seaLevel'
-import { PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
+import { halfDepthAt, PROFILE_LUT_SIZE, profileTable } from '~/core/water/profile'
 import { createDataTexture, createFilteredTexture, createProfileTexture, createQuadTexture } from './textures'
 import { createFreshGeometry } from './geometry'
 import { markSeaReach } from './seaReach'
@@ -212,6 +212,7 @@ export class WaterLayer {
       u.uDepthFresh.value = st.depthFresh
       u.uWidthOcean.value = st.ocean.waterWidth
       u.uWidthFresh.value = st.fresh.waterWidth
+      u.uHalfDepthAt.value = halfDepthAt(this.profileData)
       u.uLandWidthOcean.value = st.ocean.landWidth
       u.uLandWidthFresh.value = st.fresh.landWidth
       u.uLandOffset.value = st.landOffset

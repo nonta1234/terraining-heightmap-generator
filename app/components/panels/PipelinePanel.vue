@@ -400,7 +400,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <h3 class="section-title"><SectionIcon name="waves" />Shore profile</h3>
-            <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. Along rivers and lakes, the land may be adjusted over 2 pixels or more so that the shoreline looks natural (0 turns this off). Drag the curve's points or pick a preset.</HelpTip>
+            <HelpTip label="Shore profile">The shape of the slope at the shoreline, for the ocean and fresh water separately: down into the water over the water width, and up onto the land over the land width. In rivers too narrow for the water width it gets narrower, so that at least half of the depth is reached in the middle. Along rivers and lakes, the land may be adjusted over 2 pixels or more so that the shoreline looks natural (0 turns this off). Drag the curve's points or pick a preset.</HelpTip>
             <button type="button" class="icon-button" title="Reset the shore profiles" aria-label="Reset shore profiles" @click="st.resetProfile()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
@@ -432,14 +432,14 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="thin-water"><SectionIcon name="stream" />Thin water channels</label>
-            <HelpTip label="Thin water channels">Rivers narrower than about two samples break up or vanish at this resolution. This carves a channel along them, as deep as the fresh water profile would make it, and shallower where the river is narrower than a sample.</HelpTip>
+            <HelpTip label="Thin water channels">Rivers narrower than about two samples break up or vanish at this resolution. This carves a channel along them, as deep as the fresh water profile would make it, and shallower where the river is narrower than a sample, but at least half as deep as the fresh water depth.</HelpTip>
             <ToggleSwitch v-model="water.thinWater" name="thin-water" label="Thin water channels" />
           </div>
         </div>
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="water-lines"><SectionIcon name="polyline" />Water lines</label>
-            <HelpTip label="Water lines">Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the line width. Their slope into the water is a quarter of the fresh water width, but at least 10 m unless that is narrower, so that a wide slope for lakes does not leave them without depth.</HelpTip>
+            <HelpTip label="Water lines">Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the line width.</HelpTip>
             <ToggleSwitch v-model="water.waterLines" name="water-lines" label="Water lines" />
             <button type="button" class="icon-button" title="Reset the line width" aria-label="Reset water lines" @click="st.resetWaterLines()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
