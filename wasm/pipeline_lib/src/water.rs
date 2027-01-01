@@ -28,8 +28,9 @@ const FREEBOARD_M: f64 = 0.1;
 /// In the middle of a river at least this share of the depth is reached: where the slope is too wide for that, it gets
 /// narrower (user decision 2027-01-01), also in water narrower than a sample
 const LEAST_DEPTH: f64 = 0.5;
-/// The bed of a river runs on into the sea as deep as it is, and the lower one of the two counts (user decision 2027-01-01). Its
-/// sides rise over the width of its slope, but at least so many samples
+/// At a mouth the slope of the sea starts at the bed of the river, as if that were the land, and not at the surface: it goes down
+/// from there without a bend (user decision 2027-01-02). To the sides that start rises to the surface over the width of the
+/// slope of the river, but at least over so many samples
 const MOUTH_SIDE: f64 = 3.0;
 /// From here on (samples off the shoreline) the land holds a levee instead of the half width of the water (water_level.rs)
 const LEVEE_LAND: f64 = 0.04;
@@ -196,7 +197,7 @@ pub fn apply(
             if share > 0.0 {
                 let river =
                     t_f * narrow(half) * fmin(band(2, -fmin(shape, sdf), slope), middle(half));
-                bed = fmin(coast, s.sea_level - river * share);
+                bed = s.sea_level - mix(river * share, t_o, band(0, -sdf, s.width_ocean));
             }
             out[i] = bed as f32;
             continue;
@@ -272,7 +273,7 @@ pub fn apply(
             let sea = if is_shelf {
                 0.0
             } else {
-                t_o * band(0, -fmin(shape, sdf), s.width_ocean) * salt
+                mix(fresh, t_o, band(0, -fmin(shape, sdf), s.width_ocean) * salt)
             };
             g = mix(g, surface - fmax(fresh, sea), wet);
         }

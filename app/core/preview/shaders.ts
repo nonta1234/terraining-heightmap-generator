@@ -209,13 +209,13 @@ float stagedSample(ivec2 i) {
   float sp = uSpacing;
   float sdf = texelFetch(uSdf, i, 0).r;
   if (ocean) {
-    // The bed of a river runs on into the sea, and the lower one counts: w.z holds how far beside that bed this is, w.w its middle
+    // At a mouth the slope of the sea starts at the bed of the river: w.z holds how far beside the way of that bed this is, w.w its middle
     if (w.z >= 0.0) return coast;
     float slope = slopeWidth(w.w);
     float share = 1.0 - smoothstep(0.0, max(slope, MOUTH_SIDE * sp), max(-1.0 - w.z, 0.0));
     if (share <= 0.0) return coast;
     float river = tF * narrowShare(w.w) * min(band(2, -min(shape, sdf), slope), middleDepth(w.w));
-    return min(coast, uSeaLevel - river * share);
+    return uSeaLevel - mix(river * share, tO, band(0, -sdf, uWidthOcean));
   }
   if (shape >= NOWHERE) return coast;
   float surface = freshLevel(w, h);
@@ -240,7 +240,7 @@ float stagedSample(ivec2 i) {
     float flatness = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
     float bed = mix(band(2, e, slopeWidth(w.w)), middleDepth(min(w.w, sp)) * smoothstep(0.0, 0.5 * sp, e), flatness);
     float fresh = max(tF * narrowShare(w.w) * bed, SHELF_M);
-    float salt = isShelf ? 0.0 : tO * band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z));
+    float salt = isShelf ? 0.0 : mix(fresh, tO, band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z)));
     ground = mix(ground, surface - max(fresh, salt), wet);
   }
   ground = min(ground, top);
