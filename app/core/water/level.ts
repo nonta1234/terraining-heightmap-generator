@@ -143,6 +143,10 @@ export const buildWaterShape = (input: WaterLevelInput, g: SampleGrid) => build(
 export const packedLevelBuffers = ({ data, mesh, look }: PackedWaterLevel) =>
   [data.buffer, mesh.positions.buffer, mesh.indices.buffer, look.data.buffer] as ArrayBuffer[]
 
+/** The buffers of an input but for the heights, to transfer it to a worker and back */
+export const levelInputBuffers = ({ mask, fields, thin, lines }: Omit<WaterLevelInput, 'heights'>) =>
+  [mask, fields.sdf, fields.toOcean, fields.toFresh, thin.thinDist, thin.thinHalf, lines].map(v => v.buffer as ArrayBuffer)
+
 /** The surface of a Preview for its DL */
 export const levelGridOf = ({ data }: PackedWaterLevel, g: SampleGrid): WaterLevelGrid => {
   const n = data.length / 4
