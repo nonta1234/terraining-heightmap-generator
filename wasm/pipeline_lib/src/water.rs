@@ -4,6 +4,7 @@
 //! The fresh water has one surface W (water_level.rs), and the ground is made from it: the bed below, the bank from it up or down
 //! to the land. So the water and the ground meet at the shoreline by construction
 
+use crate::water_level::{HALF_MOST, LINE_CODE};
 use wasm_bindgen::prelude::*;
 
 const PROFILE_LUT_SIZE: usize = 256;
@@ -25,6 +26,10 @@ const CUT_M: f64 = 10.0;
 const RAISE_M: f64 = 1.0;
 /// Land right beside the water stands at least this much (m) over it, where RAISE_M allows
 const FREEBOARD_M: f64 = 0.1;
+/// The slope into a water line is this share of the slope into other fresh water, so that a wide one for lakes does not leave the
+/// streams without depth (user decision 2027-01-01), but not less than so many m, where it is not narrower itself
+const LINE_SLOPE: f64 = 0.25;
+const LINE_SLOPE_M: f64 = 10.0;
 /// How far (samples) into the sea a river keeps some of its depth, so that it does not end at a beach under water
 const SEA_REACH: f64 = 5.0;
 /// From here on (samples off the shoreline) the land holds a levee instead of the half width of the water (water_level.rs)
@@ -71,6 +76,20 @@ fn profile_at(table: &[f32], row: usize, t: f64) -> f64 {
     mix(table[base] as f64, table[base + 1] as f64, x - k)
 }
 
+/// Half width (m) and share of a water line in a number of line_code (water_level.rs)
+#[inline]
+pub fn line_parts(code: f32) -> (f64, f64) {
+    if code < 512.0 {
+        return (code as f64, 0.0);
+    }
+    let bits = code.to_bits() - LINE_CODE;
+    let root = (bits & 0xffff) as f64 / 65535.0;
+    (
+        HALF_MOST as f64 * root * root,
+        fmin((bits >> 16) as f64 / 8191.0, 1.0),
+    )
+}
+
 pub struct WaterStageFields<'a> {
     pub mask: &'a [u8],
     pub sdf: &'a [f32],
@@ -79,7 +98,7 @@ pub struct WaterStageFields<'a> {
     pub shape: &'a [f32],
     pub level: &'a [f32],
     pub path: &'a [f32],
-    /// On the land the levees, and negative in the water on the shelf beside it: WaterLevel::half_for_stage
+    /// With the share of a water line in it, on the land the levees, and negative in the water on the shelf beside it: WaterLevel::half_for_stage
     pub half: &'a [f32],
     pub correction: Option<&'a [f32]>,
     pub bathymetry: Option<&'a [f32]>,
@@ -117,14 +136,17 @@ pub fn apply(
             1.0
         }
     };
-    // Share of the depth in the middle of water of one sample to each side, the narrowest the grid holds
-    let least = band(2, sp, s.width_fresh);
-    // Depth share of water narrower than that, by its real width
-    let narrow = |half: f64| {
-        if half >= sp || least < 1e-6 {
+    let line_width = fmin(
+        s.width_fresh,
+        fmax(LINE_SLOPE * s.width_fresh, LINE_SLOPE_M),
+    );
+    // Depth share of water narrower than one sample to each side, the narrowest the grid holds, by its real width.
+    // least: share of the depth in the middle of such water
+    let narrow = |half: f64, width: f64, least: f64| {
+        if half >= fmin(sp, HALF_MOST as f64) || least < 1e-6 {
             return 1.0;
         }
-        fmin(band(2, half, s.width_fresh) / least, 1.0) * fmin(2.0 * half / sp, 1.0)
+        fmin(band(2, half, width) / least, 1.0) * fmin(2.0 * half / sp, 1.0)
     };
     let levees = if s.land_width_fresh > 0.0 {
         1.0 - smoothstep(LEVEE_BANK.0, LEVEE_BANK.1, s.land_width_fresh / sp)
@@ -171,14 +193,18 @@ pub fn apply(
         }
         // Water right beside the land stays shallow, so that the ground does not go under the surface before the shoreline
         let is_shelf = (f.half[i] as f64) < 0.0;
-        let half = (f.half[i] as f64).abs();
+        let (half, line) = line_parts(f.half[i].abs());
+        // Width of the slope into the water here (not on land with a levee, which has no use for it)
+        let width_fresh = mix(s.width_fresh, line_width, line);
+        let least = band(2, sp, width_fresh);
         if ocean {
             // A river runs on under the sea for some samples
             let mut bed = coast;
             if shape < SEA_REACH * sp {
-                let deep = t_f * band(2, fmax(half, sp), s.width_fresh) * narrow(half);
+                let deep =
+                    t_f * band(2, fmax(half, sp), width_fresh) * narrow(half, width_fresh, least);
                 let run = deep * (1.0 - fmax(shape, 0.0) / (SEA_REACH * sp));
-                let edge = t_f * band(2, -fmin(shape, sdf), 2.0 * s.width_fresh);
+                let edge = t_f * band(2, -fmin(shape, sdf), 2.0 * width_fresh);
                 bed = fmin(coast, s.sea_level - fmin(run, edge));
             }
             out[i] = bed as f32;
@@ -242,9 +268,12 @@ pub fn apply(
                 fmax(-shape - SHELF * sp, 0.0)
             };
             let flat = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
-            let slope = band(2, e, s.width_fresh);
+            let slope = band(2, e, width_fresh);
             let bottom = least * smoothstep(0.0, 0.5 * sp, e);
-            let fresh = fmax(t_f * narrow(half) * mix(slope, bottom, flat), SHELF_M);
+            let fresh = fmax(
+                t_f * narrow(half, width_fresh, least) * mix(slope, bottom, flat),
+                SHELF_M,
+            );
             let sea = if is_shelf {
                 0.0
             } else {
@@ -253,10 +282,11 @@ pub fn apply(
             g = mix(g, surface - fmax(fresh, sea), wet);
         }
         g = fmin(g, top);
-        // A levee stands on beside the water that the grid has widened. half is levee_code here
-        if levees > 0.0 && shape > LEVEE_LAND * sp && half > 0.0 {
-            let q = (half / 2048.0).floor();
-            let share = (half - 2048.0 * q) / 2047.0;
+        // A levee stands on beside the water that the grid has widened. code is levee_code here
+        if levees > 0.0 && shape > LEVEE_LAND * sp && f.half[i] > 0.0 {
+            let code = f.half[i] as f64;
+            let q = (code / 2048.0).floor();
+            let share = (code - 2048.0 * q) / 2047.0;
             g += fmax(coast + (q - 4096.0) / 64.0 - g, 0.0) * share * levees;
         }
         out[i] = g as f32;
@@ -321,6 +351,7 @@ pub fn apply_water_stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::water_level::line_code;
 
     const W: usize = 9;
     const SP: f64 = 10.0;
@@ -397,6 +428,51 @@ mod tests {
             assert!(row[2] == land && row[1] == land, "{row:?}");
             assert!(row[4] < 20.0, "{row:?}");
         }
+    }
+
+    /// Depth in the middle of water of three samples with this slope width (m); line: all of it is a water line of 10 m
+    fn depth(width_fresh: f64, line: bool) -> f64 {
+        let n = W * W;
+        let shape: Vec<f32> = (0..n)
+            .map(|i| ((i % W) as f32 - 4.0).abs() * 10.0 - 15.0)
+            .collect();
+        let far = vec![1e6f32; n];
+        let half = line_code(5.0, if line { 1.0 } else { 0.0 });
+        let f = WaterStageFields {
+            mask: &vec![0; n],
+            sdf: &shape,
+            to_ocean: &far,
+            shape: &shape,
+            level: &vec![20.0; n],
+            path: &far,
+            half: &vec![half; n],
+            correction: None,
+            bathymetry: None,
+        };
+        let s = WaterStageSettings {
+            sea_level: 0.0,
+            depth_ocean: 40.0,
+            depth_fresh: 40.0,
+            width_ocean: 160.0,
+            width_fresh,
+            land_width_ocean: 50.0,
+            land_width_fresh: 20.0,
+            land_offset: 0.0,
+            use_bathymetry: false,
+            spacing: SP,
+        };
+        20.0 - apply(&vec![24.0; n], &f, &s, &table(), W)[4 * W + 4] as f64
+    }
+
+    #[test]
+    fn a_water_line_has_a_quarter_of_the_slope() {
+        assert!((depth(100.0, true) - depth(25.0, false)).abs() < 1e-3);
+        assert!(depth(100.0, true) > 3.0 * depth(100.0, false));
+        // Not less than 10 m, and never wider than what is set
+        for width in [0.0, 5.0, 10.0] {
+            assert!((depth(width, true) - depth(width, false)).abs() < 5e-3);
+        }
+        assert!((depth(20.0, true) - depth(10.0, false)).abs() < 5e-3);
     }
 
     #[test]

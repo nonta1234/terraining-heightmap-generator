@@ -439,7 +439,7 @@ const RESET_ICON = 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4'
         <div class="section">
           <div class="section-head">
             <label class="section-title" for="water-lines"><SectionIcon name="polyline" />Water lines</label>
-            <HelpTip label="Water lines">Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the line width.</HelpTip>
+            <HelpTip label="Water lines">Carves channels along the waterway lines (streams and rivers drawn as lines, without an area) with the line width. Their slope into the water is a quarter of the fresh water width, but at least 10 m unless that is narrower, so that a wide slope for lakes does not leave them without depth.</HelpTip>
             <ToggleSwitch v-model="water.waterLines" name="water-lines" label="Water lines" />
             <button type="button" class="icon-button" title="Reset the line width" aria-label="Reset water lines" @click="st.resetWaterLines()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="RESET_ICON" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
