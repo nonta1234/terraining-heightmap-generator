@@ -2,7 +2,7 @@
  * Geometry of the preview scene besides the terrain planes: the water surface triangles and the strips along the
  * area edges (water sides and ground cross-section)
  */
-import { BufferAttribute, BufferGeometry } from 'three'
+import { BufferAttribute, BufferGeometry, Sphere } from 'three'
 import { meshSample } from './meshLimits'
 import type { SampleGrid } from '~/types/grid'
 import type { MeshSegments } from '~/types/preview'
@@ -14,6 +14,8 @@ export const createFreshGeometry = (mesh: FreshMesh) => {
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(mesh.positions, 2))
   geometry.setIndex(new BufferAttribute(mesh.indices, 1))
+  // three.js would work it out from x, y and z to sort the meshes: NaN without a z. Never culled, and sorted by renderOrder
+  geometry.boundingSphere = new Sphere()
   return geometry
 }
 

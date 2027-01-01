@@ -183,15 +183,24 @@ const inCorner = (index: BucketIndex, cx: number, cy: number, nx: number, ny: nu
  * The distance to the shore (sdf, m, negative in the water; changed in place) of the samples in thin water. The water fields
  * find out by the mask on both sides of an edge whether it is a shore, which fails where the water is narrower than the
  * samples: a sample that happens to lie in such a river took the distance to some other shore, and was carved into a pit
- * far deeper than the river. The banks here are shores for sure, so no sample in the water is farther from the shore than from them
+ * far deeper than the river. The banks here are shores for sure, so no sample in the water is farther from the shore than from them.
+ * Not where the sea is right behind them: the line across a river mouth, from shore to shore, is such a bank by its ends alone
  */
 export const tightenThinShore = (sdf: Float32Array, mask: Uint8Array, banks: Float32Array, { width, height }: RasterSize, spacing: number) => {
   // From a sample in the thin water to the nearer bank
   const reach = THIN_MAX_WIDTH_PX / 2
-  forSamplesNear(banks, { width, height }, reach, (i, r) => {
+  forSamplesNear(banks, { width, height }, reach, (i, r, s, t) => {
     if ((mask[i]! & (WATER_OCEAN | WATER_FRESH)) !== WATER_FRESH) return
     const d = -r * spacing
-    if (d > sdf[i]!) sdf[i] = d
+    if (d <= sdf[i]!) return
+    // A sample behind the bank (the water is on its left): 1 px on, so that the nearest one is never before it
+    const dx = banks[s * 4 + 2]! - banks[s * 4]!
+    const dy = banks[s * 4 + 3]! - banks[s * 4 + 1]!
+    const len = Math.hypot(dx, dy) || 1
+    const x = Math.round(banks[s * 4]! + dx * t + dy / len)
+    const y = Math.round(banks[s * 4 + 1]! + dy * t - dx / len)
+    if (x >= 0 && y >= 0 && x < width && y < height && mask[y * width + x]! & WATER_OCEAN) return
+    sdf[i] = d
   })
 }
 
@@ -416,8 +425,11 @@ class BucketIndex {
 /** Widest water line (m; ADR 0005 §26) */
 export const MAX_LINE_WIDTH_M = 15
 
-/** Each sample within reach (px) of a segment (x0, y0, x1, y1 each, px) with its distance to it (px); a sample may come more than once */
-const forSamplesNear = (segments: Float32Array, size: RasterSize, reach: number, visit: (i: number, r: number) => void) => {
+/**
+ * Each sample within reach (px) of a segment (x0, y0, x1, y1 each, px) with its distance to it (px), the number of the segment and the
+ * place on it (0..1); a sample may come more than once
+ */
+const forSamplesNear = (segments: Float32Array, size: RasterSize, reach: number, visit: (i: number, r: number, s: number, t: number) => void) => {
   const count = segments.length / 4
   for (let s = 0; s < count; s++) {
     const x0 = segments[s * 4]!
@@ -441,7 +453,7 @@ const forSamplesNear = (segments: Float32Array, size: RasterSize, reach: number,
           // Distance to the whole segment (the pieces only limit the scan)
           const t = len2 > 0 ? Math.min(Math.max(((i - x0) * dx + (j - y0) * dy) / len2, 0), 1) : 0
           const r = Math.hypot(i - x0 - dx * t, j - y0 - dy * t)
-          if (r <= reach) visit(j * size.width + i, r)
+          if (r <= reach) visit(j * size.width + i, r, s, t)
         }
       }
     }
