@@ -66,8 +66,7 @@ export interface WaterLevelFields {
   /** Way through the water to the sea (m); 1e6 m without one */
   path: Float32Array
   /**
-   * Half width (m) of the water, up to 255 m; less than a sample only where it is narrower than the grid. Where it is a water
-   * line, with the share of that (line_code in water_level.rs). On the land beside it the levees to
+   * Way (m) from the edge of the water to its middle, 100 m at most; less than a sample only where it is narrower than the grid, by its real width. On the land beside it the levees to
    * keep, as one number for the water stage (levee_code in water_level.rs), 0 without one
    */
   half: Float32Array
@@ -109,6 +108,8 @@ export interface WaterLook extends RasterSize {
 export interface WaterLevelGrid {
   level: Float32Array
   path: Float32Array
+  /** Used in the sea only, where it holds the middle of the river at the nearest mouth */
+  half: Float32Array
   width: number
   height: number
   /** m */

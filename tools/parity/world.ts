@@ -30,7 +30,7 @@ export const previewLevel = (g: SampleGrid, f: WorldFields, heights: Float32Arra
 /** Fields of the water stage on a DL grid (dlChunkWorker): its own shape, the surface from the preview's */
 export const stageFields = (g: SampleGrid, f: WorldFields, heights: Float32Array, options: WaterLevelOptions, seaLevel: number, level: WaterLevelGrid): Omit<WaterStageFields, 'correction' | 'bathymetry'> => {
   const shape = buildWaterShape(levelInput(f, heights, options, seaLevel), g)
-  return { mask: f.mask, sdf: f.sdf, toOcean: f.toOcean, ...shape, ...sampleLevel(level, g, shape.shape) }
+  return { mask: f.mask, sdf: f.sdf, toOcean: f.toOcean, ...sampleLevel(level, g, shape, f.mask) }
 }
 export { cropLevel, levelGridOf } from '~/core/water/level'
 
