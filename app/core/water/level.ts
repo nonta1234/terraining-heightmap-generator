@@ -26,6 +26,9 @@ const FAR = 1e6
 /** buildWaterLook, or what does it elsewhere. shape and half may be transferred, sea may not */
 type LookOf<T> = (shape: Float32Array, half: Float32Array, sea: Uint8Array, size: RasterSize, spacing: number) => T
 
+/** For WaterLevelSetup: a chunk of a download decides about the same samples as the whole output */
+export const oddStart = (g: SampleGrid) => ({ x: globalIndex(g, 0, 'x') % 2 !== 0, y: globalIndex(g, 0, 'y') % 2 !== 0 })
+
 /** The computation in parts: rows in order, then one of the ends. free() when done */
 export class WaterLevelBuild {
   private readonly builder: WaterLevel
@@ -64,7 +67,7 @@ export class WaterLevelBuild {
     }
     const sea = this.sea ?? new Uint8Array(size.width * size.height).fill(255)
     const look = lookOf(put(0, this.builder.shape()), this.builder.half(), sea, size, spacing)
-    put(3, this.builder.half_and_levees())
+    put(3, this.halfForStage())
     this.builder.finish_level()
     put(1, this.builder.level())
     put(2, this.builder.path())
@@ -82,8 +85,12 @@ export class WaterLevelBuild {
     return this.shape()
   }
 
+  private halfForStage() {
+    return this.builder.half_for_stage(this.setup.odd.x, this.setup.odd.y)
+  }
+
   private shape() {
-    return { shape: this.builder.shape(), half: this.builder.half_and_levees() }
+    return { shape: this.builder.shape(), half: this.halfForStage() }
   }
 
   free() {
@@ -108,26 +115,26 @@ export const levelRows = function* ({ mask, heights, fields, thin }: Omit<WaterL
   }
 }
 
-const build = <T>(input: WaterLevelInput, size: RasterSize, spacing: number, end: (b: WaterLevelBuild) => T): T => {
-  const b = new WaterLevelBuild({ size, spacing, lines: input.lines, options: input.options, seaLevel: input.seaLevel })
+const build = <T>(input: WaterLevelInput, g: SampleGrid, end: (b: WaterLevelBuild) => T): T => {
+  const b = new WaterLevelBuild({ size: { width: g.width, height: g.height }, odd: oddStart(g), spacing: g.spacing, lines: input.lines, options: input.options, seaLevel: input.seaLevel })
   try {
-    for (const rows of levelRows(input, size.width)) b.add(rows)
+    for (const rows of levelRows(input, g.width)) b.add(rows)
     return end(b)
   } finally {
     b.free()
   }
 }
 
-export const buildPackedWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishPacked(buildWaterLook))
+export const buildPackedWaterLevel = (input: WaterLevelInput, g: SampleGrid) => build(input, g, b => b.finishPacked(buildWaterLook))
 
 /** The same with the look made in a worker beside the rest */
-export const buildPackedWaterLevelBeside = (input: WaterLevelInput, size: RasterSize, spacing: number, lookOf: LookOf<Promise<WaterLook>>): Promise<PackedWaterLevel> =>
-  withLook(build(input, size, spacing, b => b.finishPacked(lookOf)))
+export const buildPackedWaterLevelBeside = (input: WaterLevelInput, g: SampleGrid, lookOf: LookOf<Promise<WaterLook>>): Promise<PackedWaterLevel> =>
+  withLook(build(input, g, b => b.finishPacked(lookOf)))
 
 export const withLook = async ({ look, ...rest }: Omit<PackedWaterLevel, 'look'> & { look: Promise<WaterLook> }): Promise<PackedWaterLevel> => ({ ...rest, look: await look })
 
-export const buildWaterLevel = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finish())
-export const buildWaterShape = (input: WaterLevelInput, size: RasterSize, spacing: number) => build(input, size, spacing, b => b.finishShape())
+export const buildWaterLevel = (input: WaterLevelInput, g: SampleGrid) => build(input, g, b => b.finish())
+export const buildWaterShape = (input: WaterLevelInput, g: SampleGrid) => build(input, g, b => b.finishShape())
 
 /** Its buffers, to transfer it */
 export const packedLevelBuffers = ({ data, mesh, look }: PackedWaterLevel) =>

@@ -25,11 +25,11 @@ const levelInput = (f: WorldFields, heights: Float32Array, options: WaterLevelOp
 
 /** The surface of the fresh water on the preview's grid, as the shader takes it (fetchCoordinatorWorker) */
 export const previewLevel = (g: SampleGrid, f: WorldFields, heights: Float32Array, options: WaterLevelOptions, seaLevel: number) =>
-  buildPackedWaterLevel(levelInput(f, heights, options, seaLevel), g, g.spacing)
+  buildPackedWaterLevel(levelInput(f, heights, options, seaLevel), g)
 
 /** Fields of the water stage on a DL grid (dlChunkWorker): its own shape, the surface from the preview's */
 export const stageFields = (g: SampleGrid, f: WorldFields, heights: Float32Array, options: WaterLevelOptions, seaLevel: number, level: WaterLevelGrid): Omit<WaterStageFields, 'correction' | 'bathymetry'> => {
-  const shape = buildWaterShape(levelInput(f, heights, options, seaLevel), g, g.spacing)
+  const shape = buildWaterShape(levelInput(f, heights, options, seaLevel), g)
   return { mask: f.mask, sdf: f.sdf, toOcean: f.toOcean, ...shape, ...sampleLevel(level, g, shape.shape) }
 }
 export { cropLevel, levelGridOf } from '~/core/water/level'

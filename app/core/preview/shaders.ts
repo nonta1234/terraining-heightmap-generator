@@ -109,7 +109,7 @@ uniform sampler2D uCorrection;
 uniform bool uUseCorrection;
 /**
  * The fresh water (m; water/level.ts): signed distance to its edge, height of its surface before it goes down to the sea,
- * way through the water to the sea, half width (on the land beside it the levees). 1e6 where there is none
+ * way through the water to the sea, half width (on the land beside it the levees; negative on the shelf beside the land). 1e6 where there is none
  */
 uniform sampler2D uLevel;
 /** uLevel holds fields, not the 1 x 1 placeholder */
@@ -191,6 +191,8 @@ float stagedSample(ivec2 i) {
   float tF = max(uDepthFresh + c, 0.0);
   float tO = max((uUseBathymetry ? max(uSeaLevel - texelFetch(uBathymetry, i, 0).r, uDepthOcean) : uDepthOcean) + c, 0.0);
   vec4 w = texelFetch(uLevel, i, 0);
+  bool isShelf = w.w < 0.0;
+  w.w = abs(w.w);
   float shape = w.x;
   float coast = coastHeight(i, h, ocean, tO, shape);
   if (shape >= NOWHERE) return coast;
@@ -223,11 +225,11 @@ float stagedSample(ivec2 i) {
     // Water of a few samples has a level bottom, which does not change with the place of the samples in it
     float low = shape;
     for (int k = 0; k < 9; k++) low = min(low, texelFetch(uLevel, clamp(i + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), ivec2(uSide) - 1), 0).r);
-    float e = max(-shape - SHELF * sp, 0.0);
+    float e = isShelf ? 0.0 : max(-shape - SHELF * sp, 0.0);
     float flatness = 1.0 - smoothstep(1.7 * sp, 2.3 * sp, -low);
     float bed = mix(band(2, e, uWidthFresh), least * smoothstep(0.0, 0.5 * sp, e), flatness);
     float fresh = max(tF * narrowDepth(w.w, least) * bed, SHELF_M);
-    float salt = tO * band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z));
+    float salt = isShelf ? 0.0 : tO * band(0, -min(shape, sdf), uWidthOcean) * (1.0 - upRiver(w.z));
     ground = mix(ground, surface - max(fresh, salt), wet);
   }
   ground = min(ground, top);

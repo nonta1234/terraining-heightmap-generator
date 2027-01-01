@@ -29,7 +29,7 @@ const update = () => {
   const options: WaterLevelOptions = { thinWater: water.thinWater, waterLines: water.waterLines, lineWidth: water.lineWidth }
   const input = levelInput(options)
   if (!input) return
-  const { result, cancel } = buildLevelInWorker(input, input.grid, input.grid.spacing)
+  const { result, cancel } = buildLevelInWorker(input, input.grid)
   stop = cancel
   result.then((level) => {
     stop = undefined

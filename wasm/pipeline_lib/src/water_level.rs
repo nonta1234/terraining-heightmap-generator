@@ -84,6 +84,13 @@ const LEVEE_ALONG: f32 = 4.0;
 const LEVEE_END: (f32, f32) = (2.5, 5.0);
 /// Land from here on (samples off the shoreline) holds the levee in place of the half width
 const LEVEE_LAND: f32 = 0.03;
+/// Water beside land that lies deeper (samples off the shoreline) than the shelf, and by how much a sample beside it has to lie
+/// further in, round after round: the outermost first. No round numbers, on which samples often lie: rounding, which differs between
+/// the chunks of a download, would decide about them
+const BED_FROM: f32 = 0.547;
+/// Samples less than this (samples) inside the shoreline count as land there
+const SHELF_WET: f32 = 0.013;
+const SHELF_STEPS: [f32; 3] = [0.503, 0.197, -0.013];
 /// How far (samples) into the sea a river keeps some of its depth: SEA_REACH in water.rs, and a little more
 const SEA_SAMPLES: f32 = 6.0;
 
@@ -383,9 +390,14 @@ impl WaterLevel {
 
     /// half() for the water stage: on the land beside the water, which needs no width, the levee instead. How much (m) the
     /// ground there has to be higher for the levee to stand off the water, and the share of it, in one number (levee_code);
-    /// 0 without a levee
-    pub fn half_and_levees(&self) -> Vec<f32> {
-        self.spread(&self.with_levees(), FAR)
+    /// 0 without a levee. In the water it is negative on the samples of the shelf beside the land (shelf()). odd_x, odd_y: whether
+    /// the first column and row have an odd place in the whole output, which a chunk of a download is a part of
+    pub fn half_for_stage(&self, odd_x: bool, odd_y: bool) -> Vec<f32> {
+        let mut half = self.with_levees();
+        for k in self.shelf(odd_x, odd_y) {
+            half[k] = -half[k];
+        }
+        self.spread(&half, FAR)
     }
 }
 
@@ -395,6 +407,93 @@ impl WaterLevel {
             .iter()
             .map(|&p| if p == NONE { none } else { v[p as usize] })
             .collect()
+    }
+
+    /// Samples of the water beside land that are to stay shallow. The ground goes straight from the last dry sample down to the
+    /// first wet one: where that one is deep, the ground is under the surface before the shoreline, in a strip the map has as
+    /// land. Only samples whose loss does not cut the deep water around them (side by side), so that a narrow river keeps its
+    /// bed from end to end. Neighbors never decide at once, by even and odd columns and rows: the result does not depend on
+    /// where the grid begins, and reaches 12 samples
+    fn shelf(&self, odd_x: bool, odd_y: bool) -> Vec<usize> {
+        let shape = &self.band.shape;
+        let water = |k: usize| self.is_ocean(k) || shape[k] < -SHELF_WET * self.spacing;
+        let mut deep: Vec<bool> = (0..shape.len())
+            .map(|k| self.is_ocean(k) || shape[k] < -BED_FROM * self.spacing)
+            .collect();
+        // Around a sample, one after the other: its sides have the even places
+        let ring = |k: usize| {
+            [
+                (0, -1),
+                (1, -1),
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (-1, 1),
+                (-1, 0),
+                (-1, -1),
+            ]
+            .map(|(dx, dy)| self.beside(k, dx, dy))
+        };
+        let mut turns: [Vec<u32>; 4] = Default::default();
+        for k in 0..shape.len() {
+            if !deep[k] || self.is_ocean(k) {
+                continue;
+            }
+            let i = self.band.at[k] as usize;
+            let (x, y) = (i % self.width, i / self.width);
+            if x == 0 || y == 0 || x + 1 == self.width || y + 1 == self.height {
+                continue;
+            }
+            let around = ring(k);
+            let is_bank = around.iter().any(|q| !q.is_some_and(water));
+            // The tip of a river stays
+            let is_tip = [0, 2, 4, 6]
+                .iter()
+                .filter(|&&a| around[a].is_some_and(|q| deep[q]))
+                .count()
+                < 2;
+            if is_bank && !is_tip {
+                let (right, low) = ((x % 2 == 1) != odd_x, (y % 2 == 1) != odd_y);
+                turns[match (right, low) {
+                    (false, false) => 0,
+                    (true, true) => 1,
+                    (true, false) => 2,
+                    (false, true) => 3,
+                }]
+                .push(k as u32);
+            }
+        }
+        let mut out = Vec::new();
+        for step in SHELF_STEPS {
+            for turn in &turns {
+                for &k in turn {
+                    let k = k as usize;
+                    if !deep[k] {
+                        continue;
+                    }
+                    let around = ring(k);
+                    let on = around.map(|q| q.is_some_and(|q| deep[q]));
+                    let inmost = around
+                        .iter()
+                        .flatten()
+                        .filter(|&&q| deep[q])
+                        .fold(0f32, |low, &q| low.min(shape[q]));
+                    if shape[k] - inmost < step * self.spacing {
+                        continue;
+                    }
+                    // Runs of deep samples around it that touch one of its sides: with two of them it joins waters
+                    let runs = (0..8)
+                        .step_by(2)
+                        .filter(|&a| on[a] && !(on[a + 1] && on[(a + 2) % 8]))
+                        .count();
+                    if runs == 1 {
+                        deep[k] = false;
+                        out.push(k);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Place in the band of the sample dx, dy from k
@@ -1703,7 +1802,7 @@ mod tests {
         // A line in the middle row: its water ends 1.5 samples from it; a crest of 4 m stands 2 samples from it on one side
         let mid = H / 2;
         let (l, shape, _) = line(|_, y| if y == mid + 2 { 9.0 } else { 5.0 }, 0);
-        let codes = l.half_and_levees();
+        let codes = l.half_for_stage(false, false);
         let ground = |y: usize| if y == mid + 2 { 9.0 } else { 5.0 };
         let raised = |y: usize| {
             let (by, share) = levee(codes[y * W + 30]);
@@ -1725,10 +1824,80 @@ mod tests {
             |_, y| if y == H / 2 + 2 { 45.0 } else { 5.0 },
         ] {
             let (l, shape, _) = line(ground, 0);
-            let codes = l.half_and_levees();
+            let codes = l.half_for_stage(false, false);
             assert!(
                 (mid - 6..mid + 7).all(|y| shape[y * W + 30] <= 0.3 || codes[y * W + 30] == 0.0)
             );
+        }
+    }
+
+    /// Which samples are on the shelf: half below 0
+    fn shelf_of(fresh: impl Fn(f32, f32) -> f32, odd: (bool, bool)) -> (Vec<f32>, Vec<bool>) {
+        let mut l = WaterLevel::new(W, H, 10.0, 0.0, 100.0, &[], 10.0);
+        let sdf: Vec<f32> = (0..W * H)
+            .map(|i| fresh((i % W) as f32, (i / W) as f32) * 10.0)
+            .collect();
+        let mask: Vec<u8> = sdf
+            .iter()
+            .map(|&d| if d < 0.0 { FRESH } else { 0 })
+            .collect();
+        let near: Vec<f32> = sdf.iter().map(|&d| d.max(0.0)).collect();
+        let far = vec![FAR; W * H];
+        l.add_rows(&mask, &vec![5.0; W * H], &sdf, &far, &near, &far, &far);
+        l.finish();
+        let half = l.half_for_stage(odd.0, odd.1);
+        let shape = l.shape();
+        let shelf = (0..W * H)
+            .map(|i| shape[i] < 0.0 && half[i] < 0.0)
+            .collect();
+        (shape, shelf)
+    }
+
+    #[test]
+    fn a_wide_river_gets_a_shelf_on_both_sides() {
+        // At a slant, so that the samples lie at all distances from the shore
+        let (shape, shelf) = shelf_of(
+            |x, y| ((y - 20.0 - 0.3 * (x - 30.0)) / 1.044).abs() - 5.0,
+            (false, false),
+        );
+        for y in 6..H - 6 {
+            for x in 10..50 {
+                let k = y * W + x;
+                let beside_land = (0..9).any(|a| shape[(y + a / 3 - 1) * W + x + a % 3 - 1] >= 0.0);
+                if shape[k] < -5.5 {
+                    assert_eq!(shelf[k], beside_land, "{x} {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_river_keeps_its_bed() {
+        for odd in [(false, false), (true, false), (false, true), (true, true)] {
+            for half in [0.9, 1.2, 1.6] {
+                let river =
+                    move |x: f32, y: f32| ((y - 20.0 - 0.3 * (x - 30.0)) / 1.044).abs() - half;
+                let (shape, shelf) = shelf_of(river, odd);
+                // Side by side through samples deeper than the shelf, from the left to the right
+                let deep = |k: usize| shape[k] < -5.5 && !shelf[k];
+                let mut seen = vec![false; W * H];
+                let mut stack: Vec<usize> =
+                    (0..H).map(|y| y * W + 12).filter(|&k| deep(k)).collect();
+                while let Some(k) = stack.pop() {
+                    if seen[k] {
+                        continue;
+                    }
+                    seen[k] = true;
+                    if k % W > 5 && k % W < 55 {
+                        stack.extend(
+                            [k - 1, k + 1, k - W, k + W]
+                                .into_iter()
+                                .filter(|&q| deep(q) && !seen[q]),
+                        );
+                    }
+                }
+                assert!((0..H).any(|y| seen[y * W + 50]), "{half} {odd:?}");
+            }
         }
     }
 

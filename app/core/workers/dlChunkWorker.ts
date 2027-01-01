@@ -40,10 +40,10 @@ class DlChunkWorker implements DlChunkWorkerApi {
     const input = { mask, heights: dem, fields, thin, lines, options: task.levelOptions, seaLevel: task.settings?.seaLevel ?? 0 }
     let fresh: WaterLevelFields
     if (task.level) {
-      const shape = buildWaterShape(input, g, g.spacing)
+      const shape = buildWaterShape(input, g)
       fresh = { ...shape, ...sampleLevel(task.level, g, shape.shape) }
     } else {
-      fresh = buildWaterLevel(input, g, g.spacing)
+      fresh = buildWaterLevel(input, g)
     }
     const h = runChunkStages(dem, g, task.effects, task.erosion, {
       fields: {

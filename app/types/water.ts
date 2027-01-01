@@ -146,6 +146,8 @@ export interface WaterLevelInput {
 /** The same without the fields, when these are handed over in parts */
 export interface WaterLevelSetup {
   size: RasterSize
+  /** Whether its first column and row have an odd place in the whole output (oddStart) */
+  odd: { x: boolean, y: boolean }
   /** m */
   spacing: number
   lines: Float32Array
