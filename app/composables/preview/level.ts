@@ -1,7 +1,7 @@
 // The surface of the fresh water follows the settings of the narrow water (Thin water, Water lines and their width). A
 // Preview comes with the surface for the settings of its start; when they change, it is worked out again in the
-// background (seconds on a large grid) and the last one is shown meanwhile. A DL waits for it: it takes the
-// surface from here.
+// background (seconds on a large grid) and the last one is shown meanwhile. For the view only: a DL
+// works out its own (core/dl/waterSurface.ts).
 
 import { buildLevelInWorker } from '~/core/clients/waterLevelClient'
 import { shownWaterOptions, water } from '../pipeline/state'

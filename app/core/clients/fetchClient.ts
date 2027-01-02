@@ -39,10 +39,7 @@ export const buildSeabedDetail = (request: SeabedDetailRequest): Promise<SeabedD
 /** DL M1 (ADR 0009 / 0013); cancelled by cancelFetch or a new buildPreviewDem */
 export const download = (job: DownloadJob, onProgress?: (p: DownloadProgress) => void): Promise<DownloadResult> => {
   downloaded = true
-  // The surface of the water is made for this DL and as large as the preview's grid: moved, not copied
-  const level = job.water?.level
-  const moved = Comlink.transfer(job, level ? [level.level.buffer, level.path.buffer, level.half.buffer] as ArrayBuffer[] : [])
-  return onCoordinator(c => c.download(moved, onProgress ? Comlink.proxy(onProgress) : undefined))
+  return onCoordinator(c => c.download(job, onProgress ? Comlink.proxy(onProgress) : undefined))
 }
 
 /** Only a DL fills the archive tile cache: before the first one there is nothing to limit, and no worker to start */

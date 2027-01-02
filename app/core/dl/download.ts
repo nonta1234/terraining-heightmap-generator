@@ -2,6 +2,7 @@ import { PngStream } from '~~/wasm/png_lib/pkg'
 import { prefetchWater, resolveWaterTiles } from '~/core/fetch/water'
 import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { CancelledError } from '~/core/fetch/scheduler'
+import { zoomCaps } from '~/core/fetch/region'
 import { ArchiveTiles } from '~/core/fetch/archiveTiles'
 import type { FetchContext } from '~/core/fetch/context'
 import { seabedDetailActive } from '~/core/water/seabedDetail'
@@ -9,6 +10,8 @@ import { encodeRow, encodeTransform } from './encode'
 import { clearDlDir, openAppender, openDlDir, openOutDir, readFloats } from './opfs'
 import { playableEdge, playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
+import { surfaceGrid } from './surfaceGrid'
+import { buildWaterSurface } from './waterSurface'
 import { BAND_SAMPLES, prefetchTerrain, prepareTerrain, renderOutput } from './renderOutput'
 import type { OutputTerrain } from './renderOutput'
 import { within } from '~/core/progress'
@@ -23,7 +26,8 @@ import type { SampleGrid } from '~/types/grid'
 const WORK_BYTES_PER_SAMPLE = 12
 
 /**
- * DL (ADR 0009 / 0013). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled
+ * DL (ADR 0009 / 0013), from its settings alone: nothing a Preview worked out goes into it. The surface of the water comes
+ * first (waterSurface.ts). Each output grid is made by renderOutput (chunks in parallel, seams blended) and assembled
  * band by band into an f32 image file in OPFS; CS2 makes the world map first, as the edges of the playable map are led
  * over to it. All outputs share one 16-bit scale, so the files are encoded (RAW or streamed PNG) after all images are
  * assembled. Memory stays at the chunks in flight plus one band. Cancelled by cancel() or a new buildPreviewDem
@@ -45,7 +49,8 @@ export const runDownload = async (
   // The water before everything else: few requests at a time (OpenFreeMap), so it runs through the whole DL, the playable
   // map's tiles after the world map's. One version of the tiles for every output and chunk of this DL
   const waterReady = resolveWaterTiles(ctx, job.waterSource, job.waterDetail, job.keys, check)
-  void prefetchWater(ctx, playable ? [world, playable] : [world], waterReady)
+  const surfaceOn = job.water && surfaceGrid(job.grid, job.mobile)
+  void prefetchWater(ctx, [surfaceOn, world, playable].filter(g => !!g), waterReady)
   await ctx.initWasm()
   await clearDlDir(job.storage)
   const outDir = await openOutDir(job.storage)
@@ -82,9 +87,13 @@ export const runDownload = async (
     }
     const demSource = getSource(job.sourceId)
     if (demSource.archives) archive = new ArchiveTiles(ctx.scheduler, demSource, demSource.archives, cache)
-    // The ceilings the Preview found (ADR 0018 §4): the playable map has its own
-    const worldCap = job.zoomCaps?.world ?? demSource.maxZoom
-    const playableCap = job.zoomCaps?.playable ?? demSource.maxZoom
+    // The zoom ceilings of the area (ADR 0018 §4): the playable map has its own
+    const caps = await zoomCaps(ctx, demSource, job.grid, job.cs2, check)
+    const worldCap = caps.world
+    const playableCap = caps.playable ?? demSource.maxZoom
+    const surfaceAt = (share: number) => onProgress?.({ phase: 'water', output: '', cols: 1, chunks: [], step: '', bar: within({ at: share, upTo: Math.min(share + 0.4, 1) }, DL_BAR.water, DL_BAR.outputs) })
+    surfaceAt(0)
+    const surface = job.water && surfaceOn ? await buildWaterSurface(ctx, surfaceOn, world, worldCap, job, job.water, waterTiles, archive, check, surfaceAt) : null
     /** CS2: the playable map's terrain, fetched while the world map is processed */
     let playableTerrain: Promise<OutputTerrain> | undefined
     const fetchPlayableAhead = (grid: SampleGrid) => {
@@ -100,7 +109,7 @@ export const runDownload = async (
       const part = (DL_BAR.encoding - DL_BAR.outputs) / outputCount
       const from = DL_BAR.outputs + part * outputs.length
       const onOutput = onProgress && ((p: DownloadProgress) => onProgress({ ...p, bar: within(p.bar, from, from + part) }))
-      const o = await renderOutput(ctx, pool, output, grid, isPlayable ? playableCap : worldCap, job, waterTiles, archive, check, aborted, sink, onOutput, ahead)
+      const o = await renderOutput(ctx, pool, output, grid, isPlayable ? playableCap : worldCap, job, waterTiles, surface, archive, check, aborted, sink, onOutput, ahead)
       outputs.push(o.stats)
       retries += o.retries
     }

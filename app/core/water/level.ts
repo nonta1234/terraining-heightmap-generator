@@ -2,8 +2,9 @@
  * One shape and one surface for all fresh water (wasm/pipeline_lib/src/water_level.rs): the polygons, the water narrower
  * than the grid and the waterway lines, with a level that only falls on the way to the sea.
  *
- * The surface depends on water far away (the way down to the sea), so the Preview works it out once on its whole grid and
- * the DL takes it from there (sampleLevel); a DL chunk makes only the shape on its own, finer grid.
+ * The surface depends on water far away (the way down to the sea), so it is worked out once on a grid of the whole area: by
+ * the Preview for itself, and by each DL for its chunks (core/dl/waterSurface.ts), which take it from there (sampleLevel) and
+ * make only the shape on their own grid.
  * Call `await init()` of pipeline_lib before use.
  */
 import { WaterLevel } from '~~/wasm/pipeline_lib/pkg'
@@ -147,7 +148,11 @@ export const packedLevelBuffers = ({ data, mesh, look }: PackedWaterLevel) =>
 export const levelInputBuffers = ({ mask, fields, thin, lines }: Omit<WaterLevelInput, 'heights'>) =>
   [mask, fields.sdf, fields.toOcean, fields.toFresh, thin.thinDist, thin.thinHalf, lines].map(v => v.buffer as ArrayBuffer)
 
-/** The surface of a Preview for its DL */
+/** A surface with the grid it is on, for sampleLevel */
+export const levelOnGrid = ({ level, path, half }: Pick<WaterLevelFields, 'level' | 'path' | 'half'>, g: SampleGrid): WaterLevelGrid =>
+  ({ level, path, half, width: g.width, height: g.height, spacing: g.spacing, centerX: g.padding + (g.nx - 1) / 2, centerY: g.padding + (g.ny - 1) / 2 })
+
+/** The same from what the preview draws */
 export const levelGridOf = ({ data }: PackedWaterLevel, g: SampleGrid): WaterLevelGrid => {
   const n = data.length / 4
   const level = new Float32Array(n)
@@ -158,7 +163,7 @@ export const levelGridOf = ({ data }: PackedWaterLevel, g: SampleGrid): WaterLev
     path[i] = data[4 * i + 2]!
     half[i] = data[4 * i + 3]!
   }
-  return { level, path, half, width: g.width, height: g.height, spacing: g.spacing, centerX: g.padding + (g.nx - 1) / 2, centerY: g.padding + (g.ny - 1) / 2 }
+  return levelOnGrid({ level, path, half }, g)
 }
 
 /** Where sample i of a grid (or a chunk of it) lies on a level grid of the same area, along one axis */

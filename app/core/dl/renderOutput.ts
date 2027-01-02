@@ -27,7 +27,7 @@ import { chunkTaskBuffers } from './chunkTask'
 import { chunkBytes, memoryBudget, parallelChunks } from './budget'
 import type { ChunkWorkerPool } from './chunkPool'
 import type { BarPosition } from '~/types/progress'
-import type { Chunk, ChunkTask, DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater } from '~/types/dl'
+import type { Chunk, ChunkTask, DownloadJob, DownloadOutputStats, DownloadProgress, DownloadWater, WaterSurface } from '~/types/dl'
 import type { DemProgress, TileCoord, TileCount, WaterTiles } from '~/types/fetch'
 import type { SampleGrid, TerrainZoom } from '~/types/grid'
 import type { WaterStageSettings } from '~/types/water'
@@ -38,8 +38,8 @@ export const BAND_SAMPLES = 16 * 1024 * 1024
 const MAX_CHUNK_RETRIES = 2
 
 /** Water stage settings of a chunk from the DL's water settings */
-const waterSettings = (w: DownloadWater, spacing: number): WaterStageSettings => ({
-  seaLevel: w.seaLevel,
+const waterSettings = (w: DownloadWater, seaLevel: number, spacing: number): WaterStageSettings => ({
+  seaLevel,
   depthOcean: w.depthOcean,
   depthFresh: w.depthFresh,
   widthOcean: w.ocean.waterWidth,
@@ -110,11 +110,13 @@ export const renderOutput = async (
   pool: ChunkWorkerPool,
   output: string,
   whole: SampleGrid,
-  /** Zoom ceiling of this output (the Preview's ZoomCaps; the source's maxZoom without them) */
+  /** Zoom ceiling of this output (zoomCaps) */
   maxZoom: number,
   job: DownloadJob,
   /** Water tiles of the whole DL (resolveWaterTiles) */
   waterTiles: WaterTiles,
+  /** Of the whole DL; null without water stages */
+  surface: WaterSurface | null,
   /** The terrain tiles come from the source's archives (null: from its tile URL) */
   archive: ArchiveTiles | null,
   check: () => void,
@@ -240,11 +242,11 @@ export const renderOutput = async (
       interpolation: job.interpolation,
       bathymetry: bathymetry?.mosaic ?? null,
       water: water.raster,
-      level: w?.level ? cropLevel(w.level, g) : null,
+      level: surface && cropLevel(surface.level, g),
       levelOptions: { thinWater: !!w?.thinWater, waterLines: !!w?.waterLines, lineWidth: w?.lineWidth ?? 0 },
       coarse,
       seabedDetail,
-      settings: w ? waterSettings(w, g.spacing) : null,
+      settings: w && surface ? waterSettings(w, surface.seaLevel, g.spacing) : null,
       table,
       effects: job.effects,
       erosion: job.erosion,

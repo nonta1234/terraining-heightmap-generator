@@ -1,11 +1,11 @@
 /**
  * Works out the surface of the fresh water (core/water/level.ts): for a new Preview, asked by the fetch coordinator
- * (whole), and again when the settings of the narrow water change after it (begin, add, finish). One computation, then
+ * (whole), for a DL (plain), and again when the settings of the narrow water change after it (begin, add, finish). One computation, then
  * the client ends the worker
  */
 import * as Comlink from 'comlink'
 import init from '~~/wasm/pipeline_lib/pkg'
-import { buildPackedWaterLevelBeside, levelInputBuffers, packedLevelBuffers, WaterLevelBuild, withLook } from '~/core/water/level'
+import { buildPackedWaterLevelBeside, buildWaterLevel, levelInputBuffers, packedLevelBuffers, WaterLevelBuild, withLook } from '~/core/water/level'
 import { lookIn, PreviewParts } from '~/core/fetch/previewParts'
 import type { SampleGrid } from '~/types/grid'
 import type { PackedWaterLevel, WaterLevelInput, WaterLevelRows, WaterLevelSetup } from '~/types/water'
@@ -34,6 +34,13 @@ class WaterLevelWorker implements WaterLevelWorkerApi {
     await init()
     const level = await buildPackedWaterLevelBeside({ ...input, heights }, grid, lookIn(this.look))
     return Comlink.transfer({ level, input }, [...packedLevelBuffers(level), ...levelInputBuffers(input)])
+  }
+
+  public async plain(input: WaterLevelInput, grid: SampleGrid) {
+    this.look.end()
+    await init()
+    const { level, path, half } = buildWaterLevel(input, grid)
+    return Comlink.transfer({ level, path, half }, [level.buffer, path.buffer, half.buffer])
   }
 }
 

@@ -1,6 +1,6 @@
 /**
  * Water of a sample grid (ADR 0005 §17): the water vector tiles rasterized (type mask, shoreline segments, fresh shores,
- * waterway lines), and for the preview the distance fields and the thin water. A DL
+ * waterway lines), and for the preview and the water surface of a DL the distance fields and the thin water. A DL
  * chunk takes the raster only: its chunk worker builds the fields
  */
 import { VectorTile } from '@flyxc/vector-tile'
@@ -152,20 +152,22 @@ export const rasterizeWater = async (ctx: FetchContext, grid: SampleGrid, tiles:
 export const assembleWater = async (
   ctx: FetchContext,
   grid: SampleGrid,
-  choice: WaterSource,
-  detail: WaterDetail,
-  keys: SourceKeys,
+  water: Pick<WaterTiles, 'source' | 'detail'>,
+  /** resolveWaterTiles for it */
+  ready: Promise<WaterTiles>,
   lineClasses: WaterwayClass[],
   check: () => void,
   onTiles?: (c: TileCount) => void,
 ): Promise<WaterResult> => {
   // The number of tiles is known before the tile index is read
-  onTiles?.({ done: 0, total: planWater(grid, { source: getWaterSource(choice), detail }).plan.tiles.length })
+  onTiles?.({ done: 0, total: planWater(grid, water).plan.tiles.length })
+  // A failure waits for its use below
+  ready.catch(() => undefined)
   await ctx.initWasm()
   const t0 = performance.now()
   check()
   const workers = ctx.parts.openFields()
-  const r = await resolveWaterTiles(ctx, choice, detail, keys, check)
+  const r = await ready
     .then(tiles => rasterizeWater(ctx, grid, tiles, lineClasses, check, onTiles))
     .catch((error: unknown) => {
       workers.end()

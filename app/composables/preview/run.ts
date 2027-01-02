@@ -228,7 +228,7 @@ export const start = async () => {
     if (id !== runIds.run) return
     await showRunDem(r, id, p)
     if (id !== runIds.run) return
-    // Came to the end: this is now the last Preview, with the zoom ceilings its DL uses
+    // Came to the end: this is now the last Preview, with the zoom ceilings for the texts of its DL
     snapshot.value = {
       ...p,
       zoomCaps: r.zoomCaps,

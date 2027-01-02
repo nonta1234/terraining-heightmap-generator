@@ -143,7 +143,7 @@ export interface TilePlan {
 /** Max zoom of the regions (`x/y` at the region zoom) that have levels above the source's maxZoom */
 export type RegionZooms = ReadonlyMap<string, number>
 
-/** Zoom ceilings fixed by a Preview and used by its DL: the world (whole area) and the CS2 playable map */
+/** Zoom ceilings of an area, found by each Preview and each DL for itself (region.ts): the world (whole area) and the CS2 playable map */
 export interface ZoomCaps {
   world: number
   playable?: number
