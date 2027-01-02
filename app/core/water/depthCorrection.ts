@@ -133,14 +133,11 @@ export const normalizedToSample = (grid: SampleGrid, u: number, axis: 'x' | 'y')
   grid.padding + ((axis === 'x' ? grid.nx : grid.ny) - 1) / 2 + (u - 0.5) * rangeM(grid, axis) / grid.spacing
 
 /**
- * Correction on the sample grid: cubic B-spline of the coarse grid, separable because the normalized
- * coordinates are axis-aligned with the grid. The padding takes the edge value (positions clamped to 0..1, as Ver2).
- * `out` (of the grid's size) is written instead of a new array (the preview reuses one while a point is dragged)
+ * Nodes of coarseCorrection for a grid around the same center: `range` is the map range the points lie in, which is
+ * larger than the grid's own for the playable map of CS2
  */
-export const correctionOnGrid = (points: DepthPoint[], grid: SampleGrid, out?: Float32Array): Float32Array =>
-  correctionFromCoarse(coarseCorrection(points, grid), grid, out)
-
-const CORRECTION_NODES: CoarseNodes = { nx: COARSE_SIZE, ny: COARSE_SIZE, spanX: 1, spanY: 1 }
+export const correctionNodes = (range: Pick<PointRange, 'sizeKm' | 'heightKm'>, grid: SampleGrid): CoarseNodes =>
+  ({ nx: COARSE_SIZE, ny: COARSE_SIZE, spanX: range.sizeKm / grid.sizeKm, spanY: range.heightKm / grid.heightKm })
 
 /** Taps and weights of the B-spline per sample index along one axis (coarse grid of `size` nodes over `span`) */
 const axisTaps = (grid: SampleGrid, axis: 'x' | 'y', size: number, span: number) => {
@@ -163,11 +160,14 @@ const axisTaps = (grid: SampleGrid, axis: 'x' | 'y', size: number, span: number)
 }
 
 /**
- * Correction on a grid from the coarse grid (coarseCorrection, computed once per DL and shared by the chunks).
+ * Correction on a grid from the coarse grid (coarseCorrection, computed once per DL and shared by the chunks): cubic
+ * B-spline, separable because the normalized coordinates are axis-aligned with the grid. The padding takes the edge value
+ * (positions clamped to 0..1, as Ver2).
  * The axes are mapped separately, so rectangles and DL chunks (grid.origin) use their own offsets along x and y.
- * `nodes`: the coarse grid when it is not the correction's (the seabed detail)
+ * `nodes`: where the coarse grid lies (correctionNodes, or those of the seabed detail). `out` (of the grid's size) is
+ * written instead of a new array (the preview reuses one while a point is dragged)
  */
-export const correctionFromCoarse = (coarse: Float32Array, grid: SampleGrid, out?: Float32Array, nodes = CORRECTION_NODES): Float32Array => {
+export const correctionFromCoarse = (coarse: Float32Array, grid: SampleGrid, nodes: CoarseNodes, out?: Float32Array): Float32Array => {
   const { width, height } = grid
   const x = axisTaps(grid, 'x', nodes.nx, nodes.spanX)
   const y = axisTaps(grid, 'y', nodes.ny, nodes.spanY)

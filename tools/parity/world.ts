@@ -7,7 +7,7 @@
 import { buildWaterFieldsWasm } from '~/core/water/distanceWasm'
 import { buildPackedWaterLevel, buildWaterShape, sampleLevel } from '~/core/water/level'
 import { buildThinWater, tightenThinShore } from '~/core/water/thin'
-import { coarseCorrection, correctionFromCoarse, defaultDepthPoints } from '~/core/water/depthCorrection'
+import { coarseCorrection, correctionFromCoarse, correctionNodes, defaultDepthPoints } from '~/core/water/depthCorrection'
 import type { SampleGrid } from '~/types/grid'
 import type { WaterFields, WaterLevelGrid, WaterLevelInput, WaterLevelOptions, WaterStageFields } from '~/types/water'
 
@@ -139,7 +139,7 @@ export const makeWorld = ({ nx, ny, padding, sizeKm, heightKm }: Pick<SampleGrid
       thinHalf: thin.thinHalf,
       lines: waterways,
     }
-    return { dem, bathymetry, correction: correctionFromCoarse(coarse, g), fields }
+    return { dem, bathymetry, correction: correctionFromCoarse(coarse, g, correctionNodes({ sizeKm, heightKm }, g)), fields }
   }
   return { inputs }
 }

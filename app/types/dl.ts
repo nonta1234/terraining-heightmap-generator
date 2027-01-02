@@ -32,8 +32,8 @@ export interface ChunkTask {
   /** The surface of the fresh water around the chunk (cropLevel of WaterSurface); null without water stages */
   level: WaterLevelGrid | null
   levelOptions: WaterLevelOptions
-  /** coarseCorrection() of the depth points, or null */
-  coarse: Float32Array | null
+  /** coarseCorrection() of the depth points and where its nodes lie, or null */
+  coarse: { values: Float32Array, nodes: CoarseNodes } | null
   /** Seabed detail fields over the output range (shared by the chunks) and their weights, or null when off */
   seabedDetail: { fields: SeabedDetailFields, nodes: CoarseNodes, weights: SeabedDetailWeights } | null
   settings: WaterStageSettings | null

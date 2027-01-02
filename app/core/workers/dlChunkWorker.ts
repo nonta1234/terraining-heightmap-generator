@@ -51,7 +51,7 @@ class DlChunkWorker implements DlChunkWorkerApi {
         sdf: fields.sdf,
         toOcean: fields.toOcean,
         ...fresh,
-        correction: task.coarse ? correctionFromCoarse(task.coarse, g) : null,
+        correction: task.coarse ? correctionFromCoarse(task.coarse.values, g, task.coarse.nodes) : null,
         bathymetry,
       },
       settings: task.settings,
