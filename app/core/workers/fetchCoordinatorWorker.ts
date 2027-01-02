@@ -6,7 +6,7 @@
 import * as Comlink from 'comlink'
 import { createSampleGrid } from '~/core/grid/sampleGrid'
 import { outputZoom, previewZoom } from '~/core/grid/zoom'
-import { getSource } from '~/core/sources/definitions'
+import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { settleZoom, zoomCaps } from '~/core/fetch/region'
 import { CancelledError } from '~/core/fetch/scheduler'
 import { FetchContext } from '~/core/fetch/context'
@@ -85,7 +85,7 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
     if (request.water) void prefetchWater(this.ctx, [grid], resolveWaterTiles(this.ctx, request.water.source, request.water.detail, request.keys, check))
     const source = getSource(request.sourceId)
     // Zoom ceilings of the area (regional zooms, ADR 0018 §4), then one level lower while land tiles are missing at
-    // the zoom the preview fetches; the DL gets the ceilings through the snapshot
+    // the zoom the preview fetches. For the texts and the estimate of the Download tab; a DL finds its own
     const output = createSampleGrid({ ...request.grid, previewResolution: Number.POSITIVE_INFINITY })
     const zoomsOf = (cap: number) => {
       const download = outputZoom(output, cap, source, request.upsampling)
@@ -135,7 +135,8 @@ class FetchCoordinatorWorker implements FetchCoordinatorWorkerApi {
   private async assembleWaterWithLevel(request: WaterRequest, part: PreviewPart<WaterLevelWorkerApi>, onTiles?: (c: TileCount) => void): Promise<WaterResult> {
     const check = this.canceller()
     const grid = createSampleGrid(request.grid)
-    const result = await assembleWater(this.ctx, grid, request.source, request.detail, request.keys, request.lineClasses, check, onTiles)
+    const { source, detail, keys } = request
+    const result = await assembleWater(this.ctx, grid, { source: getWaterSource(source), detail }, resolveWaterTiles(this.ctx, source, detail, keys, check), request.lineClasses, check, onTiles)
     // The surface needs the preview DEM of the same Preview: the viewer shows the water with that terrain anyway
     const copy = this.demCopy?.generation === this.generation ? this.demCopy : undefined
     const heights = await copy?.heights

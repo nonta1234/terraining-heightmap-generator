@@ -7,16 +7,18 @@
  */
 import { createSampleGrid, requiredZoom, WORLD_TILE_SIZE } from '~/core/grid/sampleGrid'
 import { demPlanMargin } from '~/core/grid/heightStep'
-import { outputZoom } from '~/core/grid/zoom'
+import { outputZoom, previewZoom } from '~/core/grid/zoom'
 import { planTiles } from '~/core/fetch/plan'
 import { waterZoom } from '~/core/grid/waterZoom'
 import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { playableGrid } from './cs2'
 import { dlPaddingMeters } from './padding'
+import { surfaceGrid } from './surfaceGrid'
 import type { DownloadJob, TileEstimate } from '~/types/dl'
+import type { ZoomCaps } from '~/types/fetch'
 import type { Interpolation, SampleGrid } from '~/types/grid'
 
-type EstimateJob = Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'waterSource' | 'waterDetail' | 'upsampling' | 'interpolation' | 'effects' | 'erosion' | 'water' | 'cs2'>
+type EstimateJob = { zoomCaps?: ZoomCaps } & Pick<DownloadJob, 'grid' | 'sourceId' | 'waterSource' | 'waterDetail' | 'upsampling' | 'interpolation' | 'effects' | 'erosion' | 'water' | 'cs2' | 'mobile'>
 
 export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
   const worldInput = { ...job.grid, previewResolution: Number.POSITIVE_INFINITY }
@@ -40,6 +42,14 @@ export const estimateDownloadTiles = (job: EstimateJob): TileEstimate[] => {
     add(sets.water, grid, waterZoom(grid, water, job.waterDetail), WORLD_TILE_SIZE)
     // assembleBathymetry (the seabed detail field reads a coarser grid of the same area)
     if (bathymetry) add(sets.bathymetry, grid, requiredZoom(grid, bathymetry.maxZoom, bathymetry.minZoom), bathymetry.tileSize)
+  }
+
+  // buildWaterSurface
+  if (job.water) {
+    const grid = surfaceGrid(job.grid, job.mobile)
+    const zooms = previewZoom(grid, outputZoom(world, job.zoomCaps?.world ?? dem.maxZoom, dem, job.upsampling), dem)
+    add(sets.dem, grid, zooms.fetched, dem.tileSize, demPlanMargin(dem, zooms), job.interpolation)
+    add(sets.water, grid, waterZoom(grid, water, job.waterDetail), WORLD_TILE_SIZE)
   }
 
   const of = (s: { id: string, label: string, hourlyTileLimit?: number }, set: Set<string>): TileEstimate =>

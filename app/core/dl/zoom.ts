@@ -7,13 +7,14 @@ import { waterZoom } from '~/core/grid/waterZoom'
 import { getSource, getWaterSource } from '~/core/sources/definitions'
 import { playableGrid } from './cs2'
 import type { DownloadJob, DownloadZoom } from '~/types/dl'
+import type { ZoomCaps } from '~/types/fetch'
 import type { SampleGrid, Upsampling } from '~/types/grid'
 
 /**
  * Zooms of a DL's outputs, in the order they are made. Expected ones: settleZoom may lower them when the DL runs
  * (above the source's maxZoom only), which its progress reports
  */
-export const downloadZooms = (job: Pick<DownloadJob, 'grid' | 'sourceId' | 'zoomCaps' | 'cs2'> & { upsampling: Pick<Upsampling, 'fetchZoomOffset' | 'steps'> }): DownloadZoom[] => {
+export const downloadZooms = (job: Pick<DownloadJob, 'grid' | 'sourceId' | 'cs2'> & { zoomCaps?: ZoomCaps, upsampling: Pick<Upsampling, 'fetchZoomOffset' | 'steps'> }): DownloadZoom[] => {
   const source = getSource(job.sourceId)
   // The padding does not change the zoom
   const world = createSampleGrid({ ...job.grid, previewResolution: Number.POSITIVE_INFINITY, paddingMeters: 0 })

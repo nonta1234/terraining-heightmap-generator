@@ -3,8 +3,8 @@ import { stepsDone, within } from '~/core/progress'
 import type { TileCount } from '~/types/fetch'
 import type { BarPosition } from '~/types/progress'
 
-/** Whole DL: water version and storage, the outputs (equal parts), the files, cleaning up */
-export const DL_BAR = { outputs: 0.1, encoding: 0.88, cleanup: 0.98, end: 0.99 }
+/** Whole DL: water version and storage, the surface of the water, the outputs (equal parts), the files, cleaning up */
+export const DL_BAR = { water: 0.03, outputs: 0.25, encoding: 0.88, cleanup: 0.98, end: 0.99 }
 
 /** One output: seabed detail, zoom check, its chunks, pass 2 */
 export const OUTPUT_BAR = { check: 0.04, chunks: 0.08, assembling: 0.9 }

@@ -22,7 +22,7 @@ import type { OsmJob, OsmProgress, OsmResult } from './osm'
 import type { DemEncoding, ImageFormat } from './sources'
 import type { RasterSize, SampleGrid } from './grid'
 import type { UpsampleBlock } from '~/core/grid/resampleWasm'
-import type { PackedWaterLevel, WaterFields, WaterLevelInput, WaterLevelRows, WaterLevelSetup, WaterLook } from './water'
+import type { PackedWaterLevel, WaterFields, WaterLevelFields, WaterLevelInput, WaterLevelRows, WaterLevelSetup, WaterLook } from './water'
 
 /** Tile decoding (one of the coordinator's decode workers) */
 export interface DecodeWorkerApi {
@@ -76,6 +76,8 @@ export interface WaterLevelWorkerApi {
   finish(): Promise<PackedWaterLevel>
   /** All of it at once, for a new Preview. The input comes back transferred, but for the heights */
   whole(input: WaterLevelInput, grid: SampleGrid): Promise<{ level: PackedWaterLevel, input: Omit<WaterLevelInput, 'heights'> }>
+  /** The surface alone, for a DL. Transferred */
+  plain(input: WaterLevelInput, grid: SampleGrid): Promise<Pick<WaterLevelFields, 'level' | 'path' | 'half'>>
 }
 
 /** One part of a Preview beside the others (core/fetch/previewParts.ts). The results are transferred */

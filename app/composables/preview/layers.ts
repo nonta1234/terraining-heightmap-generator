@@ -15,7 +15,6 @@ import { seabedError, shownSnapshot } from './state'
 import { getView } from './view'
 import { showWater } from './display'
 import { describe } from './describe'
-import { levelGridOf } from '~/core/water/level'
 import { sameSize } from '~/utils/areaShape'
 import type { BathymetryResult, LandCoverResult, PreviewDemResult, WaterResult } from '~/types/fetch'
 import type { SavedLayers } from '~/types/preview'
@@ -70,14 +69,8 @@ const clearLayers = () => {
   view?.setLandCover({ width: 1, height: 1 }, null)
 }
 
-/** Height of the sea (m) in the Preview shown, for its DL */
-export const shownSeaLevel = () => getView()?.seaLevel ?? 0
-
-/** Surface of the fresh water in the Preview shown, for its DL; null when its water did not come */
-export const shownLevel = () => {
-  const w = waterOfDem()
-  return w?.level ? levelGridOf(w.level, w.grid) : null
-}
+/** Height of the sea (m) in the Preview shown */
+const shownSeaLevel = () => getView()?.seaLevel ?? 0
 
 /** What the surface of the water shown is worked out from; undefined without water. `of`: that water, for replaceLevel */
 export const levelInput = (options: WaterLevelOptions): (WaterLevelInput & { grid: WaterResult['grid'], of: WaterResult }) | undefined => {

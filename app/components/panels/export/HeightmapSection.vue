@@ -12,7 +12,7 @@ const dl = useDownloadSession()
 const st = usePipelineStages()
 const hc = useHeightConversion()
 
-const PHASE_LABEL: Record<string, string> = { preparing: 'Preparing', chunks: 'Processing chunks', assembling: 'Assembling', encoding: 'Encoding', done: 'Finishing' }
+const PHASE_LABEL: Record<string, string> = { water: 'Water surface', preparing: 'Preparing', chunks: 'Processing chunks', assembling: 'Assembling', encoding: 'Encoding', done: 'Finishing' }
 const doneCount = computed(() => countDone(dl.progress.value?.chunks ?? []))
 /** Heights of the result that do not fit the 16-bit range, from the DL's exact range */
 const resultWarnings = computed(() => heightFitWarnings(hc, dl.result.value))
@@ -69,7 +69,7 @@ const onDiscard = async (f: Parameters<typeof dl.discard>[0]) => {
     <div v-if="dl.running.value && dl.progress.value" class="progress" role="status">
       <p class="progress-text">
         {{ PHASE_LABEL[dl.progress.value.phase] }}<template v-if="dl.progress.value.output">: {{ dl.progress.value.output }}</template>
-        <span class="count num">{{ doneCount }} / {{ dl.progress.value.chunks.length }}</span>
+        <span v-if="dl.progress.value.chunks.length" class="count num">{{ doneCount }} / {{ dl.progress.value.chunks.length }}</span>
       </p>
       <div class="chunks" :style="{ gridTemplateColumns: `repeat(${dl.progress.value.cols}, 1fr)` }" aria-hidden="true">
         <span v-for="(c, i) in dl.progress.value.chunks" :key="i" class="chunk" :class="c" :title="PROGRESS_STATE_LABEL[c]"></span>

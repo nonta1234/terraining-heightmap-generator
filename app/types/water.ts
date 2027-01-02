@@ -104,7 +104,7 @@ export interface WaterLook extends RasterSize {
   step: number
 }
 
-/** The surface and the way to the sea of the last Preview, for its DL: water far away decides them, which a chunk does not see */
+/** The surface and the way to the sea of a whole area, for the chunks of a DL: water far away decides them, which a chunk does not see */
 export interface WaterLevelGrid {
   level: Float32Array
   path: Float32Array

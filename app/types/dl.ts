@@ -6,7 +6,7 @@ import type { CoarseNodes, DepthPoint, SeabedDetailFields, SeabedDetailWeights, 
 import type { BlurSharpenParams, ErosionParams, NoiseParams } from './effects'
 import type { HeightConversion } from './area'
 import type { BathymetrySourceId, RasterDemSourceId, SourceKeys, WaterDetail, WaterSource } from './sources'
-import type { SourceTally, ZoomCaps } from './fetch'
+import type { SourceTally } from './fetch'
 
 export interface ChunkTask {
   chunk: Chunk
@@ -29,7 +29,7 @@ export interface ChunkTask {
   bathymetry: Mosaic | null
   /** Rasterized water (WaterRasterizer.finish); the worker builds the distance fields from it */
   water: { mask: Uint8Array, segments: Float32Array, freshShore: Float32Array, lines: Float32Array }
-  /** The Preview's surface of the fresh water around the chunk (cropLevel); null: the chunk works one out from what it sees */
+  /** The surface of the fresh water around the chunk (cropLevel of WaterSurface); null without water stages */
   level: WaterLevelGrid | null
   levelOptions: WaterLevelOptions
   /** coarseCorrection() of the depth points, or null */
@@ -54,10 +54,15 @@ export interface TileEstimate {
   tiles: number
 }
 
+/** What a DL works out once for all its outputs and chunks (waterSurface.ts) */
+export interface WaterSurface {
+  /** Height of the sea (m) */
+  seaLevel: number
+  level: WaterLevelGrid
+}
+
 /** Water stage settings of a DL (WaterStageParams of the preview plus its options) */
 export interface DownloadWater {
-  /** Height of the sea (m), found by the last Preview: one for every output and chunk */
-  seaLevel: number
   depthOcean: number
   depthFresh: number
   ocean: WaterProfile
@@ -68,14 +73,13 @@ export interface DownloadWater {
   thinWater: boolean
   waterLines: boolean
   lineWidth: number
-  /** Surface of the fresh water of the last Preview; null when its water did not come */
-  level: WaterLevelGrid | null
   /** Area depth correction points (ADR 0007), or null when off */
   depthPoints: DepthPoint[] | null
   /** Seabed detail: gully strength and noise amplitude (m); both 0 = off. Used with the bathymetry only */
   seabedDetail: SeabedDetailWeights
 }
 
+/** The settings of a DL. Never anything a Preview worked out: the heights must not change with the preview resolution (ADR 0013) */
 export interface DownloadJob {
   /**
    * The whole output grid; previewResolution is ignored (the DL uses the output resolution) and so is paddingMeters
@@ -83,8 +87,6 @@ export interface DownloadJob {
    */
   grid: SampleGridInput
   sourceId: RasterDemSourceId
-  /** Zoom ceilings of the last Preview (region.ts); absent: the source's maxZoom */
-  zoomCaps?: ZoomCaps
   keys: SourceKeys
   /** Water polygons and lines (ADR 0023); resolved once for the whole DL */
   waterSource: WaterSource
@@ -118,8 +120,8 @@ export interface DownloadJob {
 }
 
 export interface DownloadProgress {
-  /** preparing: the zoom of the output is being settled */
-  phase: 'preparing' | 'chunks' | 'assembling' | 'encoding' | 'done'
+  /** water: the surface of the water for all outputs; preparing: the zoom of the output is being settled */
+  phase: 'water' | 'preparing' | 'chunks' | 'assembling' | 'encoding' | 'done'
   /** Output being made ('heightmap', 'playable map', 'world map') */
   output: string
   /** Chunks per row */
