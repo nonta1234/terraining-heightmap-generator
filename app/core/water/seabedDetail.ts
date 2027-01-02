@@ -184,8 +184,8 @@ const noiseField = (base: Float32Array, grid: SampleGrid): Float32Array => {
 
 /** The detail fields (on the nodes of detailNodes) on a preview or DL chunk grid; null fields stay null */
 export const seabedDetailOnGrid = (fields: SeabedDetailFields, nodes: CoarseNodes, grid: SampleGrid): SeabedDetailFields => ({
-  gullies: fields.gullies && correctionFromCoarse(fields.gullies, grid, undefined, nodes),
-  noise: fields.noise && correctionFromCoarse(fields.noise, grid, undefined, nodes),
+  gullies: fields.gullies && correctionFromCoarse(fields.gullies, grid, nodes),
+  noise: fields.noise && correctionFromCoarse(fields.noise, grid, nodes),
 })
 
 /** B' = min(B + strength × D + amplitude × noise, 0), a missing field counting as 0; `out` may be `seabed` itself */

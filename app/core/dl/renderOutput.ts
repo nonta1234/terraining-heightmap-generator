@@ -17,7 +17,7 @@ import { assembleDem } from '~/core/fetch/dem'
 import { settleZoom } from '~/core/fetch/region'
 import { rasterizeWater } from '~/core/fetch/water'
 import { assembleBathymetry, seabedDetailOf } from '~/core/fetch/bathymetry'
-import { coarseCorrection } from '~/core/water/depthCorrection'
+import { coarseCorrection, correctionNodes } from '~/core/water/depthCorrection'
 import { seabedDetailActive, seabedDetailNeed } from '~/core/water/seabedDetail'
 import { cropLevel } from '~/core/water/level'
 import { profileTable } from '~/core/water/profile'
@@ -110,6 +110,8 @@ export const renderOutput = async (
   pool: ChunkWorkerPool,
   output: string,
   whole: SampleGrid,
+  /** The map range, which the depth points lie in: the world map's, also for the playable map of CS2 */
+  range: Pick<SampleGrid, 'sizeKm' | 'heightKm'>,
   /** Zoom ceiling of this output (zoomCaps) */
   maxZoom: number,
   job: DownloadJob,
@@ -154,7 +156,7 @@ export const renderOutput = async (
   }
   report('preparing', { at: 0, upTo: OUTPUT_BAR.check })
   const w = job.water
-  const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? coarseCorrection(w.depthPoints, whole) : null
+  const coarse = w?.depthPoints && w.depthPoints.some(p => p.depth !== 0) ? { values: coarseCorrection(w.depthPoints, range), nodes: correctionNodes(range, whole) } : null
   const table = w ? profileTable(w.ocean, w.fresh) : new Float32Array(0)
   const bathymetrySource = w?.bathymetry ?? null
   // Seabed detail: one field over this output's range, upsampled by each chunk (no padding, no seams)

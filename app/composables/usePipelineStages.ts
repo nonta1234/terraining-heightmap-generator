@@ -10,7 +10,7 @@
 
 import { EFFECT_DEFAULTS } from '~/core/effects/params'
 import { EROSION_DEFAULTS } from '~/core/effects/erosion'
-import { correctionOnGrid } from '~/core/water/depthCorrection'
+import { coarseCorrection, correctionFromCoarse, correctionNodes } from '~/core/water/depthCorrection'
 import { GULLY_STRENGTH, SEABED_NOISE_AMPLITUDE_M } from '~/core/water/seabedDetail'
 import { correction, correctionBlocked, DEFAULT_LINE_WIDTH, defaultWaterStage, effects, erosion, grid, selectedPoints, view, water, waterStage } from './pipeline/state'
 import { erosionActive, erosionError, erosionOnDem, erosionOnSettled, erosionOnWater, erosionProgress, erosionRunning, erosionStale, updateErosion } from './pipeline/erosionRunner'
@@ -49,7 +49,7 @@ const pushCorrection = () => {
     if (!v || !g) return
     const active = correctionActive.value && correction.points.some(p => p.depth !== 0)
     if (active) {
-      correctionBuffer = correctionOnGrid(correction.points, g, correctionBuffer)
+      correctionBuffer = correctionFromCoarse(coarseCorrection(correction.points, g), g, correctionNodes(g, g), correctionBuffer)
       v.setDepthCorrection(g, correctionBuffer)
     } else {
       v.setDepthCorrection(g, null)

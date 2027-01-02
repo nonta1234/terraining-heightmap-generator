@@ -109,7 +109,7 @@ export const runDownload = async (
       const part = (DL_BAR.encoding - DL_BAR.outputs) / outputCount
       const from = DL_BAR.outputs + part * outputs.length
       const onOutput = onProgress && ((p: DownloadProgress) => onProgress({ ...p, bar: within(p.bar, from, from + part) }))
-      const o = await renderOutput(ctx, pool, output, grid, isPlayable ? playableCap : worldCap, job, waterTiles, surface, archive, check, aborted, sink, onOutput, ahead)
+      const o = await renderOutput(ctx, pool, output, grid, world, isPlayable ? playableCap : worldCap, job, waterTiles, surface, archive, check, aborted, sink, onOutput, ahead)
       outputs.push(o.stats)
       retries += o.retries
     }
